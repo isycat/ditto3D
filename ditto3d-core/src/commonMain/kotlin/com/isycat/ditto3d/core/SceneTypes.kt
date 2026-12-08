@@ -1,0 +1,174 @@
+package com.isycat.ditto3d.core
+
+import kotlin.math.sqrt
+
+data class Vec3(val x: Float = 0f, val y: Float = 0f, val z: Float = 0f) {
+    operator fun plus(other: Vec3): Vec3 = Vec3(x + other.x, y + other.y, z + other.z)
+    operator fun minus(other: Vec3): Vec3 = Vec3(x - other.x, y - other.y, z - other.z)
+    operator fun times(scale: Float): Vec3 = Vec3(x * scale, y * scale, z * scale)
+
+    fun dot(other: Vec3): Float = x * other.x + y * other.y + z * other.z
+
+    fun cross(other: Vec3): Vec3 = Vec3(
+        x = y * other.z - z * other.y,
+        y = z * other.x - x * other.z,
+        z = x * other.y - y * other.x,
+    )
+
+    fun length(): Float = sqrt(x * x + y * y + z * z)
+
+    fun normalized(): Vec3 {
+        val len = length()
+        return if (len > EPSILON) Vec3(x / len, y / len, z / len) else ZERO
+    }
+
+    companion object {
+        private const val EPSILON = 1e-8f
+        val ZERO: Vec3 = Vec3(0f, 0f, 0f)
+        val ONE: Vec3 = Vec3(1f, 1f, 1f)
+        val UNIT_X: Vec3 = Vec3(1f, 0f, 0f)
+        val UNIT_Y: Vec3 = Vec3(0f, 1f, 0f)
+        val UNIT_Z: Vec3 = Vec3(0f, 0f, 1f)
+    }
+}
+
+data class BoundingBox(val min: Vec3, val max: Vec3) {
+    val center: Vec3
+        get() = Vec3((min.x + max.x) * 0.5f, (min.y + max.y) * 0.5f, (min.z + max.z) * 0.5f)
+
+    val size: Vec3
+        get() = max - min
+
+    val radius: Float
+        get() = size.length() * 0.5f
+
+    companion object {
+        val UNIT: BoundingBox = BoundingBox(Vec3(-1f, -1f, -1f), Vec3(1f, 1f, 1f))
+    }
+}
+
+enum class SceneObjectKind {
+    Mesh,
+    Group,
+    Skeleton,
+    Light,
+    Camera,
+}
+
+enum class EditContext {
+    Scene,
+    Object,
+    Vertex,
+    Edge,
+    Face,
+    Sculpt,
+    Paint,
+    Pose,
+}
+
+enum class GizmoMode {
+    Select,
+    Move,
+    Rotate,
+    Scale,
+}
+
+enum class ShadingMode {
+    StudioPbr,
+    MatCap,
+    Wireframe,
+    XRay,
+}
+
+enum class ProjectionMode {
+    Perspective,
+    Orthographic,
+}
+
+enum class OrbitStyle {
+    Turntable,
+    Trackball,
+}
+
+private const val MM_IN_METERS = 0.001
+private const val CM_IN_METERS = 0.01
+private const val INCH_IN_METERS = 0.0254
+
+enum class LengthUnit(val suffix: String, val metersPerUnit: Double) {
+    Millimeters("mm", MM_IN_METERS),
+    Centimeters("cm", CM_IN_METERS),
+    Meters("m", 1.0),
+    Inches("in", INCH_IN_METERS),
+}
+
+enum class ActiveToolKind {
+    None,
+    Move,
+    Rotate,
+    Scale,
+    Extrude,
+    Bevel,
+    LoopCut,
+    SculptDraw,
+    SculptClay,
+    SculptSmooth,
+    SculptGrab,
+    PaintBrush,
+}
+
+data class ActiveToolState(
+    val kind: ActiveToolKind = ActiveToolKind.None,
+    val numericDelta: String = "",
+    val axisLock: Char? = null,
+    val radius: Float = 0.25f,
+    val strength: Float = 0.5f,
+) {
+    val isOpen: Boolean get() = kind != ActiveToolKind.None
+}
+
+data class SceneObjectInfo(
+    val id: Long,
+    val name: String,
+    val kind: SceneObjectKind = SceneObjectKind.Mesh,
+    val parentId: Long? = null,
+    val visible: Boolean = true,
+    val locked: Boolean = false,
+    val location: Vec3 = Vec3.ZERO,
+    val rotationDeg: Vec3 = Vec3.ZERO,
+    val scale: Vec3 = Vec3.ONE,
+    val vertexCount: Int = 0,
+    val triangleCount: Int = 0,
+    val edgeCount: Int = 0,
+    val bounds: BoundingBox = BoundingBox.UNIT,
+)
+
+data class ViewportPreferencesState(
+    val projection: ProjectionMode = ProjectionMode.Perspective,
+    val shading: ShadingMode = ShadingMode.StudioPbr,
+    val showGrid: Boolean = true,
+    val showWireframeOverlay: Boolean = false,
+    val backfaceCulling: Boolean = false,
+    val xraySelection: Boolean = false,
+    val orbitStyle: OrbitStyle = OrbitStyle.Turntable,
+    val gizmoScale: Float = 1.0f,
+    val lengthUnit: LengthUnit = LengthUnit.Millimeters,
+)
+
+data class BrushPreferencesState(
+    val radius: Float = 0.25f,
+    val strength: Float = 0.5f,
+    val pressureAffectsRadius: Boolean = true,
+    val pressureAffectsStrength: Boolean = true,
+    val lazyMouseSmoothing: Float = 0.2f,
+    val strokeSpacing: Float = 0.15f,
+    val symmetryX: Boolean = false,
+)
+
+data class InterchangePreferencesState(
+    val fbxScale: Float = 1.0f,
+    val convertZUpToYUp: Boolean = true,
+    val autoFrameOnImport: Boolean = true,
+    val aiFeaturesEnabled: Boolean = false,
+)
+
+data class SceneStats(val objectCount: Int, val totalVertices: Int, val totalTriangles: Int, val totalEdges: Int)

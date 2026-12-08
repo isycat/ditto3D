@@ -1,0 +1,64 @@
+package com.isycat.ditto3d.kernel
+
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertNotNull
+import kotlin.test.assertTrue
+
+class DittoSceneKernelTest {
+    @Test
+    fun createsCubeSyncsZeroCopyViewAndRaycasts() {
+        DittoScene.open().use { scene ->
+            assertEquals(1, scene.abiVersion())
+            val cubeId = scene.primitives.createCube(2f)
+            assertTrue(cubeId > 0L)
+            assertEquals(1, scene.meshCount())
+
+            val view = scene.views.syncRenderView(cubeId)
+            assertTrue(view.vertexCount >= 8)
+            assertTrue(view.triCount >= 12)
+            assertEquals(view.vertexCount.toLong() * DittoMeshNative.MOONSHINE_VERTEX_BYTES, view.moonshineVertices.byteSize())
+
+            val hit = scene.views.raycastScene(RayQuery(0f, 0f, 5f, 0f, 0f, -1f))
+            assertNotNull(hit)
+            assertEquals(cubeId, hit.meshId)
+            assertTrue(hit.hit.t in 3.9f..4.1f)
+
+            val overlay = scene.views.syncEditOverlay(cubeId)
+            assertTrue(overlay.edgeCount >= 12)
+            assertEquals(view.vertexCount, overlay.vertexCount)
+        }
+    }
+
+    @Test
+    fun sculptDabPublishesDirtyRangesAndRoundTripsGlb() {
+        DittoScene.open().use { scene ->
+            val gridId = scene.primitives.createSculptGrid(4f, 4f, 16, 16)
+            scene.setMode(gridId, MeshMode.Sculpt)
+            scene.views.syncRenderView(gridId)
+            scene.views.clearGpuDirtyRanges(gridId)
+
+            scene.sculpt.beginStroke(gridId, BrushKind.Draw, 0f, 0f, 0f)
+            val dab = scene.sculpt.dab(
+                meshId = gridId,
+                point = DabPoint(cx = 0f, cy = 0f, cz = 0f, nx = 0f, ny = 1f, nz = 0f),
+                params = BrushDabParams(kind = BrushKind.Draw, radius = 0.8f, strength = 0.4f),
+            )
+            scene.sculpt.endStroke(gridId)
+            assertTrue(dab.modifiedVertices > 0)
+
+            val afterDab = scene.views.syncRenderView(gridId)
+            var dirtySliceBytes = 0L
+            afterDab.forEachDirtyVertexSlice { _, seg -> dirtySliceBytes += seg.byteSize() }
+            assertTrue(dirtySliceBytes > 0L)
+            assertTrue(scene.history.undo(gridId))
+
+            val glb = scene.interchange.exportGlb(gridId)
+            assertTrue(glb.size > 128)
+            val reimportedId = scene.interchange.importBytes("glb", glb)
+            assertTrue(reimportedId > 0L)
+            val reView = scene.views.syncRenderView(reimportedId)
+            assertEquals(afterDab.triCount, reView.triCount)
+        }
+    }
+}

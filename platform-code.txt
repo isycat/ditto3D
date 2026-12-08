@@ -1,0 +1,1 @@
+# Known single-OS platform seams (one entry per file). This list only shrinks.

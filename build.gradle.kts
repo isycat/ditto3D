@@ -1,0 +1,113 @@
+import ditto.gradle.PlatformCodeCheck
+import io.gitlab.arturbosch.detekt.Detekt
+import io.gitlab.arturbosch.detekt.extensions.DetektExtension
+import org.gradle.api.tasks.testing.logging.TestExceptionFormat
+import org.jlleitschuh.gradle.ktlint.KtlintExtension
+
+plugins {
+    alias(libs.plugins.kotlin.multiplatform) apply false
+    alias(libs.plugins.kotlin.jvm) apply false
+    alias(libs.plugins.kotlin.compose) apply false
+    alias(libs.plugins.kotlin.serialization) apply false
+    alias(libs.plugins.isycat.fluent) apply false
+    alias(libs.plugins.isycat.native) apply false
+    alias(libs.plugins.ktlint) apply false
+    alias(libs.plugins.detekt) apply false
+}
+
+group = "com.isycat"
+version = "0.1.0-SNAPSHOT"
+
+val detektSources = listOf("commonMain", "commonTest", "jvmMain", "jvmTest", "main", "test")
+    .map { "src/$it/kotlin" }
+
+val platformCode by tasks.registering(PlatformCodeCheck::class) {
+    group = "verification"
+    description = "Checks that single-OS APIs stay inside platform seams listed in platform-code.txt."
+    root.set(layout.projectDirectory)
+    manifest.set(layout.projectDirectory.file("platform-code.txt"))
+    report.set(layout.buildDirectory.file("reports/platform-code.txt"))
+    found.set(layout.buildDirectory.file("reports/platform-code-found.txt"))
+    sources.from(
+        subprojects.flatMap { sub ->
+            listOf("src/commonMain/kotlin", "src/jvmMain/kotlin", "src/main/kotlin")
+                .map { sub.file(it) }
+                .filter { it.isDirectory }
+                .map { sub.fileTree(it) { include("**/*.kt") } }
+        },
+    )
+}
+
+val unitTests by tasks.registering {
+    group = "verification"
+    description = "Runs every module's unit tests on the JVM."
+    dependsOn(platformCode)
+}
+
+val lint by tasks.registering {
+    group = "verification"
+    description = "Runs ktlint and detekt across every module."
+}
+
+subprojects {
+    group = rootProject.group
+    version = rootProject.version
+
+    apply(plugin = "org.jlleitschuh.gradle.ktlint")
+    apply(plugin = "io.gitlab.arturbosch.detekt")
+
+    configure<KtlintExtension> {
+        version.set(rootProject.libs.versions.ktlint.asProvider())
+        coloredOutput.set(false)
+        filter {
+            exclude { element -> element.file.path.contains("${File.separator}generated${File.separator}") }
+        }
+    }
+
+    configure<DetektExtension> {
+        buildUponDefaultConfig = true
+        parallel = true
+        config.setFrom(rootProject.file("config/detekt/detekt.yml"))
+        source.from(detektSources)
+    }
+
+    configurations.matching { it.name == "detekt" }.configureEach {
+        resolutionStrategy.eachDependency {
+            if (requested.group == "org.jetbrains.kotlin") {
+                useVersion(io.gitlab.arturbosch.detekt.getSupportedKotlinVersion())
+            }
+        }
+    }
+
+    tasks.withType<Detekt>().configureEach {
+        jvmTarget = "22"
+    }
+
+    tasks.withType<Test>().configureEach {
+        useJUnitPlatform()
+        maxHeapSize = "1g"
+        jvmArgs(
+            "--enable-native-access=ALL-UNNAMED",
+            "-Dsun.awt.noerasebackground=true",
+            "-Dsun.java2d.d3d=false",
+        )
+        testLogging {
+            events("failed")
+            exceptionFormat = TestExceptionFormat.FULL
+        }
+    }
+
+    unitTests {
+        dependsOn(tasks.withType<Test>().matching { it.name == "test" || it.name == "jvmTest" })
+    }
+
+    lint {
+        dependsOn(tasks.named("ktlintCheck"), tasks.named("detekt"))
+    }
+}
+
+tasks.register("check") {
+    group = "verification"
+    description = "Runs unit tests, platform-code check, ktlint, and detekt across every module."
+    dependsOn(unitTests, lint)
+}

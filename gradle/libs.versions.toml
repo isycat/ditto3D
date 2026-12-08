@@ -1,0 +1,60 @@
+[versions]
+jdk = "25"
+kotlin = "2.3.10"
+compose = "1.12.2"
+material3 = "1.9.0"
+skiko = "0.150.2"
+kotlinx-coroutines = "1.10.2"
+kotlinx-serialization = "1.9.0"
+lwjgl = "3.3.6"
+isycat-host = "0.5.0"
+isycat-fluent = "0.2.0"
+ktlint-gradle = "14.2.0"
+ktlint = "1.8.0"
+detekt = "1.23.8"
+
+[libraries]
+# Standard Host / Frame / Editor Module Framework (KMP: JVM + WasmJS)
+editor-module-api = { module = "com.isycat:editor-module-api", version.ref = "isycat-host" }
+editor-module-host = { module = "com.isycat:editor-module-host", version.ref = "isycat-host" }
+editor-module-frame = { module = "com.isycat:editor-module-frame", version.ref = "isycat-host" }
+
+# Shared Toolkit Libraries
+toolkit-app-shell = { module = "com.isycat:toolkit-app-shell", version.ref = "isycat-host" }
+toolkit-shell = { module = "com.isycat:toolkit-shell", version.ref = "isycat-host" }
+toolkit-ui = { module = "com.isycat:toolkit-ui", version.ref = "isycat-host" }
+toolkit-widgets = { module = "com.isycat:toolkit-widgets", version.ref = "isycat-host" }
+toolkit-files = { module = "com.isycat:toolkit-files", version.ref = "isycat-host" }
+toolkit-text = { module = "com.isycat:toolkit-text", version.ref = "isycat-host" }
+toolkit-bugs = { module = "com.isycat:toolkit-bugs", version.ref = "isycat-host" }
+toolkit-crash = { module = "com.isycat:toolkit-crash", version.ref = "isycat-host" }
+toolkit-lwjgl = { module = "com.isycat:toolkit-lwjgl", version.ref = "isycat-host" }
+toolkit-test-agent = { module = "com.isycat:toolkit-test-agent", version.ref = "isycat-host" }
+
+# Localization (kotlin-fluent)
+fluent-core = { module = "com.isycat:fluent-core", version.ref = "isycat-fluent" }
+
+# Compose & Skiko
+compose-runtime = { module = "org.jetbrains.compose.runtime:runtime", version.ref = "compose" }
+compose-foundation = { module = "org.jetbrains.compose.foundation:foundation", version.ref = "compose" }
+compose-material3 = { module = "org.jetbrains.compose.material3:material3", version.ref = "material3" }
+compose-ui-test = { module = "org.jetbrains.compose.ui:ui-test-junit4-desktop", version.ref = "compose" }
+skiko-windows = { module = "org.jetbrains.skiko:skiko-awt-runtime-windows-x64", version.ref = "skiko" }
+skiko-linux = { module = "org.jetbrains.skiko:skiko-awt-runtime-linux-x64", version.ref = "skiko" }
+skiko-macos-x64 = { module = "org.jetbrains.skiko:skiko-awt-runtime-macos-x64", version.ref = "skiko" }
+skiko-macos-arm64 = { module = "org.jetbrains.skiko:skiko-awt-runtime-macos-arm64", version.ref = "skiko" }
+
+# Coroutines & Serialization
+kotlinx-coroutines-core = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-core", version.ref = "kotlinx-coroutines" }
+kotlinx-coroutines-swing = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-swing", version.ref = "kotlinx-coroutines" }
+kotlinx-serialization-json = { module = "org.jetbrains.kotlinx:kotlinx-serialization-json", version.ref = "kotlinx-serialization" }
+
+[plugins]
+kotlin-multiplatform = { id = "org.jetbrains.kotlin.multiplatform", version.ref = "kotlin" }
+kotlin-jvm = { id = "org.jetbrains.kotlin.jvm", version.ref = "kotlin" }
+kotlin-compose = { id = "org.jetbrains.kotlin.plugin.compose", version.ref = "kotlin" }
+kotlin-serialization = { id = "org.jetbrains.kotlin.plugin.serialization", version.ref = "kotlin" }
+isycat-fluent = { id = "com.isycat.fluent", version.ref = "isycat-fluent" }
+isycat-native = { id = "com.isycat.native", version.ref = "isycat-host" }
+ktlint = { id = "org.jlleitschuh.gradle.ktlint", version.ref = "ktlint-gradle" }
+detekt = { id = "io.gitlab.arturbosch.detekt", version.ref = "detekt" }

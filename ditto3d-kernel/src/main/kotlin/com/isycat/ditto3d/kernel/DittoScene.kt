@@ -1,0 +1,481 @@
+package com.isycat.ditto3d.kernel
+
+import java.lang.foreign.Arena
+import java.lang.foreign.MemorySegment
+import java.lang.foreign.SegmentAllocator
+import java.lang.foreign.ValueLayout
+import java.nio.file.Path
+
+/**
+ * Thread-confined zero-GC native scene handle backed by `dittomesh`.
+ *
+ * Call all methods from the owning kernel worker thread.
+ */
+class DittoScene(internal val native: DittoMeshNative) : AutoCloseable {
+    internal val scenePtr: MemorySegment = native.dmSceneCreate.invokeExact() as MemorySegment
+    internal val scratchArena: Arena = Arena.ofShared()
+    internal val mat4Buf: MemorySegment = scratchArena.allocate(MAT4_BYTES)
+
+    val primitives: DittoScenePrimitives = DittoScenePrimitives(this)
+    val views: DittoSceneViews = DittoSceneViews(this)
+    val edit: DittoSceneEdit = DittoSceneEdit(this)
+    val sculpt: DittoSceneSculpt = DittoSceneSculpt(this)
+    val history: DittoSceneHistory = DittoSceneHistory(this)
+    val interchange: DittoSceneInterchange = DittoSceneInterchange(this)
+
+    fun abiVersion(): Int = native.dmAbiVersion.invokeExact() as Int
+
+    fun meshCount(): Int = native.dmSceneMeshCount.invokeExact(scenePtr) as Int
+
+    fun meshIds(): LongArray {
+        val count = meshCount()
+        if (count == 0) return LongArray(0)
+        return Arena.ofConfined().use { callArena ->
+            val buf = callArena.allocate(count.toLong() * LONG_BYTES)
+            val written = native.dmSceneMeshIds.invokeExact(scenePtr, buf, count) as Int
+            LongArray(written) { i -> buf.get(ValueLayout.JAVA_LONG, i.toLong() * LONG_BYTES) }
+        }
+    }
+
+    fun removeMesh(meshId: Long): Boolean = (native.dmSceneRemoveMesh.invokeExact(scenePtr, meshId) as Int) != 0
+
+    fun duplicateMesh(meshId: Long): Long = native.dmSceneDuplicateMesh.invokeExact(scenePtr, meshId) as Long
+
+    fun setVisible(meshId: Long, visible: Boolean): Boolean =
+        (native.dmMeshSetVisible.invokeExact(scenePtr, meshId, if (visible) 1 else 0) as Int) != 0
+
+    fun setMode(meshId: Long, mode: MeshMode) {
+        val ok = native.dmMeshSetMode.invokeExact(scenePtr, meshId, mode.code) as Int
+        check(ok == 1) { "Failed to set mode $mode on mesh $meshId" }
+    }
+
+    fun setTransform(meshId: Long, mat4ColMajor: FloatArray): Boolean {
+        writeMat4(mat4ColMajor)
+        return (native.dmMeshSetTransform.invokeExact(scenePtr, meshId, mat4Buf) as Int) != 0
+    }
+
+    fun getTransform(meshId: Long): FloatArray? {
+        val ok = (native.dmMeshGetTransform.invokeExact(scenePtr, meshId, mat4Buf) as Int) != 0
+        if (!ok) return null
+        return FloatArray(MAT4_FLOATS) { i -> mat4Buf.get(ValueLayout.JAVA_FLOAT, i.toLong() * FLOAT_BYTES) }
+    }
+
+    internal fun writeMat4(mat4ColMajor: FloatArray) {
+        require(mat4ColMajor.size == MAT4_FLOATS) { "Expected 16 floats for mat4, got ${mat4ColMajor.size}" }
+        MemorySegment.copy(mat4ColMajor, 0, mat4Buf, ValueLayout.JAVA_FLOAT, 0L, MAT4_FLOATS)
+    }
+
+    override fun close() {
+        native.dmSceneDestroy.invokeExact(scenePtr)
+        scratchArena.close()
+        native.close()
+    }
+
+    companion object {
+        internal const val FLOAT_BYTES = 4L
+        internal const val INT_BYTES = 4L
+        internal const val LONG_BYTES = 8L
+        private const val MAT4_FLOATS = 16
+        private const val MAT4_BYTES = 64L
+
+        fun open(libraryPath: Path = DittoMeshLibrary.locate()): DittoScene = DittoScene(DittoMeshNative(libraryPath))
+    }
+}
+
+class DittoScenePrimitives internal constructor(private val scene: DittoScene) {
+    fun createCube(size: Float = 2f): Long = scene.native.dmMeshCreateCube.invokeExact(scene.scenePtr, size) as Long
+
+    fun createUvSphere(radius: Float = 1f, segments: Int = 32, rings: Int = 16): Long =
+        scene.native.dmMeshCreateUvSphere.invokeExact(scene.scenePtr, radius, segments, rings) as Long
+
+    fun createIcosphere(radius: Float = 1f, subdivisions: Int = 2): Long =
+        scene.native.dmMeshCreateIcosphere.invokeExact(scene.scenePtr, radius, subdivisions) as Long
+
+    fun createCylinder(radius: Float = 1f, depth: Float = 2f, vertices: Int = 32, capEnds: Boolean = true): Long =
+        scene.native.dmMeshCreateCylinder.invokeExact(scene.scenePtr, radius, depth, vertices, if (capEnds) 1 else 0) as Long
+
+    fun createTorus(majorRadius: Float = 1f, minorRadius: Float = 0.35f, majorSegs: Int = 32, minorSegs: Int = 16): Long =
+        scene.native.dmMeshCreateTorus.invokeExact(scene.scenePtr, majorRadius, minorRadius, majorSegs, minorSegs) as Long
+
+    fun createSculptGrid(width: Float = 4f, depth: Float = 4f, cols: Int = 32, rows: Int = 32): Long =
+        scene.native.dmMeshCreateSculptGrid.invokeExact(scene.scenePtr, width, depth, cols, rows) as Long
+
+    fun ingestCadTessellation(
+        bodyId: Long,
+        positionsXyz: FloatArray,
+        normalsXyz: FloatArray?,
+        triIndices: IntArray,
+        triCadFaceIds: IntArray,
+    ): Long = Arena.ofConfined().use { callArena ->
+        val vertCount = positionsXyz.size / FLOATS_PER_VEC3
+        val triCount = triIndices.size / INTS_PER_TRI
+        val posSeg = callArena.allocate(positionsXyz.size.toLong() * DittoScene.FLOAT_BYTES)
+        MemorySegment.copy(positionsXyz, 0, posSeg, ValueLayout.JAVA_FLOAT, 0L, positionsXyz.size)
+        val normSeg = if (normalsXyz != null) {
+            callArena.allocate(normalsXyz.size.toLong() * DittoScene.FLOAT_BYTES).also {
+                MemorySegment.copy(normalsXyz, 0, it, ValueLayout.JAVA_FLOAT, 0L, normalsXyz.size)
+            }
+        } else {
+            MemorySegment.NULL
+        }
+        val idxSeg = callArena.allocate(triIndices.size.toLong() * DittoScene.INT_BYTES)
+        MemorySegment.copy(triIndices, 0, idxSeg, ValueLayout.JAVA_INT, 0L, triIndices.size)
+        val faceSeg = callArena.allocate(triCadFaceIds.size.toLong() * DittoScene.INT_BYTES)
+        MemorySegment.copy(triCadFaceIds, 0, faceSeg, ValueLayout.JAVA_INT, 0L, triCadFaceIds.size)
+        scene.native.dmCadIngestTessellation.invokeExact(
+            scene.scenePtr,
+            bodyId,
+            posSeg,
+            normSeg,
+            vertCount,
+            idxSeg,
+            faceSeg,
+            triCount,
+        ) as Long
+    }
+
+    private companion object {
+        const val FLOATS_PER_VEC3 = 3
+        const val INTS_PER_TRI = 3
+    }
+}
+
+class DittoSceneViews internal constructor(private val scene: DittoScene) {
+    private val viewStruct: MemorySegment = scene.scratchArena.allocate(DittoMeshNative.RENDER_VIEW_LAYOUT)
+    private val overlayStruct: MemorySegment = scene.scratchArena.allocate(DittoMeshNative.EDIT_OVERLAY_VIEW_LAYOUT)
+
+    fun syncRenderView(meshId: Long): ZeroCopyRenderView {
+        val ok = scene.native.dmMeshSyncRenderView.invokeExact(scene.scenePtr, meshId, viewStruct) as Int
+        check(ok == 1) { "Failed to sync render view for mesh $meshId" }
+
+        val vCount = viewStruct.get(ValueLayout.JAVA_INT, RV_VERTEX_COUNT)
+        val tCount = viewStruct.get(ValueLayout.JAVA_INT, RV_TRI_COUNT)
+        val dCount = viewStruct.get(ValueLayout.JAVA_INT, RV_DIRTY_COUNT)
+
+        val positions = RenderPositions(
+            px = viewStruct.get(ValueLayout.ADDRESS, RV_PX).reinterpret(vCount.toLong() * DittoScene.FLOAT_BYTES),
+            py = viewStruct.get(ValueLayout.ADDRESS, RV_PY).reinterpret(vCount.toLong() * DittoScene.FLOAT_BYTES),
+            pz = viewStruct.get(ValueLayout.ADDRESS, RV_PZ).reinterpret(vCount.toLong() * DittoScene.FLOAT_BYTES),
+        )
+        val idxPtr = viewStruct.get(ValueLayout.ADDRESS, RV_TRI_INDICES).reinterpret(tCount.toLong() * TRI_INDEX_BYTES)
+        val mvPtr = viewStruct.get(ValueLayout.ADDRESS, RV_VERTICES)
+            .reinterpret(vCount.toLong() * DittoMeshNative.MOONSHINE_VERTEX_BYTES)
+        val dirtyPtr = viewStruct.get(ValueLayout.ADDRESS, RV_DIRTY_RANGES).reinterpret(dCount.toLong() * DIRTY_RANGE_BYTES)
+
+        val ranges = List(dCount) { i ->
+            val base = i.toLong() * DIRTY_RANGE_BYTES
+            DirtyRange(
+                start = dirtyPtr.get(ValueLayout.JAVA_INT, base),
+                count = dirtyPtr.get(ValueLayout.JAVA_INT, base + DittoScene.INT_BYTES),
+            )
+        }
+        return ZeroCopyRenderView(
+            positions = positions,
+            triIndices = idxPtr,
+            moonshineVertices = mvPtr,
+            dirtyRanges = ranges,
+            counts = RenderCounts(vertexCount = vCount, triCount = tCount),
+            generations = RenderGenerations(
+                geometry = viewStruct.get(ValueLayout.JAVA_LONG, RV_GEOM_GEN),
+                topology = viewStruct.get(ValueLayout.JAVA_LONG, RV_TOPO_GEN),
+                attribute = viewStruct.get(ValueLayout.JAVA_LONG, RV_ATTR_GEN),
+            ),
+        )
+    }
+
+    fun clearGpuDirtyRanges(meshId: Long) {
+        scene.native.dmMeshClearGpuDirtyRanges.invokeExact(scene.scenePtr, meshId) as Int
+    }
+
+    fun syncEditOverlay(meshId: Long): EditOverlayView {
+        val ok = scene.native.dmMeshSyncEditOverlay.invokeExact(scene.scenePtr, meshId, overlayStruct) as Int
+        check(ok == 1) { "Failed to sync edit overlay for mesh $meshId" }
+
+        val edgeCount = overlayStruct.get(ValueLayout.JAVA_INT, OV_EDGE_COUNT)
+        val vsWords = overlayStruct.get(ValueLayout.JAVA_INT, OV_VERT_SEL_WORDS)
+        val fsWords = overlayStruct.get(ValueLayout.JAVA_INT, OV_FACE_SEL_WORDS)
+        val vCount = overlayStruct.get(ValueLayout.JAVA_INT, OV_VERT_COUNT)
+        val fCount = overlayStruct.get(ValueLayout.JAVA_INT, OV_FACE_COUNT)
+
+        return EditOverlayView(
+            edges = EditOverlayEdges(
+                edgePairs = overlayStruct.get(ValueLayout.ADDRESS, OV_EDGE_PAIRS)
+                    .reinterpret(edgeCount.toLong() * DittoScene.LONG_BYTES),
+                edgeFlags = overlayStruct.get(ValueLayout.ADDRESS, OV_EDGE_FLAGS).reinterpret(edgeCount.toLong()),
+                edgeCount = edgeCount,
+            ),
+            selection = EditOverlaySelection(
+                vertSelectWords = overlayStruct.get(ValueLayout.ADDRESS, OV_VERT_SEL_PTR)
+                    .reinterpret(vsWords.toLong() * DittoScene.LONG_BYTES),
+                vertSelectWordCount = vsWords,
+                faceSelectWords = overlayStruct.get(ValueLayout.ADDRESS, OV_FACE_SEL_PTR)
+                    .reinterpret(fsWords.toLong() * DittoScene.LONG_BYTES),
+                faceSelectWordCount = fsWords,
+            ),
+            attributes = EditOverlayAttributes(
+                uv0Xy = optionalSegment(OV_UV0, vCount.toLong() * DittoScene.LONG_BYTES),
+                color0Rgba = optionalSegment(OV_COLOR0, vCount.toLong() * RGBA_FLOAT_BYTES),
+                sculptMask = optionalSegment(OV_SCULPT_MASK, vCount.toLong() * DittoScene.FLOAT_BYTES),
+                faceSet = optionalSegment(OV_FACE_SET, fCount.toLong() * DittoScene.INT_BYTES),
+            ),
+            vertexCount = vCount,
+            faceCount = fCount,
+        )
+    }
+
+    fun raycastScene(ray: RayQuery): SceneRayHit? = Arena.ofConfined().use { callArena ->
+        val res = scene.native.dmSceneRaycast.invokeExact(
+            callArena as SegmentAllocator,
+            scene.scenePtr,
+            ray.ox,
+            ray.oy,
+            ray.oz,
+            ray.dx,
+            ray.dy,
+            ray.dz,
+            ray.tMax,
+        ) as MemorySegment
+        val hitFlag = res.get(ValueLayout.JAVA_INT, DittoScene.LONG_BYTES + RH_HIT)
+        if (hitFlag == 0) return null
+        SceneRayHit(
+            meshId = res.get(ValueLayout.JAVA_LONG, 0L),
+            hit = RayHit(
+                t = res.get(ValueLayout.JAVA_FLOAT, DittoScene.LONG_BYTES + RH_T),
+                triIndex = res.get(ValueLayout.JAVA_INT, DittoScene.LONG_BYTES + RH_TRI),
+                faceIndex = res.get(ValueLayout.JAVA_INT, DittoScene.LONG_BYTES + RH_FACE),
+                posX = res.get(ValueLayout.JAVA_FLOAT, DittoScene.LONG_BYTES + RH_PX),
+                posY = res.get(ValueLayout.JAVA_FLOAT, DittoScene.LONG_BYTES + RH_PY),
+                posZ = res.get(ValueLayout.JAVA_FLOAT, DittoScene.LONG_BYTES + RH_PZ),
+                normX = res.get(ValueLayout.JAVA_FLOAT, DittoScene.LONG_BYTES + RH_NX),
+                normY = res.get(ValueLayout.JAVA_FLOAT, DittoScene.LONG_BYTES + RH_NY),
+                normZ = res.get(ValueLayout.JAVA_FLOAT, DittoScene.LONG_BYTES + RH_NZ),
+            ),
+        )
+    }
+
+    private fun optionalSegment(offset: Long, byteSize: Long): MemorySegment? {
+        val raw = overlayStruct.get(ValueLayout.ADDRESS, offset)
+        return if (raw.address() == 0L) null else raw.reinterpret(byteSize)
+    }
+
+    private companion object {
+        const val TRI_INDEX_BYTES = 12L
+        const val RGBA_FLOAT_BYTES = 16L
+        const val DIRTY_RANGE_BYTES = 8L
+
+        const val RV_PX = 0L
+        const val RV_PY = 8L
+        const val RV_PZ = 16L
+        const val RV_TRI_INDICES = 48L
+        const val RV_VERTICES = 56L
+        const val RV_DIRTY_RANGES = 64L
+        const val RV_VERTEX_COUNT = 72L
+        const val RV_TRI_COUNT = 76L
+        const val RV_DIRTY_COUNT = 80L
+        const val RV_GEOM_GEN = 88L
+        const val RV_TOPO_GEN = 96L
+        const val RV_ATTR_GEN = 104L
+
+        const val OV_EDGE_PAIRS = 0L
+        const val OV_EDGE_FLAGS = 8L
+        const val OV_EDGE_COUNT = 16L
+        const val OV_VERT_SEL_PTR = 24L
+        const val OV_VERT_SEL_WORDS = 32L
+        const val OV_FACE_SEL_WORDS = 36L
+        const val OV_FACE_SEL_PTR = 40L
+        const val OV_UV0 = 48L
+        const val OV_COLOR0 = 56L
+        const val OV_SCULPT_MASK = 64L
+        const val OV_FACE_SET = 72L
+        const val OV_VERT_COUNT = 80L
+        const val OV_FACE_COUNT = 84L
+
+        const val RH_T = 0L
+        const val RH_TRI = 12L
+        const val RH_FACE = 16L
+        const val RH_HIT = 20L
+        const val RH_PX = 24L
+        const val RH_PY = 28L
+        const val RH_PZ = 32L
+        const val RH_NX = 36L
+        const val RH_NY = 40L
+        const val RH_NZ = 44L
+    }
+}
+
+class DittoSceneEdit internal constructor(private val scene: DittoScene) {
+    fun selectAll(meshId: Long, domain: SelectionDomain): Boolean =
+        (scene.native.dmEditSelectAll.invokeExact(scene.scenePtr, meshId, domain.code) as Int) != 0
+
+    fun clearSelection(meshId: Long, domain: SelectionDomain): Boolean =
+        (scene.native.dmEditClearSelection.invokeExact(scene.scenePtr, meshId, domain.code) as Int) != 0
+
+    fun selectBoxNdc(meshId: Long, query: BoxSelectQuery): Int {
+        scene.writeMat4(query.viewProjColMajor)
+        return scene.native.dmSelectBoxNdc.invokeExact(
+            scene.scenePtr,
+            meshId,
+            scene.mat4Buf,
+            query.domain.code,
+            query.minX,
+            query.minY,
+            query.maxX,
+            query.maxY,
+            query.op.code,
+            if (query.xray) 1 else 0,
+        ) as Int
+    }
+
+    fun beginTransformDrag(meshId: Long): Int = scene.native.dmEditBeginTransform.invokeExact(scene.scenePtr, meshId) as Int
+
+    fun updateTransformDrag(meshId: Long, deltaMat4ColMajor: FloatArray): Int {
+        scene.writeMat4(deltaMat4ColMajor)
+        return scene.native.dmEditUpdateTransform.invokeExact(scene.scenePtr, meshId, scene.mat4Buf) as Int
+    }
+
+    fun endTransformDrag(meshId: Long): Boolean = (scene.native.dmEditEndTransform.invokeExact(scene.scenePtr, meshId) as Int) != 0
+
+    fun cancelTransformDrag(meshId: Long): Boolean = (scene.native.dmEditCancelTransform.invokeExact(scene.scenePtr, meshId) as Int) != 0
+
+    fun subdivideCatmullClark(meshId: Long, levels: Int = 1): EditResult = Arena.ofConfined().use { callArena ->
+        val seg = scene.native.dmEditSubdivideCatmullClark.invokeExact(
+            callArena as SegmentAllocator,
+            scene.scenePtr,
+            meshId,
+            levels,
+        ) as MemorySegment
+        readEditResult(seg)
+    }
+
+    fun extrudeSelectedFaces(meshId: Long, ox: Float, oy: Float, oz: Float, distance: Float): EditResult =
+        Arena.ofConfined().use { callArena ->
+            val seg = scene.native.dmEditExtrudeSelectedFaces.invokeExact(
+                callArena as SegmentAllocator,
+                scene.scenePtr,
+                meshId,
+                ox,
+                oy,
+                oz,
+                distance,
+            ) as MemorySegment
+            readEditResult(seg)
+        }
+
+    private fun readEditResult(seg: MemorySegment): EditResult = EditResult(
+        vertCount = seg.get(ValueLayout.JAVA_INT, 0L),
+        edgeCount = seg.get(ValueLayout.JAVA_INT, DittoScene.INT_BYTES),
+        faceCount = seg.get(ValueLayout.JAVA_INT, DittoScene.INT_BYTES * 2L),
+        triCount = seg.get(ValueLayout.JAVA_INT, DittoScene.INT_BYTES * TRI_COUNT_FIELD_INDEX),
+    )
+
+    private companion object {
+        const val TRI_COUNT_FIELD_INDEX = 3L
+    }
+}
+
+class DittoSceneSculpt internal constructor(private val scene: DittoScene) {
+    private val brushStruct: MemorySegment = scene.scratchArena.allocate(DittoMeshNative.BRUSH_PARAMS_LAYOUT)
+
+    fun beginStroke(meshId: Long, kind: BrushKind, cx: Float, cy: Float, cz: Float) {
+        scene.native.dmSculptBeginStroke.invokeExact(scene.scenePtr, meshId, kind.code, cx, cy, cz) as Int
+    }
+
+    fun dab(meshId: Long, point: DabPoint, params: BrushDabParams): DabResult = Arena.ofConfined().use { callArena ->
+        brushStruct.set(ValueLayout.JAVA_INT, BP_KIND, params.kind.code)
+        brushStruct.set(ValueLayout.JAVA_INT, BP_FALLOFF, params.falloff.code)
+        brushStruct.set(ValueLayout.JAVA_FLOAT, BP_RADIUS, params.radius)
+        brushStruct.set(ValueLayout.JAVA_FLOAT, BP_STRENGTH, params.strength)
+        brushStruct.set(ValueLayout.JAVA_FLOAT, BP_SECONDARY, params.secondary)
+        brushStruct.set(ValueLayout.JAVA_INT, BP_INVERT, if (params.invert) 1 else 0)
+        brushStruct.set(ValueLayout.JAVA_INT, BP_SYMMETRY, params.symmetryMask)
+        brushStruct.set(ValueLayout.JAVA_INT, BP_RADIAL_X, params.radialX)
+        brushStruct.set(ValueLayout.JAVA_INT, BP_RADIAL_Y, params.radialY)
+        brushStruct.set(ValueLayout.JAVA_INT, BP_RADIAL_Z, params.radialZ)
+        val res = scene.native.dmSculptDab.invokeExact(
+            callArena as SegmentAllocator,
+            scene.scenePtr,
+            meshId,
+            point.cx,
+            point.cy,
+            point.cz,
+            point.nx,
+            point.ny,
+            point.nz,
+            brushStruct,
+        ) as MemorySegment
+        DabResult(
+            touchedLeaves = res.get(ValueLayout.JAVA_INT, 0L),
+            modifiedVertices = res.get(ValueLayout.JAVA_INT, DittoScene.INT_BYTES),
+        )
+    }
+
+    fun endStroke(meshId: Long) {
+        scene.native.dmSculptEndStroke.invokeExact(scene.scenePtr, meshId) as Int
+    }
+
+    private companion object {
+        const val BP_KIND = 0L
+        const val BP_FALLOFF = 4L
+        const val BP_RADIUS = 8L
+        const val BP_STRENGTH = 12L
+        const val BP_SECONDARY = 16L
+        const val BP_INVERT = 20L
+        const val BP_SYMMETRY = 24L
+        const val BP_RADIAL_X = 28L
+        const val BP_RADIAL_Y = 32L
+        const val BP_RADIAL_Z = 36L
+    }
+}
+
+class DittoSceneHistory internal constructor(private val scene: DittoScene) {
+    fun undo(meshId: Long): Boolean = (scene.native.dmMeshUndo.invokeExact(scene.scenePtr, meshId) as Int) != 0
+
+    fun redo(meshId: Long): Boolean = (scene.native.dmMeshRedo.invokeExact(scene.scenePtr, meshId) as Int) != 0
+}
+
+class DittoSceneInterchange internal constructor(private val scene: DittoScene) {
+    private val outLenBuf: MemorySegment = scene.scratchArena.allocate(ValueLayout.JAVA_LONG)
+    private val outSkelBuf: MemorySegment = scene.scratchArena.allocate(ValueLayout.ADDRESS)
+
+    fun importBytes(extension: String, bytes: ByteArray): Long = Arena.ofConfined().use { callArena ->
+        val seg = callArena.allocate(bytes.size.toLong())
+        MemorySegment.copy(bytes, 0, seg, ValueLayout.JAVA_BYTE, 0L, bytes.size)
+        outSkelBuf.set(ValueLayout.ADDRESS, 0L, MemorySegment.NULL)
+        when (extension.lowercase().trimStart('.')) {
+            "fbx" -> scene.native.dmIoImportFbxAuto.invokeExact(scene.scenePtr, seg, bytes.size.toLong(), outSkelBuf) as Long
+            "glb", "gltf", "d3d" -> scene.native.dmIoImportGlbScene.invokeExact(
+                scene.scenePtr,
+                seg,
+                bytes.size.toLong(),
+                outSkelBuf,
+            ) as Long
+            "obj" -> scene.native.dmMeshImportObj.invokeExact(scene.scenePtr, seg, bytes.size.toLong()) as Long
+            "usd", "usda" -> scene.native.dmIoImportUsda.invokeExact(scene.scenePtr, seg, bytes.size.toLong(), outSkelBuf) as Long
+            else -> throw IllegalArgumentException("Unsupported 3D file extension: .$extension")
+        }
+    }
+
+    fun exportGlb(meshId: Long): ByteArray = exportNativeBytes {
+        scene.native.dmIoExportGlbScene.invokeExact(scene.scenePtr, meshId, MemorySegment.NULL, outLenBuf) as MemorySegment
+    }
+
+    fun exportFbxBinary(meshId: Long): ByteArray = exportNativeBytes {
+        scene.native.dmIoExportFbxBinary.invokeExact(scene.scenePtr, meshId, MemorySegment.NULL, outLenBuf) as MemorySegment
+    }
+
+    fun exportUsda(meshId: Long): ByteArray = exportNativeBytes {
+        scene.native.dmIoExportUsda.invokeExact(scene.scenePtr, meshId, MemorySegment.NULL, outLenBuf) as MemorySegment
+    }
+
+    private inline fun exportNativeBytes(call: () -> MemorySegment): ByteArray {
+        outLenBuf.set(ValueLayout.JAVA_LONG, 0L, 0L)
+        val ptr = call()
+        val len = outLenBuf.get(ValueLayout.JAVA_LONG, 0L)
+        if (ptr.address() == 0L || len <= 0L) return ByteArray(0)
+        return try {
+            ptr.reinterpret(len).toArray(ValueLayout.JAVA_BYTE)
+        } finally {
+            scene.native.dmBytesFree.invokeExact(ptr, len)
+        }
+    }
+}
