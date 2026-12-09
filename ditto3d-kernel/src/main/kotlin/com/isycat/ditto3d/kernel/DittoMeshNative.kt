@@ -14,9 +14,10 @@ import java.nio.file.Path
  * Zero-copy Java 25 Panama FFM bindings for `dittomesh` (`include/dittomesh.h`).
  */
 class DittoMeshNative(libraryPath: Path) : AutoCloseable {
-    private val arena: Arena = Arena.ofShared()
+    // Load the native DLL into Arena.global() so Rayon's process-wide thread pool never jumps into
+    // an unloaded library image after closing a scene tab.
     private val linker: Linker = Linker.nativeLinker()
-    private val lookup: SymbolLookup = SymbolLookup.libraryLookup(libraryPath, arena)
+    private val lookup: SymbolLookup = SymbolLookup.libraryLookup(libraryPath, Arena.global())
 
     val creative: DittoMeshCreativeNative = DittoMeshCreativeNative(linker, lookup)
     val surface: DittoMeshSurfaceNative = DittoMeshSurfaceNative(linker, lookup)
@@ -215,6 +216,17 @@ class DittoMeshNative(libraryPath: Path) : AutoCloseable {
         "dm_edit_clear_selection",
         FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.JAVA_LONG, ValueLayout.JAVA_INT),
     )
+    val dmEditSetSelected: MethodHandle = downcall(
+        "dm_edit_set_selected",
+        FunctionDescriptor.of(
+            ValueLayout.JAVA_INT,
+            ValueLayout.ADDRESS,
+            ValueLayout.JAVA_LONG,
+            ValueLayout.JAVA_INT,
+            ValueLayout.JAVA_INT,
+            ValueLayout.JAVA_INT,
+        ),
+    )
 
     // Interactive edit transform & modeling ops
     val dmEditBeginTransform: MethodHandle = downcall(
@@ -236,6 +248,39 @@ class DittoMeshNative(libraryPath: Path) : AutoCloseable {
     val dmEditSubdivideCatmullClark: MethodHandle = downcall(
         "dm_edit_subdivide_catmull_clark",
         FunctionDescriptor.of(EDIT_RESULT_LAYOUT, ValueLayout.ADDRESS, ValueLayout.JAVA_LONG, ValueLayout.JAVA_INT),
+    )
+    val dmEditSubdivideSimple: MethodHandle = downcall(
+        "dm_edit_subdivide_simple",
+        FunctionDescriptor.of(EDIT_RESULT_LAYOUT, ValueLayout.ADDRESS, ValueLayout.JAVA_LONG, ValueLayout.JAVA_INT),
+    )
+    val dmEditInsetSelectedFaces: MethodHandle = downcall(
+        "dm_edit_inset_selected_faces",
+        FunctionDescriptor.of(
+            EDIT_RESULT_LAYOUT,
+            ValueLayout.ADDRESS,
+            ValueLayout.JAVA_LONG,
+            ValueLayout.JAVA_FLOAT,
+            ValueLayout.JAVA_FLOAT,
+        ),
+    )
+    val dmEditBevelSelectedEdges: MethodHandle = downcall(
+        "dm_edit_bevel_selected_edges",
+        FunctionDescriptor.of(EDIT_RESULT_LAYOUT, ValueLayout.ADDRESS, ValueLayout.JAVA_LONG, ValueLayout.JAVA_FLOAT),
+    )
+    val dmEditDeleteSelectedFaces: MethodHandle = downcall(
+        "dm_edit_delete_selected_faces",
+        FunctionDescriptor.of(EDIT_RESULT_LAYOUT, ValueLayout.ADDRESS, ValueLayout.JAVA_LONG),
+    )
+    val dmEditTranslateSelected: MethodHandle = downcall(
+        "dm_edit_translate_selected",
+        FunctionDescriptor.of(
+            ValueLayout.JAVA_INT,
+            ValueLayout.ADDRESS,
+            ValueLayout.JAVA_LONG,
+            ValueLayout.JAVA_FLOAT,
+            ValueLayout.JAVA_FLOAT,
+            ValueLayout.JAVA_FLOAT,
+        ),
     )
     val dmEditExtrudeSelectedFaces: MethodHandle = downcall(
         "dm_edit_extrude_selected_faces",
@@ -360,12 +405,14 @@ class DittoMeshNative(libraryPath: Path) : AutoCloseable {
         ),
     )
 
-    override fun close() {
-        arena.close()
-    }
+    override fun close() = Unit
 
     companion object {
         const val MOONSHINE_VERTEX_BYTES: Long = 48L
+        private val cache = java.util.concurrent.ConcurrentHashMap<Path, DittoMeshNative>()
+
+        fun shared(libraryPath: Path): DittoMeshNative =
+            cache.computeIfAbsent(libraryPath.toAbsolutePath().normalize()) { DittoMeshNative(it) }
 
         val BRUSH_PARAMS_LAYOUT: StructLayout = MemoryLayout.structLayout(
             ValueLayout.JAVA_INT.withName("kind"),

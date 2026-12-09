@@ -12,6 +12,15 @@ object Ditto3dKeys {
     val viewportContext: KeyContext = KeyContext("ditto3d.viewport", "3D Viewport")
     val editContext: KeyContext = KeyContext("ditto3d.edit", "Mesh Edit")
     val sculptContext: KeyContext = KeyContext("ditto3d.sculpt", "Sculpt")
+    val paintContext: KeyContext = KeyContext("ditto3d.paint", "Paint")
+
+    val toggleEditSculpt: KeyDeclaration = KeyDeclaration(
+        id = "ditto3d.mode.toggle_edit_sculpt",
+        title = "Toggle Mesh Edit / Sculpt",
+        explains = "Switch between Mesh Edit and Sculpt tool modes",
+        context = viewportContext,
+        defaults = listOf(KeyChord(KeyCodes.TAB)),
+    )
 
     val toolMove: KeyDeclaration = KeyDeclaration(
         id = "ditto3d.tool.move",
@@ -101,12 +110,68 @@ object Ditto3dKeys {
         defaults = listOf(KeyChord(KeyCodes.E)),
     )
 
+    val inset: KeyDeclaration = KeyDeclaration(
+        id = "ditto3d.edit.inset",
+        title = "Inset",
+        explains = "Inset selected faces",
+        context = editContext,
+        defaults = listOf(KeyChord(KeyCodes.I)),
+    )
+
+    val bevel: KeyDeclaration = KeyDeclaration(
+        id = "ditto3d.edit.bevel",
+        title = "Bevel",
+        explains = "Bevel selected edges",
+        context = editContext,
+        defaults = listOf(KeyChord(KeyCodes.B, control = true)),
+    )
+
+    val domainObject: KeyDeclaration = KeyDeclaration(
+        id = "ditto3d.edit.domain_object",
+        title = "Object mode",
+        explains = "Select whole objects",
+        context = editContext,
+        defaults = listOf(KeyChord(KeyCodes.DIGIT_1)),
+    )
+
+    val domainVertex: KeyDeclaration = KeyDeclaration(
+        id = "ditto3d.edit.domain_vertex",
+        title = "Vertex mode",
+        explains = "Select and edit vertices",
+        context = editContext,
+        defaults = listOf(KeyChord(KeyCodes.DIGIT_2)),
+    )
+
+    val domainEdge: KeyDeclaration = KeyDeclaration(
+        id = "ditto3d.edit.domain_edge",
+        title = "Edge mode",
+        explains = "Select and edit edges",
+        context = editContext,
+        defaults = listOf(KeyChord(KeyCodes.DIGIT_3)),
+    )
+
+    val domainFace: KeyDeclaration = KeyDeclaration(
+        id = "ditto3d.edit.domain_face",
+        title = "Face mode",
+        explains = "Select and edit faces",
+        context = editContext,
+        defaults = listOf(KeyChord(KeyCodes.DIGIT_4)),
+    )
+
     val subdivide: KeyDeclaration = KeyDeclaration(
         id = "ditto3d.edit.subdivide",
         title = "Subdivide",
-        explains = "Subdivide the active mesh smoothly",
+        explains = "Subdivide the active mesh while preserving shape",
         context = editContext,
         defaults = listOf(KeyChord(KeyCodes.DIGIT_2, control = true)),
+    )
+
+    val smoothSubdivide: KeyDeclaration = KeyDeclaration(
+        id = "ditto3d.edit.smooth_subdivide",
+        title = "Smooth subdivide",
+        explains = "Subdivide and smooth the active mesh",
+        context = editContext,
+        defaults = listOf(KeyChord(KeyCodes.DIGIT_2, control = true, shift = true)),
     )
 
     val sculptToggle: KeyDeclaration = KeyDeclaration(
@@ -114,7 +179,15 @@ object Ditto3dKeys {
         title = "Sculpt brush",
         explains = "Activate sculpting brush on the active mesh",
         context = sculptContext,
-        defaults = listOf(KeyChord(KeyCodes.B)),
+        defaults = listOf(KeyChord(KeyCodes.D), KeyChord(KeyCodes.B)),
+    )
+
+    val paintToggle: KeyDeclaration = KeyDeclaration(
+        id = "ditto3d.paint.toggle",
+        title = "Paint brush",
+        explains = "Activate material and texture painting mode",
+        context = paintContext,
+        defaults = listOf(KeyChord(KeyCodes.P)),
     )
 
     val selectionBack: KeyDeclaration = KeyDeclaration(
@@ -134,6 +207,7 @@ object Ditto3dKeys {
     )
 
     val declarations: List<KeyDeclaration> = listOf(
+        toggleEditSculpt,
         toolMove,
         toolRotate,
         toolScale,
@@ -145,9 +219,20 @@ object Ditto3dKeys {
         viewTop,
         toggleProjection,
         extrude,
+        inset,
+        bevel,
+        domainObject,
+        domainVertex,
+        domainEdge,
+        domainFace,
         subdivide,
+        smoothSubdivide,
         sculptToggle,
+        paintToggle,
         selectionBack,
         selectionForward,
     )
+
+    /** Formats the primary chord of [declaration] so tooltips never drift from key declarations. */
+    fun formatShortcut(declaration: KeyDeclaration): String? = declaration.defaults.firstOrNull()?.text(mac = false)
 }

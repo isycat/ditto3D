@@ -1,19 +1,27 @@
 package com.isycat.ditto3d.editor
 
-import androidx.compose.foundation.text.BasicText
+import androidx.compose.ui.unit.dp
 import com.isycat.ditto3d.core.Ditto3dKeys
 import com.isycat.ditto3d.i18n.Ditto3dStrings
 import com.isycat.editormodule.extension.EditorExtension
 import com.isycat.editormodule.extension.EditorExtensionHost
 import com.isycat.editormodule.extension.ShortcutLine
-import toolkit.ui.LocalColors
-import toolkit.ui.LocalType
+import toolkit.ui.IconButton
+import toolkit.ui.Icons
+
+/**
+ * Host callbacks wired by standalone `ditto3d-app` or host shells (`dittoCAD`, `moonshine`) so
+ * the `+` tab action creates a new 3D scene cleanly.
+ */
+object Ditto3dHostHooks {
+    var onNewScene: (() -> Unit)? = null
+}
 
 /**
  * Standard `com.isycat` editor module for ditto3D.
  *
- * Discovered automatically via `ServiceLoader` (`META-INF/services`) by `ditto3d-app`, `dittoCAD`,
- * and `moonshine-editor`. Never creates its own window, title bar, or keymap store.
+ * Registers ZERO global dock panels so the Home Page stays a clean file/project selector and
+ * macro modes (`Model`, `UV`, `Nodes`, `Rig`) stay strictly isolated inside `Ditto3dDocument`.
  */
 class Ditto3dExtension : EditorExtension {
     override val id: String = "com.isycat.ditto3d"
@@ -34,24 +42,17 @@ class Ditto3dExtension : EditorExtension {
                 ),
         )
 
-        host.panel(SceneHierarchyPanel())
-        host.panel(InspectorPanel())
-        host.panel(MaterialLayersPanel())
-        host.panel(HistoryPanel())
-        host.panel(UvViewportPanel())
-        host.panel(TimelineNlaPanel())
-        host.panel(NodeGraphPanel())
-
         Ditto3dPreferencesPages.all().forEach(host::preferences)
 
         host.service(Ditto3dBridge::class) { docs -> Ditto3dBridge(docs) }
 
         host.barItem {
-            val colors = LocalColors.current
-            val type = LocalType.current
-            BasicText(
-                text = Ditto3dStrings.appName(),
-                style = type.small.copy(color = colors.textMuted),
+            IconButton(
+                icon = Icons.Plus,
+                tooltip = "${Ditto3dStrings.startNewScene()}  Ctrl+N",
+                size = 26.dp,
+                iconSize = 15.dp,
+                onClick = { Ditto3dHostHooks.onNewScene?.invoke() },
             )
         }
     }

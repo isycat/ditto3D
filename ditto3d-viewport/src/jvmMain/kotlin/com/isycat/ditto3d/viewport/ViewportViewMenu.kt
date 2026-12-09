@@ -1,0 +1,151 @@
+package com.isycat.ditto3d.viewport
+
+import androidx.compose.foundation.layout.Box
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
+import com.isycat.ditto3d.core.OrbitAbout
+import com.isycat.ditto3d.core.ProjectionMode
+import com.isycat.ditto3d.core.ShadingMode
+import toolkit.ui.IconButton
+import toolkit.ui.Icons
+import toolkit.ui.MenuItem
+import toolkit.ui.PopupMenu
+
+data class ViewMenuLabels(
+    val viewTooltip: String = "View",
+    val orthographic: String = "Orthographic",
+    val perspective: String = "Perspective",
+    val perspWithOrthoFaces: String = "Perspective with Ortho Faces",
+    val orthoWhenFaceOn: String = "Ortho when orbited face-on",
+    val orbitSelection: String = "Orbit: Selection",
+    val orbitCursor: String = "Orbit: Cursor",
+    val orbitView: String = "Orbit: View",
+    val shadingStudio: String = "Studio",
+    val shadingMatCap: String = "MatCap",
+    val shadingWireframe: String = "Wireframe",
+    val shadingXRay: String = "X-Ray",
+    val grid: String = "Grid",
+    val wireframeOverlay: String = "Wireframe Overlay",
+    val resetView: String = "Reset View",
+    val resetShortcut: String? = "F",
+)
+
+data class ViewMenuActions(
+    val projection: ProjectionMode,
+    val orthoWhenFaceOn: Boolean,
+    val orbitAbout: OrbitAbout,
+    val shading: ShadingMode,
+    val showGrid: Boolean,
+    val showWireframeOverlay: Boolean,
+    val labels: ViewMenuLabels = ViewMenuLabels(),
+    val onSetProjection: (ProjectionMode) -> Unit,
+    val onToggleOrthoWhenFaceOn: () -> Unit,
+    val onSetOrbitAbout: (OrbitAbout) -> Unit,
+    val onSetShading: (ShadingMode) -> Unit,
+    val onToggleGrid: () -> Unit,
+    val onToggleWireframeOverlay: () -> Unit,
+    val onResetView: () -> Unit,
+)
+
+object ViewMenuDefaults {
+    val BUTTON_SIZE = 34.dp
+    val ICON_SIZE = 20.dp
+}
+
+/**
+ * Bottom-right View Menu matching dittoCAD's `ViewMenu` (`Viewing.kt`):
+ * eye button over the viewport opening Projection (including Perspective with Ortho Faces +
+ * Ortho when orbited face-on), Orbit around (Selection / Cursor / View), Shading, Grid,
+ * Wireframe Overlay, and Reset View.
+ */
+@Composable
+fun ViewportViewMenu(actions: ViewMenuActions, modifier: Modifier = Modifier) {
+    var open by remember { mutableStateOf(false) }
+    val l = actions.labels
+
+    Box(modifier) {
+        IconButton(
+            icon = Icons.Eye,
+            tooltip = l.viewTooltip,
+            selected = open,
+            size = ViewMenuDefaults.BUTTON_SIZE,
+            iconSize = ViewMenuDefaults.ICON_SIZE,
+            onClick = { open = !open },
+        )
+        if (open) {
+            val items = buildList {
+                add(
+                    MenuItem(l.orthographic, checked = actions.projection == ProjectionMode.Orthographic) {
+                        actions.onSetProjection(ProjectionMode.Orthographic)
+                    },
+                )
+                add(
+                    MenuItem(l.perspective, checked = actions.projection == ProjectionMode.Perspective) {
+                        actions.onSetProjection(ProjectionMode.Perspective)
+                    },
+                )
+                add(
+                    MenuItem(
+                        l.perspWithOrthoFaces,
+                        checked = actions.projection == ProjectionMode.PerspectiveWithOrthoFaces,
+                    ) { actions.onSetProjection(ProjectionMode.PerspectiveWithOrthoFaces) },
+                )
+                if (actions.projection == ProjectionMode.PerspectiveWithOrthoFaces) {
+                    add(
+                        MenuItem(l.orthoWhenFaceOn, checked = actions.orthoWhenFaceOn) {
+                            actions.onToggleOrthoWhenFaceOn()
+                        },
+                    )
+                }
+                add(MenuItem.SEPARATOR)
+                add(
+                    MenuItem(l.orbitSelection, checked = actions.orbitAbout == OrbitAbout.Selection) {
+                        actions.onSetOrbitAbout(OrbitAbout.Selection)
+                    },
+                )
+                add(
+                    MenuItem(l.orbitCursor, checked = actions.orbitAbout == OrbitAbout.Cursor) {
+                        actions.onSetOrbitAbout(OrbitAbout.Cursor)
+                    },
+                )
+                add(
+                    MenuItem(l.orbitView, checked = actions.orbitAbout == OrbitAbout.View) {
+                        actions.onSetOrbitAbout(OrbitAbout.View)
+                    },
+                )
+                add(MenuItem.SEPARATOR)
+                add(
+                    MenuItem(l.shadingStudio, checked = actions.shading == ShadingMode.StudioPbr) {
+                        actions.onSetShading(ShadingMode.StudioPbr)
+                    },
+                )
+                add(
+                    MenuItem(l.shadingMatCap, checked = actions.shading == ShadingMode.MatCap) {
+                        actions.onSetShading(ShadingMode.MatCap)
+                    },
+                )
+                add(
+                    MenuItem(l.shadingWireframe, checked = actions.shading == ShadingMode.Wireframe) {
+                        actions.onSetShading(ShadingMode.Wireframe)
+                    },
+                )
+                add(
+                    MenuItem(l.shadingXRay, checked = actions.shading == ShadingMode.XRay) {
+                        actions.onSetShading(ShadingMode.XRay)
+                    },
+                )
+                add(MenuItem.SEPARATOR)
+                add(MenuItem(l.grid, checked = actions.showGrid) { actions.onToggleGrid() })
+                add(MenuItem(l.wireframeOverlay, checked = actions.showWireframeOverlay) { actions.onToggleWireframeOverlay() })
+                add(MenuItem.SEPARATOR)
+                add(MenuItem(l.resetView, shortcut = l.resetShortcut) { actions.onResetView() })
+            }
+            PopupMenu(onDismiss = { open = false }, items = items)
+        }
+    }
+}

@@ -12,6 +12,7 @@ kotlin {
         commonMain.dependencies {
             api(project(":ditto3d-core"))
             api(project(":ditto3d-viewport"))
+            api(project(":dittomat-editor"))
             api(libs.editor.module.api)
             api(libs.fluent.core)
             implementation(libs.compose.runtime)

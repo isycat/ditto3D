@@ -1,7 +1,6 @@
 package com.isycat.ditto3d.viewport
 
 import com.isycat.ditto3d.core.OrbitCamera
-import com.isycat.ditto3d.core.ProjectionMode
 import com.isycat.ditto3d.core.Vec3
 import kotlin.math.PI
 import kotlin.math.abs
@@ -55,18 +54,18 @@ internal object GroundGridRenderer {
     private const val SHIFT_RED = 16
     private const val SHIFT_GREEN = 8
 
-    private const val AXIS_X_R = 229
-    private const val AXIS_X_G = 83
-    private const val AXIS_X_B = 75
-    private const val AXIS_Z_R = 83
-    private const val AXIS_Z_G = 155
-    private const val AXIS_Z_B = 245
-    private const val MAJOR_R = 116
-    private const val MAJOR_G = 114
-    private const val MAJOR_B = 148
-    private const val MINOR_R = 78
-    private const val MINOR_G = 77
-    private const val MINOR_B = 104
+    private const val AXIS_X_R = 239
+    private const val AXIS_X_G = 91
+    private const val AXIS_X_B = 91
+    private const val AXIS_Z_R = 79
+    private const val AXIS_Z_G = 139
+    private const val AXIS_Z_B = 255
+    private const val MAJOR_R = 163
+    private const val MAJOR_G = 167
+    private const val MAJOR_B = 179
+    private const val MINOR_R = 138
+    private const val MINOR_G = 143
+    private const val MINOR_B = 158
 
     private const val M20 = 2
     private const val M30 = 3
@@ -84,7 +83,7 @@ internal object GroundGridRenderer {
         val halfW: Float = halfH * (width.toFloat() / height.toFloat())
         val invW: Float = 2f / width.toFloat()
         val invH: Float = 2f / height.toFloat()
-        val ortho: Boolean = camera.projection == ProjectionMode.Orthographic
+        val ortho: Boolean = camera.isOrthographic
         val distance: Float = camera.distance
         val minorStep: Float = TEN.pow(floor(log10(max(camera.distance.toDouble() * STEP_SCALE, MIN_STEP)))).toFloat()
         val majorStep: Float = minorStep * MAJOR_DIV

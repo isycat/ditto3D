@@ -69,7 +69,7 @@ class JvmSceneActor(private val libraryPath: Path = DittoMeshLibrary.locate()) :
         }
         return MeshSummary(
             id = meshId,
-            vertexCount = surface.vertexCount,
+            vertexCount = if (overlay.vertexCount > 0) overlay.vertexCount else surface.vertexCount,
             triangleCount = surface.triCount,
             edgeCount = overlay.edgeCount,
             bounds = bounds,

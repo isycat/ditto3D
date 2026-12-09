@@ -54,5 +54,6 @@ dependencyResolutionManagement {
 include(":ditto3d-kernel")
 include(":ditto3d-core")
 include(":ditto3d-viewport")
+include(":dittomat-editor")
 include(":ditto3d-editor")
 include(":ditto3d-app")

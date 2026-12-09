@@ -55,6 +55,19 @@ enum class SceneObjectKind {
     Camera,
 }
 
+enum class MacroMode {
+    Model,
+    Uv,
+    Nodes,
+    Rig,
+}
+
+enum class ModelToolMode {
+    MeshEdit,
+    Sculpt,
+    Paint,
+}
+
 enum class EditContext {
     Scene,
     Object,
@@ -83,6 +96,13 @@ enum class ShadingMode {
 enum class ProjectionMode {
     Perspective,
     Orthographic,
+    PerspectiveWithOrthoFaces,
+}
+
+enum class OrbitAbout {
+    Selection,
+    Cursor,
+    View,
 }
 
 enum class OrbitStyle {
@@ -143,7 +163,9 @@ data class SceneObjectInfo(
 )
 
 data class ViewportPreferencesState(
-    val projection: ProjectionMode = ProjectionMode.Perspective,
+    val projection: ProjectionMode = ProjectionMode.PerspectiveWithOrthoFaces,
+    val orthoWhenFaceOn: Boolean = false,
+    val orbitAbout: OrbitAbout = OrbitAbout.Selection,
     val shading: ShadingMode = ShadingMode.StudioPbr,
     val showGrid: Boolean = true,
     val showWireframeOverlay: Boolean = false,
@@ -155,8 +177,8 @@ data class ViewportPreferencesState(
 )
 
 data class BrushPreferencesState(
-    val radius: Float = 0.45f,
-    val strength: Float = 0.65f,
+    val radius: Float = 0.35f,
+    val strength: Float = 0.35f,
     val dyntopoEnabled: Boolean = true,
     val pressureAffectsRadius: Boolean = true,
     val pressureAffectsStrength: Boolean = true,

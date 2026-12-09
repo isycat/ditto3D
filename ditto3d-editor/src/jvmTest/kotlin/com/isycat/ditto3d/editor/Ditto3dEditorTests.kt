@@ -31,7 +31,7 @@ class Ditto3dEditorTests {
         assertTrue("d3d" in host.fileTypes.first().extensions)
         assertTrue("fbx" in host.fileTypes.first().imports)
         assertTrue("glb" in host.fileTypes.first().imports)
-        assertTrue(host.panels.size >= 7)
+        assertTrue(host.panels.isEmpty(), "Ditto3dExtension must not leak empty panels onto the Home Page")
         assertTrue(host.keys.isNotEmpty())
         assertTrue(host.preferences.size == 3)
         assertTrue(Ditto3dBridge::class in host.services)

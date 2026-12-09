@@ -1,21 +1,17 @@
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
-using System.Drawing;
-using System.Drawing.Imaging;
 using System.IO;
 using System.IO.Compression;
 using System.Linq;
-using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Text;
-using System.Threading;
 using System.Windows.Forms;
 
 // ditto3D standalone portable launcher for Windows.
 // Unpacks the bundled app image + JDK 25 runtime once into %LOCALAPPDATA%\ditto3D\builds\<id>
-// (never beside ditto3D.exe), displays the matching OpeningCard splash immediately while unpacking,
-// and launches the JVM in-process via jli.dll so taskbar icon, grouping, and splash handoff work natively.
+// (never beside ditto3D.exe) and launches the JVM in-process via jli.dll so taskbar icon,
+// grouping, and OpeningCard splash work seamlessly with ONE single splash window.
 static class PortableLauncher {
     const string Magic = "D3DPK001";
     const int IdBytes = 64;
@@ -48,31 +44,23 @@ static class PortableLauncher {
             long zipStart, zipLength;
             ReadTrailer(exe, out id, out zipStart, out zipLength);
 
-            bool quiet = IsQuietRun(args);
-            NativeSplash splash = quiet ? null : NativeSplash.TryStart();
-            try {
-                string cache = Environment.GetEnvironmentVariable("DITTO3D_CACHE");
-                if (string.IsNullOrEmpty(cache)) {
-                    cache = Path.Combine(
-                        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-                        "ditto3D",
-                        "builds");
-                }
-                string home = Path.Combine(cache, id);
-                if (!Directory.Exists(home)) {
-                    Unpack(exe, zipStart, zipLength, cache, home);
-                }
-                try { Directory.SetLastWriteTimeUtc(home, DateTime.UtcNow); } catch { }
-                ForgetOldBuilds(cache, id);
-                if (args.Length == 1 && args[0] == "--unpack") {
-                    if (splash != null) splash.Close();
-                    return 0;
-                }
-                if (splash != null) splash.Close();
-                return Launch(exe, home, args, quiet);
-            } finally {
-                if (splash != null) splash.Close();
+            string cache = Environment.GetEnvironmentVariable("DITTO3D_CACHE");
+            if (string.IsNullOrEmpty(cache)) {
+                cache = Path.Combine(
+                    Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+                    "ditto3D",
+                    "builds");
             }
+            string home = Path.Combine(cache, id);
+            if (!Directory.Exists(home)) {
+                Unpack(exe, zipStart, zipLength, cache, home);
+            }
+            try { Directory.SetLastWriteTimeUtc(home, DateTime.UtcNow); } catch { }
+            ForgetOldBuilds(cache, id);
+            if (args.Length == 1 && args[0] == "--unpack") {
+                return 0;
+            }
+            return Launch(exe, home, args);
         } catch (Exception e) {
             if (IsQuietRun(args)) {
                 Console.Error.WriteLine("ditto3D could not start: " + e.Message);
@@ -84,11 +72,6 @@ static class PortableLauncher {
     }
 
     static bool IsQuietRun(string[] args) {
-        bool testSplash = false;
-        foreach (string a in args) {
-            if (a == "--test-splash") testSplash = true;
-        }
-        if (testSplash) return false;
         foreach (string a in args) {
             if (a == "--smoke" || a == "--capture" || a == "--ui-capture" || a == "--off-screen" || a == "--write-splash" || a == "--unpack") {
                 return true;
@@ -158,7 +141,7 @@ static class PortableLauncher {
         } catch { }
     }
 
-    static int Launch(string exe, string home, string[] args, bool quiet) {
+    static int Launch(string exe, string home, string[] args) {
         var options = new List<string>();
         string main = null;
         foreach (var raw in File.ReadAllLines(Path.Combine(home, "ditto3D.launch"))) {
@@ -170,7 +153,7 @@ static class PortableLauncher {
         string javaHome = Path.Combine(home, "runtime");
         string bin = Path.Combine(javaHome, "bin");
         string serverBin = Path.Combine(bin, "server");
-        // Ensure bundled JDK 25 DLLs (java.dll, splashscreen.dll, awt.dll, jvm.dll) always win over any JDK on system PATH.
+        // Ensure bundled JDK 25 DLLs always win over any other JDK on system PATH.
         SetDllDirectory(bin);
         string existingPath = Environment.GetEnvironmentVariable("PATH") ?? "";
         Environment.SetEnvironmentVariable("PATH", bin + ";" + serverBin + ";" + existingPath);
@@ -188,12 +171,6 @@ static class PortableLauncher {
             existingPath
         }));
         argv.Add("-Dditto3d.exe=" + exe);
-        if (!quiet) {
-            string splashPng = Path.Combine(home, "app", "splash.png");
-            if (File.Exists(splashPng)) {
-                argv.Add("-splash:" + splashPng);
-            }
-        }
         argv.AddRange(options);
         argv.Add(main);
         argv.AddRange(args);
@@ -254,130 +231,5 @@ static class PortableLauncher {
 
         public override void SetLength(long value) { throw new NotSupportedException(); }
         public override void Write(byte[] buffer, int offset, int count) { throw new NotSupportedException(); }
-    }
-
-    sealed class NativeSplash {
-        Form form;
-        readonly ManualResetEvent ready = new ManualResetEvent(false);
-        volatile bool closed;
-
-        public static NativeSplash TryStart() {
-            try {
-                Stream res = Assembly.GetExecutingAssembly().GetManifestResourceStream("splash.png");
-                if (res == null) return null;
-                var bmp = new Bitmap(res);
-                var splash = new NativeSplash();
-                var thread = new Thread(() => {
-                    try {
-                        splash.form = new LayeredSplashForm(bmp);
-                        splash.form.Shown += (s, e) => splash.ready.Set();
-                        Application.Run(splash.form);
-                    } catch {
-                        splash.ready.Set();
-                    } finally {
-                        bmp.Dispose();
-                    }
-                });
-                thread.SetApartmentState(ApartmentState.STA);
-                thread.IsBackground = true;
-                thread.Start();
-                splash.ready.WaitOne(1500);
-                return splash;
-            } catch {
-                return null;
-            }
-        }
-
-        public void Close() {
-            if (closed) return;
-            closed = true;
-            try {
-                var f = form;
-                if (f != null && f.IsHandleCreated) {
-                    f.BeginInvoke(new Action(() => { try { f.Close(); } catch { } }));
-                }
-            } catch { }
-        }
-    }
-
-    sealed class LayeredSplashForm : Form {
-        const int WS_EX_LAYERED = 0x80000;
-        const int WS_EX_TOOLWINDOW = 0x80;
-        const int WS_EX_TOPMOST = 0x8;
-        const byte AC_SRC_OVER = 0;
-        const byte AC_SRC_ALPHA = 1;
-        const int ULW_ALPHA = 2;
-
-        [StructLayout(LayoutKind.Sequential)]
-        struct POINT { public int x, y; public POINT(int x, int y) { this.x = x; this.y = y; } }
-
-        [StructLayout(LayoutKind.Sequential)]
-        struct SIZE { public int cx, cy; public SIZE(int cx, int cy) { this.cx = cx; this.cy = cy; } }
-
-        [StructLayout(LayoutKind.Sequential, Pack = 1)]
-        struct BLENDFUNCTION { public byte BlendOp, BlendFlags, SourceConstantAlpha, AlphaFormat; }
-
-        [DllImport("user32")] static extern IntPtr GetDC(IntPtr hWnd);
-        [DllImport("user32")] static extern int ReleaseDC(IntPtr hWnd, IntPtr hDC);
-        [DllImport("gdi32")] static extern IntPtr CreateCompatibleDC(IntPtr hDC);
-        [DllImport("gdi32")] static extern bool DeleteDC(IntPtr hdc);
-        [DllImport("gdi32")] static extern IntPtr SelectObject(IntPtr hDC, IntPtr hObject);
-        [DllImport("gdi32")] static extern bool DeleteObject(IntPtr hObject);
-        [DllImport("user32")] static extern bool UpdateLayeredWindow(IntPtr hwnd, IntPtr hdcDst, ref POINT pptDst, ref SIZE psize, IntPtr hdcSrc, ref POINT pptSrc, int crKey, ref BLENDFUNCTION pblend, int dwFlags);
-
-        readonly Bitmap bitmap;
-
-        public LayeredSplashForm(Bitmap bitmap) {
-            this.bitmap = bitmap;
-            FormBorderStyle = FormBorderStyle.None;
-            ShowInTaskbar = false;
-            StartPosition = FormStartPosition.CenterScreen;
-            Size = bitmap.Size;
-            TopMost = true;
-        }
-
-        protected override CreateParams CreateParams {
-            get {
-                CreateParams cp = base.CreateParams;
-                cp.ExStyle |= WS_EX_LAYERED | WS_EX_TOOLWINDOW | WS_EX_TOPMOST;
-                return cp;
-            }
-        }
-
-        protected override void OnHandleCreated(EventArgs e) {
-            base.OnHandleCreated(e);
-            ApplyBitmap();
-        }
-
-        void ApplyBitmap() {
-            IntPtr screenDc = GetDC(IntPtr.Zero);
-            IntPtr memDc = CreateCompatibleDC(screenDc);
-            IntPtr hBitmap = IntPtr.Zero;
-            IntPtr oldBitmap = IntPtr.Zero;
-            try {
-                hBitmap = bitmap.GetHbitmap(Color.FromArgb(0));
-                oldBitmap = SelectObject(memDc, hBitmap);
-                var size = new SIZE(bitmap.Width, bitmap.Height);
-                var src = new POINT(0, 0);
-                var screen = Screen.PrimaryScreen.WorkingArea;
-                var dst = new POINT(
-                    screen.Left + (screen.Width - bitmap.Width) / 2,
-                    screen.Top + (screen.Height - bitmap.Height) / 2);
-                var blend = new BLENDFUNCTION {
-                    BlendOp = AC_SRC_OVER,
-                    BlendFlags = 0,
-                    SourceConstantAlpha = 255,
-                    AlphaFormat = AC_SRC_ALPHA
-                };
-                UpdateLayeredWindow(Handle, screenDc, ref dst, ref size, memDc, ref src, 0, ref blend, ULW_ALPHA);
-            } finally {
-                ReleaseDC(IntPtr.Zero, screenDc);
-                if (hBitmap != IntPtr.Zero) {
-                    SelectObject(memDc, oldBitmap);
-                    DeleteObject(hBitmap);
-                }
-                DeleteDC(memDc);
-            }
-        }
     }
 }

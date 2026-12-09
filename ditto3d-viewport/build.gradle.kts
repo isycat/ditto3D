@@ -3,6 +3,15 @@ plugins {
     alias(libs.plugins.kotlin.compose)
 }
 
+val hostOs = System.getProperty("os.name").lowercase()
+val hostArch = System.getProperty("os.arch").lowercase()
+val lwjglNatives = when {
+    "win" in hostOs -> "natives-windows"
+    "mac" in hostOs && ("aarch64" in hostArch || "arm64" in hostArch) -> "natives-macos-arm64"
+    "mac" in hostOs -> "natives-macos"
+    else -> "natives-linux"
+}
+
 kotlin {
     jvmToolchain(libs.versions.jdk.get().toInt())
     jvm()
@@ -17,6 +26,12 @@ kotlin {
         jvmMain.dependencies {
             api(project(":ditto3d-kernel"))
             implementation(libs.toolkit.ui)
+            implementation(libs.lwjgl.core)
+            implementation(libs.lwjgl.opengl)
+            implementation(libs.lwjgl.glfw)
+            runtimeOnly("org.lwjgl:lwjgl:${libs.versions.lwjgl.get()}:$lwjglNatives")
+            runtimeOnly("org.lwjgl:lwjgl-opengl:${libs.versions.lwjgl.get()}:$lwjglNatives")
+            runtimeOnly("org.lwjgl:lwjgl-glfw:${libs.versions.lwjgl.get()}:$lwjglNatives")
         }
         jvmTest.dependencies {
             implementation(kotlin("test"))

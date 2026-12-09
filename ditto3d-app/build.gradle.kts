@@ -25,6 +25,7 @@ val skikoRuntime = when {
 
 dependencies {
     implementation(project(":ditto3d-editor"))
+    implementation(project(":dittomat-editor"))
     implementation(libs.editor.module.host)
     implementation(libs.editor.module.frame)
     implementation(libs.compose.runtime)

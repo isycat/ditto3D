@@ -44,17 +44,26 @@ private class GestureTracker(private val dragThresholdPx: Float, private val cal
     var pressedButtons: Int = 0
     var dragged: Boolean = false
 
-    fun onEvent(event: PointerEvent, coalescer: PerFrameCoalescer) {
+    fun onEvent(event: PointerEvent, coalescer: PerFrameCoalescer, flushNow: () -> Unit) {
         val change = event.changes.firstOrNull()
         val pos = change?.position
         val mods = event.keyboardModifiers
         val btnMask = buttonMask(event)
         when (event.type) {
-            PointerEventType.Press -> if (pos != null) handlePress(pos.x, pos.y, btnMask, mods)
+            PointerEventType.Press -> {
+                flushNow()
+                if (pos != null) handlePress(pos.x, pos.y, btnMask, mods)
+            }
             PointerEventType.Move, PointerEventType.Enter -> if (pos != null) handleMove(pos.x, pos.y, btnMask, mods, coalescer)
-            PointerEventType.Release -> if (pos != null) handleRelease(pos.x, pos.y, btnMask, mods.isShiftPressed)
+            PointerEventType.Release -> {
+                flushNow()
+                if (pos != null) handleRelease(pos.x, pos.y, btnMask, mods.isShiftPressed)
+            }
             PointerEventType.Scroll -> if (pos != null) handleScroll(pos.x, pos.y, change.scrollDelta.y, mods, coalescer)
-            PointerEventType.Exit -> callbacks.onExit()
+            PointerEventType.Exit -> {
+                flushNow()
+                callbacks.onExit()
+            }
             else -> Unit
         }
     }
@@ -174,7 +183,37 @@ fun Modifier.viewportPointerSteps(
         )
         awaitPointerEventScope {
             while (true) {
-                tracker.onEvent(awaitPointerEvent(), coalescer)
+                tracker.onEvent(awaitPointerEvent(), coalescer) {
+                    coalescer.flushFrame()?.let(currentStep)
+                }
+            }
+        }
+    }
+}
+
+/**
+ * Single secondary-click (right-click) modifier routed through the pointer input gateway so UI rows
+ * (such as Scene Hierarchy and Material Layers) can open context menus without touching `pointerInput`
+ * outside this file.
+ */
+fun Modifier.onSecondaryClick(onClick: () -> Unit): Modifier = composed {
+    val currentClick by rememberUpdatedState(onClick)
+    pointerInput(Unit) {
+        var secondaryDown = false
+        awaitPointerEventScope {
+            while (true) {
+                val ev = awaitPointerEvent()
+                when (ev.type) {
+                    PointerEventType.Press -> if (ev.buttons.isSecondaryPressed) secondaryDown = true
+                    PointerEventType.Release -> {
+                        if (secondaryDown && !ev.buttons.isSecondaryPressed) {
+                            secondaryDown = false
+                            currentClick()
+                        }
+                    }
+                    PointerEventType.Exit -> secondaryDown = false
+                    else -> Unit
+                }
             }
         }
     }

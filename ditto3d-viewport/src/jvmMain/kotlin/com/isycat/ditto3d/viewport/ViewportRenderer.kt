@@ -637,25 +637,25 @@ class ViewportRenderer {
         const val WHITE_EPS = 0.98f
         const val DEFAULT_ALBEDO_ARGB = 0xFFBCC2CC.toInt()
 
-        const val BG_TOP_R = 29f
-        const val BG_TOP_G = 29f
-        const val BG_TOP_B = 40f
-        const val BG_BOT_R = 17f
-        const val BG_BOT_G = 17f
-        const val BG_BOT_B = 24f
+        const val BG_TOP_R = 23f
+        const val BG_TOP_G = 24f
+        const val BG_TOP_B = 29f
+        const val BG_BOT_R = 20f
+        const val BG_BOT_G = 21f
+        const val BG_BOT_B = 26f
 
-        const val STUDIO_GRAY_R = 0.72f
-        const val STUDIO_GRAY_G = 0.73f
-        const val STUDIO_GRAY_B = 0.78f
+        const val STUDIO_GRAY_R = 0.71f
+        const val STUDIO_GRAY_G = 0.72f
+        const val STUDIO_GRAY_B = 0.74f
         const val MATCAP_R = 0.80f
         const val MATCAP_G = 0.60f
         const val MATCAP_B = 0.50f
-        const val SEL_KEEP_R = 0.88f
-        const val SEL_TINT_R = 0.09f
-        const val SEL_KEEP_G = 0.88f
-        const val SEL_TINT_G = 0.08f
-        const val SEL_KEEP_B = 0.86f
-        const val SEL_TINT_B = 0.14f
+        const val SEL_KEEP_R = 0.90f
+        const val SEL_TINT_R = 0.054f
+        const val SEL_KEEP_G = 0.90f
+        const val SEL_TINT_G = 0.071f
+        const val SEL_KEEP_B = 0.90f
+        const val SEL_TINT_B = 0.100f
 
         val KEY_LIGHT_DIR = Vec3(0.577f, 0.660f, 0.480f).normalized()
         val FILL_LIGHT_DIR = Vec3(-0.680f, 0.280f, -0.678f).normalized()
@@ -665,34 +665,34 @@ class ViewportRenderer {
         const val SPEC_STRENGTH = 0.28f
         const val MIN_AO = 0.35f
         const val EMISSIVE_BOOST = 1.25f
-        const val AMBIENT_R = 0.22f
-        const val AMBIENT_G = 0.22f
-        const val AMBIENT_B = 0.26f
+        const val AMBIENT_R = 0.23f
+        const val AMBIENT_G = 0.23f
+        const val AMBIENT_B = 0.24f
         const val HEMI_R = 0.14f
         const val HEMI_G = 0.14f
-        const val HEMI_B = 0.18f
+        const val HEMI_B = 0.15f
         const val KEY_R = 0.76f
-        const val KEY_G = 0.74f
-        const val KEY_B = 0.72f
+        const val KEY_G = 0.75f
+        const val KEY_B = 0.74f
         const val FILL_R = 0.24f
         const val FILL_G = 0.25f
-        const val FILL_B = 0.30f
-        const val RIM_R = 0.18f
-        const val RIM_G = 0.18f
-        const val RIM_B = 0.24f
+        const val FILL_B = 0.27f
+        const val RIM_R = 0.16f
+        const val RIM_G = 0.17f
+        const val RIM_B = 0.19f
 
-        const val AXIS_X_COLOR = 0xFFE5534B.toInt()
-        const val AXIS_Y_COLOR = 0xFF57AB5A.toInt()
-        const val AXIS_Z_COLOR = 0xFF539BF5.toInt()
-        const val EDGE_SELECTED_COLOR = 0xFFBCB1F1.toInt()
-        const val EDGE_SEAM_COLOR = 0xFFE5534B.toInt()
-        const val EDGE_SHARP_COLOR = 0xFF539BF5.toInt()
-        const val WIRE_SELECTED_COLOR = 0xFF9085E9.toInt()
-        const val WIRE_DEFAULT_COLOR = 0xFF282736.toInt()
+        const val AXIS_X_COLOR = 0xFFEF5B5B.toInt()
+        const val AXIS_Y_COLOR = 0xFF6CCB5F.toInt()
+        const val AXIS_Z_COLOR = 0xFF4F8BFF.toInt()
+        const val EDGE_SELECTED_COLOR = 0xFF8AB4FF.toInt()
+        const val EDGE_SEAM_COLOR = 0xFFEF5B5B.toInt()
+        const val EDGE_SHARP_COLOR = 0xFF4F8BFF.toInt()
+        const val WIRE_SELECTED_COLOR = 0xFF8AB4FF.toInt()
+        const val WIRE_DEFAULT_COLOR = 0xFF3A3D48.toInt()
 
-        const val CURSOR_IDLE_COLOR = 0xFFBCB1F1.toInt()
-        const val CURSOR_INNER_COLOR = 0xFF7E75B8.toInt()
-        const val CURSOR_ACTIVE_COLOR = 0xFFF2C14E.toInt()
-        const val CURSOR_INVERT_COLOR = 0xFFE5534B.toInt()
+        const val CURSOR_IDLE_COLOR = 0xFF8AB4FF.toInt()
+        const val CURSOR_INNER_COLOR = 0xFF5B8DEF.toInt()
+        const val CURSOR_ACTIVE_COLOR = 0xFFF2B53D.toInt()
+        const val CURSOR_INVERT_COLOR = 0xFFEF5B5B.toInt()
     }
 }

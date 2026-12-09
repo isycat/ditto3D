@@ -13,8 +13,9 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import com.isycat.ditto3d.editor.Ditto3dHostHooks
 import com.isycat.ditto3d.i18n.Ditto3dStrings
-import com.isycat.ditto3d.viewport.Ditto3dTheme
+import com.isycat.dittomat.DittoMatHostHooks
 import com.isycat.editormodule.Command
 import com.isycat.editormodule.Log
 import com.isycat.editormodule.extension.EditorExtension
@@ -175,6 +176,7 @@ private fun copyPrimarySplashPreview(dir: Path) {
 
 private fun launchDesktopApp(cli: HeadlessCliOptions) {
     prepareDesktopProcess(cli.offScreen)
+    val pace = PointerPace.install()
     val program = buildDitto3dProgram()
     val parts = CompletableFuture.supplyAsync { loadHostParts(program) }
     val card = showOpeningSplash()
@@ -199,9 +201,12 @@ private fun launchDesktopApp(cli: HeadlessCliOptions) {
                 platform = systemHost,
                 newMakesDocument = true,
             ).also { docs ->
+                Ditto3dHostHooks.onNewScene = { docs.newDocument() }
+                DittoMatHostHooks.onOpenDocument = { matDoc -> docs.show(matDoc) }
                 initialFile?.let { docs.open(it.filePath) }
             }
         }
+        LaunchedEffect(pace) { pace.handOnFrames() }
         val icon = drawnIcon(Ditto3dBrand::logo)
         CompositionLocalProvider(LocalAppIcon provides icon) {
             HostWindows(
@@ -210,9 +215,9 @@ private fun launchDesktopApp(cli: HeadlessCliOptions) {
                 rememberHostWindowState(appPreferences),
                 icon,
                 null,
-                { body -> Ditto3dTheme { body() } },
+                { body -> body() },
             ) {
-                EditorTheme { Ditto3dTheme { LastCrashNotice(program.name) } }
+                EditorTheme { LastCrashNotice(program.name) }
                 LaunchedEffect(Unit) {
                     withFrameNanos {}
                     card.close()

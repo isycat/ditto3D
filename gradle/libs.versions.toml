@@ -31,6 +31,11 @@ toolkit-crash = { module = "com.isycat:toolkit-crash", version.ref = "isycat-hos
 toolkit-lwjgl = { module = "com.isycat:toolkit-lwjgl", version.ref = "isycat-host" }
 toolkit-test-agent = { module = "com.isycat:toolkit-test-agent", version.ref = "isycat-host" }
 
+# LWJGL OpenGL + GLFW for hardware GPU viewport rendering
+lwjgl-core = { module = "org.lwjgl:lwjgl", version.ref = "lwjgl" }
+lwjgl-opengl = { module = "org.lwjgl:lwjgl-opengl", version.ref = "lwjgl" }
+lwjgl-glfw = { module = "org.lwjgl:lwjgl-glfw", version.ref = "lwjgl" }
+
 # Localization (kotlin-fluent)
 fluent-core = { module = "com.isycat:fluent-core", version.ref = "isycat-fluent" }
 

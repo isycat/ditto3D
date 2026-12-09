@@ -115,7 +115,32 @@ class DittoSceneKernelTest {
 
             val after = scene.surface.syncSurfaceRenderView(cubeId)
             assertTrue(after.vertexCount > before.vertexCount)
-            assertTrue(after.boundsMax[1] > before.boundsMax[1] + 0.02f, "Expected visible raised bump on cube top face")
+            assertTrue(after.boundsMax[1] > before.boundsMax[1] + 0.01f, "Expected visible raised bump on cube top face")
+            assertTrue(after.boundsMax[1] < before.boundsMax[1] + 0.6f, "Expected smooth bounded bump without spikes")
+            val auditAfter = scene.surface.auditStats(cubeId)
+            assertEquals(0, auditAfter.nonManifoldEdges, "Dyntopo sculpt must preserve manifold topology")
+            assertTrue(auditAfter.isWatertight, "Dyntopo sculpt must remain watertight")
+
+            assertTrue(scene.history.undo(cubeId), "Ctrl+Z undo must restore pre-stroke mesh")
+            val restored = scene.surface.syncSurfaceRenderView(cubeId)
+            assertEquals(before.triCount, restored.triCount, "Undo must restore exact pre-stroke triangle count")
+            assertTrue(kotlin.math.abs(restored.boundsMax[1] - before.boundsMax[1]) < 1e-4f)
+        }
+    }
+
+    @Test
+    fun subdivideSimplePreservesExactCubeShapeVolumeAndBounds() {
+        DittoScene.open().use { scene ->
+            val cubeId = scene.primitives.createCube(2f)
+            val before = scene.surface.auditStats(cubeId)
+            scene.edit.subdivideSimple(cubeId, 1)
+            val after = scene.surface.auditStats(cubeId)
+            val srv = scene.surface.syncSurfaceRenderView(cubeId)
+
+            assertTrue(after.triCount > before.triCount, "Subdivide must add triangles")
+            assertTrue(kotlin.math.abs(after.signedVolume - 8f) < 1e-3f, "Simple subdivide must preserve exact volume 8.0")
+            assertTrue(kotlin.math.abs(after.surfaceArea - 24f) < 1e-3f, "Simple subdivide must preserve exact area 24.0")
+            assertTrue(kotlin.math.abs(srv.boundsMin[0] + 1f) < 1e-4f && kotlin.math.abs(srv.boundsMax[0] - 1f) < 1e-4f)
         }
     }
 }

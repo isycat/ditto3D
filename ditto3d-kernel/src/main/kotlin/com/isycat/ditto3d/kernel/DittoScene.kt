@@ -83,7 +83,7 @@ class DittoScene(internal val native: DittoMeshNative) : AutoCloseable {
         private const val MAT4_FLOATS = 16
         private const val MAT4_BYTES = 64L
 
-        fun open(libraryPath: Path = DittoMeshLibrary.locate()): DittoScene = DittoScene(DittoMeshNative(libraryPath))
+        fun open(libraryPath: Path = DittoMeshLibrary.locate()): DittoScene = DittoScene(DittoMeshNative.shared(libraryPath))
     }
 }
 
@@ -308,12 +308,15 @@ class DittoSceneViews internal constructor(private val scene: DittoScene) {
     }
 }
 
-class DittoSceneEdit internal constructor(private val scene: DittoScene) {
+class DittoSceneEdit internal constructor(internal val scene: DittoScene) {
     fun selectAll(meshId: Long, domain: SelectionDomain): Boolean =
         (scene.native.dmEditSelectAll.invokeExact(scene.scenePtr, meshId, domain.code) as Int) != 0
 
     fun clearSelection(meshId: Long, domain: SelectionDomain): Boolean =
         (scene.native.dmEditClearSelection.invokeExact(scene.scenePtr, meshId, domain.code) as Int) != 0
+
+    fun setSelected(meshId: Long, domain: SelectionDomain, index: Int, selected: Boolean): Boolean =
+        (scene.native.dmEditSetSelected.invokeExact(scene.scenePtr, meshId, domain.code, index, if (selected) 1 else 0) as Int) != 0
 
     fun selectBoxNdc(meshId: Long, query: BoxSelectQuery): Int {
         scene.writeMat4(query.viewProjColMajor)
@@ -342,31 +345,7 @@ class DittoSceneEdit internal constructor(private val scene: DittoScene) {
 
     fun cancelTransformDrag(meshId: Long): Boolean = (scene.native.dmEditCancelTransform.invokeExact(scene.scenePtr, meshId) as Int) != 0
 
-    fun subdivideCatmullClark(meshId: Long, levels: Int = 1): EditResult = Arena.ofConfined().use { callArena ->
-        val seg = scene.native.dmEditSubdivideCatmullClark.invokeExact(
-            callArena as SegmentAllocator,
-            scene.scenePtr,
-            meshId,
-            levels,
-        ) as MemorySegment
-        readEditResult(seg)
-    }
-
-    fun extrudeSelectedFaces(meshId: Long, ox: Float, oy: Float, oz: Float, distance: Float): EditResult =
-        Arena.ofConfined().use { callArena ->
-            val seg = scene.native.dmEditExtrudeSelectedFaces.invokeExact(
-                callArena as SegmentAllocator,
-                scene.scenePtr,
-                meshId,
-                ox,
-                oy,
-                oz,
-                distance,
-            ) as MemorySegment
-            readEditResult(seg)
-        }
-
-    private fun readEditResult(seg: MemorySegment): EditResult = EditResult(
+    internal fun readEditResult(seg: MemorySegment): EditResult = EditResult(
         vertCount = seg.get(ValueLayout.JAVA_INT, 0L),
         edgeCount = seg.get(ValueLayout.JAVA_INT, DittoScene.INT_BYTES),
         faceCount = seg.get(ValueLayout.JAVA_INT, DittoScene.INT_BYTES * 2L),
@@ -377,6 +356,74 @@ class DittoSceneEdit internal constructor(private val scene: DittoScene) {
         const val TRI_COUNT_FIELD_INDEX = 3L
     }
 }
+
+fun DittoSceneEdit.subdivideCatmullClark(meshId: Long, levels: Int = 1): EditResult = Arena.ofConfined().use { callArena ->
+    val seg = scene.native.dmEditSubdivideCatmullClark.invokeExact(
+        callArena as SegmentAllocator,
+        scene.scenePtr,
+        meshId,
+        levels,
+    ) as MemorySegment
+    readEditResult(seg)
+}
+
+fun DittoSceneEdit.subdivideSimple(meshId: Long, levels: Int = 1): EditResult = Arena.ofConfined().use { callArena ->
+    val seg = scene.native.dmEditSubdivideSimple.invokeExact(
+        callArena as SegmentAllocator,
+        scene.scenePtr,
+        meshId,
+        levels,
+    ) as MemorySegment
+    readEditResult(seg)
+}
+
+fun DittoSceneEdit.extrudeSelectedFaces(meshId: Long, ox: Float, oy: Float, oz: Float, distance: Float): EditResult =
+    Arena.ofConfined().use { callArena ->
+        val seg = scene.native.dmEditExtrudeSelectedFaces.invokeExact(
+            callArena as SegmentAllocator,
+            scene.scenePtr,
+            meshId,
+            ox,
+            oy,
+            oz,
+            distance,
+        ) as MemorySegment
+        readEditResult(seg)
+    }
+
+fun DittoSceneEdit.insetSelectedFaces(meshId: Long, thickness: Float = 0.12f, depth: Float = 0f): EditResult =
+    Arena.ofConfined().use { callArena ->
+        val seg = scene.native.dmEditInsetSelectedFaces.invokeExact(
+            callArena as SegmentAllocator,
+            scene.scenePtr,
+            meshId,
+            thickness,
+            depth,
+        ) as MemorySegment
+        readEditResult(seg)
+    }
+
+fun DittoSceneEdit.bevelSelectedEdges(meshId: Long, width: Float = 0.08f): EditResult = Arena.ofConfined().use { callArena ->
+    val seg = scene.native.dmEditBevelSelectedEdges.invokeExact(
+        callArena as SegmentAllocator,
+        scene.scenePtr,
+        meshId,
+        width,
+    ) as MemorySegment
+    readEditResult(seg)
+}
+
+fun DittoSceneEdit.deleteSelectedFaces(meshId: Long): EditResult = Arena.ofConfined().use { callArena ->
+    val seg = scene.native.dmEditDeleteSelectedFaces.invokeExact(
+        callArena as SegmentAllocator,
+        scene.scenePtr,
+        meshId,
+    ) as MemorySegment
+    readEditResult(seg)
+}
+
+fun DittoSceneEdit.translateSelected(meshId: Long, dx: Float, dy: Float, dz: Float): Int =
+    scene.native.dmEditTranslateSelected.invokeExact(scene.scenePtr, meshId, dx, dy, dz) as Int
 
 class DittoSceneSculpt internal constructor(private val scene: DittoScene) {
     private val brushStruct: MemorySegment = scene.scratchArena.allocate(DittoMeshNative.BRUSH_PARAMS_LAYOUT)

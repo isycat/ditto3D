@@ -51,7 +51,7 @@ $splashBytes = [IO.File]::ReadAllBytes($Splash)
 $hashBuilder.Write($splashBytes, 0, $splashBytes.Length)
 foreach ($f in $imageFiles) {
     $rel = $f.FullName.Substring($root.Length).Replace('\', '/')
-    $meta = [Text.Encoding]::UTF8.GetBytes("${rel}:$($f.Length);")
+    $meta = [Text.Encoding]::UTF8.GetBytes("${rel}:$($f.Length):$($f.LastWriteTimeUtc.Ticks);")
     $hashBuilder.Write($meta, 0, $meta.Length)
 }
 $digest = $sha.ComputeHash($hashBuilder.ToArray())
@@ -71,10 +71,8 @@ $attributes = @(
     "[assembly: System.Reflection.AssemblyInformationalVersion(`"$Version+$shortHash`")]"
 ) -join "`n"
 
-# Compile the Windows native stub with embedded icon and splash.png resource
+# Compile the Windows native stub with embedded icon (OpeningCard provides the single unified splash)
 $stub = "$Out.stub"
-$splashCopy = Join-Path ([IO.Path]::GetTempPath()) "splash.png"
-Copy-Item -Force $Splash $splashCopy
 
 $provider = New-Object Microsoft.CSharp.CSharpCodeProvider
 $compile = New-Object System.CodeDom.Compiler.CompilerParameters
@@ -83,12 +81,10 @@ $compile.OutputAssembly = $stub
 $compile.ReferencedAssemblies.AddRange(@(
     'System.dll',
     'System.Core.dll',
-    'System.Drawing.dll',
     'System.Windows.Forms.dll',
     'System.IO.Compression.dll',
     'System.IO.Compression.FileSystem.dll'
 ))
-$compile.EmbeddedResources.Add($splashCopy) | Out-Null
 $compile.CompilerOptions = "/target:winexe /platform:x64 /optimize /win32icon:`"$Icon`""
 
 $sourcePath = Join-Path $PSScriptRoot 'PortableLauncher.cs'
@@ -135,5 +131,5 @@ try {
     $outStream.Dispose()
 }
 
-Remove-Item $stub, $zipPath, $splashCopy -ErrorAction SilentlyContinue
+Remove-Item $stub, $zipPath -ErrorAction SilentlyContinue
 Write-Output "PACKED $Out ($([int]((Get-Item $Out).Length / 1MB)) MB, build $buildId)"

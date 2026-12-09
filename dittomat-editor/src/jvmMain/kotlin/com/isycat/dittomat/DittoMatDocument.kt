@@ -1,0 +1,303 @@
+package com.isycat.dittomat
+
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.vector.ImageVector
+import com.isycat.ditto3d.core.JvmSceneActor
+import com.isycat.ditto3d.core.OrbitCamera
+import com.isycat.ditto3d.core.ShadingMode
+import com.isycat.ditto3d.core.lookFrom
+import com.isycat.ditto3d.core.spinQuarter
+import com.isycat.ditto3d.viewport.Ditto3dTheme
+import com.isycat.ditto3d.viewport.GpuViewportRenderer
+import com.isycat.ditto3d.viewport.PbrChannelSolo
+import com.isycat.ditto3d.viewport.PbrTextureSet
+import com.isycat.ditto3d.viewport.RenderMeshInput
+import com.isycat.ditto3d.viewport.ViewportRenderRequest
+import com.isycat.dittomat.i18n.DittoMatStrings
+import com.isycat.editormodule.extension.DocumentContext
+import com.isycat.editormodule.extension.DocumentSnapshot
+import com.isycat.editormodule.extension.EditorDocument
+import kotlinx.coroutines.launch
+import toolkit.files.FilePath
+import toolkit.files.FileStore
+import toolkit.ui.Icons
+import toolkit.ui.model.Edit
+import toolkit.ui.model.UndoStack
+
+enum class MatPreviewShape { Sphere, Torus }
+
+/**
+ * Substance-style `.dittomat` material document with live GPU PBR shader-ball preview,
+ * non-destructive layer stack, Smart Groups, and live sync back to `ditto3D`'s Paint mode.
+ */
+class DittoMatDocument(
+    internal val context: DocumentContext,
+    initialFile: FilePath,
+    private val isUntitled: Boolean,
+    initialData: DittoMatData,
+    private val onLiveChanged: (DittoMatData, PbrTextureSet) -> Unit = { _, _ -> },
+) : EditorDocument {
+    private val actor = JvmSceneActor()
+    private val gpuRenderer = GpuViewportRenderer()
+    private var previewMeshId: Long = 0L
+    private var previewWidth: Int = DEFAULT_PREVIEW_W
+    private var previewHeight: Int = DEFAULT_PREVIEW_H
+
+    var filePath: FilePath by mutableStateOf(initialFile)
+        internal set
+
+    var data: DittoMatData by mutableStateOf(initialData)
+        internal set
+
+    var selectedLayerId: String? by mutableStateOf(initialData.layers.firstOrNull()?.id)
+        internal set
+
+    var previewShape: MatPreviewShape by mutableStateOf(MatPreviewShape.Sphere)
+        internal set
+
+    var channelSolo: PbrChannelSolo by mutableStateOf(PbrChannelSolo.Lit)
+        internal set
+
+    var camera: OrbitCamera by mutableStateOf(OrbitCamera(distance = PREVIEW_CAMERA_DIST))
+        internal set
+
+    var previewBitmap: ImageBitmap? by mutableStateOf(null)
+        private set
+
+    var statusText: String by mutableStateOf("")
+        internal set
+
+    private var evaluatedTextures: PbrTextureSet = DittoMatEvaluator.evaluate(initialData)
+
+    init {
+        rebuildPreviewMesh(MatPreviewShape.Sphere)
+    }
+
+    override val file: FilePath get() = filePath
+    override val untitled: Boolean get() = isUntitled
+    override val title: String get() = data.name.ifBlank { DittoMatStrings.matUntitled() }
+    override val icon: ImageVector get() = Icons.Layers
+    override val undo: UndoStack = UndoStack()
+    override val dirty: Boolean get() = undo.isDirty
+
+    override fun save() {
+        val snap = snapshot()
+        context.scope.launch {
+            snap.write(context.files, filePath)
+            snap.savedAs(filePath)
+            statusText = DittoMatStrings.matSaved()
+        }
+    }
+
+    override fun snapshot(): DocumentSnapshot = object : DocumentSnapshot {
+        override suspend fun write(files: FileStore, file: FilePath) {
+            files.write(file, data.toJson().encodeToByteArray())
+        }
+
+        override fun savedAs(file: FilePath) {
+            filePath = file
+            undo.markSaved()
+        }
+    }
+
+    fun selectedLayer(): MatLayer? = findMatLayer(data.layers, selectedLayerId)
+
+    fun setShape(shape: MatPreviewShape) {
+        if (previewShape == shape) return
+        previewShape = shape
+        rebuildPreviewMesh(shape)
+    }
+
+    fun setSolo(solo: PbrChannelSolo) {
+        channelSolo = solo
+        requestPreviewRender()
+    }
+
+    fun updateCamera(transform: (OrbitCamera) -> OrbitCamera) {
+        camera = transform(camera)
+        requestPreviewRender()
+    }
+
+    fun onPreviewResize(width: Int, height: Int) {
+        if (width == previewWidth && height == previewHeight) return
+        previewWidth = width
+        previewHeight = height
+        requestPreviewRender()
+    }
+
+    fun addLayer(kind: MatLayerKind) {
+        val nextIdx = data.layers.size + 1
+        val newLayer = when (kind) {
+            MatLayerKind.Generator -> MatLayer(
+                id = "layer-$nextIdx-${System.nanoTime()}",
+                name = "Edge Wear $nextIdx",
+                kind = MatLayerKind.Generator,
+                opacity = 0.45f,
+                baseR = 0.84f,
+                baseG = 0.80f,
+                baseB = 0.90f,
+                roughness = 0.30f,
+                generator = MatGeneratorKind.EdgeWear,
+                scale = 8f,
+            )
+            MatLayerKind.SmartGroup -> MatLayer(
+                id = "group-$nextIdx-${System.nanoTime()}",
+                name = "Smart Group $nextIdx",
+                kind = MatLayerKind.SmartGroup,
+                children = listOf(
+                    MatLayer(
+                        id = "child-$nextIdx-${System.nanoTime()}",
+                        name = "Group Base",
+                        kind = MatLayerKind.Fill,
+                        baseR = 0.52f,
+                        baseG = 0.48f,
+                        baseB = 0.86f,
+                        roughness = 0.35f,
+                    ),
+                ),
+            )
+            else -> MatLayer(
+                id = "layer-$nextIdx-${System.nanoTime()}",
+                name = "${kind.name} Layer $nextIdx",
+                kind = kind,
+                baseR = 0.62f,
+                baseG = 0.56f,
+                baseB = 0.88f,
+                roughness = 0.42f,
+            )
+        }
+        applyDataEdit("Add ${newLayer.name}", data.copy(layers = data.layers + newLayer), newLayer.id)
+    }
+
+    fun updateSelectedLayer(transform: (MatLayer) -> MatLayer) {
+        val id = selectedLayerId ?: return
+        val updated = mapMatLayer(data.layers, id, transform)
+        applyDataEdit("Edit Material Layer", data.copy(layers = updated), id)
+    }
+
+    fun toggleLayerVisible(id: String) {
+        val updated = mapMatLayer(data.layers, id) { it.copy(visible = !it.visible) }
+        applyDataEdit("Toggle Layer Visibility", data.copy(layers = updated), selectedLayerId)
+    }
+
+    fun exportSelectedSmartGroup(): DittoMatData {
+        val chosen = selectedLayerId?.let { data.extractSmartGroup(it) }
+            ?: data.asSmartGroupMaterial("${data.name} Smart Group")
+        DittoMatRegistry.register(chosen)
+        val bridge = DittoMatBridge(context)
+        bridge.openMaterialEditor(chosen, onLiveChanged)
+        return chosen
+    }
+
+    private fun applyDataEdit(label: String, next: DittoMatData, nextSelected: String?) {
+        val prev = data
+        val prevSelected = selectedLayerId
+        undo.perform(
+            object : Edit {
+                override val name: String = label
+                override fun apply() {
+                    data = next
+                    selectedLayerId = nextSelected
+                    recomputeMaterial()
+                }
+
+                override fun revert() {
+                    data = prev
+                    selectedLayerId = prevSelected
+                    recomputeMaterial()
+                }
+            },
+        )
+    }
+
+    private fun recomputeMaterial() {
+        val snapshot = data
+        context.scope.launch {
+            val tex = actor.runOnKernel { DittoMatEvaluator.evaluate(snapshot) }
+            evaluatedTextures = tex
+            DittoMatRegistry.register(snapshot)
+            onLiveChanged(snapshot, tex)
+            requestPreviewRender()
+        }
+    }
+
+    private fun rebuildPreviewMesh(shape: MatPreviewShape) {
+        context.scope.launch {
+            previewMeshId = actor.runOnKernel { scene ->
+                when (shape) {
+                    MatPreviewShape.Sphere -> scene.primitives.createUvSphere(radius = 1.15f, segments = 48, rings = 32)
+                    MatPreviewShape.Torus -> scene.primitives.createTorus(majorRadius = 0.9f, minorRadius = 0.36f)
+                }
+            }
+            requestPreviewRender()
+        }
+    }
+
+    private fun requestPreviewRender() {
+        val meshId = previewMeshId
+        if (meshId <= 0L) return
+        val ticket = actor.nextRevision()
+        val cam = camera
+        val solo = channelSolo
+        val tex = evaluatedTextures
+        val w = previewWidth
+        val h = previewHeight
+        context.scope.launch {
+            val bitmap = actor.runLatest(ticket) { scene ->
+                val srv = scene.surface.syncSurfaceRenderView(meshId)
+                gpuRenderer.renderToImageBitmap(
+                    ViewportRenderRequest(
+                        width = w,
+                        height = h,
+                        camera = cam,
+                        meshes = listOf(RenderMeshInput(meshId, srv, selected = false, materialTextures = listOf(tex))),
+                        shading = ShadingMode.StudioPbr,
+                        showGrid = false,
+                        channelSolo = solo,
+                    ),
+                )
+            }
+            if (bitmap != null) previewBitmap = bitmap
+        }
+    }
+
+    @Composable
+    override fun Content(modifier: Modifier) {
+        Ditto3dTheme {
+            DittoMatWorkspace(doc = this, modifier = modifier)
+        }
+    }
+
+    override fun close() {
+        actor.runCatching { gpuRenderer.close() }
+        actor.close()
+    }
+
+    companion object {
+        private const val DEFAULT_PREVIEW_W = 640
+        private const val DEFAULT_PREVIEW_H = 560
+        private const val PREVIEW_CAMERA_DIST = 3.4f
+    }
+}
+
+private fun findMatLayer(layers: List<MatLayer>, id: String?): MatLayer? {
+    if (id == null) return null
+    for (layer in layers) {
+        if (layer.id == id) return layer
+        findMatLayer(layer.children, id)?.let { return it }
+    }
+    return null
+}
+
+private fun mapMatLayer(layers: List<MatLayer>, id: String, fn: (MatLayer) -> MatLayer): List<MatLayer> = layers.map { layer ->
+    when {
+        layer.id == id -> fn(layer)
+        layer.children.isNotEmpty() -> layer.copy(children = mapMatLayer(layer.children, id, fn))
+        else -> layer
+    }
+}

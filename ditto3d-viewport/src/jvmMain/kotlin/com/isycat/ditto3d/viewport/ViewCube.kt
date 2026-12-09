@@ -58,7 +58,13 @@ enum class CubeSpin(val fromDeg: Float, val toDeg: Float, val quarters: Int) {
  * highlight, colored X/Y/Z axes with faint occluded runs, and curved quarter-turn spin arrows.
  */
 @Composable
-fun ViewCube(camera: OrbitCamera, onLookFrom: (CubeView) -> Unit, onSpinQuarter: (Int) -> Unit, modifier: Modifier = Modifier) {
+fun ViewCube(
+    camera: OrbitCamera,
+    onLookFrom: (CubeView) -> Unit,
+    onSpinQuarter: (Int) -> Unit,
+    modifier: Modifier = Modifier,
+    onDragOrbit: ((deltaX: Float, deltaY: Float) -> Unit)? = null,
+) {
     val colors = LocalColors.current
     val type = LocalType.current
     val measurer = rememberTextMeasurer()
@@ -100,10 +106,17 @@ fun ViewCube(camera: OrbitCamera, onLookFrom: (CubeView) -> Unit, onSpinQuarter:
                 val h = canvasSize.height.toFloat()
                 if (w > 0f && h > 0f) {
                     inside = true
-                    val at = Offset(step.x, step.y)
-                    val spin = spinAt(at, w, h, shown = true)
-                    spinHovered = spin
-                    hovered = if (spin == null) viewAt(seenCamera, at, w, h) else null
+                    val isDragging = (step.buttons and PointerSteps.PRIMARY) != 0 && onDragOrbit != null
+                    if (isDragging) {
+                        hovered = null
+                        spinHovered = null
+                        onDragOrbit(step.deltaX, step.deltaY)
+                    } else {
+                        val at = Offset(step.x, step.y)
+                        val spin = spinAt(at, w, h, shown = true)
+                        spinHovered = spin
+                        hovered = if (spin == null) viewAt(seenCamera, at, w, h) else null
+                    }
                 }
             },
             onPrimaryClick = { px, py, _ ->
@@ -167,8 +180,7 @@ private fun DrawScope.drawVisibleFaces(
         if (dot <= FACING_EPS) continue
         val quad = face.onScreen(sight)
         val outline = quad.outline(paths.first)
-        val shade = (FACE_SHADE_BASE + FACE_SHADE_GAIN * dot).coerceIn(0f, 1f)
-        drawPath(outline, shadeFaceColor(colors.panelRaised, shade))
+        drawPath(outline, colors.panelRaised)
         if (hovered != null) {
             val cell = CELLS.firstOrNull { (c, r) -> face.viewOf(c, r) == hovered }
             if (cell != null) {
@@ -183,13 +195,6 @@ private fun DrawScope.drawVisibleFaces(
         }
     }
 }
-
-private fun shadeFaceColor(base: Color, shade: Float): Color = Color(
-    red = (base.red * shade).coerceIn(0f, 1f),
-    green = (base.green * shade).coerceIn(0f, 1f),
-    blue = (base.blue * shade).coerceIn(0f, 1f),
-    alpha = 1f,
-)
 
 private fun DrawScope.drawAxes(sight: CubeSight, axes: List<AxisSpec>) {
     val strokePx = AXIS_STROKE.toPx()
@@ -400,7 +405,7 @@ private val BANDS = listOf(0f to BAND, BAND to 1f - BAND, 1f - BAND to 1f)
 private val CELLS = (0..2).flatMap { col -> (0..2).map { row -> col to row } }
 private val CORNER = Vec3(-1f, -1f, -1f)
 
-private val CUBE_SIZE = 116.dp
+private val CUBE_SIZE = 120.dp
 private val EDGE_STROKE = 1.dp
 private val AXIS_STROKE = 2.dp
 private val SPIN_STROKE = 2.dp
@@ -421,8 +426,6 @@ private const val TEXT_HEIGHT = 0.30f
 private const val LEGIBILITY = 1.85f
 private const val FACING_EPS = 1e-5f
 private const val EDGE_ON_EPS = 1e-3f
-private const val FACE_SHADE_BASE = 1.08f
-private const val FACE_SHADE_GAIN = 0.52f
 
 private const val SPIN_RADIUS = 0.78f
 private const val SPIN_MIDDLE = 45f

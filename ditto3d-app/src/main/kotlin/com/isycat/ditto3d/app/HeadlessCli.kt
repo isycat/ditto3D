@@ -5,15 +5,22 @@ import androidx.compose.ui.ImageComposeScene
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.window.WindowState
 import com.isycat.ditto3d.core.BoundingBox
+import com.isycat.ditto3d.core.GizmoMode
+import com.isycat.ditto3d.core.MacroMode
+import com.isycat.ditto3d.core.ModelToolMode
 import com.isycat.ditto3d.core.OrbitCamera
 import com.isycat.ditto3d.core.ShadingMode
 import com.isycat.ditto3d.core.Vec3
 import com.isycat.ditto3d.editor.Ditto3dDocument
+import com.isycat.ditto3d.editor.Ditto3dHostHooks
+import com.isycat.ditto3d.editor.runSculptDemoSync
 import com.isycat.ditto3d.kernel.DittoScene
-import com.isycat.ditto3d.viewport.Ditto3dTheme
 import com.isycat.ditto3d.viewport.PbrTextureSet
 import com.isycat.ditto3d.viewport.RenderMeshInput
 import com.isycat.ditto3d.viewport.ViewportRenderer
+import com.isycat.dittomat.DittoMatData
+import com.isycat.dittomat.DittoMatDocument
+import com.isycat.dittomat.DittoMatHostHooks
 import com.isycat.editormodule.Command
 import com.isycat.editormodule.Log
 import com.isycat.editormodule.extension.EditorExtension
@@ -27,6 +34,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.swing.Swing
 import org.jetbrains.skia.EncodedImageFormat
+import toolkit.files.FilePath
 import toolkit.files.filePath
 import toolkit.ui.EditorTheme
 import toolkit.ui.LocalAppIcon
@@ -41,6 +49,9 @@ data class HeadlessCliOptions(
     val smoke: Boolean = false,
     val offScreen: Boolean = false,
     val newScene: Boolean = false,
+    val openMaterial: Boolean = false,
+    val sculptDemo: Boolean = false,
+    val mode: String? = null,
     val quitAfterSeconds: Double? = null,
     val writeSplashDir: Path? = null,
     val openFile: Path? = null,
@@ -69,6 +80,9 @@ private class OptionsBuilder {
     private var smoke = false
     private var offScreen = false
     private var newScene = false
+    private var openMaterial = false
+    private var sculptDemo = false
+    private var mode: String? = null
     private var quitAfterSeconds: Double? = null
     private var writeSplashDir: Path? = null
     private var openFile: Path? = null
@@ -80,41 +94,41 @@ private class OptionsBuilder {
 
     fun consume(args: Array<String>, index: Int): Int {
         val arg = args[index]
-        return when (arg) {
-            "--smoke" -> 1.also { smoke = true }
-            "--new-scene" -> 1.also { newScene = true }
-            "--off-screen" -> 1.also {
-                offScreen = true
-                forward += arg
-            }
-            "--quit-after" -> 2.also {
-                val value = requireArg(args, index + 1, "--quit-after requires seconds")
-                quitAfterSeconds = value.toDouble()
-                forward += arg
-                forward += value
-            }
-            "--write-splash" -> 2.also {
-                writeSplashDir = Path.of(requireArg(args, index + 1, "--write-splash requires a directory"))
-            }
-            "--open" -> 2.also {
-                val value = requireArg(args, index + 1, "--open requires a file path")
-                openFile = Path.of(value)
-                forward += value
-            }
-            "--capture" -> 2.also {
-                captureFile = Path.of(requireArg(args, index + 1, "--capture requires an output PNG path"))
-            }
-            "--ui-capture" -> 2.also {
-                uiCaptureFile = Path.of(requireArg(args, index + 1, "--ui-capture requires an output PNG path"))
-            }
-            "--width" -> 2.also {
-                width = requireArg(args, index + 1, "--width requires an integer").toInt()
-            }
-            "--height" -> 2.also {
-                height = requireArg(args, index + 1, "--height requires an integer").toInt()
-            }
-            else -> 1.also { consumePositional(arg) }
+        if (consumeFlag(arg)) return 1
+        return consumeValueOption(args, index, arg)
+    }
+
+    private fun consumeFlag(arg: String): Boolean = when (arg) {
+        "--smoke" -> true.also { smoke = true }
+        "--new-scene" -> true.also { newScene = true }
+        "--open-mat" -> true.also { openMaterial = true }
+        "--sculpt-demo" -> true.also { sculptDemo = true }
+        "--off-screen" -> true.also {
+            offScreen = true
+            forward += arg
         }
+        else -> false
+    }
+
+    private fun consumeValueOption(args: Array<String>, index: Int, arg: String): Int = when (arg) {
+        "--mode" -> 2.also { mode = requireArg(args, index + 1, "--mode requires a mode name") }
+        "--quit-after" -> 2.also {
+            val value = requireArg(args, index + 1, "--quit-after requires seconds")
+            quitAfterSeconds = value.toDouble()
+            forward += arg
+            forward += value
+        }
+        "--write-splash" -> 2.also { writeSplashDir = Path.of(requireArg(args, index + 1, "--write-splash requires a directory")) }
+        "--open" -> 2.also {
+            val value = requireArg(args, index + 1, "--open requires a file path")
+            openFile = Path.of(value)
+            forward += value
+        }
+        "--capture" -> 2.also { captureFile = Path.of(requireArg(args, index + 1, "--capture requires an output PNG path")) }
+        "--ui-capture" -> 2.also { uiCaptureFile = Path.of(requireArg(args, index + 1, "--ui-capture requires an output PNG path")) }
+        "--width" -> 2.also { width = requireArg(args, index + 1, "--width requires an integer").toInt() }
+        "--height" -> 2.also { height = requireArg(args, index + 1, "--height requires an integer").toInt() }
+        else -> 1.also { consumePositional(arg) }
     }
 
     private fun consumePositional(arg: String) {
@@ -131,6 +145,9 @@ private class OptionsBuilder {
         smoke = smoke,
         offScreen = offScreen,
         newScene = newScene,
+        openMaterial = openMaterial,
+        sculptDemo = sculptDemo,
+        mode = mode,
         quitAfterSeconds = quitAfterSeconds,
         writeSplashDir = writeSplashDir,
         openFile = openFile,
@@ -153,10 +170,6 @@ data class CaptureReport(
     val textured: Boolean,
 )
 
-/**
- * Headless CLI runner for `--smoke`, `--capture`, and `--ui-capture` without opening OS windows
- * or mutating user settings.
- */
 object HeadlessCli {
     private const val SMOKE_W = 320
     private const val SMOKE_H = 240
@@ -165,7 +178,7 @@ object HeadlessCli {
     private const val UI_H = 900
     private const val FRAME_NANOS = 16_666_667L
     private const val FRAME_SLEEP_MS = 16L
-    private const val WARMUP_FRAMES = 25
+    private const val WARMUP_FRAMES = 24
     private const val MAX_LOAD_WAIT_MS = 15_000L
     private const val SETTLE_FRAMES = 8
     private const val NANOS_PER_MS = 1_000_000.0
@@ -174,6 +187,9 @@ object HeadlessCli {
         val extensions = ServiceLoader.load(EditorExtension::class.java).toList()
         check(extensions.any { it.id == "com.isycat.ditto3d" }) {
             "Ditto3dExtension not registered in META-INF/services"
+        }
+        check(extensions.any { it.id == "com.isycat.dittomat" }) {
+            "DittoMatExtension not registered in META-INF/services"
         }
 
         DittoScene.open().use { scene ->
@@ -216,7 +232,6 @@ object HeadlessCli {
             }
             val srv = scene.surface.syncSurfaceRenderView(meshId)
             val loadMs = (System.nanoTime() - loadStart) / NANOS_PER_MS
-
             val bounds = if (srv.vertexCount > 0) {
                 BoundingBox(
                     Vec3(srv.boundsMin[0], srv.boundsMin[1], srv.boundsMin[2]),
@@ -226,7 +241,6 @@ object HeadlessCli {
                 BoundingBox.UNIT
             }
             val camera = OrbitCamera().frameBounds(bounds)
-
             val renderStart = System.nanoTime()
             val renderer = ViewportRenderer()
             renderer.render(
@@ -241,7 +255,6 @@ object HeadlessCli {
             val outFile = outPath.toAbsolutePath().normalize().toFile()
             renderer.writePng(outFile)
             val renderMs = (System.nanoTime() - renderStart) / NANOS_PER_MS
-
             return CaptureReport(
                 outputFile = outFile,
                 vertexCount = srv.vertexCount,
@@ -253,17 +266,14 @@ object HeadlessCli {
         }
     }
 
-    /**
-     * Renders the real `HostScreen` shell (titlebar, tabs, docked panels, Start Page or opened document)
-     * off-screen into a PNG file for automated visual verification.
-     */
     fun runUiCapture(options: HeadlessCliOptions): File {
         val outPath = requireNotNull(options.uiCaptureFile) { "Missing --ui-capture output path" }
         val program = buildDitto3dProgram()
-        val documents = createCaptureDocuments(program, options.openFile, options.newScene)
+        val documents = createCaptureDocuments(program, options)
         val scene = createCaptureScene(documents, program)
         try {
-            val image = renderCaptureFrames(scene, documents, expectDocument = options.openFile != null || options.newScene)
+            val expectDoc = options.openFile != null || options.newScene || options.openMaterial || options.sculptDemo
+            val image = renderCaptureFrames(scene, documents, expectDocument = expectDoc, requestedMode = options.mode)
             val data = requireNotNull(image.encodeToData(EncodedImageFormat.PNG)) {
                 "Failed to encode HostScreen UI capture PNG"
             }
@@ -279,14 +289,10 @@ object HeadlessCli {
         }
     }
 
-    private fun createCaptureDocuments(
-        program: com.isycat.editormodule.host.EditorProgram,
-        openFile: Path?,
-        newScene: Boolean,
-    ): HostDocuments {
+    private fun createCaptureDocuments(program: com.isycat.editormodule.host.EditorProgram, options: HeadlessCliOptions): HostDocuments {
         val extensions = HostExtensions.of(ServiceLoader.load(EditorExtension::class.java).toList())
         val settings = HostSettings(null, Command.STANDARD + Command.LEFT_PANELS, program.keyScopes, program.mainView)
-        val initialFile = openFile?.toAbsolutePath()?.normalize()
+        val initialFile = options.openFile?.toAbsolutePath()?.normalize()
         var docsRef: HostDocuments? = null
         SwingUtilities.invokeAndWait {
             val docs = HostDocuments(
@@ -301,16 +307,47 @@ object HeadlessCli {
                 platform = systemHost,
                 newMakesDocument = true,
             )
+            Ditto3dHostHooks.onNewScene = { docs.newDocument() }
+            DittoMatHostHooks.onOpenDocument = { matDoc -> docs.show(matDoc) }
             when {
+                options.openMaterial -> {
+                    val matDoc = DittoMatDocument(
+                        context = docs.documentContext,
+                        initialFile = FilePath.of("Brushed_Copper.dittomat"),
+                        isUntitled = true,
+                        initialData = DittoMatData.defaultPresets().first { it.name == "Brushed Copper" },
+                    )
+                    docs.show(matDoc)
+                }
                 initialFile != null -> {
                     require(Files.isRegularFile(initialFile)) { "Input file does not exist: $initialFile" }
                     docs.open(initialFile.filePath)
                 }
-                newScene -> docs.newDocument()
+                options.sculptDemo -> {
+                    val doc = Ditto3dDocument.createEmpty(docs.documentContext, titleOverride = "Sculpting Studio")
+                    docs.show(doc)
+                    doc.runSculptDemoSync()
+                }
+                options.newScene -> docs.newDocument()
+            }
+            val active3d = docs.front as? Ditto3dDocument
+            if (active3d != null && options.mode != null) {
+                applyRequestedMode(active3d, options.mode)
             }
             docsRef = docs
         }
         return requireNotNull(docsRef)
+    }
+
+    private fun applyRequestedMode(doc: Ditto3dDocument, mode: String) {
+        when (mode.lowercase()) {
+            "uv" -> doc.studio.setMacroMode(MacroMode.Uv)
+            "nodes" -> doc.studio.setMacroMode(MacroMode.Nodes)
+            "rig" -> doc.studio.setMacroMode(MacroMode.Rig)
+            "sculpt" -> doc.studio.setToolMode(ModelToolMode.Sculpt)
+            "paint" -> doc.studio.setToolMode(ModelToolMode.Paint)
+            "move" -> doc.view.setGizmoMode(GizmoMode.Move)
+        }
     }
 
     private fun createCaptureScene(documents: HostDocuments, program: com.isycat.editormodule.host.EditorProgram): ImageComposeScene {
@@ -320,9 +357,7 @@ object HeadlessCli {
                 val icon = drawnIcon(Ditto3dBrand::logo)
                 CompositionLocalProvider(LocalAppIcon provides icon) {
                     EditorTheme {
-                        Ditto3dTheme {
-                            HostScreen(documents, program, null, WindowState(), onSearch = {})
-                        }
+                        HostScreen(documents, program, null, WindowState(), onSearch = {})
                     }
                 }
             }
@@ -334,20 +369,37 @@ object HeadlessCli {
         scene: ImageComposeScene,
         documents: HostDocuments,
         expectDocument: Boolean,
+        requestedMode: String? = null,
     ): org.jetbrains.skia.Image {
         var frame = 0L
         var latest: org.jetbrains.skia.Image? = null
+        var modeApplied = requestedMode == null
         fun stepFrame() {
             Thread.sleep(FRAME_SLEEP_MS)
-            SwingUtilities.invokeAndWait { latest = scene.render(frame++ * FRAME_NANOS) }
+            SwingUtilities.invokeAndWait {
+                if (!modeApplied) {
+                    val active3d = documents.front as? Ditto3dDocument
+                    if (active3d != null && active3d.state.order.isNotEmpty()) {
+                        applyRequestedMode(active3d, requireNotNull(requestedMode))
+                        modeApplied = true
+                    }
+                }
+                latest = scene.render(frame++ * FRAME_NANOS)
+            }
         }
         repeat(WARMUP_FRAMES) { stepFrame() }
         if (expectDocument) {
             val deadline = System.currentTimeMillis() + MAX_LOAD_WAIT_MS
             while (System.currentTimeMillis() < deadline) {
                 stepFrame()
-                val doc = documents.front as? Ditto3dDocument
-                if (doc != null && doc.frameBitmap != null && doc.uvBitmap != null) break
+                val ready = modeApplied && when (val front = documents.front) {
+                    is Ditto3dDocument ->
+                        front.frameBitmap != null &&
+                            (front.state.macroMode != MacroMode.Uv || front.uvBitmap != null)
+                    is DittoMatDocument -> front.previewBitmap != null
+                    else -> false
+                }
+                if (ready) break
             }
             repeat(SETTLE_FRAMES) { stepFrame() }
         }
