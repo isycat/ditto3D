@@ -37,6 +37,7 @@ class Ditto3dExtension : EditorExtension {
         host.panel(SceneHierarchyPanel())
         host.panel(InspectorPanel())
         host.panel(MaterialLayersPanel())
+        host.panel(HistoryPanel())
         host.panel(UvViewportPanel())
         host.panel(TimelineNlaPanel())
         host.panel(NodeGraphPanel())

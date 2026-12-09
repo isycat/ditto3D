@@ -27,8 +27,13 @@ fun main(args: Array<String>) {
         println(
             "DITTO3D CAPTURE OK -> ${report.outputFile} " +
                 "(verts=${report.vertexCount}, tris=${report.triangleCount}, " +
-                "load=${"%.1f".format(report.loadMs)}ms, render=${"%.1f".format(report.renderMs)}ms)",
+                "textured=${report.textured}, load=${"%.1f".format(report.loadMs)}ms, render=${"%.1f".format(report.renderMs)}ms)",
         )
+        return
+    }
+    if (cli.uiCaptureFile != null) {
+        val file = HeadlessCli.runUiCapture(cli)
+        println("DITTO3D UI CAPTURE OK -> $file")
         return
     }
 

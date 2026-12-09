@@ -26,7 +26,7 @@ class Ditto3dDocumentType : FileDocumentType {
             initialFile = file,
             isUntitled = false,
         )
-        doc.loadBytesSync(file.extension, file.nameWithoutExtension, bytes)
+        doc.loadBytesSync(file.extension, file.nameWithoutExtension, bytes, sourcePath = java.nio.file.Path.of(file.text))
         return doc
     }
 

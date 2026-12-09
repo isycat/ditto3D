@@ -31,10 +31,30 @@ class Ditto3dEditorTests {
         assertTrue("d3d" in host.fileTypes.first().extensions)
         assertTrue("fbx" in host.fileTypes.first().imports)
         assertTrue("glb" in host.fileTypes.first().imports)
-        assertTrue(host.panels.size >= 6)
+        assertTrue(host.panels.size >= 7)
         assertTrue(host.keys.isNotEmpty())
         assertTrue(host.preferences.size == 3)
         assertTrue(Ditto3dBridge::class in host.services)
+    }
+
+    @Test
+    fun standardKeysHaveUniqueIdsAndNoUnintendedCollisionsInSameScope() {
+        val decls = com.isycat.ditto3d.core.Ditto3dKeys.declarations
+        assertEquals(decls.size, decls.map { it.id }.toSet().size)
+        val byScopeAndChord = decls.flatMap { d -> d.defaults.map { chord -> (d.context.id to chord) to d.id } }
+        val collisions = byScopeAndChord.groupBy({ it.first }, { it.second }).filterValues { it.size > 1 }
+        assertTrue(collisions.isEmpty(), "Default key collisions in same scope: $collisions")
+    }
+
+    @Test
+    fun labelsWholeAndPreferencesPagesHaveNonEmptyMetadata() {
+        val pages = Ditto3dPreferencesPages.all()
+        assertEquals(3, pages.size)
+        for (page in pages) {
+            assertTrue(page.title.isNotBlank())
+            assertTrue(page.description.isNotBlank())
+            assertFalse("…" in page.title || "..." in page.title)
+        }
     }
 
     @Test

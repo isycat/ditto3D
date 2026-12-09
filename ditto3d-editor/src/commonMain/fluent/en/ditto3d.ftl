@@ -6,6 +6,7 @@ shortcuts-group = 3D Viewport
 panel-hierarchy = Scene Hierarchy
 panel-inspector = Inspector
 panel-materials = Materials
+panel-history = History
 panel-uv = UV Editor
 panel-timeline = Timeline
 panel-nodes = Node Graph
@@ -22,7 +23,55 @@ action-subdivide = &Subdivide
 action-duplicate = &Duplicate
 action-delete = &Delete
 
-inspector-section-transform = Transform
+tool-select = Select
+tool-move = Move
+tool-rotate = Rotate
+tool-scale = Scale
+tool-sculpt = Sculpt
+tool-apply = Apply
+tool-cancel = Cancel
+
+brush-draw = Draw
+brush-clay = Clay
+brush-inflate = Inflate
+brush-smooth = Smooth
+brush-grab = Grab
+brush-crease = Crease
+
+mod-voxel-remesh = Voxel Remesh
+mod-decimate = Decimate
+mod-solidify = Solidify
+mod-mirror = Mirror
+mod-smooth = Smooth
+
+uv-auto-seams = Auto Seams
+uv-unwrap = Unwrap
+uv-smart-project = Smart Project
+uv-pack-udim = Pack Tiles
+
+channel-lit = Lit
+channel-base-color = Base Color
+channel-normal = Normal
+channel-roughness = Roughness
+channel-metallic = Metallic
+channel-ao = AO
+channel-emissive = Emissive
+material-add-fill = Add Fill Layer
+material-add-paint = Add Paint Layer
+material-bake-maps = Bake Mesh Maps
+
+skel-add-bone = Add Bone
+skel-bind-weights = Bind Skin
+skel-play = Play
+skel-pause = Pause
+skel-frame = Frame
+
+node-noise-sphere = Noise Sphere
+node-helix-pipe = Helix Pipe
+node-scatter-cubes = Scatter Cubes
+
+inspector-section-transform = Transform & Modeling
+inspector-section-sculpt = Sculpt Brush
 inspector-section-display = Display
 inspector-section-readouts = Readouts
 inspector-field-name = Name
@@ -42,10 +91,11 @@ shading-xray = X-Ray
 
 hierarchy-search = Filter scene...
 hierarchy-empty = No meshes in scene.
+history-empty = No edits recorded yet.
 materials-empty = Add a material layer to paint color, roughness, and height.
 uv-empty = Select a mesh to inspect its UV layout.
-timeline-empty = Add a Skeleton action to animate poses and tracks.
-nodes-empty = Connect procedural mesh or material nodes.
+timeline-empty = Add a Skeleton bone to pose and animate the active mesh.
+nodes-empty = Run a procedural node graph to generate geometry in the scene.
 
 pref-viewport-title = Viewport
 pref-viewport-desc = Projection, studio shading, world grid, and orbit navigation.

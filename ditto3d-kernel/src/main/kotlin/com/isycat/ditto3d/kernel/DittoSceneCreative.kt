@@ -1,0 +1,232 @@
+package com.isycat.ditto3d.kernel
+
+import java.lang.foreign.Arena
+import java.lang.foreign.MemorySegment
+import java.lang.foreign.SegmentAllocator
+import java.lang.foreign.ValueLayout
+
+class DittoSceneUv internal constructor(private val scene: DittoScene) {
+    fun autoSeams(meshId: Long, angleDeg: Float = DEFAULT_SEAM_ANGLE): Int =
+        scene.native.creative.dmUvAutoSeams.invokeExact(scene.scenePtr, meshId, angleDeg) as Int
+
+    fun unwrapSlim(meshId: Long, iterations: Int = DEFAULT_SLIM_ITERS, margin: Float = DEFAULT_MARGIN): Int =
+        scene.native.creative.dmUvUnwrapSlim.invokeExact(scene.scenePtr, meshId, iterations, margin) as Int
+
+    fun smartProject(meshId: Long, angleLimitRad: Float = DEFAULT_ANGLE_RAD, margin: Float = DEFAULT_MARGIN): Int =
+        scene.native.creative.dmUvSmartProject.invokeExact(scene.scenePtr, meshId, angleLimitRad, margin) as Int
+
+    fun packUdim(meshId: Long, tileCount: Int = 1, margin: Float = DEFAULT_MARGIN): Int =
+        scene.native.creative.dmUvPackUdim.invokeExact(scene.scenePtr, meshId, tileCount, margin) as Int
+
+    private companion object {
+        const val DEFAULT_SEAM_ANGLE = 60f
+        const val DEFAULT_SLIM_ITERS = 6
+        const val DEFAULT_ANGLE_RAD = 1.15f
+        const val DEFAULT_MARGIN = 0.02f
+    }
+}
+
+class DittoSceneModifiers internal constructor(private val scene: DittoScene) {
+    fun voxelRemesh(meshId: Long, voxelSize: Float = DEFAULT_VOXEL_SIZE, smoothIters: Int = 2): EditResult =
+        Arena.ofConfined().use { arena ->
+            readEdit(
+                scene.native.creative.dmMeshVoxelRemesh.invokeExact(
+                    arena as SegmentAllocator,
+                    scene.scenePtr,
+                    meshId,
+                    voxelSize,
+                    smoothIters,
+                ) as MemorySegment,
+            )
+        }
+
+    fun decimate(meshId: Long, targetRatio: Float = DEFAULT_DECIMATE_RATIO, preserveBoundaries: Boolean = true): EditResult =
+        Arena.ofConfined().use { arena ->
+            readEdit(
+                scene.native.creative.dmMeshDecimateQem.invokeExact(
+                    arena as SegmentAllocator,
+                    scene.scenePtr,
+                    meshId,
+                    targetRatio,
+                    if (preserveBoundaries) 1 else 0,
+                ) as MemorySegment,
+            )
+        }
+
+    fun solidify(meshId: Long, thickness: Float = DEFAULT_THICKNESS, offset: Float = 0f): EditResult = Arena.ofConfined().use { arena ->
+        readEdit(
+            scene.native.creative.dmEditSolidify.invokeExact(
+                arena as SegmentAllocator,
+                scene.scenePtr,
+                meshId,
+                thickness,
+                offset,
+            ) as MemorySegment,
+        )
+    }
+
+    fun mirror(meshId: Long, axis: Int = 0, bisectFirst: Boolean = true, weldThreshold: Float = DEFAULT_WELD): EditResult =
+        Arena.ofConfined().use { arena ->
+            readEdit(
+                scene.native.creative.dmEditMirror.invokeExact(
+                    arena as SegmentAllocator,
+                    scene.scenePtr,
+                    meshId,
+                    axis,
+                    if (bisectFirst) 1 else 0,
+                    weldThreshold,
+                ) as MemorySegment,
+            )
+        }
+
+    fun smoothVertices(meshId: Long, factor: Float = DEFAULT_SMOOTH_FACTOR, iterations: Int = 2): Int =
+        scene.native.creative.dmEditSmoothVertices.invokeExact(scene.scenePtr, meshId, factor, iterations) as Int
+
+    private fun readEdit(seg: MemorySegment): EditResult = EditResult(
+        vertCount = seg.get(ValueLayout.JAVA_INT, 0L),
+        edgeCount = seg.get(ValueLayout.JAVA_INT, DittoScene.INT_BYTES),
+        faceCount = seg.get(ValueLayout.JAVA_INT, DittoScene.INT_BYTES * 2L),
+        triCount = seg.get(ValueLayout.JAVA_INT, DittoScene.INT_BYTES * TRI_INDEX),
+    )
+
+    private companion object {
+        const val TRI_INDEX = 3L
+        const val DEFAULT_VOXEL_SIZE = 0.12f
+        const val DEFAULT_DECIMATE_RATIO = 0.5f
+        const val DEFAULT_THICKNESS = 0.08f
+        const val DEFAULT_WELD = 0.001f
+        const val DEFAULT_SMOOTH_FACTOR = 0.5f
+    }
+}
+
+class DittoSceneNodes internal constructor(private val scene: DittoScene) {
+    fun evaluateNoiseSphere(radius: Float = 1.2f, subdivisions: Int = 3, amplitude: Float = 0.25f, seed: Int = 1): Long {
+        val c = scene.native.creative
+        val g = c.dmGeoGraphCreate.invokeExact() as MemorySegment
+        return try {
+            val sphere = c.dmGeoGraphAddIcosphere.invokeExact(g, radius, subdivisions) as Int
+            val displaced = c.dmGeoGraphAddSetPositionNoise.invokeExact(g, sphere, NOISE_SCALE, amplitude, NOISE_OCTAVES, seed, 1) as Int
+            c.dmGeoGraphSetOutput.invokeExact(g, displaced)
+            c.dmGeoGraphEvaluateIntoScene.invokeExact(g, scene.scenePtr) as Long
+        } finally {
+            c.dmGeoGraphDestroy.invokeExact(g)
+        }
+    }
+
+    fun evaluateHelixPipe(radius: Float = 0.8f, height: Float = 2.4f, turns: Float = 3f, pipeRadius: Float = 0.14f): Long {
+        val c = scene.native.creative
+        val g = c.dmGeoGraphCreate.invokeExact() as MemorySegment
+        return try {
+            val curve = c.dmGeoGraphAddCurveHelix.invokeExact(g, radius, height, turns, HELIX_RES) as Int
+            val mesh = c.dmGeoGraphAddCurveToMesh.invokeExact(g, curve, pipeRadius, PIPE_SIDES, 1) as Int
+            c.dmGeoGraphSetOutput.invokeExact(g, mesh)
+            c.dmGeoGraphEvaluateIntoScene.invokeExact(g, scene.scenePtr) as Long
+        } finally {
+            c.dmGeoGraphDestroy.invokeExact(g)
+        }
+    }
+
+    fun evaluateScatteredCubes(count: Int = 24, seed: Int = 7): Long {
+        val c = scene.native.creative
+        val g = c.dmGeoGraphCreate.invokeExact() as MemorySegment
+        return try {
+            val base = c.dmGeoGraphAddIcosphere.invokeExact(g, SCATTER_BASE_RADIUS, 2) as Int
+            val inst = c.dmGeoGraphAddCube.invokeExact(g, INSTANCE_CUBE_SIZE) as Int
+            val pts = c.dmGeoGraphAddDistributePoints.invokeExact(g, base, count, MIN_DIST, seed) as Int
+            val out = c.dmGeoGraphAddInstanceOnPoints.invokeExact(g, pts, inst, 1, MIN_SCALE, MAX_SCALE, 1, seed) as Int
+            c.dmGeoGraphSetOutput.invokeExact(g, out)
+            c.dmGeoGraphEvaluateIntoScene.invokeExact(g, scene.scenePtr) as Long
+        } finally {
+            c.dmGeoGraphDestroy.invokeExact(g)
+        }
+    }
+
+    private companion object {
+        const val NOISE_SCALE = 2.5f
+        const val NOISE_OCTAVES = 3
+        const val HELIX_RES = 48
+        const val PIPE_SIDES = 12
+        const val SCATTER_BASE_RADIUS = 1.4f
+        const val INSTANCE_CUBE_SIZE = 0.25f
+        const val MIN_DIST = 0.2f
+        const val MIN_SCALE = 0.6f
+        const val MAX_SCALE = 1.3f
+    }
+}
+
+class DittoSceneMaterialStack internal constructor(private val scene: DittoScene, val width: Int, val height: Int) : AutoCloseable {
+    private val stackPtr: MemorySegment = scene.native.creative.dmMatStackCreate.invokeExact(width, height) as MemorySegment
+
+    fun addFillLayer(r: Float, g: Float, b: Float, metallic: Float = 0f, roughness: Float = 0.45f): Int =
+        scene.native.creative.dmMatStackAddFillLayer.invokeExact(stackPtr, r, g, b, 1f, metallic, roughness, 0f) as Int
+
+    fun addPaintLayer(): Int = scene.native.creative.dmMatStackAddPaintLayer.invokeExact(stackPtr) as Int
+
+    fun setLayerVisible(layerId: Int, visible: Boolean, opacity: Float = 1f): Boolean = (
+        scene.native.creative.dmMatStackSetLayerProps.invokeExact(
+            stackPtr,
+            layerId,
+            if (visible) 1 else 0,
+            opacity,
+            0,
+            ALL_CHANNELS_MASK,
+        ) as Int
+        ) != 0
+
+    fun bakeMeshMaps(meshId: Long, aoRays: Int = DEFAULT_AO_RAYS): Boolean =
+        (scene.native.creative.dmMatStackBakeMeshMaps.invokeExact(stackPtr, scene.scenePtr, meshId, aoRays, SEAM_DILATION_PX) as Int) != 0
+
+    fun evaluateDirty(): Boolean = (scene.native.creative.dmMatStackEvaluateDirty.invokeExact(stackPtr) as Int) != 0
+
+    override fun close() {
+        scene.native.creative.dmMatStackDestroy.invokeExact(stackPtr)
+    }
+
+    private companion object {
+        const val ALL_CHANNELS_MASK = 0xFF
+        const val DEFAULT_AO_RAYS = 16
+        const val SEAM_DILATION_PX = 4
+    }
+}
+
+class DittoSceneStudio internal constructor(private val scene: DittoScene) {
+    fun createMaterialStack(width: Int = DEFAULT_TEX_SIZE, height: Int = DEFAULT_TEX_SIZE): DittoSceneMaterialStack =
+        DittoSceneMaterialStack(scene, width, height)
+
+    fun createRig(): DittoSceneRig = DittoSceneRig(scene)
+
+    private companion object {
+        const val DEFAULT_TEX_SIZE = 512
+    }
+}
+
+class DittoSceneRig internal constructor(private val scene: DittoScene) : AutoCloseable {
+    private val skelPtr: MemorySegment = scene.native.creative.dmSkeletonCreate.invokeExact() as MemorySegment
+
+    fun addBone(parentIndex: Int, head: FloatArray, tail: FloatArray, roll: Float = 0f): Short =
+        scene.native.creative.dmSkeletonAddBone.invokeExact(
+            skelPtr,
+            parentIndex,
+            head[0],
+            head[1],
+            head[2],
+            tail[0],
+            tail[1],
+            tail[2],
+            roll,
+        ) as Short
+
+    fun computeHeatWeights(meshId: Long, diffusion: Int = DEFAULT_DIFFUSION): Boolean =
+        (scene.native.creative.dmSkeletonComputeHeatWeights.invokeExact(skelPtr, scene.scenePtr, meshId, diffusion) as Int) != 0
+
+    fun evaluateAndSkin(meshId: Long, useDqs: Boolean = true): Boolean =
+        (scene.native.creative.dmSkeletonEvaluateAndSkin.invokeExact(skelPtr, scene.scenePtr, meshId, if (useDqs) 1 else 0) as Int) != 0
+
+    override fun close() {
+        scene.native.creative.dmSkeletonDestroy.invokeExact(skelPtr)
+    }
+
+    private companion object {
+        const val DEFAULT_DIFFUSION = 6
+    }
+}

@@ -18,13 +18,13 @@ import kotlin.math.log10
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.pow
-import kotlin.math.sqrt
 
 data class RenderMeshInput(
     val id: Long,
     val renderView: ZeroCopyRenderView,
     val overlayView: EditOverlayView? = null,
     val selected: Boolean = false,
+    val textures: PbrTextureSet = PbrTextureSet(),
 )
 
 private data class FrameContext(
@@ -33,16 +33,39 @@ private data class FrameContext(
     val viewProj: FloatArray,
     val eye: Vec3,
     val shading: ShadingMode,
+    val channelSolo: PbrChannelSolo,
     val showWireframeOverlay: Boolean,
 )
 
-private data class ScreenPoint(val x: Float, val y: Float, val z: Float)
+internal data class ScreenPoint(val x: Float, val y: Float, val z: Float)
 
 private data class TriIndices(val i0: Int, val i1: Int, val i2: Int)
 
+private data class PbrSurfaceSample(
+    val base: Vec3,
+    val roughness: Float = 0.48f,
+    val metallic: Float = 0f,
+    val ao: Float = 1f,
+    val emissive: Vec3 = Vec3.ZERO,
+)
+
+private data class TriLightInfo(
+    val normal: Vec3,
+    val viewDir: Vec3,
+    val absNdotV: Float,
+    val u0: Float,
+    val v0: Float,
+    val u1: Float,
+    val v1: Float,
+    val u2: Float,
+    val v2: Float,
+    val flatColor: Int,
+)
+
 /**
- * Reusable zero-copy studio viewport rasterizer reading directly from `dittomesh`'s
- * 48-byte off-heap `DmMoonshineVertex48` buffers.
+ * Reusable zero-copy studio PBR viewport rasterizer reading directly from `dittomesh`'s
+ * 48-byte off-heap `DmMoonshineVertex48` buffers, with perspective-correct UV0 PBR texture
+ * sampling (`BaseColor`, `AORM`, `Emissive`, `Normal`) and zero steady-state allocations.
  */
 class ViewportRenderer {
     private var width: Int = 0
@@ -52,7 +75,7 @@ class ViewportRenderer {
     private var projX: FloatArray = FloatArray(0)
     private var projY: FloatArray = FloatArray(0)
     private var projZ: FloatArray = FloatArray(0)
-    private var projW: FloatArray = FloatArray(0)
+    private var projInvW: FloatArray = FloatArray(0)
 
     fun pixels(): IntArray = colorBuffer
 
@@ -69,6 +92,7 @@ class ViewportRenderer {
         showGrid: Boolean = true,
         showWireframeOverlay: Boolean = false,
         gizmoOrigin: Vec3? = null,
+        channelSolo: PbrChannelSolo = PbrChannelSolo.Lit,
     ): IntArray {
         val w = max(targetWidth, 1)
         val h = max(targetHeight, 1)
@@ -81,6 +105,7 @@ class ViewportRenderer {
             viewProj = camera.viewProjectionMatrix(w.toFloat() / h.toFloat()),
             eye = camera.eye,
             shading = shading,
+            channelSolo = channelSolo,
             showWireframeOverlay = showWireframeOverlay,
         )
 
@@ -113,7 +138,7 @@ class ViewportRenderer {
             projX = FloatArray(vertexCount)
             projY = FloatArray(vertexCount)
             projZ = FloatArray(vertexCount)
-            projW = FloatArray(vertexCount)
+            projInvW = FloatArray(vertexCount)
         }
     }
 
@@ -165,7 +190,7 @@ class ViewportRenderer {
         projectVertices(ctx, view)
 
         if (ctx.shading != ShadingMode.Wireframe) {
-            rasterizeTriangles(ctx, view, mesh.selected)
+            rasterizeTriangles(ctx, mesh)
         }
         val overlay = mesh.overlayView
         if ((ctx.shading == ShadingMode.Wireframe || ctx.showWireframeOverlay) && overlay != null) {
@@ -186,20 +211,23 @@ class ViewportRenderer {
             val y = verts.get(ValueLayout.JAVA_FLOAT, base + OFFSET_Y)
             val z = verts.get(ValueLayout.JAVA_FLOAT, base + OFFSET_Z)
             val cw = vp[M30] * x + vp[M31] * y + vp[M32] * z + vp[M33]
-            projW[i] = cw
             if (cw > CLIP_W_EPS) {
                 val invW = 1f / cw
+                projInvW[i] = invW
                 val cx = (vp[M00] * x + vp[M01] * y + vp[M02] * z + vp[M03]) * invW
                 val cy = (vp[M10] * x + vp[M11] * y + vp[M12] * z + vp[M13]) * invW
                 val cz = (vp[M20] * x + vp[M21] * y + vp[M22] * z + vp[M23]) * invW
                 projX[i] = (cx + 1f) * halfW
                 projY[i] = (1f - cy) * halfH
                 projZ[i] = cz
+            } else {
+                projInvW[i] = 0f
             }
         }
     }
 
-    private fun rasterizeTriangles(ctx: FrameContext, view: ZeroCopyRenderView, selected: Boolean) {
+    private fun rasterizeTriangles(ctx: FrameContext, mesh: RenderMeshInput) {
+        val view = mesh.renderView
         val tris = view.triIndices
         val verts = view.moonshineVertices
         for (t in 0 until view.triCount) {
@@ -210,7 +238,7 @@ class ViewportRenderer {
                 i2 = tris.get(ValueLayout.JAVA_INT, tBase + OFFSET_Z),
             )
             if (isTriangleVisible(tri, view.vertexCount)) {
-                fillTriangle(ctx, verts, tri, selected)
+                fillTriangle(ctx, verts, tri, mesh)
             }
         }
     }
@@ -219,10 +247,10 @@ class ViewportRenderer {
         val inBounds = tri.i0 in 0 until vertexCount &&
             tri.i1 in 0 until vertexCount &&
             tri.i2 in 0 until vertexCount
-        return inBounds && projW[tri.i0] > CLIP_W_EPS && projW[tri.i1] > CLIP_W_EPS && projW[tri.i2] > CLIP_W_EPS
+        return inBounds && projInvW[tri.i0] > 0f && projInvW[tri.i1] > 0f && projInvW[tri.i2] > 0f
     }
 
-    private fun fillTriangle(ctx: FrameContext, verts: MemorySegment, tri: TriIndices, selected: Boolean) {
+    private fun fillTriangle(ctx: FrameContext, verts: MemorySegment, tri: TriIndices, mesh: RenderMeshInput) {
         val x0 = projX[tri.i0]
         val y0 = projY[tri.i0]
         val x1 = projX[tri.i1]
@@ -239,11 +267,15 @@ class ViewportRenderer {
         if (minX > maxX || minY > maxY) return
 
         val invArea = 1f / area
-        val color = shadeTriangle(verts, tri, ctx.eye, selected, ctx.shading)
+        val lightInfo = buildTriangleLightInfo(verts, tri, ctx, mesh.selected)
+        val textured = mesh.textures.hasAny && ctx.shading != ShadingMode.MatCap
+        val isXRay = ctx.shading == ShadingMode.XRay
         val z0 = projZ[tri.i0]
         val z1 = projZ[tri.i1]
         val z2 = projZ[tri.i2]
-        val isXRay = ctx.shading == ShadingMode.XRay
+        val iw0 = projInvW[tri.i0]
+        val iw1 = projInvW[tri.i1]
+        val iw2 = projInvW[tri.i2]
 
         for (py in minY..maxY) {
             val sy = py + HALF
@@ -253,15 +285,26 @@ class ViewportRenderer {
                 val w0 = edgeCross(sx - x1, y2 - y1, sy - y1, x2 - x1) * invArea
                 val w1 = edgeCross(sx - x2, y0 - y2, sy - y2, x0 - x2) * invArea
                 val w2 = 1f - w0 - w1
-                if (w0 >= 0f && w1 >= 0f && w2 >= 0f) {
-                    writePixel(rowOffset + px, w0 * z0 + w1 * z1 + w2 * z2, color, isXRay)
+                if (w0 < 0f || w1 < 0f || w2 < 0f) continue
+
+                val idx = rowOffset + px
+                val depth = w0 * z0 + w1 * z1 + w2 * z2
+                if (depth >= depthBuffer[idx]) continue
+
+                val pixelColor = if (textured) {
+                    val invDenom = 1f / max(w0 * iw0 + w1 * iw1 + w2 * iw2, CLIP_W_EPS)
+                    val u = (w0 * lightInfo.u0 * iw0 + w1 * lightInfo.u1 * iw1 + w2 * lightInfo.u2 * iw2) * invDenom
+                    val v = (w0 * lightInfo.v0 * iw0 + w1 * lightInfo.v1 * iw1 + w2 * lightInfo.v2 * iw2) * invDenom
+                    shadeTexturedPixel(ctx.channelSolo, mesh, lightInfo, u, v)
+                } else {
+                    lightInfo.flatColor
                 }
+                writePixel(idx, depth, pixelColor, isXRay)
             }
         }
     }
 
     private fun writePixel(idx: Int, depth: Float, color: Int, isXRay: Boolean) {
-        if (depth >= depthBuffer[idx]) return
         if (isXRay) {
             colorBuffer[idx] = blendArgb(colorBuffer[idx], color, XRAY_ALPHA)
         } else {
@@ -270,7 +313,7 @@ class ViewportRenderer {
         }
     }
 
-    private fun shadeTriangle(verts: MemorySegment, tri: TriIndices, eye: Vec3, selected: Boolean, shading: ShadingMode): Int {
+    private fun buildTriangleLightInfo(verts: MemorySegment, tri: TriIndices, ctx: FrameContext, selected: Boolean): TriLightInfo {
         val p0 = readPos(verts, tri.i0)
         val p1 = readPos(verts, tri.i1)
         val p2 = readPos(verts, tri.i2)
@@ -278,12 +321,70 @@ class ViewportRenderer {
         val unitN = if (rawN.length() > NORMAL_EPS) rawN.normalized() else Vec3.UNIT_Y
 
         val center = (p0 + p1 + p2) * THIRD
-        val viewDir = (eye - center).normalized()
+        val viewDir = (ctx.eye - center).normalized()
         val ndotv = unitN.dot(viewDir)
         val normal = if (ndotv < 0f) unitN * -1f else unitN
 
-        val base = resolveBaseColor(verts, tri.i0, selected, shading)
-        return computeStudioLight(base, normal, viewDir, abs(ndotv))
+        val base = resolveBaseColor(verts, tri.i0, selected, ctx.shading)
+        val stride = DittoMeshNative.MOONSHINE_VERTEX_BYTES
+        val b0 = tri.i0.toLong() * stride
+        val b1 = tri.i1.toLong() * stride
+        val b2 = tri.i2.toLong() * stride
+        val info = TriLightInfo(
+            normal = normal,
+            viewDir = viewDir,
+            absNdotV = abs(ndotv),
+            u0 = verts.get(ValueLayout.JAVA_FLOAT, b0 + OFFSET_UV0_U),
+            v0 = verts.get(ValueLayout.JAVA_FLOAT, b0 + OFFSET_UV0_V),
+            u1 = verts.get(ValueLayout.JAVA_FLOAT, b1 + OFFSET_UV0_U),
+            v1 = verts.get(ValueLayout.JAVA_FLOAT, b1 + OFFSET_UV0_V),
+            u2 = verts.get(ValueLayout.JAVA_FLOAT, b2 + OFFSET_UV0_U),
+            v2 = verts.get(ValueLayout.JAVA_FLOAT, b2 + OFFSET_UV0_V),
+            flatColor = 0,
+        )
+        return info.copy(flatColor = computeStudioLight(info, PbrSurfaceSample(base = base)))
+    }
+
+    private fun shadeTexturedPixel(solo: PbrChannelSolo, mesh: RenderMeshInput, info: TriLightInfo, u: Float, v: Float): Int {
+        val textures = mesh.textures
+        val bcArgb = textures.baseColor?.sampleArgb(u, v) ?: DEFAULT_ALBEDO_ARGB
+        var baseR = ((bcArgb ushr SHIFT_RED) and BYTE_MASK) / CHANNEL_MAX
+        var baseG = ((bcArgb ushr SHIFT_GREEN) and BYTE_MASK) / CHANNEL_MAX
+        var baseB = (bcArgb and BYTE_MASK) / CHANNEL_MAX
+        if (mesh.selected) {
+            baseR = (baseR * SEL_KEEP_R + SEL_TINT_R).coerceAtMost(1f)
+            baseG = (baseG * SEL_KEEP_G + SEL_TINT_G).coerceAtMost(1f)
+            baseB = (baseB * SEL_KEEP_B + SEL_TINT_B).coerceAtMost(1f)
+        }
+
+        val aormArgb = textures.aorm?.sampleArgb(u, v)
+        val ao = if (aormArgb != null) ((aormArgb ushr SHIFT_RED) and BYTE_MASK) / CHANNEL_MAX else 1f
+        val roughness = if (aormArgb != null) ((aormArgb ushr SHIFT_GREEN) and BYTE_MASK) / CHANNEL_MAX else DEFAULT_ROUGHNESS
+        val metallic = if (aormArgb != null) (aormArgb and BYTE_MASK) / CHANNEL_MAX else 0f
+
+        val emArgb = textures.emissive?.sampleArgb(u, v)
+        val emissive = if (emArgb != null) {
+            Vec3(
+                ((emArgb ushr SHIFT_RED) and BYTE_MASK) / CHANNEL_MAX,
+                ((emArgb ushr SHIFT_GREEN) and BYTE_MASK) / CHANNEL_MAX,
+                (emArgb and BYTE_MASK) / CHANNEL_MAX,
+            )
+        } else {
+            Vec3.ZERO
+        }
+
+        return when (solo) {
+            PbrChannelSolo.BaseColor -> packFloatRgb(baseR, baseG, baseB)
+            PbrChannelSolo.AmbientOcclusion -> packFloatRgb(ao, ao, ao)
+            PbrChannelSolo.Roughness -> packFloatRgb(roughness, roughness, roughness)
+            PbrChannelSolo.Metallic -> packFloatRgb(metallic, metallic, metallic)
+            PbrChannelSolo.Emissive -> packFloatRgb(emissive.x, emissive.y, emissive.z)
+            PbrChannelSolo.Normal -> packFloatRgb(info.normal.x * HALF + HALF, info.normal.y * HALF + HALF, info.normal.z * HALF + HALF)
+            PbrChannelSolo.Lit -> computeStudioLight(
+                info = info,
+                sample = PbrSurfaceSample(Vec3(baseR, baseG, baseB), roughness, metallic, ao, emissive),
+            )
+        }
     }
 
     private fun readPos(verts: MemorySegment, index: Int): Vec3 {
@@ -299,7 +400,7 @@ class ViewportRenderer {
         val packed = verts.get(ValueLayout.JAVA_INT, index.toLong() * DittoMeshNative.MOONSHINE_VERTEX_BYTES + OFFSET_COLOR)
         var r = ((packed and BYTE_MASK) / CHANNEL_MAX).coerceIn(MIN_ALBEDO, 1f)
         var g = (((packed ushr SHIFT_GREEN) and BYTE_MASK) / CHANNEL_MAX).coerceIn(MIN_ALBEDO, 1f)
-        var b = (((packed ushr SHIFT_BLUE) and BYTE_MASK) / CHANNEL_MAX).coerceIn(MIN_ALBEDO, 1f)
+        var b = (((packed ushr SHIFT_RED) and BYTE_MASK) / CHANNEL_MAX).coerceIn(MIN_ALBEDO, 1f)
         if (r > WHITE_EPS && g > WHITE_EPS && b > WHITE_EPS) {
             r = STUDIO_GRAY_R
             g = STUDIO_GRAY_G
@@ -318,19 +419,39 @@ class ViewportRenderer {
         return Vec3(r, g, b)
     }
 
-    private fun computeStudioLight(base: Vec3, normal: Vec3, viewDir: Vec3, absNdotV: Float): Int {
+    private fun computeStudioLight(info: TriLightInfo, sample: PbrSurfaceSample): Int {
+        val base = sample.base
+        val normal = info.normal
         val keyDot = max(0f, normal.dot(KEY_LIGHT_DIR))
         val fillDot = max(0f, normal.dot(FILL_LIGHT_DIR))
-        val rimTerm = (1f - absNdotV).coerceIn(0f, 1f)
+        val rimTerm = (1f - info.absNdotV).coerceIn(0f, 1f)
         val rim = rimTerm * rimTerm * rimTerm
         val hemi = HALF * (normal.y + 1f)
-        val halfVec = (KEY_LIGHT_DIR + viewDir).normalized()
-        val spec = max(0f, normal.dot(halfVec)).pow(SPEC_POWER) * SPEC_STRENGTH
+        val halfVec = (KEY_LIGHT_DIR + info.viewDir).normalized()
+        val rough = sample.roughness.coerceIn(0f, 1f)
+        val metal = sample.metallic.coerceIn(0f, 1f)
+        val shininess = MIN_SPEC_POWER + (1f - rough) * SPEC_POWER_RANGE
+        val specStrength = SPEC_STRENGTH * (1f - rough * HALF) * (1f + metal * HALF)
+        val spec = max(0f, normal.dot(halfVec)).pow(shininess) * specStrength
+        val aoScale = MIN_AO + (1f - MIN_AO) * sample.ao
 
-        val litR = (base.x * (AMBIENT_R + HEMI_R * hemi + KEY_R * keyDot + FILL_R * fillDot) + spec + rim * RIM_R).coerceIn(0f, 1f)
-        val litG = (base.y * (AMBIENT_G + HEMI_G * hemi + KEY_G * keyDot + FILL_G * fillDot) + spec + rim * RIM_G).coerceIn(0f, 1f)
-        val litB = (base.z * (AMBIENT_B + HEMI_B * hemi + KEY_B * keyDot + FILL_B * fillDot) + spec + rim * RIM_B).coerceIn(0f, 1f)
-        return packArgb((litR * CHANNEL_MAX).toInt(), (litG * CHANNEL_MAX).toInt(), (litB * CHANNEL_MAX).toInt())
+        val specR = spec * (1f - metal + metal * base.x)
+        val specG = spec * (1f - metal + metal * base.y)
+        val specB = spec * (1f - metal + metal * base.z)
+        val em = sample.emissive
+        val litR = (
+            base.x * (AMBIENT_R + HEMI_R * hemi + KEY_R * keyDot + FILL_R * fillDot) * aoScale + specR + rim * RIM_R +
+                em.x * EMISSIVE_BOOST
+            ).coerceIn(0f, 1f)
+        val litG = (
+            base.y * (AMBIENT_G + HEMI_G * hemi + KEY_G * keyDot + FILL_G * fillDot) * aoScale + specG + rim * RIM_G +
+                em.y * EMISSIVE_BOOST
+            ).coerceIn(0f, 1f)
+        val litB = (
+            base.z * (AMBIENT_B + HEMI_B * hemi + KEY_B * keyDot + FILL_B * fillDot) * aoScale + specB + rim * RIM_B +
+                em.z * EMISSIVE_BOOST
+            ).coerceIn(0f, 1f)
+        return packFloatRgb(litR, litG, litB)
     }
 
     private fun drawOverlayEdges(ctx: FrameContext, overlay: EditOverlayView, meshSelected: Boolean) {
@@ -355,8 +476,7 @@ class ViewportRenderer {
         }
     }
 
-    private fun isEdgeVisible(a: Int, b: Int): Boolean =
-        a in projX.indices && b in projX.indices && projW[a] > CLIP_W_EPS && projW[b] > CLIP_W_EPS
+    private fun isEdgeVisible(a: Int, b: Int): Boolean = a in projX.indices && b in projX.indices && projInvW[a] > 0f && projInvW[b] > 0f
 
     private fun drawLine3D(ctx: FrameContext, a: Vec3, b: Vec3, argb: Int, depthTest: Boolean) {
         val pA = projectPoint(ctx, a) ?: return
@@ -409,6 +529,9 @@ class ViewportRenderer {
         return packArgb(r, g, b)
     }
 
+    private fun packFloatRgb(r: Float, g: Float, b: Float): Int =
+        packArgb((r * CHANNEL_MAX).toInt(), (g * CHANNEL_MAX).toInt(), (b * CHANNEL_MAX).toInt())
+
     private fun packArgb(r: Int, g: Int, b: Int): Int = (BYTE_MASK shl SHIFT_ALPHA) or (r shl SHIFT_RED) or (g shl SHIFT_GREEN) or b
 
     private companion object {
@@ -429,6 +552,8 @@ class ViewportRenderer {
         const val OFFSET_Y = 4L
         const val OFFSET_Z = 8L
         const val OFFSET_COLOR = 20L
+        const val OFFSET_UV0_U = 24L
+        const val OFFSET_UV0_V = 28L
         const val TRI_STRIDE_BYTES = 12L
         const val EDGE_PAIR_BYTES = 8L
 
@@ -453,10 +578,10 @@ class ViewportRenderer {
         const val SHIFT_ALPHA = 24
         const val SHIFT_RED = 16
         const val SHIFT_GREEN = 8
-        const val SHIFT_BLUE = 16
         const val CHANNEL_MAX = 255f
         const val MIN_ALBEDO = 0.08f
         const val WHITE_EPS = 0.98f
+        const val DEFAULT_ALBEDO_ARGB = 0xFFBCC2CC.toInt()
 
         const val BG_TOP_R = 34f
         const val BG_TOP_G = 38f
@@ -480,23 +605,27 @@ class ViewportRenderer {
 
         val KEY_LIGHT_DIR = Vec3(0.577f, 0.660f, 0.480f).normalized()
         val FILL_LIGHT_DIR = Vec3(-0.680f, 0.280f, -0.678f).normalized()
-        const val SPEC_POWER = 28f
-        const val SPEC_STRENGTH = 0.30f
-        const val AMBIENT_R = 0.20f
-        const val AMBIENT_G = 0.21f
-        const val AMBIENT_B = 0.23f
+        const val DEFAULT_ROUGHNESS = 0.48f
+        const val MIN_SPEC_POWER = 6f
+        const val SPEC_POWER_RANGE = 42f
+        const val SPEC_STRENGTH = 0.34f
+        const val MIN_AO = 0.35f
+        const val EMISSIVE_BOOST = 1.25f
+        const val AMBIENT_R = 0.22f
+        const val AMBIENT_G = 0.23f
+        const val AMBIENT_B = 0.26f
         const val HEMI_R = 0.14f
         const val HEMI_G = 0.15f
-        const val HEMI_B = 0.17f
-        const val KEY_R = 0.72f
-        const val KEY_G = 0.70f
-        const val KEY_B = 0.66f
+        const val HEMI_B = 0.18f
+        const val KEY_R = 0.76f
+        const val KEY_G = 0.74f
+        const val KEY_B = 0.70f
         const val FILL_R = 0.24f
         const val FILL_G = 0.26f
         const val FILL_B = 0.30f
-        const val RIM_R = 0.16f
-        const val RIM_G = 0.18f
-        const val RIM_B = 0.22f
+        const val RIM_R = 0.18f
+        const val RIM_G = 0.20f
+        const val RIM_B = 0.24f
 
         const val AXIS_X_COLOR = 0xFFE05252.toInt()
         const val AXIS_Y_COLOR = 0xFF52C76A.toInt()

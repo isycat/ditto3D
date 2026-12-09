@@ -6,6 +6,7 @@ shortcuts-group = Vue 3D
 panel-hierarchy = Hiérarchie
 panel-inspector = Inspecteur
 panel-materials = Matériaux
+panel-history = Historique
 panel-uv = Éditeur UV
 panel-timeline = Chronologie
 panel-nodes = Graphe de nœuds
@@ -22,7 +23,55 @@ action-subdivide = &Subdiviser
 action-duplicate = &Dupliquer
 action-delete = &Supprimer
 
-inspector-section-transform = Transformation
+tool-select = Sélection
+tool-move = Déplacer
+tool-rotate = Tourner
+tool-scale = Échelle
+tool-sculpt = Sculpter
+tool-apply = Appliquer
+tool-cancel = Annuler
+
+brush-draw = Dessin
+brush-clay = Argile
+brush-inflate = Gonfler
+brush-smooth = Lisser
+brush-grab = Saisir
+brush-crease = Pli
+
+mod-voxel-remesh = Remaillage voxel
+mod-decimate = Décimer
+mod-solidify = Solidifier
+mod-mirror = Miroir
+mod-smooth = Lisser
+
+uv-auto-seams = Coutures auto
+uv-unwrap = Déplier
+uv-smart-project = Projection auto
+uv-pack-udim = Empaqueter
+
+channel-lit = Éclairé
+channel-base-color = Couleur de base
+channel-normal = Normale
+channel-roughness = Rugosité
+channel-metallic = Métallique
+channel-ao = AO
+channel-emissive = Émissif
+material-add-fill = Ajouter calque uni
+material-add-paint = Ajouter calque peinture
+material-bake-maps = Cuire les cartes
+
+skel-add-bone = Ajouter un os
+skel-bind-weights = Lier la peau
+skel-play = Lire
+skel-pause = Pause
+skel-frame = Image
+
+node-noise-sphere = Sphère bruitée
+node-helix-pipe = Tube hélicoïdal
+node-scatter-cubes = Cubes dispersés
+
+inspector-section-transform = Transformation et maillage
+inspector-section-sculpt = Pinceau de sculpture
 inspector-section-display = Affichage
 inspector-section-readouts = Mesures
 inspector-field-name = Nom
@@ -42,10 +91,11 @@ shading-xray = Rayons X
 
 hierarchy-search = Filtrer la scène...
 hierarchy-empty = Aucun maillage dans la scène.
+history-empty = Aucune modification enregistrée.
 materials-empty = Ajoutez un calque de matériau pour peindre couleur, rugosité et hauteur.
 uv-empty = Sélectionnez un maillage pour inspecter ses UV.
-timeline-empty = Ajoutez une action de squelette pour animer les poses.
-nodes-empty = Reliez des nœuds de géométrie ou de matériau.
+timeline-empty = Ajoutez un os de squelette pour animer le maillage actif.
+nodes-empty = Exécutez un graphe procédural pour générer de la géométrie.
 
 pref-viewport-title = Vue 3D
 pref-viewport-desc = Projection, ombrage studio, grille du monde et navigation orbitale.

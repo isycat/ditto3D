@@ -1,13 +1,29 @@
 package com.isycat.ditto3d.editor
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.unit.dp
+import com.isycat.ditto3d.core.ActiveToolKind
+import com.isycat.ditto3d.core.ActiveToolState
 import com.isycat.ditto3d.core.Ditto3dKeys
+import com.isycat.ditto3d.core.GizmoMode
 import com.isycat.ditto3d.core.JvmSceneActor
 import com.isycat.ditto3d.core.NumberFormatter
 import com.isycat.ditto3d.core.OrbitCamera
@@ -17,9 +33,18 @@ import com.isycat.ditto3d.core.SceneObjectInfo
 import com.isycat.ditto3d.core.ShadingMode
 import com.isycat.ditto3d.core.ViewPreset
 import com.isycat.ditto3d.i18n.Ditto3dStrings
+import com.isycat.ditto3d.kernel.BrushDabParams
+import com.isycat.ditto3d.kernel.BrushKind
+import com.isycat.ditto3d.kernel.DabPoint
+import com.isycat.ditto3d.kernel.DittoSceneMaterialStack
+import com.isycat.ditto3d.kernel.DittoSceneRig
+import com.isycat.ditto3d.kernel.MeshMode
 import com.isycat.ditto3d.kernel.RayQuery
 import com.isycat.ditto3d.viewport.Ditto3dViewport
+import com.isycat.ditto3d.viewport.PbrChannelSolo
+import com.isycat.ditto3d.viewport.PbrTextureSet
 import com.isycat.ditto3d.viewport.RenderMeshInput
+import com.isycat.ditto3d.viewport.UvCanvasRenderer
 import com.isycat.ditto3d.viewport.ViewportRenderer
 import com.isycat.ditto3d.viewport.toViewportImageBitmap
 import com.isycat.editormodule.Command
@@ -34,11 +59,17 @@ import toolkit.ui.Icons
 import toolkit.ui.MenuItem
 import toolkit.ui.model.Edit
 import toolkit.ui.model.UndoStack
+import java.nio.file.Path
+
+data class MaterialLayerItem(val id: Int, val name: String, val kind: String, val visible: Boolean = true, val opacity: Float = 1f)
+
+data class SkeletonBoneItem(val id: Int, val name: String, val parentId: Int)
 
 /**
  * Standard [EditorDocument] backed by a dedicated [JvmSceneActor] (`dittomesh` off-heap scene).
  *
- * All native geometry ops, FBX/GLB imports, raycasts, and viewport rasterization run off the UI thread.
+ * All native geometry ops, FBX/GLB imports, sculpting, UV unwrapping, raycasting, and PBR
+ * viewport rasterization run off the UI thread.
  */
 class Ditto3dDocument(
     internal val context: DocumentContext,
@@ -48,6 +79,9 @@ class Ditto3dDocument(
 ) : EditorDocument {
     internal val actor = JvmSceneActor()
     private val renderer = ViewportRenderer()
+    internal var texturesByMesh: Map<Long, PbrTextureSet> = emptyMap()
+    internal var materialStack: DittoSceneMaterialStack? = null
+    internal var rig: DittoSceneRig? = null
 
     var filePath: FilePath by mutableStateOf(initialFile)
         internal set
@@ -58,6 +92,24 @@ class Ditto3dDocument(
     var frameBitmap: ImageBitmap? by mutableStateOf(null)
         private set
 
+    var uvBitmap: ImageBitmap? by mutableStateOf(null)
+        internal set
+
+    var channelSolo: PbrChannelSolo by mutableStateOf(PbrChannelSolo.Lit)
+        internal set
+
+    var activeBrush: BrushKind by mutableStateOf(BrushKind.Draw)
+        internal set
+
+    var materialLayers: List<MaterialLayerItem> by mutableStateOf(emptyList())
+        internal set
+
+    var skeletonBones: List<SkeletonBoneItem> by mutableStateOf(emptyList())
+        internal set
+
+    var currentFrame: Int by mutableStateOf(1)
+        internal set
+
     var statusText: String by mutableStateOf(Ditto3dStrings.statusReady())
         internal set
 
@@ -66,6 +118,7 @@ class Ditto3dDocument(
 
     val actions: Ditto3dDocumentActions = Ditto3dDocumentActions(this)
     val view: Ditto3dViewActions = Ditto3dViewActions(this)
+    val studio: Ditto3dStudioActions = Ditto3dStudioActions(this)
 
     override val file: FilePath get() = filePath
 
@@ -114,8 +167,9 @@ class Ditto3dDocument(
         actions.loadInitialPrimitive(kind)
     }
 
-    suspend fun loadBytesSync(extension: String, name: String, bytes: ByteArray) {
+    suspend fun loadBytesSync(extension: String, name: String, bytes: ByteArray, sourcePath: Path? = null) {
         statusText = Ditto3dStrings.statusLoading()
+        val textures = sourcePath?.let { PbrTextureSet.discoverBeside(it) } ?: PbrTextureSet()
         val imported = actor.runOnKernel { scene ->
             val id = scene.interchange.importBytes(extension, bytes)
             check(id > 0L) { "Failed to import .$extension file: $name" }
@@ -129,15 +183,21 @@ class Ditto3dDocument(
                 bounds = summary.bounds,
             )
         }
+        if (textures.hasAny) {
+            texturesByMesh = texturesByMesh + (imported.id to textures)
+        }
         state = state.withAddedObject(imported, select = true)
             .let { it.copy(camera = it.camera.frameBounds(imported.bounds)) }
         statusText = Ditto3dStrings.statusReady()
         requestRender()
+        studio.refreshUvPreview()
     }
 
     fun requestRender() {
         val ticket = actor.nextRevision()
         val snapshotState = state
+        val solo = channelSolo
+        val texMap = texturesByMesh
         val w = viewportWidthPx
         val h = viewportHeightPx
         context.scope.launch {
@@ -153,7 +213,13 @@ class Ditto3dDocument(
                     } else {
                         null
                     }
-                    RenderMeshInput(id = id, renderView = rv, overlayView = ov, selected = id in snapshotState.selectedIds)
+                    RenderMeshInput(
+                        id = id,
+                        renderView = rv,
+                        overlayView = ov,
+                        selected = id in snapshotState.selectedIds,
+                        textures = texMap[id] ?: PbrTextureSet(),
+                    )
                 }
                 val gizmoOrigin = snapshotState.activeObject()?.bounds?.center
                 val pixels = renderer.render(
@@ -165,6 +231,7 @@ class Ditto3dDocument(
                     showGrid = snapshotState.viewportPrefs.showGrid,
                     showWireframeOverlay = snapshotState.viewportPrefs.showWireframeOverlay,
                     gizmoOrigin = gizmoOrigin,
+                    channelSolo = solo,
                 )
                 pixels.toViewportImageBitmap(w, h)
             }
@@ -204,6 +271,10 @@ class Ditto3dDocument(
 
     override val keyActions: List<KeyAction>
         get() = listOf(
+            KeyAction(Ditto3dKeys.toolMove) { view.setGizmoMode(GizmoMode.Move) },
+            KeyAction(Ditto3dKeys.toolRotate) { view.setGizmoMode(GizmoMode.Rotate) },
+            KeyAction(Ditto3dKeys.toolScale) { view.setGizmoMode(GizmoMode.Scale) },
+            KeyAction(Ditto3dKeys.sculptToggle) { studio.toggleSculptTool() },
             KeyAction(Ditto3dKeys.frameSelection) { view.frameSelection() },
             KeyAction(Ditto3dKeys.toggleWireframe) { view.toggleWireframeOverlay() },
             KeyAction(Ditto3dKeys.toggleXRay) { view.toggleXRay() },
@@ -226,41 +297,65 @@ class Ditto3dDocument(
     override fun Content(modifier: Modifier) {
         val active = state.activeObject()
         val hud = if (active != null) {
-            "${active.name}  •  ${NumberFormatter.count(active.triangleCount)} tris"
+            val modeLabel = if (state.activeTool.isOpen) "  •  ${state.activeTool.kind.name}" else ""
+            "${active.name}  •  ${NumberFormatter.count(active.triangleCount)} tris$modeLabel"
         } else {
             statusText
         }
-        Ditto3dViewport(
-            frameBitmap = frameBitmap,
-            camera = state.camera,
-            headsUpText = hud,
-            onViewportResize = { w, h ->
-                if (w != viewportWidthPx || h != viewportHeightPx) {
-                    viewportWidthPx = w
-                    viewportHeightPx = h
-                    requestRender()
-                }
-            },
-            onOrbit = { dyaw, dpitch -> view.updateCamera { it.orbit(dyaw, dpitch) } },
-            onPan = { dx, dy -> view.updateCamera { it.pan(dx, dy) } },
-            onZoom = { factor -> view.updateCamera { it.zoom(factor) } },
-            onSnapView = { preset -> view.snapCamera(preset) },
-            onPrimaryPick = { nx, ny, shift -> pickAt(nx, ny, shift) },
-            modifier = modifier,
-        )
+        Box(modifier = modifier.fillMaxSize()) {
+            Ditto3dViewport(
+                frameBitmap = frameBitmap,
+                camera = state.camera,
+                headsUpText = hud,
+                onViewportResize = { w, h ->
+                    if (w != viewportWidthPx || h != viewportHeightPx) {
+                        viewportWidthPx = w
+                        viewportHeightPx = h
+                        requestRender()
+                    }
+                },
+                onOrbit = { dyaw, dpitch -> view.updateCamera { it.orbit(dyaw, dpitch) } },
+                onPan = { dx, dy -> view.updateCamera { it.pan(dx, dy) } },
+                onZoom = { factor -> view.updateCamera { it.zoom(factor) } },
+                onSnapView = { preset -> view.snapCamera(preset) },
+                onPrimaryPick = { nx, ny, shift -> onViewportPrimaryClick(nx, ny, shift) },
+                modifier = Modifier.fillMaxSize(),
+            )
+            ViewportActionBar(
+                doc = this@Ditto3dDocument,
+                modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 12.dp),
+            )
+        }
     }
 
-    private fun pickAt(normX: Float, normY: Float, additive: Boolean) {
+    private fun onViewportPrimaryClick(normX: Float, normY: Float, additive: Boolean) {
         val aspect = viewportWidthPx.toFloat() / viewportHeightPx.toFloat().coerceAtLeast(1f)
         val ray = state.camera.screenRay(normX, normY, aspect)
+        val sculpting = state.activeTool.kind == ActiveToolKind.SculptDraw
+        val brush = activeBrush
+        val radius = state.brushPrefs.radius
+        val strength = state.brushPrefs.strength
         context.scope.launch {
             val hit = actor.runOnKernel { scene ->
                 scene.views.raycastScene(
                     RayQuery(ray.origin.x, ray.origin.y, ray.origin.z, ray.direction.x, ray.direction.y, ray.direction.z),
                 )
             }
-            if (hit != null && hit.meshId in state.objectsById) {
+            if (hit != null && sculpting) {
+                actor.runOnKernel { scene ->
+                    scene.setMode(hit.meshId, MeshMode.Sculpt)
+                    scene.sculpt.beginStroke(hit.meshId, brush, hit.hit.posX, hit.hit.posY, hit.hit.posZ)
+                    scene.sculpt.dab(
+                        hit.meshId,
+                        DabPoint(hit.hit.posX, hit.hit.posY, hit.hit.posZ, hit.hit.normX, hit.hit.normY, hit.hit.normZ),
+                        BrushDabParams(kind = brush, radius = radius, strength = strength),
+                    )
+                    scene.sculpt.endStroke(hit.meshId)
+                }
+                requestRender()
+            } else if (hit != null && hit.meshId in state.objectsById) {
                 actions.selectObject(hit.meshId, additive = additive)
+                studio.refreshUvPreview()
             } else if (!additive) {
                 state = state.withSelection(emptySet())
                 requestRender()
@@ -269,6 +364,8 @@ class Ditto3dDocument(
     }
 
     override fun close() {
+        materialStack?.close()
+        rig?.close()
         actor.close()
     }
 
@@ -287,6 +384,60 @@ class Ditto3dDocument(
     }
 }
 
+@Composable
+private fun ViewportActionBar(doc: Ditto3dDocument, modifier: Modifier = Modifier) {
+    val colors = toolkit.ui.LocalColors.current
+    val shape = RoundedCornerShape(8.dp)
+    Row(
+        modifier = modifier
+            .clip(shape)
+            .background(colors.panel.copy(alpha = 0.92f))
+            .border(1.dp, colors.border, shape)
+            .padding(horizontal = 8.dp, vertical = 5.dp),
+        horizontalArrangement = Arrangement.spacedBy(5.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        ActionBarChip(Ditto3dStrings.toolSelect(), doc.state.gizmoMode == GizmoMode.Select && !doc.state.activeTool.isOpen) {
+            doc.view.setGizmoMode(GizmoMode.Select)
+        }
+        ActionBarChip(Ditto3dStrings.toolMove(), doc.state.gizmoMode == GizmoMode.Move) {
+            doc.view.setGizmoMode(GizmoMode.Move)
+        }
+        ActionBarChip(Ditto3dStrings.toolRotate(), doc.state.gizmoMode == GizmoMode.Rotate) {
+            doc.view.setGizmoMode(GizmoMode.Rotate)
+        }
+        ActionBarChip(Ditto3dStrings.toolScale(), doc.state.gizmoMode == GizmoMode.Scale) {
+            doc.view.setGizmoMode(GizmoMode.Scale)
+        }
+        ActionBarChip(Ditto3dStrings.toolSculpt(), doc.state.activeTool.kind == ActiveToolKind.SculptDraw) {
+            doc.studio.toggleSculptTool()
+        }
+        ActionBarChip(Ditto3dDocument.stripMnemonic(Ditto3dStrings.actionSubdivide()), selected = false) {
+            doc.actions.subdivideActive()
+        }
+        ActionBarChip(Ditto3dDocument.stripMnemonic(Ditto3dStrings.actionFrameSelection()), selected = false) {
+            doc.view.frameSelection()
+        }
+    }
+}
+
+@Composable
+private fun ActionBarChip(label: String, selected: Boolean, onClick: () -> Unit) {
+    val colors = toolkit.ui.LocalColors.current
+    val type = toolkit.ui.LocalType.current
+    val shape = RoundedCornerShape(5.dp)
+    Box(
+        modifier = Modifier
+            .clip(shape)
+            .background(if (selected) colors.accent else colors.panelRaised)
+            .border(1.dp, if (selected) colors.accentStrong else colors.border, shape)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 9.dp, vertical = 4.dp),
+    ) {
+        BasicText(text = label, style = type.small.copy(color = colors.text))
+    }
+}
+
 class Ditto3dDocumentActions internal constructor(private val doc: Ditto3dDocument) {
     fun loadInitialPrimitive(kind: String = "cube") {
         doc.context.scope.launch {
@@ -294,6 +445,7 @@ class Ditto3dDocumentActions internal constructor(private val doc: Ditto3dDocume
             doc.state = doc.state.withAddedObject(info, select = true)
                 .let { it.copy(camera = it.camera.frameBounds(info.bounds)) }
             doc.requestRender()
+            doc.studio.refreshUvPreview()
         }
     }
 
@@ -307,6 +459,7 @@ class Ditto3dDocumentActions internal constructor(private val doc: Ditto3dDocume
                     override fun apply() {
                         doc.state = doc.state.withAddedObject(info, select = true)
                         doc.requestRender()
+                        doc.studio.refreshUvPreview()
                     }
 
                     override fun revert() {
@@ -348,6 +501,7 @@ class Ditto3dDocumentActions internal constructor(private val doc: Ditto3dDocume
         val next = if (additive) doc.state.selectedIds + id else setOf(id)
         doc.state = doc.state.withSelection(next, activeId = id)
         doc.requestRender()
+        doc.studio.refreshUvPreview()
     }
 
     fun toggleVisibility(id: Long) {
@@ -365,21 +519,19 @@ class Ditto3dDocumentActions internal constructor(private val doc: Ditto3dDocume
     }
 
     fun subdivideActive() {
-        val id = doc.state.activeObjectId ?: return
-        doc.context.scope.launch {
-            val summary = doc.actor.runOnKernel { scene ->
-                scene.edit.subdivideCatmullClark(id, 1)
-                doc.actor.summarizeSync(scene, id)
+        runMeshModifier("Subdivide") { scene, id -> scene.edit.subdivideCatmullClark(id, 1) }
+    }
+
+    fun applyModifier(kind: String) {
+        runMeshModifier(kind) { scene, id ->
+            when (kind) {
+                "voxel" -> scene.modifiers.voxelRemesh(id)
+                "decimate" -> scene.modifiers.decimate(id)
+                "solidify" -> scene.modifiers.solidify(id)
+                "mirror" -> scene.modifiers.mirror(id)
+                "smooth" -> scene.modifiers.smoothVertices(id)
+                else -> scene.edit.subdivideCatmullClark(id, 1)
             }
-            doc.state = doc.state.withUpdatedObject(id) {
-                it.copy(
-                    vertexCount = summary.vertexCount,
-                    triangleCount = summary.triangleCount,
-                    edgeCount = summary.edgeCount,
-                    bounds = summary.bounds,
-                )
-            }
-            doc.requestRender()
         }
     }
 
@@ -441,6 +593,27 @@ class Ditto3dDocumentActions internal constructor(private val doc: Ditto3dDocume
         )
     }
 
+    private fun runMeshModifier(label: String, op: (com.isycat.ditto3d.kernel.DittoScene, Long) -> Any) {
+        val id = doc.state.activeObjectId ?: return
+        doc.context.scope.launch {
+            val summary = doc.actor.runOnKernel { scene ->
+                op(scene, id)
+                doc.actor.summarizeSync(scene, id)
+            }
+            doc.state = doc.state.withUpdatedObject(id) {
+                it.copy(
+                    vertexCount = summary.vertexCount,
+                    triangleCount = summary.triangleCount,
+                    edgeCount = summary.edgeCount,
+                    bounds = summary.bounds,
+                )
+            }
+            doc.statusText = "$label: ${NumberFormatter.count(summary.triangleCount)} tris"
+            doc.requestRender()
+            doc.studio.refreshUvPreview()
+        }
+    }
+
     private suspend fun createPrimitiveInfo(kind: String, name: String): SceneObjectInfo = doc.actor.runOnKernel { scene ->
         val id = when (kind) {
             "sphere" -> scene.primitives.createUvSphere()
@@ -462,8 +635,18 @@ class Ditto3dDocumentActions internal constructor(private val doc: Ditto3dDocume
 }
 
 class Ditto3dViewActions internal constructor(private val doc: Ditto3dDocument) {
+    fun setGizmoMode(mode: GizmoMode) {
+        doc.state = doc.state.copy(gizmoMode = mode, activeTool = ActiveToolState())
+        doc.requestRender()
+    }
+
     fun updateShading(shading: ShadingMode) {
         doc.state = doc.state.copy(viewportPrefs = doc.state.viewportPrefs.copy(shading = shading))
+        doc.requestRender()
+    }
+
+    fun setChannelSolo(solo: PbrChannelSolo) {
+        doc.channelSolo = solo
         doc.requestRender()
     }
 
@@ -513,5 +696,156 @@ class Ditto3dViewActions internal constructor(private val doc: Ditto3dDocument) 
     fun updateCamera(transform: (OrbitCamera) -> OrbitCamera) {
         doc.state = doc.state.copy(camera = transform(doc.state.camera))
         doc.requestRender()
+    }
+}
+
+/**
+ * Creative-suite operations backed directly by `dittomesh`: Sculpting, UV, Material Layer Stack,
+ * Skeleton rigging, and Geometry Node Graph evaluation.
+ */
+class Ditto3dStudioActions internal constructor(private val doc: Ditto3dDocument) {
+    fun toggleSculptTool() {
+        val next = if (doc.state.activeTool.kind == ActiveToolKind.SculptDraw) {
+            ActiveToolState()
+        } else {
+            ActiveToolState(kind = ActiveToolKind.SculptDraw)
+        }
+        doc.state = doc.state.copy(activeTool = next)
+    }
+
+    fun selectBrush(kind: BrushKind) {
+        doc.activeBrush = kind
+        doc.state = doc.state.copy(activeTool = ActiveToolState(kind = ActiveToolKind.SculptDraw))
+    }
+
+    fun runUvAction(action: String) {
+        val id = doc.state.activeObjectId ?: return
+        doc.context.scope.launch {
+            doc.actor.runOnKernel { scene ->
+                when (action) {
+                    "seams" -> scene.uv.autoSeams(id)
+                    "unwrap" -> scene.uv.unwrapSlim(id)
+                    "smart" -> scene.uv.smartProject(id)
+                    "pack" -> scene.uv.packUdim(id)
+                }
+            }
+            refreshUvPreview()
+            doc.requestRender()
+        }
+    }
+
+    fun refreshUvPreview() {
+        val id = doc.state.activeObjectId ?: return
+        val backdrop = doc.texturesByMesh[id]?.baseColor
+        doc.context.scope.launch {
+            val bitmap = doc.actor.runOnKernel { scene ->
+                val overlay = scene.views.syncEditOverlay(id)
+                UvCanvasRenderer.render(UV_PREVIEW_PX, overlay, backdrop)
+            }
+            doc.uvBitmap = bitmap
+        }
+    }
+
+    fun addMaterialLayer(fill: Boolean) {
+        doc.context.scope.launch {
+            val layer = doc.actor.runOnKernel { scene ->
+                val stack = doc.materialStack ?: scene.studio.createMaterialStack().also { doc.materialStack = it }
+                val id = if (fill) {
+                    stack.addFillLayer(FILL_R, FILL_G, FILL_B)
+                } else {
+                    stack.addPaintLayer()
+                }
+                stack.evaluateDirty()
+                val label = if (fill) "Fill Layer ${doc.materialLayers.size + 1}" else "Paint Layer ${doc.materialLayers.size + 1}"
+                MaterialLayerItem(id = id, name = label, kind = if (fill) "Fill" else "Paint")
+            }
+            doc.materialLayers = listOf(layer) + doc.materialLayers
+        }
+    }
+
+    fun toggleMaterialLayer(layerId: Int) {
+        val updated = doc.materialLayers.map {
+            if (it.id == layerId) it.copy(visible = !it.visible) else it
+        }
+        doc.materialLayers = updated
+        val target = updated.firstOrNull { it.id == layerId } ?: return
+        doc.context.scope.launch {
+            doc.actor.runOnKernel {
+                doc.materialStack?.setLayerVisible(layerId, target.visible, target.opacity)
+                doc.materialStack?.evaluateDirty()
+            }
+        }
+    }
+
+    fun bakeMaterialMaps() {
+        val id = doc.state.activeObjectId ?: return
+        doc.context.scope.launch {
+            val ok = doc.actor.runOnKernel { scene ->
+                val stack = doc.materialStack ?: scene.studio.createMaterialStack().also { doc.materialStack = it }
+                stack.bakeMeshMaps(id)
+            }
+            doc.statusText = if (ok) "Mesh maps baked" else "Bake failed"
+        }
+    }
+
+    fun addSkeletonBone() {
+        doc.context.scope.launch {
+            val parentIdx = doc.skeletonBones.lastOrNull()?.id ?: -1
+            val yBase = doc.skeletonBones.size * BONE_STEP_Y
+            val boneId = doc.actor.runOnKernel { scene ->
+                val rig = doc.rig ?: scene.studio.createRig().also { doc.rig = it }
+                rig.addBone(parentIdx, floatArrayOf(0f, yBase, 0f), floatArrayOf(0f, yBase + BONE_STEP_Y, 0f)).toInt()
+            }
+            doc.skeletonBones = doc.skeletonBones + SkeletonBoneItem(boneId, "Bone ${boneId + 1}", parentIdx)
+        }
+    }
+
+    fun bindSkinWeights() {
+        val id = doc.state.activeObjectId ?: return
+        doc.context.scope.launch {
+            val ok = doc.actor.runOnKernel { scene ->
+                val rig = doc.rig ?: return@runOnKernel false
+                rig.computeHeatWeights(id) && rig.evaluateAndSkin(id, useDqs = true)
+            }
+            doc.statusText = if (ok) "Skin bound" else "Add a bone first"
+            doc.requestRender()
+        }
+    }
+
+    fun evaluateNodePreset(preset: String) {
+        doc.context.scope.launch {
+            val info = doc.actor.runOnKernel { scene ->
+                val id = when (preset) {
+                    "helix" -> scene.nodes.evaluateHelixPipe()
+                    "scatter" -> scene.nodes.evaluateScatteredCubes()
+                    else -> scene.nodes.evaluateNoiseSphere()
+                }
+                val summary = doc.actor.summarizeSync(scene, id)
+                SceneObjectInfo(
+                    id = id,
+                    name = when (preset) {
+                        "helix" -> Ditto3dStrings.nodeHelixPipe()
+                        "scatter" -> Ditto3dStrings.nodeScatterCubes()
+                        else -> Ditto3dStrings.nodeNoiseSphere()
+                    },
+                    vertexCount = summary.vertexCount,
+                    triangleCount = summary.triangleCount,
+                    edgeCount = summary.edgeCount,
+                    bounds = summary.bounds,
+                )
+            }
+            doc.state = doc.state.withAddedObject(info, select = true)
+                .let { it.copy(camera = it.camera.frameBounds(info.bounds)) }
+            doc.requestRender()
+            refreshUvPreview()
+        }
+    }
+
+    private companion object {
+        const val UV_PREVIEW_PX = 256
+        const val FILL_R = 0.65f
+        const val FILL_G = 0.52f
+        const val FILL_B = 0.42f
+        const val BONE_STEP_Y = 0.5f
     }
 }

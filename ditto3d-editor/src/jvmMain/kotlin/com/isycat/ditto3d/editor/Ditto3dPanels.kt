@@ -1,5 +1,6 @@
 package com.isycat.ditto3d.editor
 
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -12,20 +13,28 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.unit.dp
 import com.isycat.ditto3d.core.NumberFormatter
 import com.isycat.ditto3d.core.ShadingMode
 import com.isycat.ditto3d.i18n.Ditto3dStrings
+import com.isycat.ditto3d.kernel.BrushKind
+import com.isycat.ditto3d.viewport.PbrChannelSolo
 import com.isycat.editormodule.extension.EditorDocument
 import com.isycat.editormodule.extension.EditorPanel
 import com.isycat.editormodule.extension.PanelPlace
@@ -49,6 +58,7 @@ class SceneHierarchyPanel : EditorPanel<PanelPlace> {
         val doc = place.front as? Ditto3dDocument ?: return
         val colors = LocalColors.current
         val type = LocalType.current
+        var query by remember { mutableStateOf("") }
 
         Column(
             modifier = modifier
@@ -64,10 +74,14 @@ class SceneHierarchyPanel : EditorPanel<PanelPlace> {
                 CompactActionButton("+ Grid") { doc.actions.addPrimitive("grid") }
             }
             Spacer(Modifier.height(4.dp))
-            if (doc.state.order.isEmpty()) {
+            val visibleIds = doc.state.order.filter { id ->
+                val obj = doc.state.objectById(id) ?: return@filter false
+                query.isBlank() || obj.name.contains(query, ignoreCase = true)
+            }
+            if (visibleIds.isEmpty()) {
                 Hint(Ditto3dStrings.hierarchyEmpty())
             } else {
-                for (id in doc.state.order) {
+                for (id in visibleIds) {
                     val obj = doc.state.objectById(id) ?: continue
                     val selected = id in doc.state.selectedIds
                     val rowShape = RoundedCornerShape(4.dp)
@@ -131,6 +145,13 @@ class InspectorPanel : EditorPanel<PanelPlace> {
                 .verticalScroll(rememberScrollState()),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
+            if (doc.state.activeTool.isOpen) {
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    ShadingChip(Ditto3dStrings.toolApply(), selected = true) { doc.studio.toggleSculptTool() }
+                    CompactActionButton(Ditto3dStrings.toolCancel()) { doc.studio.toggleSculptTool() }
+                }
+            }
+
             // Controls strictly precede read-only readouts.
             InspectorHeading(Ditto3dStrings.inspectorSectionDisplay())
             Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -156,6 +177,22 @@ class InspectorPanel : EditorPanel<PanelPlace> {
                 }
             }
 
+            InspectorHeading(Ditto3dStrings.inspectorSectionSculpt())
+            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                ShadingChip(Ditto3dStrings.brushDraw(), doc.activeBrush == BrushKind.Draw) {
+                    doc.studio.selectBrush(BrushKind.Draw)
+                }
+                ShadingChip(Ditto3dStrings.brushClay(), doc.activeBrush == BrushKind.Clay) {
+                    doc.studio.selectBrush(BrushKind.Clay)
+                }
+                ShadingChip(Ditto3dStrings.brushInflate(), doc.activeBrush == BrushKind.Inflate) {
+                    doc.studio.selectBrush(BrushKind.Inflate)
+                }
+                ShadingChip(Ditto3dStrings.brushSmooth(), doc.activeBrush == BrushKind.Smooth) {
+                    doc.studio.selectBrush(BrushKind.Smooth)
+                }
+            }
+
             if (active == null) {
                 Hint(Ditto3dStrings.inspectorNoSelection())
             } else {
@@ -164,11 +201,22 @@ class InspectorPanel : EditorPanel<PanelPlace> {
                     CompactActionButton(Ditto3dDocument.stripMnemonic(Ditto3dStrings.actionSubdivide())) {
                         doc.actions.subdivideActive()
                     }
+                    CompactActionButton(Ditto3dStrings.modVoxelRemesh()) {
+                        doc.actions.applyModifier("voxel")
+                    }
+                    CompactActionButton(Ditto3dStrings.modDecimate()) {
+                        doc.actions.applyModifier("decimate")
+                    }
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    CompactActionButton(Ditto3dStrings.modSolidify()) {
+                        doc.actions.applyModifier("solidify")
+                    }
+                    CompactActionButton(Ditto3dStrings.modMirror()) {
+                        doc.actions.applyModifier("mirror")
+                    }
                     CompactActionButton(Ditto3dDocument.stripMnemonic(Ditto3dStrings.actionDuplicate())) {
                         doc.actions.duplicateActive()
-                    }
-                    CompactActionButton(Ditto3dDocument.stripMnemonic(Ditto3dStrings.actionFrameSelection())) {
-                        doc.view.frameSelection()
                     }
                 }
                 KeyValueRow(
@@ -200,7 +248,90 @@ class MaterialLayersPanel : EditorPanel<PanelPlace> {
 
     @Composable
     override fun Content(place: PanelPlace, modifier: Modifier) {
-        PlaceholderPanelBody(Ditto3dStrings.materialsEmpty(), modifier)
+        val doc = place.front as? Ditto3dDocument ?: return
+        val colors = LocalColors.current
+        val type = LocalType.current
+
+        Column(
+            modifier = modifier.fillMaxSize().background(colors.panel).padding(8.dp).verticalScroll(rememberScrollState()),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                ShadingChip(Ditto3dStrings.channelLit(), doc.channelSolo == PbrChannelSolo.Lit) {
+                    doc.view.setChannelSolo(PbrChannelSolo.Lit)
+                }
+                ShadingChip(Ditto3dStrings.channelBaseColor(), doc.channelSolo == PbrChannelSolo.BaseColor) {
+                    doc.view.setChannelSolo(PbrChannelSolo.BaseColor)
+                }
+                ShadingChip(Ditto3dStrings.channelRoughness(), doc.channelSolo == PbrChannelSolo.Roughness) {
+                    doc.view.setChannelSolo(PbrChannelSolo.Roughness)
+                }
+                ShadingChip(Ditto3dStrings.channelEmissive(), doc.channelSolo == PbrChannelSolo.Emissive) {
+                    doc.view.setChannelSolo(PbrChannelSolo.Emissive)
+                }
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                CompactActionButton(Ditto3dStrings.materialAddFill()) { doc.studio.addMaterialLayer(fill = true) }
+                CompactActionButton(Ditto3dStrings.materialAddPaint()) { doc.studio.addMaterialLayer(fill = false) }
+                CompactActionButton(Ditto3dStrings.materialBakeMaps()) { doc.studio.bakeMaterialMaps() }
+            }
+            if (doc.materialLayers.isEmpty()) {
+                Hint(Ditto3dStrings.materialsEmpty())
+            } else {
+                for (layer in doc.materialLayers) {
+                    val shape = RoundedCornerShape(4.dp)
+                    Row(
+                        modifier = Modifier.fillMaxWidth().clip(shape).background(colors.panelRaised)
+                            .border(1.dp, colors.border, shape).padding(horizontal = 8.dp, vertical = 5.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        BasicText(layer.name, style = type.body.copy(color = colors.text), modifier = Modifier.weight(1f))
+                        BasicText(
+                            text = if (layer.visible) "ON" else "OFF",
+                            style = type.small.copy(color = colors.textSecondary),
+                            modifier = Modifier.clickable { doc.studio.toggleMaterialLayer(layer.id) }.padding(horizontal = 6.dp),
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+class HistoryPanel : EditorPanel<PanelPlace> {
+    override val id: String = "ditto3d.history"
+    override val title: String get() = Ditto3dStrings.panelHistory()
+    override val icon: ImageVector get() = Icons.Clock
+    override val side: PanelSide = PanelSide.RIGHT
+
+    override fun showsBeside(front: EditorDocument): Boolean = front is Ditto3dDocument
+
+    @Composable
+    override fun Content(place: PanelPlace, modifier: Modifier) {
+        val doc = place.front as? Ditto3dDocument ?: return
+        val colors = LocalColors.current
+        val type = LocalType.current
+        val steps = doc.undo.history
+
+        Column(
+            modifier = modifier.fillMaxSize().background(colors.panel).padding(8.dp).verticalScroll(rememberScrollState()),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            if (steps.isEmpty()) {
+                Hint(Ditto3dStrings.historyEmpty())
+            } else {
+                steps.forEachIndexed { idx, edit ->
+                    val shape = RoundedCornerShape(4.dp)
+                    Row(
+                        modifier = Modifier.fillMaxWidth().clip(shape).background(colors.panelRaised)
+                            .clickable { doc.undo.jumpTo(idx + 1) }
+                            .padding(horizontal = 8.dp, vertical = 5.dp),
+                    ) {
+                        BasicText("${idx + 1}. ${edit.name}", style = type.body.copy(color = colors.text))
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -214,7 +345,31 @@ class UvViewportPanel : EditorPanel<PanelPlace> {
 
     @Composable
     override fun Content(place: PanelPlace, modifier: Modifier) {
-        PlaceholderPanelBody(Ditto3dStrings.uvEmpty(), modifier)
+        val doc = place.front as? Ditto3dDocument ?: return
+        val colors = LocalColors.current
+
+        Row(
+            modifier = modifier.fillMaxSize().background(colors.panel).padding(8.dp),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            val bmp = doc.uvBitmap
+            if (bmp != null) {
+                Image(
+                    bitmap = bmp,
+                    contentDescription = null,
+                    contentScale = ContentScale.Fit,
+                    modifier = Modifier.size(180.dp).border(1.dp, colors.border),
+                )
+            } else {
+                Hint(Ditto3dStrings.uvEmpty())
+            }
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                CompactActionButton(Ditto3dStrings.uvAutoSeams()) { doc.studio.runUvAction("seams") }
+                CompactActionButton(Ditto3dStrings.uvUnwrap()) { doc.studio.runUvAction("unwrap") }
+                CompactActionButton(Ditto3dStrings.uvSmartProject()) { doc.studio.runUvAction("smart") }
+                CompactActionButton(Ditto3dStrings.uvPackUdim()) { doc.studio.runUvAction("pack") }
+            }
+        }
     }
 }
 
@@ -228,7 +383,27 @@ class TimelineNlaPanel : EditorPanel<PanelPlace> {
 
     @Composable
     override fun Content(place: PanelPlace, modifier: Modifier) {
-        PlaceholderPanelBody(Ditto3dStrings.timelineEmpty(), modifier)
+        val doc = place.front as? Ditto3dDocument ?: return
+        val colors = LocalColors.current
+        val type = LocalType.current
+
+        Column(
+            modifier = modifier.fillMaxSize().background(colors.panel).padding(8.dp).verticalScroll(rememberScrollState()),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                CompactActionButton(Ditto3dStrings.skelAddBone()) { doc.studio.addSkeletonBone() }
+                CompactActionButton(Ditto3dStrings.skelBindWeights()) { doc.studio.bindSkinWeights() }
+                BasicText("${Ditto3dStrings.skelFrame()} ${doc.currentFrame}", style = type.mono.copy(color = colors.textSecondary))
+            }
+            if (doc.skeletonBones.isEmpty()) {
+                Hint(Ditto3dStrings.timelineEmpty())
+            } else {
+                for (bone in doc.skeletonBones) {
+                    BasicText(bone.name, style = type.body.copy(color = colors.text))
+                }
+            }
+        }
     }
 }
 
@@ -242,26 +417,25 @@ class NodeGraphPanel : EditorPanel<PanelPlace> {
 
     @Composable
     override fun Content(place: PanelPlace, modifier: Modifier) {
-        PlaceholderPanelBody(Ditto3dStrings.nodesEmpty(), modifier)
+        val doc = place.front as? Ditto3dDocument ?: return
+        val colors = LocalColors.current
+
+        Column(
+            modifier = modifier.fillMaxSize().background(colors.panel).padding(8.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                CompactActionButton(Ditto3dStrings.nodeNoiseSphere()) { doc.studio.evaluateNodePreset("noise") }
+                CompactActionButton(Ditto3dStrings.nodeHelixPipe()) { doc.studio.evaluateNodePreset("helix") }
+                CompactActionButton(Ditto3dStrings.nodeScatterCubes()) { doc.studio.evaluateNodePreset("scatter") }
+            }
+            Hint(Ditto3dStrings.nodesEmpty())
+        }
     }
 }
 
 @Composable
-private fun PlaceholderPanelBody(hintText: String, modifier: Modifier) {
-    val colors = LocalColors.current
-    Box(
-        modifier = modifier
-            .fillMaxSize()
-            .background(colors.panel)
-            .padding(12.dp),
-        contentAlignment = Alignment.TopStart,
-    ) {
-        Hint(hintText)
-    }
-}
-
-@Composable
-private fun CompactActionButton(label: String, onClick: () -> Unit) {
+internal fun CompactActionButton(label: String, onClick: () -> Unit) {
     val colors = LocalColors.current
     val type = LocalType.current
     val shape = RoundedCornerShape(4.dp)
@@ -278,7 +452,7 @@ private fun CompactActionButton(label: String, onClick: () -> Unit) {
 }
 
 @Composable
-private fun ShadingChip(label: String, selected: Boolean, onClick: () -> Unit) {
+internal fun ShadingChip(label: String, selected: Boolean, onClick: () -> Unit) {
     val colors = LocalColors.current
     val type = LocalType.current
     val shape = RoundedCornerShape(4.dp)
@@ -295,7 +469,7 @@ private fun ShadingChip(label: String, selected: Boolean, onClick: () -> Unit) {
 }
 
 @Composable
-private fun KeyValueRow(label: String, value: String) {
+internal fun KeyValueRow(label: String, value: String) {
     val colors = LocalColors.current
     val type = LocalType.current
     Row(
