@@ -1,26 +1,80 @@
 package com.isycat.ditto3d.app
 
-import androidx.compose.ui.graphics.Color
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.withFrameNanos
 import com.isycat.ditto3d.i18n.Ditto3dStrings
-import com.isycat.editormodule.frame.runEditor
+import com.isycat.editormodule.Command
+import com.isycat.editormodule.Log
+import com.isycat.editormodule.extension.EditorExtension
+import com.isycat.editormodule.frame.HostWindows
+import com.isycat.editormodule.frame.SystemDialogs
+import com.isycat.editormodule.frame.rememberHostWindowState
 import com.isycat.editormodule.host.EditorProgram
+import com.isycat.editormodule.host.HostDocuments
+import com.isycat.editormodule.host.HostExtensions
+import com.isycat.editormodule.host.HostSettings
+import com.isycat.editormodule.host.systemHost
+import kotlinx.coroutines.delay
+import toolkit.crash.Crashes
+import toolkit.files.Preferences
+import toolkit.files.Product
+import toolkit.files.filePath
+import toolkit.shell.AppUserModel
+import toolkit.shell.Outside
+import toolkit.ui.EditorTheme
+import toolkit.ui.FirstPicture
 import toolkit.ui.Icons
+import toolkit.ui.InterfaceSetup
+import toolkit.ui.LastCrashNotice
+import toolkit.ui.LocalAppIcon
+import toolkit.ui.OffScreen
+import toolkit.ui.OpeningCard
+import toolkit.ui.SwingPainting
+import toolkit.ui.drawnIcon
+import toolkit.ui.host.PrivateDesktop
+import toolkit.ui.host.runApplication
+import java.nio.file.Files
+import java.nio.file.Path
+import java.nio.file.StandardCopyOption
+import java.util.ServiceLoader
+import java.util.concurrent.CompletableFuture
+import javax.swing.SwingUtilities
+import kotlin.system.exitProcess
 
-private val DITTO3D_ACCENT = Color(0xFF4A9EFF)
+private const val OPENING_TIMINGS = "ditto3d-opening-times.txt"
+private const val SPLASH_LOGO_SIZE = 256
+private const val MILLIS_PER_SECOND = 1000.0
+private val QUIET_SPLASH_FLAGS = listOf("--smoke", "--capture", "--ui-capture", "--write-splash")
 
 fun buildDitto3dProgram(): EditorProgram = EditorProgram(
-    id = "ditto3d",
+    id = Ditto3dBrand.PRODUCT_ID,
     name = Ditto3dStrings.appName(),
     icon = Icons.Model,
-    accent = DITTO3D_ACCENT,
+    accent = Ditto3dBrand.ACCENT_COMPOSE,
     start = { documents -> Ditto3dStartPage(documents) },
 )
 
 fun main(args: Array<String>) {
+    Product.start(Ditto3dBrand.PRODUCT_ID, Ditto3dBrand.COMPANY)
     val cli = HeadlessCliOptions.parse(args)
+    if (dispatchHeadlessCommand(cli)) return
+    if (cli.offScreen) {
+        PrivateDesktop.startThere(args)?.let { exitProcess(it) }
+    }
+    launchDesktopApp(cli)
+}
+
+private fun dispatchHeadlessCommand(cli: HeadlessCliOptions): Boolean {
+    if (cli.writeSplashDir != null) {
+        writeSplashAssets(cli.writeSplashDir)
+        return true
+    }
     if (cli.smoke) {
         println(HeadlessCli.runSmoke())
-        return
+        return true
     }
     if (cli.captureFile != null) {
         val report = HeadlessCli.runCapture(cli)
@@ -29,16 +83,130 @@ fun main(args: Array<String>) {
                 "(verts=${report.vertexCount}, tris=${report.triangleCount}, " +
                 "textured=${report.textured}, load=${"%.1f".format(report.loadMs)}ms, render=${"%.1f".format(report.renderMs)}ms)",
         )
-        return
+        return true
     }
     if (cli.uiCaptureFile != null) {
         val file = HeadlessCli.runUiCapture(cli)
         println("DITTO3D UI CAPTURE OK -> $file")
-        return
+        return true
     }
+    return false
+}
 
-    runEditor(
-        program = buildDitto3dProgram(),
-        args = cli.forwardArgs,
+private fun writeSplashAssets(dir: Path) {
+    val target = dir.toAbsolutePath().normalize()
+    Files.createDirectories(target)
+    OpeningCard.writeSplash(
+        target,
+        Ditto3dStrings.appName(),
+        Ditto3dBrand.markOnly(SPLASH_LOGO_SIZE),
+        Ditto3dStrings.splashStarting(),
+        Ditto3dBrand.openingLook,
+        QUIET_SPLASH_FLAGS,
+        "--off-screen",
     )
+    copyPrimarySplashPreview(target)
+}
+
+private fun copyPrimarySplashPreview(dir: Path) {
+    val manifest = dir.resolve("splash.txt")
+    if (!Files.isRegularFile(manifest)) return
+    val imageRows = Files.readAllLines(manifest)
+        .map { it.trim() }
+        .filter { it.startsWith("image ") }
+        .map { it.split(' ') }
+    val row100 = imageRows.firstOrNull { it.getOrNull(1) == "100" } ?: imageRows.firstOrNull() ?: return
+    val emptyName = row100.getOrNull(8) ?: return
+    val emptyFile = dir.resolve(emptyName)
+    if (Files.isRegularFile(emptyFile)) {
+        Files.copy(emptyFile, dir.resolve("splash.png"), StandardCopyOption.REPLACE_EXISTING)
+    }
+}
+
+private fun launchDesktopApp(cli: HeadlessCliOptions) {
+    prepareDesktopProcess(cli.offScreen)
+    val program = buildDitto3dProgram()
+    val parts = CompletableFuture.supplyAsync { loadHostParts(program) }
+    val card = showOpeningSplash()
+
+    val appPreferences = if (OffScreen.running) null else Preferences(Product.home().resolve(program.id))
+    val initialFile = cli.openFile?.toAbsolutePath()?.normalize()?.takeIf { Files.isRegularFile(it) }
+
+    runApplication {
+        val scope = rememberCoroutineScope()
+        val state = remember {
+            card.step(Ditto3dStrings.splashOpening())
+            val loaded = parts.join()
+            HostDocuments(
+                program.name,
+                loaded.extensions,
+                Log(),
+                SystemDialogs,
+                scope,
+                appPreferences,
+                loaded.settings,
+                onQuit = ::exitApplication,
+                platform = systemHost,
+            ).also { docs ->
+                initialFile?.let { docs.open(it.filePath) }
+            }
+        }
+        val icon = drawnIcon(Ditto3dBrand::logo)
+        CompositionLocalProvider(LocalAppIcon provides icon) {
+            HostWindows(state, program, rememberHostWindowState(appPreferences), icon) {
+                EditorTheme { LastCrashNotice(program.name) }
+                LaunchedEffect(Unit) {
+                    withFrameNanos {}
+                    card.close()
+                    FirstPicture.drawn()
+                    val quitSeconds = cli.quitAfterSeconds
+                    if (quitSeconds != null) {
+                        delay((quitSeconds * MILLIS_PER_SECOND).toLong().coerceAtLeast(1L))
+                        exitApplication()
+                    }
+                }
+            }
+        }
+    }
+    Crashes.ended()
+    exitProcess(0)
+}
+
+private fun prepareDesktopProcess(offScreen: Boolean) {
+    AppUserModel.claim()
+    Outside.forPerson = true
+    Crashes.install(Ditto3dBrand.PRODUCT_ID)
+    if (offScreen) {
+        System.setProperty("toolkit.offScreen", "true")
+        OffScreen.install()
+    }
+}
+
+private fun showOpeningSplash(): OpeningCard {
+    InterfaceSetup.prepare()
+    SwingUtilities.invokeAndWait(SwingPainting::dark)
+    val card = OpeningCard.show(
+        Ditto3dStrings.appName(),
+        { Ditto3dBrand.markOnly(SPLASH_LOGO_SIZE) },
+        listOf(Ditto3dStrings.splashStarting(), Ditto3dStrings.splashOpening()),
+        Preferences.shared().directory.resolve(OPENING_TIMINGS).takeUnless { OffScreen.running },
+        Ditto3dBrand.openingLook,
+    )
+    SwingUtilities.invokeAndWait(SwingPainting::tiled)
+    FirstPicture.hold()
+    return card
+}
+
+private class LoadedHostParts(val settings: HostSettings<Command>, val extensions: HostExtensions)
+
+private fun loadHostParts(program: EditorProgram): LoadedHostParts {
+    val shared = if (OffScreen.running) null else Preferences.shared()
+    val settings = HostSettings(
+        shared,
+        Command.STANDARD + Command.LEFT_PANELS,
+        program.keyScopes,
+        program.mainView,
+    )
+    val extensions = HostExtensions.of(ServiceLoader.load(EditorExtension::class.java).toList())
+    return LoadedHostParts(settings, extensions)
 }

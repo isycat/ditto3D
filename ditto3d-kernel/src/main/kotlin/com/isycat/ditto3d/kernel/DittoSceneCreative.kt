@@ -178,6 +178,23 @@ class DittoSceneMaterialStack internal constructor(private val scene: DittoScene
 
     fun evaluateDirty(): Boolean = (scene.native.creative.dmMatStackEvaluateDirty.invokeExact(stackPtr) as Int) != 0
 
+    fun layerCount(): Int = scene.native.surface.dmMatStackLayerCount.invokeExact(stackPtr) as Int
+
+    fun packChannelRgba8(channelId: Int = 0, srgb: Boolean = true): ByteArray {
+        val cap = width * height * 4
+        return Arena.ofConfined().use { arena ->
+            val buf = arena.allocate(cap.toLong())
+            val written = scene.native.surface.dmMatStackPackChannelRgba8.invokeExact(
+                stackPtr,
+                channelId,
+                if (srgb) 1 else 0,
+                buf,
+                cap,
+            ) as Int
+            if (written <= 0) ByteArray(0) else buf.asSlice(0L, written.toLong()).toArray(ValueLayout.JAVA_BYTE)
+        }
+    }
+
     override fun close() {
         scene.native.creative.dmMatStackDestroy.invokeExact(stackPtr)
     }
@@ -201,7 +218,9 @@ class DittoSceneStudio internal constructor(private val scene: DittoScene) {
 }
 
 class DittoSceneRig internal constructor(private val scene: DittoScene) : AutoCloseable {
-    private val skelPtr: MemorySegment = scene.native.creative.dmSkeletonCreate.invokeExact() as MemorySegment
+    internal val skelPtr: MemorySegment = scene.native.creative.dmSkeletonCreate.invokeExact() as MemorySegment
+
+    fun boneCount(): Int = scene.native.surface.dmSkeletonBoneCount.invokeExact(skelPtr) as Int
 
     fun addBone(parentIndex: Int, head: FloatArray, tail: FloatArray, roll: Float = 0f): Short =
         scene.native.creative.dmSkeletonAddBone.invokeExact(

@@ -5,6 +5,7 @@ import com.isycat.ditto3d.core.ShadingMode
 import com.isycat.ditto3d.core.Vec3
 import com.isycat.ditto3d.kernel.DittoMeshNative
 import com.isycat.ditto3d.kernel.EditOverlayView
+import com.isycat.ditto3d.kernel.SurfaceRenderView
 import com.isycat.ditto3d.kernel.ZeroCopyRenderView
 import java.awt.image.BufferedImage
 import java.io.File
@@ -21,11 +22,14 @@ import kotlin.math.pow
 
 data class RenderMeshInput(
     val id: Long,
-    val renderView: ZeroCopyRenderView,
+    val surfaceView: SurfaceRenderView,
     val overlayView: EditOverlayView? = null,
+    val overlayRenderView: ZeroCopyRenderView? = null,
     val selected: Boolean = false,
-    val textures: PbrTextureSet = PbrTextureSet(),
-)
+    val materialTextures: List<PbrTextureSet> = emptyList(),
+) {
+    fun textureForSlot(slot: Int): PbrTextureSet = materialTextures.getOrNull(slot) ?: materialTextures.firstOrNull() ?: PbrTextureSet()
+}
 
 private data class FrameContext(
     val width: Int,
@@ -60,6 +64,7 @@ private data class TriLightInfo(
     val u2: Float,
     val v2: Float,
     val flatColor: Int,
+    val selected: Boolean,
 )
 
 /**
@@ -184,28 +189,31 @@ class ViewportRenderer {
     }
 
     private fun renderMesh(ctx: FrameContext, mesh: RenderMeshInput) {
-        val view = mesh.renderView
+        val view = mesh.surfaceView
         if (view.vertexCount <= 0 || view.triCount <= 0) return
         ensureVertexScratch(view.vertexCount)
-        projectVertices(ctx, view)
+        projectVertices(ctx, view.moonshineVertices, view.vertexCount)
 
         if (ctx.shading != ShadingMode.Wireframe) {
             rasterizeTriangles(ctx, mesh)
         }
+        val drawWire = ctx.shading == ShadingMode.Wireframe || ctx.showWireframeOverlay
         val overlay = mesh.overlayView
-        if ((ctx.shading == ShadingMode.Wireframe || ctx.showWireframeOverlay) && overlay != null) {
+        val topoView = mesh.overlayRenderView
+        if (drawWire && overlay != null && topoView != null) {
+            ensureVertexScratch(topoView.vertexCount)
+            projectVertices(ctx, topoView.moonshineVertices, topoView.vertexCount)
             drawOverlayEdges(ctx, overlay, mesh.selected)
         }
     }
 
-    private fun projectVertices(ctx: FrameContext, view: ZeroCopyRenderView) {
-        val verts = view.moonshineVertices
+    private fun projectVertices(ctx: FrameContext, verts: MemorySegment, vertexCount: Int) {
         val stride = DittoMeshNative.MOONSHINE_VERTEX_BYTES
         val vp = ctx.viewProj
         val halfW = ctx.width * HALF
         val halfH = ctx.height * HALF
 
-        for (i in 0 until view.vertexCount) {
+        for (i in 0 until vertexCount) {
             val base = i.toLong() * stride
             val x = verts.get(ValueLayout.JAVA_FLOAT, base)
             val y = verts.get(ValueLayout.JAVA_FLOAT, base + OFFSET_Y)
@@ -227,8 +235,9 @@ class ViewportRenderer {
     }
 
     private fun rasterizeTriangles(ctx: FrameContext, mesh: RenderMeshInput) {
-        val view = mesh.renderView
+        val view = mesh.surfaceView
         val tris = view.triIndices
+        val slots = view.triMaterialSlots
         val verts = view.moonshineVertices
         for (t in 0 until view.triCount) {
             val tBase = t.toLong() * TRI_STRIDE_BYTES
@@ -238,7 +247,8 @@ class ViewportRenderer {
                 i2 = tris.get(ValueLayout.JAVA_INT, tBase + OFFSET_Z),
             )
             if (isTriangleVisible(tri, view.vertexCount)) {
-                fillTriangle(ctx, verts, tri, mesh)
+                val slot = slots.get(ValueLayout.JAVA_INT, t.toLong() * OFFSET_Y)
+                fillTriangle(ctx, verts, tri, mesh.textureForSlot(slot), mesh.selected)
             }
         }
     }
@@ -250,7 +260,7 @@ class ViewportRenderer {
         return inBounds && projInvW[tri.i0] > 0f && projInvW[tri.i1] > 0f && projInvW[tri.i2] > 0f
     }
 
-    private fun fillTriangle(ctx: FrameContext, verts: MemorySegment, tri: TriIndices, mesh: RenderMeshInput) {
+    private fun fillTriangle(ctx: FrameContext, verts: MemorySegment, tri: TriIndices, textures: PbrTextureSet, selected: Boolean) {
         val x0 = projX[tri.i0]
         val y0 = projY[tri.i0]
         val x1 = projX[tri.i1]
@@ -267,8 +277,8 @@ class ViewportRenderer {
         if (minX > maxX || minY > maxY) return
 
         val invArea = 1f / area
-        val lightInfo = buildTriangleLightInfo(verts, tri, ctx, mesh.selected)
-        val textured = mesh.textures.hasAny && ctx.shading != ShadingMode.MatCap
+        val lightInfo = buildTriangleLightInfo(verts, tri, ctx, selected)
+        val textured = textures.hasAny && ctx.shading != ShadingMode.MatCap
         val isXRay = ctx.shading == ShadingMode.XRay
         val z0 = projZ[tri.i0]
         val z1 = projZ[tri.i1]
@@ -295,7 +305,7 @@ class ViewportRenderer {
                     val invDenom = 1f / max(w0 * iw0 + w1 * iw1 + w2 * iw2, CLIP_W_EPS)
                     val u = (w0 * lightInfo.u0 * iw0 + w1 * lightInfo.u1 * iw1 + w2 * lightInfo.u2 * iw2) * invDenom
                     val v = (w0 * lightInfo.v0 * iw0 + w1 * lightInfo.v1 * iw1 + w2 * lightInfo.v2 * iw2) * invDenom
-                    shadeTexturedPixel(ctx.channelSolo, mesh, lightInfo, u, v)
+                    shadeTexturedPixel(ctx.channelSolo, textures, lightInfo, u, v)
                 } else {
                     lightInfo.flatColor
                 }
@@ -341,17 +351,17 @@ class ViewportRenderer {
             u2 = verts.get(ValueLayout.JAVA_FLOAT, b2 + OFFSET_UV0_U),
             v2 = verts.get(ValueLayout.JAVA_FLOAT, b2 + OFFSET_UV0_V),
             flatColor = 0,
+            selected = selected,
         )
         return info.copy(flatColor = computeStudioLight(info, PbrSurfaceSample(base = base)))
     }
 
-    private fun shadeTexturedPixel(solo: PbrChannelSolo, mesh: RenderMeshInput, info: TriLightInfo, u: Float, v: Float): Int {
-        val textures = mesh.textures
+    private fun shadeTexturedPixel(solo: PbrChannelSolo, textures: PbrTextureSet, info: TriLightInfo, u: Float, v: Float): Int {
         val bcArgb = textures.baseColor?.sampleArgb(u, v) ?: DEFAULT_ALBEDO_ARGB
         var baseR = ((bcArgb ushr SHIFT_RED) and BYTE_MASK) / CHANNEL_MAX
         var baseG = ((bcArgb ushr SHIFT_GREEN) and BYTE_MASK) / CHANNEL_MAX
         var baseB = (bcArgb and BYTE_MASK) / CHANNEL_MAX
-        if (mesh.selected) {
+        if (info.selected) {
             baseR = (baseR * SEL_KEEP_R + SEL_TINT_R).coerceAtMost(1f)
             baseG = (baseG * SEL_KEEP_G + SEL_TINT_G).coerceAtMost(1f)
             baseB = (baseB * SEL_KEEP_B + SEL_TINT_B).coerceAtMost(1f)

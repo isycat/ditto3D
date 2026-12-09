@@ -2,13 +2,14 @@ package com.isycat.ditto3d.viewport
 
 import androidx.compose.ui.graphics.ImageBitmap
 import com.isycat.ditto3d.kernel.EditOverlayView
+import com.isycat.ditto3d.kernel.UvOverlayView
 import java.lang.foreign.ValueLayout
 import kotlin.math.abs
 import kotlin.math.max
 
 /**
- * Renders a mesh's live 2D UV layout (`EditOverlayView.attributes.uv0Xy` + `edges.edgePairs`)
- * over an optional BaseColor texture backdrop for the UV Editor panel.
+ * Renders a mesh's seam-clean 2D UV layout (`UvOverlayView` corner `[u0, v0, u1, v1]` pairs from
+ * `dm_mesh_sync_uv_overlay`) over an optional BaseColor texture backdrop for the UV Editor panel.
  */
 object UvCanvasRenderer {
     private const val BG_CHECKER_A = 0xFF23272F.toInt()
@@ -18,16 +19,18 @@ object UvCanvasRenderer {
     private const val UV_SEAM_COLOR = 0xFFE55050.toInt()
     private const val CHECKER_CELL = 16
     private const val GRID_SUBDIVS = 4
-    private const val EDGE_STRIDE = 8L
-    private const val OFFSET_Y = 4L
+    private const val UV_PAIR_STRIDE = 16L
+    private const val OFFSET_V0 = 4L
+    private const val OFFSET_U1 = 8L
+    private const val OFFSET_V1 = 12L
 
-    fun render(sizePx: Int, overlay: EditOverlayView?, backdrop: Texture2D? = null): ImageBitmap {
+    fun render(sizePx: Int, uvOverlay: UvOverlayView?, backdrop: Texture2D? = null): ImageBitmap {
         val s = max(sizePx, 64)
         val pixels = IntArray(s * s)
         drawBackdrop(pixels, s, backdrop)
         drawGrid(pixels, s)
-        if (overlay != null) {
-            drawUvEdges(pixels, s, overlay)
+        if (uvOverlay != null) {
+            drawUvEdges(pixels, s, uvOverlay)
         }
         return pixels.toViewportImageBitmap(s, s)
     }
@@ -35,15 +38,19 @@ object UvCanvasRenderer {
     private fun drawBackdrop(pixels: IntArray, s: Int, backdrop: Texture2D?) {
         val inv = 1f / max(s - 1, 1)
         for (y in 0 until s) {
-            val row = y * s
-            for (x in 0 until s) {
-                pixels[row + x] = backdropPixel(x, y, inv, backdrop)
-            }
+            fillBackdropRow(pixels, y, s, inv, backdrop)
         }
     }
 
-    private fun backdropPixel(x: Int, y: Int, inv: Float, backdrop: Texture2D?): Int = backdrop?.sampleArgb(x * inv, 1f - y * inv)
-        ?: if (((x / CHECKER_CELL) + (y / CHECKER_CELL)) % 2 == 0) BG_CHECKER_A else BG_CHECKER_B
+    private fun fillBackdropRow(pixels: IntArray, y: Int, s: Int, inv: Float, backdrop: Texture2D?) {
+        val row = y * s
+        val v = 1f - y * inv
+        for (x in 0 until s) {
+            pixels[row + x] = backdrop?.sampleArgb(x * inv, v) ?: checkerColor(x, y)
+        }
+    }
+
+    private fun checkerColor(x: Int, y: Int): Int = if (((x / CHECKER_CELL) + (y / CHECKER_CELL)) % 2 == 0) BG_CHECKER_A else BG_CHECKER_B
 
     private fun drawGrid(pixels: IntArray, s: Int) {
         for (i in 1 until GRID_SUBDIVS) {
@@ -55,25 +62,26 @@ object UvCanvasRenderer {
         }
     }
 
-    private fun drawUvEdges(pixels: IntArray, s: Int, overlay: EditOverlayView) {
-        val uvSeg = overlay.attributes.uv0Xy ?: return
-        val pairs = overlay.edges.edgePairs
-        val flags = overlay.edges.edgeFlags
-        val vCount = overlay.vertexCount
+    private fun drawUvEdges(pixels: IntArray, s: Int, overlay: UvOverlayView) {
+        val pairs = overlay.uvEdgePairs
+        val flags = overlay.uvEdgeFlags
         val scale = (s - 1).toFloat()
 
-        for (e in 0 until overlay.edges.edgeCount) {
-            val eBase = e.toLong() * EDGE_STRIDE
-            val a = pairs.get(ValueLayout.JAVA_INT, eBase)
-            val b = pairs.get(ValueLayout.JAVA_INT, eBase + OFFSET_Y)
-            if (a !in 0 until vCount || b !in 0 until vCount) continue
-            val u0 = uvSeg.get(ValueLayout.JAVA_FLOAT, a.toLong() * EDGE_STRIDE)
-            val v0 = uvSeg.get(ValueLayout.JAVA_FLOAT, a.toLong() * EDGE_STRIDE + OFFSET_Y)
-            val u1 = uvSeg.get(ValueLayout.JAVA_FLOAT, b.toLong() * EDGE_STRIDE)
-            val v1 = uvSeg.get(ValueLayout.JAVA_FLOAT, b.toLong() * EDGE_STRIDE + OFFSET_Y)
+        for (e in 0 until overlay.edgeCount) {
+            val base = e.toLong() * UV_PAIR_STRIDE
+            val u0 = pairs.get(ValueLayout.JAVA_FLOAT, base)
+            val v0 = pairs.get(ValueLayout.JAVA_FLOAT, base + OFFSET_V0)
+            val u1 = pairs.get(ValueLayout.JAVA_FLOAT, base + OFFSET_U1)
+            val v1 = pairs.get(ValueLayout.JAVA_FLOAT, base + OFFSET_V1)
             val flag = flags.get(ValueLayout.JAVA_BYTE, e.toLong()).toInt()
             val color = if ((flag and EditOverlayView.EDGE_SEAM_BIT) != 0) UV_SEAM_COLOR else UV_EDGE_COLOR
-            drawLine(pixels, s, ScreenPoint(u0 * scale, (1f - v0) * scale, 0f), ScreenPoint(u1 * scale, (1f - v1) * scale, 0f), color)
+            drawLine(
+                pixels,
+                s,
+                ScreenPoint(u0 * scale, (1f - v0) * scale, 0f),
+                ScreenPoint(u1 * scale, (1f - v1) * scale, 0f),
+                color,
+            )
         }
     }
 

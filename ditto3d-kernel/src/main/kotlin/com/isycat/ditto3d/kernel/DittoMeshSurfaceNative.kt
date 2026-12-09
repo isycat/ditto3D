@@ -1,0 +1,416 @@
+package com.isycat.ditto3d.kernel
+
+import java.lang.foreign.FunctionDescriptor
+import java.lang.foreign.Linker
+import java.lang.foreign.MemoryLayout
+import java.lang.foreign.StructLayout
+import java.lang.foreign.SymbolLookup
+import java.lang.foreign.ValueLayout
+import java.lang.invoke.MethodHandle
+
+/**
+ * Panama FFM bindings for `dittomesh` 8467ac4+ APIs: seam-split surface rendering, multi-material
+ * slots, seam-clean 2D UV overlay, native PNG decode, whole-scene `.d3d`, diagnostics, modifiers,
+ * skeleton/NLA inspection, material stack inspection, undo labels, and NDC element picking.
+ */
+class DittoMeshSurfaceNative internal constructor(private val linker: Linker, private val lookup: SymbolLookup) {
+    private fun downcall(name: String, descriptor: FunctionDescriptor): MethodHandle = linker.downcallHandle(
+        lookup.find(name).orElseThrow { UnsatisfiedLinkError("Missing dittomesh symbol: $name") },
+        descriptor,
+    )
+
+    // Diagnostics & errors
+    val dmLastErrorLen: MethodHandle = downcall("dm_last_error_len", FunctionDescriptor.of(ValueLayout.JAVA_INT))
+    val dmLastErrorCopy: MethodHandle = downcall(
+        "dm_last_error_copy",
+        FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.JAVA_INT),
+    )
+
+    // Seam-split surface render, materials, UV overlay & mesh metadata
+    val dmMeshSyncSurfaceRenderView: MethodHandle = downcall(
+        "dm_mesh_sync_surface_render_view",
+        FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.JAVA_LONG, ValueLayout.ADDRESS),
+    )
+    val dmMeshSyncUvOverlay: MethodHandle = downcall(
+        "dm_mesh_sync_uv_overlay",
+        FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.JAVA_LONG, ValueLayout.ADDRESS),
+    )
+    val dmMeshMaterialCount: MethodHandle = downcall(
+        "dm_mesh_material_count",
+        FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.JAVA_LONG),
+    )
+    val dmMeshMaterialName: MethodHandle = downcall(
+        "dm_mesh_material_name",
+        FunctionDescriptor.of(
+            ValueLayout.JAVA_INT,
+            ValueLayout.ADDRESS,
+            ValueLayout.JAVA_LONG,
+            ValueLayout.JAVA_INT,
+            ValueLayout.ADDRESS,
+            ValueLayout.JAVA_INT,
+        ),
+    )
+    val dmMeshGetName: MethodHandle = downcall(
+        "dm_mesh_get_name",
+        FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.JAVA_LONG, ValueLayout.ADDRESS, ValueLayout.JAVA_INT),
+    )
+    val dmMeshSetName: MethodHandle = downcall(
+        "dm_mesh_set_name",
+        FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.JAVA_LONG, ValueLayout.ADDRESS, ValueLayout.JAVA_LONG),
+    )
+    val dmMeshGetBounds: MethodHandle = downcall(
+        "dm_mesh_get_bounds",
+        FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.JAVA_LONG, ValueLayout.ADDRESS, ValueLayout.ADDRESS),
+    )
+    val dmMeshAuditStats: MethodHandle = downcall(
+        "dm_mesh_audit_stats",
+        FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.JAVA_LONG, ValueLayout.ADDRESS),
+    )
+
+    // Fast native PNG decode
+    val dmImageDecodePngRgba8: MethodHandle = downcall(
+        "dm_image_decode_png_rgba8",
+        FunctionDescriptor.of(
+            ValueLayout.ADDRESS,
+            ValueLayout.ADDRESS,
+            ValueLayout.JAVA_LONG,
+            ValueLayout.ADDRESS,
+            ValueLayout.ADDRESS,
+            ValueLayout.ADDRESS,
+        ),
+    )
+    val dmImageDecodePngRgba32f: MethodHandle = downcall(
+        "dm_image_decode_png_rgba32f",
+        FunctionDescriptor.of(
+            ValueLayout.ADDRESS,
+            ValueLayout.ADDRESS,
+            ValueLayout.JAVA_LONG,
+            ValueLayout.JAVA_INT,
+            ValueLayout.ADDRESS,
+            ValueLayout.ADDRESS,
+            ValueLayout.ADDRESS,
+        ),
+    )
+    val dmFloatsFree: MethodHandle = downcall(
+        "dm_floats_free",
+        FunctionDescriptor.ofVoid(ValueLayout.ADDRESS, ValueLayout.JAVA_LONG),
+    )
+
+    // Undo / Redo inspection & NDC picking & edge marks
+    val dmMeshUndoCount: MethodHandle = downcall(
+        "dm_mesh_undo_count",
+        FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.JAVA_LONG),
+    )
+    val dmMeshRedoCount: MethodHandle = downcall(
+        "dm_mesh_redo_count",
+        FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.JAVA_LONG),
+    )
+    val dmMeshUndoLabel: MethodHandle = downcall(
+        "dm_mesh_undo_label",
+        FunctionDescriptor.of(
+            ValueLayout.JAVA_INT,
+            ValueLayout.ADDRESS,
+            ValueLayout.JAVA_LONG,
+            ValueLayout.JAVA_INT,
+            ValueLayout.ADDRESS,
+            ValueLayout.JAVA_INT,
+        ),
+    )
+    val dmMeshRedoLabel: MethodHandle = downcall(
+        "dm_mesh_redo_label",
+        FunctionDescriptor.of(
+            ValueLayout.JAVA_INT,
+            ValueLayout.ADDRESS,
+            ValueLayout.JAVA_LONG,
+            ValueLayout.JAVA_INT,
+            ValueLayout.ADDRESS,
+            ValueLayout.JAVA_INT,
+        ),
+    )
+    val dmMeshPickVertexNdc: MethodHandle = downcall(
+        "dm_mesh_pick_vertex_ndc",
+        FunctionDescriptor.of(
+            ValueLayout.JAVA_INT,
+            ValueLayout.ADDRESS,
+            ValueLayout.JAVA_LONG,
+            ValueLayout.ADDRESS,
+            ValueLayout.JAVA_FLOAT,
+            ValueLayout.JAVA_FLOAT,
+            ValueLayout.JAVA_FLOAT,
+        ),
+    )
+    val dmMeshPickEdgeNdc: MethodHandle = downcall(
+        "dm_mesh_pick_edge_ndc",
+        FunctionDescriptor.of(
+            ValueLayout.JAVA_INT,
+            ValueLayout.ADDRESS,
+            ValueLayout.JAVA_LONG,
+            ValueLayout.ADDRESS,
+            ValueLayout.JAVA_FLOAT,
+            ValueLayout.JAVA_FLOAT,
+            ValueLayout.JAVA_FLOAT,
+        ),
+    )
+
+    // Whole-scene .d3d save/open
+    val dmSceneExportD3d: MethodHandle = downcall(
+        "dm_scene_export_d3d",
+        FunctionDescriptor.of(ValueLayout.ADDRESS, ValueLayout.ADDRESS, ValueLayout.ADDRESS, ValueLayout.ADDRESS),
+    )
+    val dmSceneImportD3d: MethodHandle = downcall(
+        "dm_scene_import_d3d",
+        FunctionDescriptor.of(
+            ValueLayout.JAVA_INT,
+            ValueLayout.ADDRESS,
+            ValueLayout.ADDRESS,
+            ValueLayout.JAVA_LONG,
+            ValueLayout.ADDRESS,
+            ValueLayout.JAVA_INT,
+            ValueLayout.ADDRESS,
+        ),
+    )
+
+    // Skeleton & NLA inspection/playback
+    val dmSkeletonBoneCount: MethodHandle = downcall(
+        "dm_skeleton_bone_count",
+        FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS),
+    )
+    val dmSkeletonGetBoneInfo: MethodHandle = downcall(
+        "dm_skeleton_get_bone_info",
+        FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.JAVA_INT, ValueLayout.ADDRESS),
+    )
+    val dmSkeletonGetBoneName: MethodHandle = downcall(
+        "dm_skeleton_get_bone_name",
+        FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.JAVA_INT),
+    )
+    val dmSkeletonEvalWorldBones: MethodHandle = downcall(
+        "dm_skeleton_eval_world_bones",
+        FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.ADDRESS, ValueLayout.ADDRESS, ValueLayout.JAVA_INT),
+    )
+    val dmNlaCreate: MethodHandle = downcall("dm_nla_create", FunctionDescriptor.of(ValueLayout.ADDRESS))
+    val dmNlaDestroy: MethodHandle = downcall("dm_nla_destroy", FunctionDescriptor.ofVoid(ValueLayout.ADDRESS))
+    val dmNlaAddTrack: MethodHandle = downcall(
+        "dm_nla_add_track",
+        FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.ADDRESS),
+    )
+    val dmNlaAddBoneStrip: MethodHandle = downcall(
+        "dm_nla_add_bone_strip",
+        FunctionDescriptor.of(
+            ValueLayout.JAVA_INT,
+            ValueLayout.ADDRESS,
+            ValueLayout.JAVA_INT,
+            ValueLayout.JAVA_FLOAT,
+            ValueLayout.JAVA_FLOAT,
+            ValueLayout.JAVA_INT,
+            ValueLayout.JAVA_FLOAT,
+            ValueLayout.JAVA_SHORT,
+            ValueLayout.ADDRESS,
+            ValueLayout.ADDRESS,
+            ValueLayout.ADDRESS,
+            ValueLayout.ADDRESS,
+            ValueLayout.JAVA_INT,
+        ),
+    )
+    val dmNlaApplyToSkeleton: MethodHandle = downcall(
+        "dm_nla_apply_to_skeleton",
+        FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.ADDRESS, ValueLayout.JAVA_FLOAT),
+    )
+
+    // Modifier stack
+    val dmModifierCount: MethodHandle = downcall(
+        "dm_modifier_count",
+        FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.JAVA_LONG),
+    )
+    val dmModifierGetInfo: MethodHandle = downcall(
+        "dm_modifier_get_info",
+        FunctionDescriptor.of(
+            ValueLayout.JAVA_INT,
+            ValueLayout.ADDRESS,
+            ValueLayout.JAVA_LONG,
+            ValueLayout.JAVA_INT,
+            ValueLayout.ADDRESS,
+            ValueLayout.ADDRESS,
+            ValueLayout.ADDRESS,
+            ValueLayout.JAVA_INT,
+        ),
+    )
+    val dmModifierSetEnabled: MethodHandle = downcall(
+        "dm_modifier_set_enabled",
+        FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.JAVA_LONG, ValueLayout.JAVA_INT, ValueLayout.JAVA_INT),
+    )
+    val dmModifierRemove: MethodHandle = downcall(
+        "dm_modifier_remove",
+        FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.JAVA_LONG, ValueLayout.JAVA_INT),
+    )
+    val dmModifierAddSubsurf: MethodHandle = downcall(
+        "dm_modifier_add_subsurf",
+        FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.JAVA_LONG, ValueLayout.JAVA_INT),
+    )
+    val dmModifierAddMirror: MethodHandle = downcall(
+        "dm_modifier_add_mirror",
+        FunctionDescriptor.of(
+            ValueLayout.JAVA_INT,
+            ValueLayout.ADDRESS,
+            ValueLayout.JAVA_LONG,
+            ValueLayout.JAVA_INT,
+            ValueLayout.JAVA_INT,
+            ValueLayout.JAVA_FLOAT,
+        ),
+    )
+    val dmModifierAddSolidify: MethodHandle = downcall(
+        "dm_modifier_add_solidify",
+        FunctionDescriptor.of(
+            ValueLayout.JAVA_INT,
+            ValueLayout.ADDRESS,
+            ValueLayout.JAVA_LONG,
+            ValueLayout.JAVA_FLOAT,
+            ValueLayout.JAVA_FLOAT,
+        ),
+    )
+    val dmModifierAddDecimate: MethodHandle = downcall(
+        "dm_modifier_add_decimate",
+        FunctionDescriptor.of(
+            ValueLayout.JAVA_INT,
+            ValueLayout.ADDRESS,
+            ValueLayout.JAVA_LONG,
+            ValueLayout.JAVA_FLOAT,
+            ValueLayout.JAVA_INT,
+        ),
+    )
+    val dmModifierAddSmooth: MethodHandle = downcall(
+        "dm_modifier_add_smooth",
+        FunctionDescriptor.of(
+            ValueLayout.JAVA_INT,
+            ValueLayout.ADDRESS,
+            ValueLayout.JAVA_LONG,
+            ValueLayout.JAVA_FLOAT,
+            ValueLayout.JAVA_INT,
+        ),
+    )
+    val dmModifierApplyAll: MethodHandle = downcall(
+        "dm_modifier_apply_all",
+        FunctionDescriptor.of(DittoMeshNative.EDIT_RESULT_LAYOUT, ValueLayout.ADDRESS, ValueLayout.JAVA_LONG),
+    )
+
+    // Material Stack inspection & 2D paint/pack
+    val dmMatStackLayerCount: MethodHandle = downcall(
+        "dm_mat_stack_layer_count",
+        FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS),
+    )
+    val dmMatStackLayerInfo: MethodHandle = downcall(
+        "dm_mat_stack_layer_info",
+        FunctionDescriptor.of(
+            ValueLayout.JAVA_INT,
+            ValueLayout.ADDRESS,
+            ValueLayout.JAVA_INT,
+            ValueLayout.ADDRESS,
+            ValueLayout.ADDRESS,
+            ValueLayout.ADDRESS,
+            ValueLayout.ADDRESS,
+            ValueLayout.ADDRESS,
+            ValueLayout.ADDRESS,
+            ValueLayout.ADDRESS,
+            ValueLayout.JAVA_INT,
+        ),
+    )
+    val dmMatStackLoadPngIntoPaintLayer: MethodHandle = downcall(
+        "dm_mat_stack_load_png_into_paint_layer",
+        FunctionDescriptor.of(
+            ValueLayout.JAVA_INT,
+            ValueLayout.ADDRESS,
+            ValueLayout.JAVA_INT,
+            ValueLayout.JAVA_INT,
+            ValueLayout.ADDRESS,
+            ValueLayout.JAVA_LONG,
+            ValueLayout.JAVA_INT,
+        ),
+    )
+    val dmMatStackPaint2dDab: MethodHandle = downcall(
+        "dm_mat_stack_paint_2d_dab",
+        FunctionDescriptor.of(
+            ValueLayout.JAVA_INT,
+            ValueLayout.ADDRESS,
+            ValueLayout.JAVA_INT,
+            ValueLayout.JAVA_FLOAT,
+            ValueLayout.JAVA_FLOAT,
+            ValueLayout.JAVA_INT,
+            ValueLayout.JAVA_FLOAT,
+            ValueLayout.JAVA_FLOAT,
+            ValueLayout.JAVA_FLOAT,
+            ValueLayout.JAVA_FLOAT,
+            ValueLayout.JAVA_FLOAT,
+            ValueLayout.JAVA_FLOAT,
+            ValueLayout.JAVA_FLOAT,
+            ValueLayout.JAVA_FLOAT,
+            ValueLayout.JAVA_FLOAT,
+            ValueLayout.JAVA_INT,
+            ValueLayout.JAVA_INT,
+        ),
+    )
+    val dmMatStackPackChannelRgba8: MethodHandle = downcall(
+        "dm_mat_stack_pack_channel_rgba8",
+        FunctionDescriptor.of(
+            ValueLayout.JAVA_INT,
+            ValueLayout.ADDRESS,
+            ValueLayout.JAVA_INT,
+            ValueLayout.JAVA_INT,
+            ValueLayout.ADDRESS,
+            ValueLayout.JAVA_INT,
+        ),
+    )
+    val dmMatStackDirtyRect: MethodHandle = downcall(
+        "dm_mat_stack_dirty_rect",
+        FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.ADDRESS),
+    )
+
+    companion object {
+        val SURFACE_RENDER_VIEW_LAYOUT: StructLayout = MemoryLayout.structLayout(
+            ValueLayout.ADDRESS.withName("moonshine_vertices"),
+            ValueLayout.ADDRESS.withName("tri_indices"),
+            ValueLayout.ADDRESS.withName("tri_material_slots"),
+            ValueLayout.JAVA_INT.withName("vertex_count"),
+            ValueLayout.JAVA_INT.withName("tri_count"),
+            ValueLayout.JAVA_INT.withName("material_count"),
+            ValueLayout.JAVA_INT.withName("_pad0"),
+            MemoryLayout.sequenceLayout(3L, ValueLayout.JAVA_FLOAT).withName("bounds_min"),
+            MemoryLayout.sequenceLayout(3L, ValueLayout.JAVA_FLOAT).withName("bounds_max"),
+            ValueLayout.JAVA_LONG.withName("geometry_generation"),
+            ValueLayout.JAVA_LONG.withName("topology_generation"),
+            ValueLayout.JAVA_LONG.withName("attribute_generation"),
+        )
+
+        val UV_OVERLAY_VIEW_LAYOUT: StructLayout = MemoryLayout.structLayout(
+            ValueLayout.ADDRESS.withName("uv_edge_pairs"),
+            ValueLayout.ADDRESS.withName("uv_edge_flags"),
+            ValueLayout.JAVA_INT.withName("edge_count"),
+            ValueLayout.JAVA_INT.withName("_pad0"),
+        )
+
+        val MESH_STATS_LAYOUT: StructLayout = MemoryLayout.structLayout(
+            ValueLayout.JAVA_INT.withName("vertex_count"),
+            ValueLayout.JAVA_INT.withName("edge_count"),
+            ValueLayout.JAVA_INT.withName("face_count"),
+            ValueLayout.JAVA_INT.withName("tri_count"),
+            ValueLayout.JAVA_INT.withName("boundary_edges"),
+            ValueLayout.JAVA_INT.withName("non_manifold_edges"),
+            ValueLayout.JAVA_INT.withName("degenerate_tris"),
+            ValueLayout.JAVA_INT.withName("is_watertight"),
+            ValueLayout.JAVA_FLOAT.withName("surface_area"),
+            ValueLayout.JAVA_FLOAT.withName("signed_volume"),
+            ValueLayout.JAVA_INT.withName("material_count"),
+            ValueLayout.JAVA_INT.withName("_pad0"),
+        )
+
+        val BONE_INFO_LAYOUT: StructLayout = MemoryLayout.structLayout(
+            ValueLayout.JAVA_INT.withName("parent"),
+            MemoryLayout.sequenceLayout(3L, ValueLayout.JAVA_FLOAT).withName("head"),
+            MemoryLayout.sequenceLayout(3L, ValueLayout.JAVA_FLOAT).withName("tail"),
+            ValueLayout.JAVA_FLOAT.withName("roll"),
+            MemoryLayout.sequenceLayout(3L, ValueLayout.JAVA_FLOAT).withName("pose_location"),
+            MemoryLayout.sequenceLayout(4L, ValueLayout.JAVA_FLOAT).withName("pose_rotation"),
+            MemoryLayout.sequenceLayout(3L, ValueLayout.JAVA_FLOAT).withName("pose_scale"),
+            ValueLayout.JAVA_INT.withName("deform"),
+            ValueLayout.JAVA_INT.withName("connected"),
+        )
+    }
+}

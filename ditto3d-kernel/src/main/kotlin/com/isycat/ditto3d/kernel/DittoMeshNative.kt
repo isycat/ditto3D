@@ -19,6 +19,7 @@ class DittoMeshNative(libraryPath: Path) : AutoCloseable {
     private val lookup: SymbolLookup = SymbolLookup.libraryLookup(libraryPath, arena)
 
     val creative: DittoMeshCreativeNative = DittoMeshCreativeNative(linker, lookup)
+    val surface: DittoMeshSurfaceNative = DittoMeshSurfaceNative(linker, lookup)
 
     private fun downcall(name: String, descriptor: FunctionDescriptor): MethodHandle = linker.downcallHandle(
         lookup.find(name).orElseThrow { UnsatisfiedLinkError("Missing dittomesh symbol: $name") },

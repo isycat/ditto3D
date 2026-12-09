@@ -18,6 +18,7 @@ class DittoScene(internal val native: DittoMeshNative) : AutoCloseable {
 
     val primitives: DittoScenePrimitives = DittoScenePrimitives(this)
     val views: DittoSceneViews = DittoSceneViews(this)
+    val surface: DittoSceneSurface = DittoSceneSurface(this)
     val edit: DittoSceneEdit = DittoSceneEdit(this)
     val sculpt: DittoSceneSculpt = DittoSceneSculpt(this)
     val history: DittoSceneHistory = DittoSceneHistory(this)
@@ -469,6 +470,36 @@ class DittoSceneInterchange internal constructor(private val scene: DittoScene) 
 
     fun exportUsda(meshId: Long): ByteArray = exportNativeBytes {
         scene.native.dmIoExportUsda.invokeExact(scene.scenePtr, meshId, MemorySegment.NULL, outLenBuf) as MemorySegment
+    }
+
+    fun exportD3d(rig: DittoSceneRig? = null): ByteArray = exportNativeBytes {
+        val skelPtr = rig?.skelPtr ?: MemorySegment.NULL
+        scene.native.surface.dmSceneExportD3d.invokeExact(scene.scenePtr, skelPtr, outLenBuf) as MemorySegment
+    }
+
+    fun importD3d(bytes: ByteArray): D3dSceneImportResult = Arena.ofConfined().use { callArena ->
+        val seg = callArena.allocate(bytes.size.toLong().coerceAtLeast(1L))
+        if (bytes.isNotEmpty()) MemorySegment.copy(bytes, 0, seg, ValueLayout.JAVA_BYTE, 0L, bytes.size)
+        val idsBuf = callArena.allocate(MAX_D3D_MESHES.toLong() * DittoScene.LONG_BYTES)
+        outSkelBuf.set(ValueLayout.ADDRESS, 0L, MemorySegment.NULL)
+        val count = scene.native.surface.dmSceneImportD3d.invokeExact(
+            scene.scenePtr,
+            seg,
+            bytes.size.toLong(),
+            idsBuf,
+            MAX_D3D_MESHES,
+            outSkelBuf,
+        ) as Int
+        val ids = LongArray(count.coerceAtLeast(0)) { i -> idsBuf.get(ValueLayout.JAVA_LONG, i.toLong() * DittoScene.LONG_BYTES) }
+        val skelPtr = outSkelBuf.get(ValueLayout.ADDRESS, 0L)
+        if (skelPtr.address() != 0L) {
+            scene.native.creative.dmSkeletonDestroy.invokeExact(skelPtr)
+        }
+        D3dSceneImportResult(ids, hasSkeleton = skelPtr.address() != 0L)
+    }
+
+    private companion object {
+        const val MAX_D3D_MESHES = 1024
     }
 
     private inline fun exportNativeBytes(call: () -> MemorySegment): ByteArray {

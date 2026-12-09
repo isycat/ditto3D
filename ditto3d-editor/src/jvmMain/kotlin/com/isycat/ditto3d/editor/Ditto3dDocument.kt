@@ -79,7 +79,7 @@ class Ditto3dDocument(
 ) : EditorDocument {
     internal val actor = JvmSceneActor()
     private val renderer = ViewportRenderer()
-    internal var texturesByMesh: Map<Long, PbrTextureSet> = emptyMap()
+    internal var texturesByMesh: Map<Long, List<PbrTextureSet>> = emptyMap()
     internal var materialStack: DittoSceneMaterialStack? = null
     internal var rig: DittoSceneRig? = null
 
@@ -148,6 +148,7 @@ class Ditto3dDocument(
             override suspend fun write(files: FileStore, file: FilePath) {
                 val bytes = actor.runOnKernel { scene ->
                     when (file.extension.lowercase()) {
+                        "d3d" -> scene.interchange.exportD3d(rig)
                         "fbx" -> scene.interchange.exportFbxBinary(primaryId)
                         "usd", "usda" -> scene.interchange.exportUsda(primaryId)
                         else -> scene.interchange.exportGlb(primaryId)
@@ -169,25 +170,51 @@ class Ditto3dDocument(
 
     suspend fun loadBytesSync(extension: String, name: String, bytes: ByteArray, sourcePath: Path? = null) {
         statusText = Ditto3dStrings.statusLoading()
-        val textures = sourcePath?.let { PbrTextureSet.discoverBeside(it) } ?: PbrTextureSet()
-        val imported = actor.runOnKernel { scene ->
-            val id = scene.interchange.importBytes(extension, bytes)
-            check(id > 0L) { "Failed to import .$extension file: $name" }
-            val summary = actor.summarizeSync(scene, id)
-            SceneObjectInfo(
-                id = id,
-                name = name,
-                vertexCount = summary.vertexCount,
-                triangleCount = summary.triangleCount,
-                edgeCount = summary.edgeCount,
-                bounds = summary.bounds,
-            )
+        val ext = extension.lowercase().trimStart('.')
+        val importedPairs = actor.runOnKernel { scene ->
+            if (ext == "d3d") {
+                val result = scene.interchange.importD3d(bytes)
+                result.meshIds.mapIndexed { idx, id ->
+                    val summary = actor.summarizeSync(scene, id)
+                    val meshName = scene.surface.meshName(id).ifBlank { "$name ${idx + 1}" }
+                    SceneObjectInfo(
+                        id = id,
+                        name = meshName,
+                        vertexCount = summary.vertexCount,
+                        triangleCount = summary.triangleCount,
+                        edgeCount = summary.edgeCount,
+                        bounds = summary.bounds,
+                    ) to summary.materialNames
+                }
+            } else {
+                val id = scene.interchange.importBytes(ext, bytes)
+                check(id > 0L) { "Failed to import .$ext file: $name (${scene.surface.lastError()})" }
+                val summary = actor.summarizeSync(scene, id)
+                listOf(
+                    SceneObjectInfo(
+                        id = id,
+                        name = name,
+                        vertexCount = summary.vertexCount,
+                        triangleCount = summary.triangleCount,
+                        edgeCount = summary.edgeCount,
+                        bounds = summary.bounds,
+                    ) to summary.materialNames,
+                )
+            }
         }
-        if (textures.hasAny) {
-            texturesByMesh = texturesByMesh + (imported.id to textures)
+        var nextState = state
+        for ((obj, materialNames) in importedPairs) {
+            val slotTextures = sourcePath?.let { PbrTextureSet.discoverMaterialSlots(it, materialNames) }.orEmpty()
+            if (slotTextures.isNotEmpty()) {
+                texturesByMesh = texturesByMesh + (obj.id to slotTextures)
+            }
+            nextState = nextState.withAddedObject(obj, select = true)
         }
-        state = state.withAddedObject(imported, select = true)
-            .let { it.copy(camera = it.camera.frameBounds(imported.bounds)) }
+        val frameTarget = importedPairs.firstOrNull()?.first?.bounds
+        if (frameTarget != null) {
+            nextState = nextState.copy(camera = nextState.camera.frameBounds(frameTarget))
+        }
+        state = nextState
         statusText = Ditto3dStrings.statusReady()
         requestRender()
         studio.refreshUvPreview()
@@ -202,23 +229,21 @@ class Ditto3dDocument(
         val h = viewportHeightPx
         context.scope.launch {
             val bitmap = actor.runLatest(ticket) { scene ->
+                val needWire = snapshotState.viewportPrefs.showWireframeOverlay ||
+                    snapshotState.viewportPrefs.shading == ShadingMode.Wireframe
                 val inputs = snapshotState.order.mapNotNull { id ->
                     val info = snapshotState.objectById(id) ?: return@mapNotNull null
                     if (!info.visible) return@mapNotNull null
-                    val rv = scene.views.syncRenderView(id)
-                    val ov = if (snapshotState.viewportPrefs.showWireframeOverlay ||
-                        snapshotState.viewportPrefs.shading == ShadingMode.Wireframe
-                    ) {
-                        scene.views.syncEditOverlay(id)
-                    } else {
-                        null
-                    }
+                    val srv = scene.surface.syncSurfaceRenderView(id)
+                    val ov = if (needWire) scene.views.syncEditOverlay(id) else null
+                    val topoRv = if (needWire) scene.views.syncRenderView(id) else null
                     RenderMeshInput(
                         id = id,
-                        renderView = rv,
+                        surfaceView = srv,
                         overlayView = ov,
+                        overlayRenderView = topoRv,
                         selected = id in snapshotState.selectedIds,
-                        textures = texMap[id] ?: PbrTextureSet(),
+                        materialTextures = texMap[id].orEmpty(),
                     )
                 }
                 val gizmoOrigin = snapshotState.activeObject()?.bounds?.center
@@ -342,16 +367,35 @@ class Ditto3dDocument(
                 )
             }
             if (hit != null && sculpting) {
+                val targetId = hit.meshId
                 actor.runOnKernel { scene ->
-                    scene.setMode(hit.meshId, MeshMode.Sculpt)
-                    scene.sculpt.beginStroke(hit.meshId, brush, hit.hit.posX, hit.hit.posY, hit.hit.posZ)
+                    scene.setMode(targetId, MeshMode.Sculpt)
+                    scene.sculpt.beginStroke(targetId, brush, hit.hit.posX, hit.hit.posY, hit.hit.posZ)
                     scene.sculpt.dab(
-                        hit.meshId,
+                        targetId,
                         DabPoint(hit.hit.posX, hit.hit.posY, hit.hit.posZ, hit.hit.normX, hit.hit.normY, hit.hit.normZ),
                         BrushDabParams(kind = brush, radius = radius, strength = strength),
                     )
-                    scene.sculpt.endStroke(hit.meshId)
+                    scene.sculpt.endStroke(targetId)
                 }
+                undo.record(
+                    object : Edit {
+                        override val name: String = "Sculpt ${brush.name}"
+                        override fun apply() {
+                            context.scope.launch {
+                                actor.runOnKernel { it.history.redo(targetId) }
+                                requestRender()
+                            }
+                        }
+
+                        override fun revert() {
+                            context.scope.launch {
+                                actor.runOnKernel { it.history.undo(targetId) }
+                                requestRender()
+                            }
+                        }
+                    },
+                )
                 requestRender()
             } else if (hit != null && hit.meshId in state.objectsById) {
                 actions.selectObject(hit.meshId, additive = additive)
@@ -600,18 +644,46 @@ class Ditto3dDocumentActions internal constructor(private val doc: Ditto3dDocume
                 op(scene, id)
                 doc.actor.summarizeSync(scene, id)
             }
-            doc.state = doc.state.withUpdatedObject(id) {
-                it.copy(
-                    vertexCount = summary.vertexCount,
-                    triangleCount = summary.triangleCount,
-                    edgeCount = summary.edgeCount,
-                    bounds = summary.bounds,
-                )
-            }
-            doc.statusText = "$label: ${NumberFormatter.count(summary.triangleCount)} tris"
-            doc.requestRender()
-            doc.studio.refreshUvPreview()
+            applySummary(id, label, summary)
+            doc.undo.record(
+                object : Edit {
+                    override val name: String = label
+                    override fun apply() {
+                        doc.context.scope.launch {
+                            val next = doc.actor.runOnKernel { scene ->
+                                scene.history.redo(id)
+                                doc.actor.summarizeSync(scene, id)
+                            }
+                            applySummary(id, label, next)
+                        }
+                    }
+
+                    override fun revert() {
+                        doc.context.scope.launch {
+                            val prev = doc.actor.runOnKernel { scene ->
+                                scene.history.undo(id)
+                                doc.actor.summarizeSync(scene, id)
+                            }
+                            applySummary(id, "Undo $label", prev)
+                        }
+                    }
+                },
+            )
         }
+    }
+
+    private fun applySummary(id: Long, label: String, summary: com.isycat.ditto3d.core.MeshSummary) {
+        doc.state = doc.state.withUpdatedObject(id) {
+            it.copy(
+                vertexCount = summary.vertexCount,
+                triangleCount = summary.triangleCount,
+                edgeCount = summary.edgeCount,
+                bounds = summary.bounds,
+            )
+        }
+        doc.statusText = "$label: ${NumberFormatter.count(summary.triangleCount)} tris"
+        doc.requestRender()
+        doc.studio.refreshUvPreview()
     }
 
     private suspend fun createPrimitiveInfo(kind: String, name: String): SceneObjectInfo = doc.actor.runOnKernel { scene ->
@@ -736,11 +808,11 @@ class Ditto3dStudioActions internal constructor(private val doc: Ditto3dDocument
 
     fun refreshUvPreview() {
         val id = doc.state.activeObjectId ?: return
-        val backdrop = doc.texturesByMesh[id]?.baseColor
+        val backdrop = doc.texturesByMesh[id]?.firstOrNull()?.baseColor
         doc.context.scope.launch {
             val bitmap = doc.actor.runOnKernel { scene ->
-                val overlay = scene.views.syncEditOverlay(id)
-                UvCanvasRenderer.render(UV_PREVIEW_PX, overlay, backdrop)
+                val uvOverlay = scene.surface.syncUvOverlay(id)
+                UvCanvasRenderer.render(UV_PREVIEW_PX, uvOverlay, backdrop)
             }
             doc.uvBitmap = bitmap
         }

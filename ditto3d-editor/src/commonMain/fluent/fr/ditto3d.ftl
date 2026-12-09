@@ -109,3 +109,5 @@ pref-ai-opt-in-desc = Désactivé par défaut. Contrôle les passerelles d'assis
 status-ready = Prêt
 status-loading = Chargement de la scène...
 status-saved = Enregistré
+splash-starting = Démarrage
+splash-opening = Ouverture de la fenêtre

@@ -13,6 +13,7 @@ class ViewportRendererTest {
     fun rendersZeroCopyCubeWithGridAndWritesValidPng() {
         DittoScene.open().use { scene ->
             val cubeId = scene.primitives.createCube(2f)
+            val surface = scene.surface.syncSurfaceRenderView(cubeId)
             val view = scene.views.syncRenderView(cubeId)
             val overlay = scene.views.syncEditOverlay(cubeId)
 
@@ -21,7 +22,7 @@ class ViewportRendererTest {
                 targetWidth = 320,
                 targetHeight = 240,
                 camera = OrbitCamera(distance = 4.5f),
-                meshes = listOf(RenderMeshInput(cubeId, view, overlay, selected = true)),
+                meshes = listOf(RenderMeshInput(cubeId, surface, overlay, view, selected = true)),
                 shading = ShadingMode.StudioPbr,
                 showGrid = true,
                 showWireframeOverlay = true,

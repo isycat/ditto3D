@@ -109,3 +109,5 @@ pref-ai-opt-in-desc = Off by default. Controls optional external assistant bridg
 status-ready = Ready
 status-loading = Loading scene...
 status-saved = Saved
+splash-starting = Starting
+splash-opening = Opening the window

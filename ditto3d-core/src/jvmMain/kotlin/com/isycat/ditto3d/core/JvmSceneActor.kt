@@ -1,21 +1,16 @@
 package com.isycat.ditto3d.core
 
 import com.isycat.ditto3d.kernel.DittoMeshLibrary
-import com.isycat.ditto3d.kernel.DittoMeshNative
 import com.isycat.ditto3d.kernel.DittoScene
-import com.isycat.ditto3d.kernel.EditOverlayView
-import com.isycat.ditto3d.kernel.ZeroCopyRenderView
 import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.withContext
-import java.lang.foreign.ValueLayout
 import java.nio.file.Path
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicLong
-import kotlin.math.max
-import kotlin.math.min
 
 /**
- * Snapshot of a mesh's off-heap geometry copied out only when needed or read directly on the kernel thread.
+ * Snapshot of a mesh's metadata read directly from native `DmSurfaceRenderView` + `DmEditOverlayView`
+ * with cached native bounds (zero Kotlin vertex iteration).
  */
 data class MeshSummary(
     val id: Long,
@@ -23,6 +18,7 @@ data class MeshSummary(
     val triangleCount: Int,
     val edgeCount: Int,
     val bounds: BoundingBox,
+    val materialNames: List<String>,
     val geometryGeneration: Long,
     val topologyGeneration: Long,
 )
@@ -60,43 +56,27 @@ class JvmSceneActor(private val libraryPath: Path = DittoMeshLibrary.locate()) :
     }
 
     fun summarizeSync(nativeScene: DittoScene, meshId: Long): MeshSummary {
-        val view: ZeroCopyRenderView = nativeScene.views.syncRenderView(meshId)
-        val overlay: EditOverlayView = nativeScene.views.syncEditOverlay(meshId)
-        val bounds = computeBounds(view)
+        val surface = nativeScene.surface.syncSurfaceRenderView(meshId)
+        val overlay = nativeScene.views.syncEditOverlay(meshId)
+        val materials = nativeScene.surface.materialNames(meshId)
+        val bounds = if (surface.vertexCount > 0) {
+            BoundingBox(
+                Vec3(surface.boundsMin[0], surface.boundsMin[1], surface.boundsMin[2]),
+                Vec3(surface.boundsMax[0], surface.boundsMax[1], surface.boundsMax[2]),
+            )
+        } else {
+            BoundingBox.UNIT
+        }
         return MeshSummary(
             id = meshId,
-            vertexCount = view.vertexCount,
-            triangleCount = view.triCount,
+            vertexCount = surface.vertexCount,
+            triangleCount = surface.triCount,
             edgeCount = overlay.edgeCount,
             bounds = bounds,
-            geometryGeneration = view.generations.geometry,
-            topologyGeneration = view.generations.topology,
+            materialNames = materials,
+            geometryGeneration = surface.generations.geometry,
+            topologyGeneration = surface.generations.topology,
         )
-    }
-
-    private fun computeBounds(view: ZeroCopyRenderView): BoundingBox {
-        if (view.vertexCount <= 0) return BoundingBox.UNIT
-        var minX = Float.POSITIVE_INFINITY
-        var minY = Float.POSITIVE_INFINITY
-        var minZ = Float.POSITIVE_INFINITY
-        var maxX = Float.NEGATIVE_INFINITY
-        var maxY = Float.NEGATIVE_INFINITY
-        var maxZ = Float.NEGATIVE_INFINITY
-        val stride = DittoMeshNative.MOONSHINE_VERTEX_BYTES
-        val verts = view.moonshineVertices
-        for (i in 0 until view.vertexCount) {
-            val base = i.toLong() * stride
-            val x = verts.get(ValueLayout.JAVA_FLOAT, base)
-            val y = verts.get(ValueLayout.JAVA_FLOAT, base + 4L)
-            val z = verts.get(ValueLayout.JAVA_FLOAT, base + 8L)
-            minX = min(minX, x)
-            minY = min(minY, y)
-            minZ = min(minZ, z)
-            maxX = max(maxX, x)
-            maxY = max(maxY, y)
-            maxZ = max(maxZ, z)
-        }
-        return BoundingBox(Vec3(minX, minY, minZ), Vec3(maxX, maxY, maxZ))
     }
 
     override fun close() {

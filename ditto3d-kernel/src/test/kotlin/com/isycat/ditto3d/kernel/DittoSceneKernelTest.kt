@@ -61,4 +61,35 @@ class DittoSceneKernelTest {
             assertEquals(afterDab.triCount, reView.triCount)
         }
     }
+
+    @Test
+    fun surfaceViewUvOverlayAuditAndD3dRoundTrip() {
+        DittoScene.open().use { scene ->
+            val cubeId = scene.primitives.createCube(2f)
+            assertTrue(scene.surface.setMeshName(cubeId, "HeroCube"))
+            assertEquals("HeroCube", scene.surface.meshName(cubeId))
+
+            val srv = scene.surface.syncSurfaceRenderView(cubeId)
+            assertTrue(srv.vertexCount >= 8)
+            assertTrue(srv.triCount >= 12)
+            assertTrue(srv.boundsMin[0] < 0f && srv.boundsMax[0] > 0f)
+
+            scene.uv.smartProject(cubeId)
+            val uv = scene.surface.syncUvOverlay(cubeId)
+            assertTrue(uv.edgeCount >= 12)
+
+            val stats = scene.surface.auditStats(cubeId)
+            assertTrue(stats.isWatertight)
+            assertTrue(stats.surfaceArea > 20f)
+
+            val d3dBytes = scene.interchange.exportD3d()
+            assertTrue(d3dBytes.size > 64)
+
+            DittoScene.open().use { reloaded ->
+                val result = reloaded.interchange.importD3d(d3dBytes)
+                assertEquals(1, result.meshIds.size)
+                assertEquals("HeroCube", reloaded.surface.meshName(result.meshIds[0]))
+            }
+        }
+    }
 }
