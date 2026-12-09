@@ -278,9 +278,38 @@ class DittoMeshNative(libraryPath: Path) : AutoCloseable {
             ValueLayout.ADDRESS,
         ),
     )
+    val dmSculptStrokeTo: MethodHandle = downcall(
+        "dm_sculpt_stroke_to",
+        FunctionDescriptor.of(
+            DAB_RESULT_LAYOUT,
+            ValueLayout.ADDRESS,
+            ValueLayout.JAVA_LONG,
+            ValueLayout.JAVA_FLOAT,
+            ValueLayout.JAVA_FLOAT,
+            ValueLayout.JAVA_FLOAT,
+            ValueLayout.JAVA_FLOAT,
+            ValueLayout.JAVA_FLOAT,
+            ValueLayout.JAVA_FLOAT,
+            ValueLayout.ADDRESS,
+            ValueLayout.JAVA_FLOAT,
+        ),
+    )
     val dmSculptEndStroke: MethodHandle = downcall(
         "dm_sculpt_end_stroke",
         FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.JAVA_LONG),
+    )
+    val dmMeshDyntopoRefine: MethodHandle = downcall(
+        "dm_mesh_dyntopo_refine",
+        FunctionDescriptor.of(
+            ValueLayout.JAVA_INT,
+            ValueLayout.ADDRESS,
+            ValueLayout.JAVA_LONG,
+            ValueLayout.JAVA_FLOAT,
+            ValueLayout.JAVA_FLOAT,
+            ValueLayout.JAVA_FLOAT,
+            ValueLayout.JAVA_FLOAT,
+            ValueLayout.JAVA_FLOAT,
+        ),
     )
 
     // Interchange & CAD provenance bridge

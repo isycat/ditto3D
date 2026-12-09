@@ -1,7 +1,9 @@
 package com.isycat.ditto3d.viewport
 
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
@@ -24,11 +26,17 @@ object PointerSteps {
     const val MIDDLE: Int = 4
 }
 
-private class GestureTracker(
-    private val dragThresholdPx: Float,
-    private val onPrimaryClick: (Float, Float, Boolean) -> Unit,
-    private val onSecondaryClick: (Float, Float) -> Unit,
-) {
+data class PointerPressInfo(val x: Float, val y: Float, val buttons: Int, val shift: Boolean, val alt: Boolean, val ctrl: Boolean)
+
+private class GestureCallbacks(
+    val onPrimaryClick: (Float, Float, Boolean) -> Unit,
+    val onSecondaryClick: (Float, Float) -> Unit,
+    val onPrimaryPress: (PointerPressInfo) -> Unit,
+    val onPrimaryRelease: (x: Float, y: Float, wasDrag: Boolean, shift: Boolean) -> Unit,
+    val onExit: () -> Unit,
+)
+
+private class GestureTracker(private val dragThresholdPx: Float, private val callbacks: GestureCallbacks) {
     var pressX: Float = 0f
     var pressY: Float = 0f
     var lastX: Float = 0f
@@ -37,15 +45,16 @@ private class GestureTracker(
     var dragged: Boolean = false
 
     fun onEvent(event: PointerEvent, coalescer: PerFrameCoalescer) {
-        val change = event.changes.firstOrNull() ?: return
-        val pos = change.position
+        val change = event.changes.firstOrNull()
+        val pos = change?.position
         val mods = event.keyboardModifiers
         val btnMask = buttonMask(event)
         when (event.type) {
-            PointerEventType.Press -> handlePress(pos.x, pos.y, btnMask)
-            PointerEventType.Move -> handleMove(pos.x, pos.y, btnMask, mods, coalescer)
-            PointerEventType.Release -> handleRelease(pos.x, pos.y, btnMask, mods.isShiftPressed)
-            PointerEventType.Scroll -> handleScroll(pos.x, pos.y, change.scrollDelta.y, mods, coalescer)
+            PointerEventType.Press -> if (pos != null) handlePress(pos.x, pos.y, btnMask, mods)
+            PointerEventType.Move, PointerEventType.Enter -> if (pos != null) handleMove(pos.x, pos.y, btnMask, mods, coalescer)
+            PointerEventType.Release -> if (pos != null) handleRelease(pos.x, pos.y, btnMask, mods.isShiftPressed)
+            PointerEventType.Scroll -> if (pos != null) handleScroll(pos.x, pos.y, change.scrollDelta.y, mods, coalescer)
+            PointerEventType.Exit -> callbacks.onExit()
             else -> Unit
         }
     }
@@ -54,13 +63,25 @@ private class GestureTracker(
         (if (event.buttons.isSecondaryPressed) PointerSteps.SECONDARY else 0) or
         (if (event.buttons.isTertiaryPressed) PointerSteps.MIDDLE else 0)
 
-    private fun handlePress(x: Float, y: Float, btnMask: Int) {
+    private fun handlePress(x: Float, y: Float, btnMask: Int, mods: androidx.compose.ui.input.pointer.PointerKeyboardModifiers) {
         pressX = x
         pressY = y
         lastX = x
         lastY = y
         pressedButtons = btnMask
         dragged = false
+        if ((btnMask and PointerSteps.PRIMARY) != 0) {
+            callbacks.onPrimaryPress(
+                PointerPressInfo(
+                    x = x,
+                    y = y,
+                    buttons = btnMask,
+                    shift = mods.isShiftPressed,
+                    alt = mods.isAltPressed,
+                    ctrl = mods.isCtrlPressed,
+                ),
+            )
+        }
     }
 
     private fun handleMove(
@@ -83,11 +104,14 @@ private class GestureTracker(
     }
 
     private fun handleRelease(x: Float, y: Float, btnMask: Int, shift: Boolean) {
-        if (!dragged) {
-            when {
-                (pressedButtons and PointerSteps.PRIMARY) != 0 -> onPrimaryClick(x, y, shift)
-                (pressedButtons and PointerSteps.SECONDARY) != 0 -> onSecondaryClick(x, y)
-            }
+        val wasPrimary = (pressedButtons and PointerSteps.PRIMARY) != 0
+        val wasSecondary = (pressedButtons and PointerSteps.SECONDARY) != 0
+        val wasDrag = dragged
+        if (wasPrimary) {
+            callbacks.onPrimaryRelease(x, y, wasDrag, shift)
+            if (!wasDrag) callbacks.onPrimaryClick(x, y, shift)
+        } else if (wasSecondary && !wasDrag) {
+            callbacks.onSecondaryClick(x, y)
         }
         pressedButtons = btnMask
         dragged = false
@@ -116,20 +140,38 @@ fun Modifier.viewportPointerSteps(
     onStep: (PointerFrameStep) -> Unit,
     onPrimaryClick: (x: Float, y: Float, shift: Boolean) -> Unit,
     onSecondaryClick: (x: Float, y: Float) -> Unit = { _, _ -> },
+    onPrimaryPress: (PointerPressInfo) -> Unit = {},
+    onPrimaryRelease: (x: Float, y: Float, wasDrag: Boolean, shift: Boolean) -> Unit = { _, _, _, _ -> },
+    onExit: () -> Unit = {},
 ): Modifier = composed {
     val coalescer = remember { PerFrameCoalescer() }
     val dragThresholdPx = with(LocalDensity.current) { 3.dp.toPx() }
+    val currentStep by rememberUpdatedState(onStep)
+    val currentClick by rememberUpdatedState(onPrimaryClick)
+    val currentSecondary by rememberUpdatedState(onSecondaryClick)
+    val currentPress by rememberUpdatedState(onPrimaryPress)
+    val currentRelease by rememberUpdatedState(onPrimaryRelease)
+    val currentExit by rememberUpdatedState(onExit)
 
-    LaunchedEffect(coalescer, onStep) {
+    LaunchedEffect(coalescer) {
         while (true) {
             withFrameNanos {
-                coalescer.flushFrame()?.let(onStep)
+                coalescer.flushFrame()?.let(currentStep)
             }
         }
     }
 
-    pointerInput(coalescer, dragThresholdPx, onPrimaryClick, onSecondaryClick) {
-        val tracker = GestureTracker(dragThresholdPx, onPrimaryClick, onSecondaryClick)
+    pointerInput(coalescer, dragThresholdPx) {
+        val tracker = GestureTracker(
+            dragThresholdPx = dragThresholdPx,
+            callbacks = GestureCallbacks(
+                onPrimaryClick = { x, y, shift -> currentClick(x, y, shift) },
+                onSecondaryClick = { x, y -> currentSecondary(x, y) },
+                onPrimaryPress = { info -> currentPress(info) },
+                onPrimaryRelease = { x, y, wasDrag, shift -> currentRelease(x, y, wasDrag, shift) },
+                onExit = { currentExit() },
+            ),
+        )
         awaitPointerEventScope {
             while (true) {
                 tracker.onEvent(awaitPointerEvent(), coalescer)

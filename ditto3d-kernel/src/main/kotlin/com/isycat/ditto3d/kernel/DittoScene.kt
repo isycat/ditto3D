@@ -386,16 +386,7 @@ class DittoSceneSculpt internal constructor(private val scene: DittoScene) {
     }
 
     fun dab(meshId: Long, point: DabPoint, params: BrushDabParams): DabResult = Arena.ofConfined().use { callArena ->
-        brushStruct.set(ValueLayout.JAVA_INT, BP_KIND, params.kind.code)
-        brushStruct.set(ValueLayout.JAVA_INT, BP_FALLOFF, params.falloff.code)
-        brushStruct.set(ValueLayout.JAVA_FLOAT, BP_RADIUS, params.radius)
-        brushStruct.set(ValueLayout.JAVA_FLOAT, BP_STRENGTH, params.strength)
-        brushStruct.set(ValueLayout.JAVA_FLOAT, BP_SECONDARY, params.secondary)
-        brushStruct.set(ValueLayout.JAVA_INT, BP_INVERT, if (params.invert) 1 else 0)
-        brushStruct.set(ValueLayout.JAVA_INT, BP_SYMMETRY, params.symmetryMask)
-        brushStruct.set(ValueLayout.JAVA_INT, BP_RADIAL_X, params.radialX)
-        brushStruct.set(ValueLayout.JAVA_INT, BP_RADIAL_Y, params.radialY)
-        brushStruct.set(ValueLayout.JAVA_INT, BP_RADIAL_Z, params.radialZ)
+        writeBrushParams(params)
         val res = scene.native.dmSculptDab.invokeExact(
             callArena as SegmentAllocator,
             scene.scenePtr,
@@ -414,8 +405,53 @@ class DittoSceneSculpt internal constructor(private val scene: DittoScene) {
         )
     }
 
+    fun strokeTo(meshId: Long, point: DabPoint, params: BrushDabParams, spacingRatio: Float = 0.15f): DabResult =
+        Arena.ofConfined().use { callArena ->
+            writeBrushParams(params)
+            val res = scene.native.dmSculptStrokeTo.invokeExact(
+                callArena as SegmentAllocator,
+                scene.scenePtr,
+                meshId,
+                point.cx,
+                point.cy,
+                point.cz,
+                point.nx,
+                point.ny,
+                point.nz,
+                brushStruct,
+                spacingRatio,
+            ) as MemorySegment
+            DabResult(
+                touchedLeaves = res.get(ValueLayout.JAVA_INT, 0L),
+                modifiedVertices = res.get(ValueLayout.JAVA_INT, DittoScene.INT_BYTES),
+            )
+        }
+
+    fun dyntopoRefine(meshId: Long, point: DabPoint, radius: Float, detailSize: Float): Int = scene.native.dmMeshDyntopoRefine.invokeExact(
+        scene.scenePtr,
+        meshId,
+        point.cx,
+        point.cy,
+        point.cz,
+        radius,
+        detailSize,
+    ) as Int
+
     fun endStroke(meshId: Long) {
         scene.native.dmSculptEndStroke.invokeExact(scene.scenePtr, meshId) as Int
+    }
+
+    private fun writeBrushParams(params: BrushDabParams) {
+        brushStruct.set(ValueLayout.JAVA_INT, BP_KIND, params.kind.code)
+        brushStruct.set(ValueLayout.JAVA_INT, BP_FALLOFF, params.falloff.code)
+        brushStruct.set(ValueLayout.JAVA_FLOAT, BP_RADIUS, params.radius)
+        brushStruct.set(ValueLayout.JAVA_FLOAT, BP_STRENGTH, params.strength)
+        brushStruct.set(ValueLayout.JAVA_FLOAT, BP_SECONDARY, params.secondary)
+        brushStruct.set(ValueLayout.JAVA_INT, BP_INVERT, if (params.invert) 1 else 0)
+        brushStruct.set(ValueLayout.JAVA_INT, BP_SYMMETRY, params.symmetryMask)
+        brushStruct.set(ValueLayout.JAVA_INT, BP_RADIAL_X, params.radialX)
+        brushStruct.set(ValueLayout.JAVA_INT, BP_RADIAL_Y, params.radialY)
+        brushStruct.set(ValueLayout.JAVA_INT, BP_RADIAL_Z, params.radialZ)
     }
 
     private companion object {

@@ -3,6 +3,7 @@ package com.isycat.ditto3d.viewport
 import com.isycat.ditto3d.core.OrbitCamera
 import com.isycat.ditto3d.core.ShadingMode
 import com.isycat.ditto3d.core.Vec3
+import com.isycat.ditto3d.core.facing
 import com.isycat.ditto3d.kernel.DittoMeshNative
 import com.isycat.ditto3d.kernel.EditOverlayView
 import com.isycat.ditto3d.kernel.SurfaceRenderView
@@ -12,13 +13,15 @@ import java.io.File
 import java.lang.foreign.MemorySegment
 import java.lang.foreign.ValueLayout
 import javax.imageio.ImageIO
+import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.ceil
+import kotlin.math.cos
 import kotlin.math.floor
-import kotlin.math.log10
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.pow
+import kotlin.math.sin
 
 data class RenderMeshInput(
     val id: Long,
@@ -31,11 +34,21 @@ data class RenderMeshInput(
     fun textureForSlot(slot: Int): PbrTextureSet = materialTextures.getOrNull(slot) ?: materialTextures.firstOrNull() ?: PbrTextureSet()
 }
 
+/** 3D surface brush cursor drawn directly in the hit tangent plane while hovering or sculpting. */
+data class SculptCursorState(
+    val center: Vec3,
+    val normal: Vec3,
+    val radius: Float,
+    val stroking: Boolean = false,
+    val inverted: Boolean = false,
+)
+
 private data class FrameContext(
     val width: Int,
     val height: Int,
     val viewProj: FloatArray,
     val eye: Vec3,
+    val cameraViewDir: Vec3,
     val shading: ShadingMode,
     val channelSolo: PbrChannelSolo,
     val showWireframeOverlay: Boolean,
@@ -70,7 +83,8 @@ private data class TriLightInfo(
 /**
  * Reusable zero-copy studio PBR viewport rasterizer reading directly from `dittomesh`'s
  * 48-byte off-heap `DmMoonshineVertex48` buffers, with perspective-correct UV0 PBR texture
- * sampling (`BaseColor`, `AORM`, `Emissive`, `Normal`) and zero steady-state allocations.
+ * sampling (`BaseColor`, `AORM`, `Emissive`, `Normal`), infinite anti-aliased ground plane,
+ * and 3D tangent-plane sculpt brush cursor.
  */
 class ViewportRenderer {
     private var width: Int = 0
@@ -98,6 +112,7 @@ class ViewportRenderer {
         showWireframeOverlay: Boolean = false,
         gizmoOrigin: Vec3? = null,
         channelSolo: PbrChannelSolo = PbrChannelSolo.Lit,
+        sculptCursor: SculptCursorState? = null,
     ): IntArray {
         val w = max(targetWidth, 1)
         val h = max(targetHeight, 1)
@@ -109,14 +124,18 @@ class ViewportRenderer {
             height = h,
             viewProj = camera.viewProjectionMatrix(w.toFloat() / h.toFloat()),
             eye = camera.eye,
+            cameraViewDir = camera.facing(),
             shading = shading,
             channelSolo = channelSolo,
             showWireframeOverlay = showWireframeOverlay,
         )
 
-        if (showGrid) drawGroundGrid(ctx, camera.distance)
         for (mesh in meshes) renderMesh(ctx, mesh)
+        if (showGrid) {
+            GroundGridRenderer.render(GridTarget(w, h, ctx.viewProj, colorBuffer, depthBuffer), camera)
+        }
         if (gizmoOrigin != null) drawAxisGizmo(ctx, gizmoOrigin, camera.distance * GIZMO_SCALE_RATIO)
+        if (sculptCursor != null) drawSculptCursor(ctx, sculptCursor)
         return colorBuffer
     }
 
@@ -159,33 +178,40 @@ class ViewportRenderer {
         }
     }
 
-    private fun drawGroundGrid(ctx: FrameContext, cameraDistance: Float) {
-        val logStep = floor(log10(max(cameraDistance.toDouble() * GRID_DISTANCE_SCALE, MIN_GRID_STEP)))
-        val step = TEN.pow(logStep).toFloat()
-        val extent = step * GRID_HALF_LINES
-        for (i in -GRID_HALF_LINES..GRID_HALF_LINES) {
-            val coord = i * step
-            val isAxis = i == 0
-            val major = i % GRID_MAJOR_STRIDE == 0
-            val colZ = when {
-                isAxis -> AXIS_Z_COLOR
-                major -> GRID_MAJOR_COLOR
-                else -> GRID_MINOR_COLOR
-            }
-            val colX = when {
-                isAxis -> AXIS_X_COLOR
-                major -> GRID_MAJOR_COLOR
-                else -> GRID_MINOR_COLOR
-            }
-            drawLine3D(ctx, Vec3(coord, 0f, -extent), Vec3(coord, 0f, extent), colZ, depthTest = true)
-            drawLine3D(ctx, Vec3(-extent, 0f, coord), Vec3(extent, 0f, coord), colX, depthTest = true)
-        }
-    }
-
     private fun drawAxisGizmo(ctx: FrameContext, origin: Vec3, length: Float) {
         drawLine3D(ctx, origin, origin + Vec3(length, 0f, 0f), AXIS_X_COLOR, depthTest = false)
         drawLine3D(ctx, origin, origin + Vec3(0f, length, 0f), AXIS_Y_COLOR, depthTest = false)
         drawLine3D(ctx, origin, origin + Vec3(0f, 0f, length), AXIS_Z_COLOR, depthTest = false)
+    }
+
+    private class TangentBasis(val center: Vec3, val u: Vec3, val v: Vec3)
+
+    private fun drawSculptCursor(ctx: FrameContext, cursor: SculptCursorState) {
+        val n = if (cursor.normal.length() > NORMAL_EPS) cursor.normal.normalized() else Vec3.UNIT_Y
+        val ref = if (abs(n.y) < 0.9f) Vec3.UNIT_Y else Vec3.UNIT_X
+        val tangentU = ref.cross(n).normalized()
+        val tangentV = n.cross(tangentU).normalized()
+        val lifted = cursor.center + n * (cursor.radius * CURSOR_LIFT_RATIO)
+        val basis = TangentBasis(lifted, tangentU, tangentV)
+
+        val outerColor = when {
+            cursor.inverted -> CURSOR_INVERT_COLOR
+            cursor.stroking -> CURSOR_ACTIVE_COLOR
+            else -> CURSOR_IDLE_COLOR
+        }
+        drawCircle3D(ctx, basis, cursor.radius, outerColor)
+        drawCircle3D(ctx, basis, cursor.radius * CURSOR_INNER_RATIO, CURSOR_INNER_COLOR)
+        drawLine3D(ctx, lifted, lifted + n * (cursor.radius * CURSOR_NORMAL_RATIO), outerColor, depthTest = false)
+    }
+
+    private fun drawCircle3D(ctx: FrameContext, basis: TangentBasis, radius: Float, argb: Int) {
+        var prev = basis.center + basis.u * radius
+        for (i in 1..CURSOR_RING_SEGMENTS) {
+            val angle = (i.toDouble() / CURSOR_RING_SEGMENTS * TWO_PI).toFloat()
+            val next = basis.center + basis.u * (cos(angle) * radius) + basis.v * (sin(angle) * radius)
+            drawLine3D(ctx, prev, next, argb, depthTest = false)
+            prev = next
+        }
     }
 
     private fun renderMesh(ctx: FrameContext, mesh: RenderMeshInput) {
@@ -330,8 +356,8 @@ class ViewportRenderer {
         val rawN = (p1 - p0).cross(p2 - p0)
         val unitN = if (rawN.length() > NORMAL_EPS) rawN.normalized() else Vec3.UNIT_Y
 
-        val center = (p0 + p1 + p2) * THIRD
-        val viewDir = (ctx.eye - center).normalized()
+        // Use uniform camera view direction so coplanar triangles on flat faces shade seamlessly with zero diagonal split.
+        val viewDir = ctx.cameraViewDir
         val ndotv = unitN.dot(viewDir)
         val normal = if (ndotv < 0f) unitN * -1f else unitN
 
@@ -489,20 +515,39 @@ class ViewportRenderer {
     private fun isEdgeVisible(a: Int, b: Int): Boolean = a in projX.indices && b in projX.indices && projInvW[a] > 0f && projInvW[b] > 0f
 
     private fun drawLine3D(ctx: FrameContext, a: Vec3, b: Vec3, argb: Int, depthTest: Boolean) {
-        val pA = projectPoint(ctx, a) ?: return
-        val pB = projectPoint(ctx, b) ?: return
-        drawScreenLine(ctx, pA, pB, argb, depthTest)
-    }
-
-    private fun projectPoint(ctx: FrameContext, p: Vec3): ScreenPoint? {
         val vp = ctx.viewProj
-        val cw = vp[M30] * p.x + vp[M31] * p.y + vp[M32] * p.z + vp[M33]
-        if (cw <= CLIP_W_EPS) return null
-        val invW = 1f / cw
-        val sx = ((vp[M00] * p.x + vp[M01] * p.y + vp[M02] * p.z + vp[M03]) * invW + 1f) * ctx.width * HALF
-        val sy = (1f - (vp[M10] * p.x + vp[M11] * p.y + vp[M12] * p.z + vp[M13]) * invW) * ctx.height * HALF
-        val sz = (vp[M20] * p.x + vp[M21] * p.y + vp[M22] * p.z + vp[M23]) * invW
-        return ScreenPoint(sx, sy, sz)
+        var ax = vp[M00] * a.x + vp[M01] * a.y + vp[M02] * a.z + vp[M03]
+        var ay = vp[M10] * a.x + vp[M11] * a.y + vp[M12] * a.z + vp[M13]
+        var az = vp[M20] * a.x + vp[M21] * a.y + vp[M22] * a.z + vp[M23]
+        var aw = vp[M30] * a.x + vp[M31] * a.y + vp[M32] * a.z + vp[M33]
+
+        var bx = vp[M00] * b.x + vp[M01] * b.y + vp[M02] * b.z + vp[M03]
+        var by = vp[M10] * b.x + vp[M11] * b.y + vp[M12] * b.z + vp[M13]
+        var bz = vp[M20] * b.x + vp[M21] * b.y + vp[M22] * b.z + vp[M23]
+        var bw = vp[M30] * b.x + vp[M31] * b.y + vp[M32] * b.z + vp[M33]
+
+        if (aw <= CLIP_W_EPS && bw <= CLIP_W_EPS) return
+        if (aw <= CLIP_W_EPS) {
+            val t = (CLIP_W_EPS - aw) / (bw - aw)
+            ax += (bx - ax) * t
+            ay += (by - ay) * t
+            az += (bz - az) * t
+            aw = CLIP_W_EPS
+        } else if (bw <= CLIP_W_EPS) {
+            val t = (CLIP_W_EPS - bw) / (aw - bw)
+            bx += (ax - bx) * t
+            by += (ay - by) * t
+            bz += (az - bz) * t
+            bw = CLIP_W_EPS
+        }
+
+        val invA = 1f / aw
+        val invB = 1f / bw
+        val halfW = ctx.width * HALF
+        val halfH = ctx.height * HALF
+        val pA = ScreenPoint((ax * invA + 1f) * halfW, (1f - ay * invA) * halfH, az * invA)
+        val pB = ScreenPoint((bx * invB + 1f) * halfW, (1f - by * invB) * halfH, bz * invB)
+        drawScreenLine(ctx, pA, pB, argb, depthTest)
     }
 
     private fun drawScreenLine(ctx: FrameContext, a: ScreenPoint, b: ScreenPoint, argb: Int, depthTest: Boolean) {
@@ -546,18 +591,17 @@ class ViewportRenderer {
 
     private companion object {
         const val HALF = 0.5f
-        const val THIRD = 1f / 3f
-        const val TEN = 10.0
+        const val TWO_PI = 2.0 * PI
         const val CLIP_W_EPS = 1e-4f
         const val AREA_EPS = 1e-4f
         const val NORMAL_EPS = 1e-8f
         const val WIRE_DEPTH_BIAS = 0.0005f
         const val XRAY_ALPHA = 0.55f
-        const val GRID_HALF_LINES = 16
-        const val GRID_MAJOR_STRIDE = 5
-        const val GRID_DISTANCE_SCALE = 0.25
-        const val MIN_GRID_STEP = 0.01
         const val GIZMO_SCALE_RATIO = 0.16f
+        const val CURSOR_RING_SEGMENTS = 36
+        const val CURSOR_LIFT_RATIO = 0.02f
+        const val CURSOR_INNER_RATIO = 0.45f
+        const val CURSOR_NORMAL_RATIO = 0.35f
 
         const val OFFSET_Y = 4L
         const val OFFSET_Z = 8L
@@ -593,59 +637,62 @@ class ViewportRenderer {
         const val WHITE_EPS = 0.98f
         const val DEFAULT_ALBEDO_ARGB = 0xFFBCC2CC.toInt()
 
-        const val BG_TOP_R = 34f
-        const val BG_TOP_G = 38f
-        const val BG_TOP_B = 46f
-        const val BG_BOT_R = 20f
-        const val BG_BOT_G = 23f
-        const val BG_BOT_B = 28f
+        const val BG_TOP_R = 29f
+        const val BG_TOP_G = 29f
+        const val BG_TOP_B = 40f
+        const val BG_BOT_R = 17f
+        const val BG_BOT_G = 17f
+        const val BG_BOT_B = 24f
 
-        const val STUDIO_GRAY_R = 0.74f
-        const val STUDIO_GRAY_G = 0.76f
-        const val STUDIO_GRAY_B = 0.80f
-        const val MATCAP_R = 0.82f
-        const val MATCAP_G = 0.62f
+        const val STUDIO_GRAY_R = 0.72f
+        const val STUDIO_GRAY_G = 0.73f
+        const val STUDIO_GRAY_B = 0.78f
+        const val MATCAP_R = 0.80f
+        const val MATCAP_G = 0.60f
         const val MATCAP_B = 0.50f
-        const val SEL_KEEP_R = 0.85f
-        const val SEL_TINT_R = 0.15f
+        const val SEL_KEEP_R = 0.88f
+        const val SEL_TINT_R = 0.09f
         const val SEL_KEEP_G = 0.88f
         const val SEL_TINT_G = 0.08f
-        const val SEL_KEEP_B = 0.82f
-        const val SEL_TINT_B = 0.02f
+        const val SEL_KEEP_B = 0.86f
+        const val SEL_TINT_B = 0.14f
 
         val KEY_LIGHT_DIR = Vec3(0.577f, 0.660f, 0.480f).normalized()
         val FILL_LIGHT_DIR = Vec3(-0.680f, 0.280f, -0.678f).normalized()
         const val DEFAULT_ROUGHNESS = 0.48f
         const val MIN_SPEC_POWER = 6f
         const val SPEC_POWER_RANGE = 42f
-        const val SPEC_STRENGTH = 0.34f
+        const val SPEC_STRENGTH = 0.28f
         const val MIN_AO = 0.35f
         const val EMISSIVE_BOOST = 1.25f
         const val AMBIENT_R = 0.22f
-        const val AMBIENT_G = 0.23f
+        const val AMBIENT_G = 0.22f
         const val AMBIENT_B = 0.26f
         const val HEMI_R = 0.14f
-        const val HEMI_G = 0.15f
+        const val HEMI_G = 0.14f
         const val HEMI_B = 0.18f
         const val KEY_R = 0.76f
         const val KEY_G = 0.74f
-        const val KEY_B = 0.70f
+        const val KEY_B = 0.72f
         const val FILL_R = 0.24f
-        const val FILL_G = 0.26f
+        const val FILL_G = 0.25f
         const val FILL_B = 0.30f
         const val RIM_R = 0.18f
-        const val RIM_G = 0.20f
+        const val RIM_G = 0.18f
         const val RIM_B = 0.24f
 
-        const val AXIS_X_COLOR = 0xFFE05252.toInt()
-        const val AXIS_Y_COLOR = 0xFF52C76A.toInt()
-        const val AXIS_Z_COLOR = 0xFF4B8BE8.toInt()
-        const val GRID_MAJOR_COLOR = 0xFF464D59.toInt()
-        const val GRID_MINOR_COLOR = 0xFF313742.toInt()
-        const val EDGE_SELECTED_COLOR = 0xFFFFAA33.toInt()
-        const val EDGE_SEAM_COLOR = 0xFFE55050.toInt()
-        const val EDGE_SHARP_COLOR = 0xFF46C8E8.toInt()
-        const val WIRE_SELECTED_COLOR = 0xFFFFB866.toInt()
-        const val WIRE_DEFAULT_COLOR = 0xFF20252C.toInt()
+        const val AXIS_X_COLOR = 0xFFE5534B.toInt()
+        const val AXIS_Y_COLOR = 0xFF57AB5A.toInt()
+        const val AXIS_Z_COLOR = 0xFF539BF5.toInt()
+        const val EDGE_SELECTED_COLOR = 0xFFBCB1F1.toInt()
+        const val EDGE_SEAM_COLOR = 0xFFE5534B.toInt()
+        const val EDGE_SHARP_COLOR = 0xFF539BF5.toInt()
+        const val WIRE_SELECTED_COLOR = 0xFF9085E9.toInt()
+        const val WIRE_DEFAULT_COLOR = 0xFF282736.toInt()
+
+        const val CURSOR_IDLE_COLOR = 0xFFBCB1F1.toInt()
+        const val CURSOR_INNER_COLOR = 0xFF7E75B8.toInt()
+        const val CURSOR_ACTIVE_COLOR = 0xFFF2C14E.toInt()
+        const val CURSOR_INVERT_COLOR = 0xFFE5534B.toInt()
     }
 }

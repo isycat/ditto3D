@@ -3,6 +3,7 @@ package com.isycat.ditto3d.app
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.hoverable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -12,110 +13,211 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.PointerIcon
+import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.unit.dp
 import com.isycat.ditto3d.editor.Ditto3dDocument
 import com.isycat.ditto3d.i18n.Ditto3dStrings
+import com.isycat.ditto3d.viewport.Ditto3dTheme
 import com.isycat.editormodule.host.HostDocuments
+import toolkit.ui.Button
+import toolkit.ui.DrawnImage
+import toolkit.ui.Icon
+import toolkit.ui.Icons
+import toolkit.ui.Label
 import toolkit.ui.LocalColors
 import toolkit.ui.LocalType
+import toolkit.ui.ScrollColumn
+import toolkit.ui.rememberHover
 
 /**
- * Standalone Start Page rendered inside `HostWindows` when no document tab is open.
+ * Document manager Start Page matching dittoCAD's `StartPage` and dittoCODE's `IdeProgram`:
+ * brand header, New scene / Open… actions, unsaved recovery, Recent files, and studio Samples.
  */
 @Composable
 fun Ditto3dStartPage(documents: HostDocuments) {
-    val colors = LocalColors.current
-    val type = LocalType.current
+    Ditto3dTheme {
+        val colors = LocalColors.current
+        val type = LocalType.current
 
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(colors.window)
-            .padding(32.dp),
-        contentAlignment = Alignment.Center,
-    ) {
-        Column(
-            modifier = Modifier.widthIn(max = 560.dp).fillMaxWidth(),
-            verticalArrangement = Arrangement.spacedBy(16.dp),
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(colors.window),
+            contentAlignment = Alignment.Center,
         ) {
-            BasicText(
-                text = Ditto3dStrings.appName(),
-                style = type.display.copy(color = colors.text),
-            )
-            BasicText(
-                text = Ditto3dStrings.documentTypeName(),
-                style = type.body.copy(color = colors.textSecondary),
-            )
+            ScrollColumn(
+                modifier = Modifier.widthIn(max = 580.dp).fillMaxWidth(),
+                contentModifier = Modifier.padding(horizontal = 28.dp, vertical = 32.dp),
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    DrawnImage(Ditto3dBrand::logo, 42.dp, Ditto3dStrings.appName())
+                    Spacer(Modifier.width(14.dp))
+                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Label(Ditto3dStrings.appName(), style = type.title, color = colors.text)
+                        Label(Ditto3dStrings.startSubtitle(), style = type.small, color = colors.textSecondary, maxLines = 2)
+                    }
+                }
 
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                TemplateCard(Ditto3dDocument.stripMnemonic(Ditto3dStrings.actionAddCube())) {
-                    openTemplate(documents, "cube")
-                }
-                TemplateCard(Ditto3dDocument.stripMnemonic(Ditto3dStrings.actionAddSphere())) {
-                    openTemplate(documents, "sphere")
-                }
-                TemplateCard(Ditto3dDocument.stripMnemonic(Ditto3dStrings.actionAddSculptGrid())) {
-                    openTemplate(documents, "grid")
-                }
-            }
+                Spacer(Modifier.height(24.dp))
 
-            if (documents.recent.isNotEmpty()) {
-                Spacer(Modifier.height(8.dp))
-                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    for (path in documents.recent.take(8)) {
-                        val rowShape = RoundedCornerShape(4.dp)
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(rowShape)
-                                .background(colors.panel)
-                                .border(1.dp, colors.border, rowShape)
-                                .clickable { documents.documentContext.open(path) }
-                                .padding(horizontal = 12.dp, vertical = 8.dp),
-                        ) {
-                            BasicText(
-                                text = path.name,
-                                style = type.body.copy(color = colors.text),
-                                modifier = Modifier.weight(1f),
-                            )
-                            BasicText(
-                                text = path.parent?.text.orEmpty(),
-                                style = type.small.copy(color = colors.textMuted),
+                if (documents.leftUnsaved.isNotEmpty()) {
+                    RecoveryCard(documents)
+                    Spacer(Modifier.height(16.dp))
+                }
+
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    StartChoiceCard(
+                        icon = Icons.Plus,
+                        title = Ditto3dStrings.startNewScene(),
+                        detail = Ditto3dStrings.startNewSceneDetail(),
+                        shortcut = "Ctrl+N",
+                        accentIcon = true,
+                        onClick = { documents.newDocument() },
+                    )
+                    StartChoiceCard(
+                        icon = Icons.Directory,
+                        title = Ditto3dStrings.startOpenFile(),
+                        detail = Ditto3dStrings.startOpenFileDetail(),
+                        shortcut = "Ctrl+O",
+                        accentIcon = false,
+                        onClick = { documents.chooseFile() },
+                    )
+                }
+
+                if (documents.recent.isNotEmpty()) {
+                    Spacer(Modifier.height(22.dp))
+                    Label(Ditto3dStrings.startRecent(), style = type.heading, color = colors.textSecondary)
+                    Spacer(Modifier.height(8.dp))
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        for (path in documents.recent.take(MAX_RECENT_ITEMS)) {
+                            StartChoiceCard(
+                                icon = Icons.Model,
+                                title = path.name,
+                                detail = path.parent?.text.orEmpty(),
+                                shortcut = null,
+                                accentIcon = false,
+                                onClick = { documents.open(path) },
                             )
                         }
                     }
+                }
+
+                Spacer(Modifier.height(22.dp))
+                Label(Ditto3dStrings.startSamples(), style = type.heading, color = colors.textSecondary)
+                Spacer(Modifier.height(8.dp))
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    StartChoiceCard(
+                        icon = Icons.Raise,
+                        title = Ditto3dStrings.startSampleSculpt(),
+                        detail = Ditto3dStrings.startSampleSculptDetail(),
+                        shortcut = null,
+                        accentIcon = true,
+                        onClick = { openSculptSample(documents) },
+                    )
+                    StartChoiceCard(
+                        icon = Icons.BoxCollider,
+                        title = Ditto3dStrings.startSampleHardsurface(),
+                        detail = Ditto3dStrings.startSampleHardsurfaceDetail(),
+                        shortcut = null,
+                        accentIcon = false,
+                        onClick = { openHardSurfaceSample(documents) },
+                    )
                 }
             }
         }
     }
 }
 
-private fun openTemplate(documents: HostDocuments, primitive: String) {
-    val doc = Ditto3dDocument.createEmpty(documents.documentContext)
-    doc.loadInitialPrimitive(primitive)
-    documents.show(doc)
+@Composable
+private fun RecoveryCard(documents: HostDocuments) {
+    val colors = LocalColors.current
+    val type = LocalType.current
+    val shape = RoundedCornerShape(10.dp)
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(shape)
+            .background(colors.panelRaised)
+            .border(1.dp, colors.warning.copy(alpha = 0.55f), shape)
+            .padding(horizontal = 14.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        Label(
+            text = "${Ditto3dStrings.startRecoverTitle()} (${documents.leftUnsaved.size})",
+            style = type.body,
+            color = colors.text,
+            modifier = Modifier.weight(1f),
+        )
+        Button(Ditto3dStrings.startRecoverOpen(), primary = true) { documents.openLeftUnsaved() }
+        Button(Ditto3dStrings.startRecoverDiscard()) { documents.letLeftUnsavedGo() }
+    }
 }
 
 @Composable
-private fun TemplateCard(title: String, onClick: () -> Unit) {
+private fun StartChoiceCard(
+    icon: ImageVector,
+    title: String,
+    detail: String,
+    shortcut: String?,
+    accentIcon: Boolean,
+    onClick: () -> Unit,
+) {
     val colors = LocalColors.current
     val type = LocalType.current
-    val shape = RoundedCornerShape(6.dp)
-    Box(
+    val hover = rememberHover()
+    val shape = RoundedCornerShape(10.dp)
+    Row(
         modifier = Modifier
+            .fillMaxWidth()
             .clip(shape)
-            .background(colors.panelRaised)
-            .border(1.dp, colors.border, shape)
-            .clickable(onClick = onClick)
-            .padding(horizontal = 14.dp, vertical = 10.dp),
+            .background(if (hover.hovered) colors.hover else colors.panelRaised)
+            .border(1.dp, if (hover.hovered) colors.borderStrong else colors.border, shape)
+            .hoverable(hover.source)
+            .clickable(hover.source, indication = null, onClick = onClick)
+            .pointerHoverIcon(PointerIcon.Hand)
+            .padding(horizontal = 14.dp, vertical = 11.dp),
+        verticalAlignment = Alignment.CenterVertically,
     ) {
-        BasicText(text = title, style = type.label.copy(color = colors.text))
+        Icon(
+            icon,
+            size = 18.dp,
+            tint = if (accentIcon || hover.hovered) colors.accent else colors.textSecondary,
+        )
+        Spacer(Modifier.width(12.dp))
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
+            Label(title, style = type.body, color = colors.text)
+            if (detail.isNotBlank()) {
+                Label(detail, style = type.small, color = colors.textMuted)
+            }
+        }
+        if (shortcut != null) {
+            Spacer(Modifier.width(12.dp))
+            Label(shortcut, style = type.small, color = colors.textMuted)
+        }
     }
 }
+
+private fun openSculptSample(documents: HostDocuments) {
+    val doc = Ditto3dDocument.createEmpty(documents.documentContext, titleOverride = Ditto3dStrings.startSampleSculpt())
+    documents.show(doc)
+    doc.actions.loadInitialPrimitive("icosphere")
+    doc.studio.toggleSculptTool()
+}
+
+private fun openHardSurfaceSample(documents: HostDocuments) {
+    val doc = Ditto3dDocument.createEmpty(documents.documentContext, titleOverride = Ditto3dStrings.startSampleHardsurface())
+    documents.show(doc)
+    doc.loadInitialPrimitive("cube")
+}
+
+private const val MAX_RECENT_ITEMS = 8

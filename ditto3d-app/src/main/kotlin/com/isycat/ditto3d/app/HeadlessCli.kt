@@ -10,6 +10,7 @@ import com.isycat.ditto3d.core.ShadingMode
 import com.isycat.ditto3d.core.Vec3
 import com.isycat.ditto3d.editor.Ditto3dDocument
 import com.isycat.ditto3d.kernel.DittoScene
+import com.isycat.ditto3d.viewport.Ditto3dTheme
 import com.isycat.ditto3d.viewport.PbrTextureSet
 import com.isycat.ditto3d.viewport.RenderMeshInput
 import com.isycat.ditto3d.viewport.ViewportRenderer
@@ -39,6 +40,7 @@ import javax.swing.SwingUtilities
 data class HeadlessCliOptions(
     val smoke: Boolean = false,
     val offScreen: Boolean = false,
+    val newScene: Boolean = false,
     val quitAfterSeconds: Double? = null,
     val writeSplashDir: Path? = null,
     val openFile: Path? = null,
@@ -66,6 +68,7 @@ data class HeadlessCliOptions(
 private class OptionsBuilder {
     private var smoke = false
     private var offScreen = false
+    private var newScene = false
     private var quitAfterSeconds: Double? = null
     private var writeSplashDir: Path? = null
     private var openFile: Path? = null
@@ -79,6 +82,7 @@ private class OptionsBuilder {
         val arg = args[index]
         return when (arg) {
             "--smoke" -> 1.also { smoke = true }
+            "--new-scene" -> 1.also { newScene = true }
             "--off-screen" -> 1.also {
                 offScreen = true
                 forward += arg
@@ -126,6 +130,7 @@ private class OptionsBuilder {
     fun build(): HeadlessCliOptions = HeadlessCliOptions(
         smoke = smoke,
         offScreen = offScreen,
+        newScene = newScene,
         quitAfterSeconds = quitAfterSeconds,
         writeSplashDir = writeSplashDir,
         openFile = openFile,
@@ -255,10 +260,10 @@ object HeadlessCli {
     fun runUiCapture(options: HeadlessCliOptions): File {
         val outPath = requireNotNull(options.uiCaptureFile) { "Missing --ui-capture output path" }
         val program = buildDitto3dProgram()
-        val documents = createCaptureDocuments(program, options.openFile)
+        val documents = createCaptureDocuments(program, options.openFile, options.newScene)
         val scene = createCaptureScene(documents, program)
         try {
-            val image = renderCaptureFrames(scene, documents, expectDocument = options.openFile != null)
+            val image = renderCaptureFrames(scene, documents, expectDocument = options.openFile != null || options.newScene)
             val data = requireNotNull(image.encodeToData(EncodedImageFormat.PNG)) {
                 "Failed to encode HostScreen UI capture PNG"
             }
@@ -274,7 +279,11 @@ object HeadlessCli {
         }
     }
 
-    private fun createCaptureDocuments(program: com.isycat.editormodule.host.EditorProgram, openFile: Path?): HostDocuments {
+    private fun createCaptureDocuments(
+        program: com.isycat.editormodule.host.EditorProgram,
+        openFile: Path?,
+        newScene: Boolean,
+    ): HostDocuments {
         val extensions = HostExtensions.of(ServiceLoader.load(EditorExtension::class.java).toList())
         val settings = HostSettings(null, Command.STANDARD + Command.LEFT_PANELS, program.keyScopes, program.mainView)
         val initialFile = openFile?.toAbsolutePath()?.normalize()
@@ -290,10 +299,14 @@ object HeadlessCli {
                 settings,
                 onQuit = {},
                 platform = systemHost,
+                newMakesDocument = true,
             )
-            if (initialFile != null) {
-                require(Files.isRegularFile(initialFile)) { "Input file does not exist: $initialFile" }
-                docs.open(initialFile.filePath)
+            when {
+                initialFile != null -> {
+                    require(Files.isRegularFile(initialFile)) { "Input file does not exist: $initialFile" }
+                    docs.open(initialFile.filePath)
+                }
+                newScene -> docs.newDocument()
             }
             docsRef = docs
         }
@@ -307,7 +320,9 @@ object HeadlessCli {
                 val icon = drawnIcon(Ditto3dBrand::logo)
                 CompositionLocalProvider(LocalAppIcon provides icon) {
                     EditorTheme {
-                        HostScreen(documents, program, null, WindowState(), onSearch = {})
+                        Ditto3dTheme {
+                            HostScreen(documents, program, null, WindowState(), onSearch = {})
+                        }
                     }
                 }
             }

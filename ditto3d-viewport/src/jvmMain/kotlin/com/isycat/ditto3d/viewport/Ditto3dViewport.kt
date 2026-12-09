@@ -21,7 +21,6 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
 import com.isycat.ditto3d.core.OrbitCamera
-import com.isycat.ditto3d.core.ViewPreset
 import org.jetbrains.skia.ColorAlphaType
 import org.jetbrains.skia.ColorType
 import org.jetbrains.skia.ImageInfo
@@ -40,12 +39,7 @@ fun Ditto3dViewport(
     frameBitmap: ImageBitmap?,
     camera: OrbitCamera,
     headsUpText: String,
-    onViewportResize: (widthPx: Int, heightPx: Int) -> Unit,
-    onOrbit: (deltaYawRad: Float, deltaPitchRad: Float) -> Unit,
-    onPan: (deltaRight: Float, deltaUp: Float) -> Unit,
-    onZoom: (factor: Float) -> Unit,
-    onSnapView: (ViewPreset) -> Unit,
-    onPrimaryPick: (normX: Float, normY: Float, shift: Boolean) -> Unit,
+    interactions: ViewportInteractions,
     modifier: Modifier = Modifier,
 ) {
     val colors = LocalColors.current
@@ -59,24 +53,41 @@ fun Ditto3dViewport(
     ) {
         val widthPx = with(density) { maxWidth.toPx().toInt().coerceAtLeast(1) }
         val heightPx = with(density) { maxHeight.toPx().toInt().coerceAtLeast(1) }
-        onViewportResize(widthPx, heightPx)
+        interactions.onViewportResize(widthPx, heightPx)
 
-        val stepHandler = remember(camera, widthPx, heightPx, onOrbit, onPan, onZoom) {
+        val invW = 1f / widthPx.toFloat()
+        val invH = 1f / heightPx.toFloat()
+
+        val stepHandler = remember(camera, widthPx, heightPx, interactions) {
             { step: PointerFrameStep ->
                 if (step.wheelDeltaY != 0f) {
                     val zoomFactor = if (step.wheelDeltaY > 0f) ZOOM_OUT_FACTOR else ZOOM_IN_FACTOR
-                    onZoom(zoomFactor)
+                    interactions.onZoom(zoomFactor)
                 }
                 val isMiddle = (step.buttons and PointerSteps.MIDDLE) != 0
                 val isAltPrimary = step.alt && (step.buttons and PointerSteps.PRIMARY) != 0
                 val isSecondary = (step.buttons and PointerSteps.SECONDARY) != 0
-                if (isMiddle || isAltPrimary || isSecondary) {
-                    if (step.shift) {
-                        val panScale = camera.distance * PAN_FACTOR / heightPx.toFloat()
-                        onPan(-step.deltaX * panScale, step.deltaY * panScale)
-                    } else {
-                        onOrbit(-step.deltaX * ORBIT_RAD_PER_PX, step.deltaY * ORBIT_RAD_PER_PX)
+                val isPrimaryDrag = !step.alt && (step.buttons and PointerSteps.PRIMARY) != 0
+                when {
+                    isMiddle || isAltPrimary || isSecondary -> {
+                        if (step.shift) {
+                            val panScale = camera.distance * PAN_FACTOR * invH
+                            interactions.onPan(-step.deltaX * panScale, step.deltaY * panScale)
+                        } else {
+                            interactions.onOrbit(-step.deltaX * ORBIT_RAD_PER_PX, step.deltaY * ORBIT_RAD_PER_PX)
+                        }
                     }
+                    isPrimaryDrag -> interactions.onPrimaryDrag(
+                        ViewportDragEvent(
+                            normX = step.x * invW,
+                            normY = step.y * invH,
+                            dxPx = step.deltaX,
+                            dyPx = step.deltaY,
+                            shift = step.shift,
+                            ctrl = step.control,
+                        ),
+                    )
+                    step.buttons == 0 -> interactions.onHover(step.x * invW, step.y * invH)
                 }
             }
         }
@@ -87,8 +98,15 @@ fun Ditto3dViewport(
                 .viewportPointerSteps(
                     onStep = stepHandler,
                     onPrimaryClick = { px, py, shift ->
-                        onPrimaryPick(px / widthPx.toFloat(), py / heightPx.toFloat(), shift)
+                        interactions.onPrimaryPick(px * invW, py * invH, shift)
                     },
+                    onPrimaryPress = { info ->
+                        interactions.onPrimaryPress(info.x * invW, info.y * invH, info.shift, info.ctrl, info.alt)
+                    },
+                    onPrimaryRelease = { px, py, wasDrag, _ ->
+                        interactions.onPrimaryRelease(px * invW, py * invH, wasDrag)
+                    },
+                    onExit = interactions.onHoverExit,
                 ),
         ) {
             if (frameBitmap != null) {
@@ -107,8 +125,8 @@ fun Ditto3dViewport(
                         .align(Alignment.TopCenter)
                         .padding(top = 10.dp)
                         .clip(pillShape)
-                        .background(colors.panel.copy(alpha = 0.86f))
-                        .border(1.dp, colors.border, pillShape)
+                        .background(colors.panelRaised.copy(alpha = 0.90f))
+                        .border(1.dp, colors.borderStrong, pillShape)
                         .padding(horizontal = 10.dp, vertical = 5.dp),
                 ) {
                     BasicText(
@@ -119,7 +137,9 @@ fun Ditto3dViewport(
             }
 
             ViewCube(
-                onSnap = onSnapView,
+                camera = camera,
+                onLookFrom = interactions.onLookFrom,
+                onSpinQuarter = interactions.onSpinQuarter,
                 modifier = Modifier
                     .align(Alignment.TopEnd)
                     .padding(10.dp),
@@ -139,7 +159,6 @@ fun IntArray.toViewportImageBitmap(width: Int, height: Int): ImageBitmap {
 }
 
 private const val BYTES_PER_PIXEL = 4
-
 private const val ORBIT_RAD_PER_PX = 0.008f
 private const val PAN_FACTOR = 1.2f
 private const val ZOOM_IN_FACTOR = 0.88f

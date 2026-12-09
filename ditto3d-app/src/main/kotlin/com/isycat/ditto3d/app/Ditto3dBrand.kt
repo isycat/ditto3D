@@ -15,24 +15,24 @@ import javax.imageio.ImageIO
 import java.awt.Color as AwtColor
 
 /**
- * Visual identity of ditto3D: dark rounded tile matching dittoCODE/moonshine with a faceted 3D cube mark
- * in the ditto3D accent blue. Drawn procedurally at any size so `.ico`, `.icns`, `.png`, splash card,
- * taskbar, and window chrome share one crisp icon.
+ * Visual identity of ditto3D: dark rounded tile matching dittoCAD/dittoCODE with a faceted 3D cube mark
+ * in the ditto-family lavender palette. Drawn procedurally at any size so `.ico`, `.icns`, `.png`,
+ * splash card, taskbar, and window chrome share one crisp icon.
  */
 object Ditto3dBrand {
     const val PRODUCT_ID: String = "ditto3d"
     const val COMPANY: String = "isycat"
     const val ICON_NAME: String = "ditto3d"
 
-    val ACCENT_COMPOSE: Color = Color(0xFF4A9EFF)
-    val ACCENT_AWT: AwtColor = AwtColor(0x4A, 0x9E, 0xFF)
+    val ACCENT_COMPOSE: Color = Color(0xFFBCB1F1)
+    val ACCENT_AWT: AwtColor = AwtColor(0x90, 0x85, 0xE9)
 
     private val TILE_BG = AwtColor(0x22, 0x21, 0x2B)
     private val TILE_BORDER = AwtColor(0x39, 0x3A, 0x4A)
-    private val FACE_TOP = AwtColor(0x88, 0xC6, 0xFF)
-    private val FACE_RIGHT = AwtColor(0x4A, 0x9E, 0xFF)
-    private val FACE_LEFT = AwtColor(0x2B, 0x6B, 0xC4)
-    private val EDGE_LIGHT = AwtColor(0xCF, 0xE8, 0xFF)
+    private val FACE_TOP = AwtColor(0xD8, 0xD1, 0xFA)
+    private val FACE_RIGHT = AwtColor(0x90, 0x85, 0xE9)
+    private val FACE_LEFT = AwtColor(0x5E, 0x55, 0xA8)
+    private val EDGE_LIGHT = AwtColor(0xEC, 0xEB, 0xF5)
 
     private const val TILE_ARC_RATIO = 0.44f
     private const val BORDER_STROKE_RATIO = 0.032f

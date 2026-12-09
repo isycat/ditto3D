@@ -1,35 +1,30 @@
 package com.isycat.ditto3d.editor
 
-import androidx.compose.foundation.background
-import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.BasicText
-import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.unit.dp
 import com.isycat.ditto3d.core.BrushPreferencesState
 import com.isycat.ditto3d.core.InterchangePreferencesState
 import com.isycat.ditto3d.core.ViewportPreferencesState
 import com.isycat.ditto3d.i18n.Ditto3dStrings
 import toolkit.appshell.PreferencesPage
+import toolkit.ui.Checkbox
 import toolkit.ui.Icons
+import toolkit.ui.Label
 import toolkit.ui.LocalColors
 import toolkit.ui.LocalType
 import toolkit.ui.PreferenceRow
 import toolkit.ui.PreferencesPageHeader
 
 /**
- * Host-contributed Preferences pages for ditto3D.
+ * Host-contributed Preferences pages for ditto3D using `toolkit.ui.Checkbox` and `PreferenceRow`.
  *
  * AI integrations default strictly to OFF and remain opt-in.
  */
@@ -50,8 +45,6 @@ object Ditto3dPreferencesPages {
         description = Ditto3dStrings.prefViewportDesc(),
         id = "ditto3d.viewport",
     ) { modifier ->
-        val colors = LocalColors.current
-        val type = LocalType.current
         Column(
             modifier = modifier.fillMaxSize().padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
@@ -61,29 +54,30 @@ object Ditto3dPreferencesPages {
                 enabled = viewportPrefs != ViewportPreferencesState(),
                 onReset = { viewportPrefs = ViewportPreferencesState() },
             ) {
-                BasicText(Ditto3dStrings.prefViewportTitle(), style = type.heading.copy(color = colors.text))
+                Label(Ditto3dStrings.prefViewportTitle(), style = LocalType.current.heading, color = LocalColors.current.text)
             }
             PreferenceRow(
                 label = Ditto3dStrings.inspectorFieldGrid(),
                 tooltip = Ditto3dStrings.prefViewportDesc(),
                 changed = viewportPrefs.showGrid != ViewportPreferencesState().showGrid,
-                defaultName = "ON",
+                defaultName = "on",
                 onReset = { viewportPrefs = viewportPrefs.copy(showGrid = true) },
             ) {
-                TogglePill(viewportPrefs.showGrid) {
-                    viewportPrefs = viewportPrefs.copy(showGrid = !viewportPrefs.showGrid)
-                }
+                Checkbox(viewportPrefs.showGrid, onChange = { on -> viewportPrefs = viewportPrefs.copy(showGrid = on) })
+                Spacer(Modifier.weight(1f))
             }
             PreferenceRow(
                 label = Ditto3dStrings.inspectorFieldWireframe(),
                 tooltip = Ditto3dStrings.shadingWireframe(),
                 changed = viewportPrefs.showWireframeOverlay,
-                defaultName = "OFF",
+                defaultName = "off",
                 onReset = { viewportPrefs = viewportPrefs.copy(showWireframeOverlay = false) },
             ) {
-                TogglePill(viewportPrefs.showWireframeOverlay) {
-                    viewportPrefs = viewportPrefs.copy(showWireframeOverlay = !viewportPrefs.showWireframeOverlay)
-                }
+                Checkbox(
+                    viewportPrefs.showWireframeOverlay,
+                    onChange = { on -> viewportPrefs = viewportPrefs.copy(showWireframeOverlay = on) },
+                )
+                Spacer(Modifier.weight(1f))
             }
         }
     }
@@ -94,8 +88,6 @@ object Ditto3dPreferencesPages {
         description = Ditto3dStrings.prefBrushDesc(),
         id = "ditto3d.brush",
     ) { modifier ->
-        val colors = LocalColors.current
-        val type = LocalType.current
         Column(
             modifier = modifier.fillMaxSize().padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
@@ -105,29 +97,30 @@ object Ditto3dPreferencesPages {
                 enabled = brushPrefs != BrushPreferencesState(),
                 onReset = { brushPrefs = BrushPreferencesState() },
             ) {
-                BasicText(Ditto3dStrings.prefBrushTitle(), style = type.heading.copy(color = colors.text))
+                Label(Ditto3dStrings.prefBrushTitle(), style = LocalType.current.heading, color = LocalColors.current.text)
             }
             PreferenceRow(
-                label = "Pressure Radius",
+                label = Ditto3dStrings.prefPressureRadius(),
                 tooltip = Ditto3dStrings.prefBrushDesc(),
                 changed = !brushPrefs.pressureAffectsRadius,
-                defaultName = "ON",
+                defaultName = "on",
                 onReset = { brushPrefs = brushPrefs.copy(pressureAffectsRadius = true) },
             ) {
-                TogglePill(brushPrefs.pressureAffectsRadius) {
-                    brushPrefs = brushPrefs.copy(pressureAffectsRadius = !brushPrefs.pressureAffectsRadius)
-                }
+                Checkbox(
+                    brushPrefs.pressureAffectsRadius,
+                    onChange = { on -> brushPrefs = brushPrefs.copy(pressureAffectsRadius = on) },
+                )
+                Spacer(Modifier.weight(1f))
             }
             PreferenceRow(
-                label = "X Symmetry",
+                label = Ditto3dStrings.brushSymmetryX(),
                 tooltip = Ditto3dStrings.prefBrushDesc(),
                 changed = brushPrefs.symmetryX,
-                defaultName = "OFF",
+                defaultName = "off",
                 onReset = { brushPrefs = brushPrefs.copy(symmetryX = false) },
             ) {
-                TogglePill(brushPrefs.symmetryX) {
-                    brushPrefs = brushPrefs.copy(symmetryX = !brushPrefs.symmetryX)
-                }
+                Checkbox(brushPrefs.symmetryX, onChange = { on -> brushPrefs = brushPrefs.copy(symmetryX = on) })
+                Spacer(Modifier.weight(1f))
             }
         }
     }
@@ -138,8 +131,6 @@ object Ditto3dPreferencesPages {
         description = Ditto3dStrings.prefInterchangeDesc(),
         id = "ditto3d.interchange",
     ) { modifier ->
-        val colors = LocalColors.current
-        val type = LocalType.current
         Column(
             modifier = modifier.fillMaxSize().padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
@@ -149,39 +140,21 @@ object Ditto3dPreferencesPages {
                 enabled = interchangePrefs != InterchangePreferencesState(),
                 onReset = { interchangePrefs = InterchangePreferencesState() },
             ) {
-                BasicText(Ditto3dStrings.prefInterchangeTitle(), style = type.heading.copy(color = colors.text))
+                Label(Ditto3dStrings.prefInterchangeTitle(), style = LocalType.current.heading, color = LocalColors.current.text)
             }
             PreferenceRow(
                 label = Ditto3dStrings.prefAiOptIn(),
                 tooltip = Ditto3dStrings.prefAiOptInDesc(),
                 changed = interchangePrefs.aiFeaturesEnabled,
-                defaultName = "OFF",
+                defaultName = "off",
                 onReset = { interchangePrefs = interchangePrefs.copy(aiFeaturesEnabled = false) },
             ) {
-                TogglePill(interchangePrefs.aiFeaturesEnabled) {
-                    interchangePrefs = interchangePrefs.copy(aiFeaturesEnabled = !interchangePrefs.aiFeaturesEnabled)
-                }
+                Checkbox(
+                    interchangePrefs.aiFeaturesEnabled,
+                    onChange = { on -> interchangePrefs = interchangePrefs.copy(aiFeaturesEnabled = on) },
+                )
+                Spacer(Modifier.weight(1f))
             }
         }
-    }
-}
-
-@Composable
-private fun TogglePill(checked: Boolean, onToggle: () -> Unit) {
-    val colors = LocalColors.current
-    val type = LocalType.current
-    val shape = RoundedCornerShape(4.dp)
-    Box(
-        modifier = Modifier
-            .clip(shape)
-            .background(if (checked) colors.accent else colors.field)
-            .border(1.dp, if (checked) colors.accentStrong else colors.border, shape)
-            .clickable(onClick = onToggle)
-            .padding(horizontal = 10.dp, vertical = 4.dp),
-    ) {
-        BasicText(
-            text = if (checked) "ON" else "OFF",
-            style = type.small.copy(color = colors.text),
-        )
     }
 }

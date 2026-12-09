@@ -92,4 +92,30 @@ class DittoSceneKernelTest {
             }
         }
     }
+
+    @Test
+    fun sculptDragWithDyntopoRefinesAndDeformsCube() {
+        DittoScene.open().use { scene ->
+            val cubeId = scene.primitives.createCube(2f)
+            val before = scene.surface.syncSurfaceRenderView(cubeId)
+            scene.setMode(cubeId, MeshMode.Sculpt)
+            val hit = DabPoint(0f, 1f, 0f, 0f, 1f, 0f)
+            val initialSplits = scene.sculpt.dyntopoRefine(cubeId, hit, radius = 2.0f, detailSize = 0.14f)
+            assertTrue(initialSplits > 0, "Expected initial dyntopo pass to split coarse cube edges")
+            repeat(3) {
+                scene.sculpt.dyntopoRefine(cubeId, hit, radius = 0.75f, detailSize = 0.14f)
+            }
+
+            val params = BrushDabParams(kind = BrushKind.Draw, radius = 0.5f, strength = 0.7f)
+            scene.sculpt.beginStroke(cubeId, BrushKind.Draw, -0.2f, 1f, 0f)
+            scene.sculpt.dab(cubeId, DabPoint(-0.2f, 1f, 0f, 0f, 1f, 0f), params)
+            val stroke = scene.sculpt.strokeTo(cubeId, DabPoint(0.25f, 1f, 0.1f, 0f, 1f, 0f), params, spacingRatio = 0.15f)
+            scene.sculpt.endStroke(cubeId)
+            assertTrue(stroke.modifiedVertices > 0, "Expected strokeTo to displace vertices")
+
+            val after = scene.surface.syncSurfaceRenderView(cubeId)
+            assertTrue(after.vertexCount > before.vertexCount)
+            assertTrue(after.boundsMax[1] > before.boundsMax[1] + 0.02f, "Expected visible raised bump on cube top face")
+        }
+    }
 }

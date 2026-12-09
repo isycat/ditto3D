@@ -1,11 +1,20 @@
 package com.isycat.ditto3d.app
 
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.withFrameNanos
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
 import com.isycat.ditto3d.i18n.Ditto3dStrings
+import com.isycat.ditto3d.viewport.Ditto3dTheme
 import com.isycat.editormodule.Command
 import com.isycat.editormodule.Log
 import com.isycat.editormodule.extension.EditorExtension
@@ -18,6 +27,8 @@ import com.isycat.editormodule.host.HostExtensions
 import com.isycat.editormodule.host.HostSettings
 import com.isycat.editormodule.host.systemHost
 import kotlinx.coroutines.delay
+import toolkit.appshell.InterfaceRows
+import toolkit.appshell.PreferencesPage
 import toolkit.crash.Crashes
 import toolkit.files.Preferences
 import toolkit.files.Product
@@ -28,10 +39,15 @@ import toolkit.ui.EditorTheme
 import toolkit.ui.FirstPicture
 import toolkit.ui.Icons
 import toolkit.ui.InterfaceSetup
+import toolkit.ui.Label
 import toolkit.ui.LastCrashNotice
 import toolkit.ui.LocalAppIcon
+import toolkit.ui.LocalColors
+import toolkit.ui.LocalType
 import toolkit.ui.OffScreen
 import toolkit.ui.OpeningCard
+import toolkit.ui.PreferencesPageHeader
+import toolkit.ui.ScrollColumn
 import toolkit.ui.SwingPainting
 import toolkit.ui.drawnIcon
 import toolkit.ui.host.PrivateDesktop
@@ -54,8 +70,42 @@ fun buildDitto3dProgram(): EditorProgram = EditorProgram(
     name = Ditto3dStrings.appName(),
     icon = Icons.Model,
     accent = Ditto3dBrand.ACCENT_COMPOSE,
+    pages = { state ->
+        listOf(
+            PreferencesPage(
+                title = Ditto3dStrings.prefGeneralTitle(),
+                icon = Icons.Settings,
+                description = Ditto3dStrings.prefGeneralDesc(),
+                id = "ditto3d.general",
+            ) { modifier -> GeneralPreferencesPage(state, modifier) },
+        )
+    },
     start = { documents -> Ditto3dStartPage(documents) },
 )
+
+@Composable
+private fun GeneralPreferencesPage(state: HostDocuments, modifier: Modifier) {
+    val interfaceSettings = state.settings.interfaceSettings
+    Column(modifier.fillMaxWidth()) {
+        PreferencesPageHeader(
+            resetTip = Ditto3dStrings.prefGeneralTitle(),
+            enabled = interfaceSettings.changed,
+            onReset = interfaceSettings::reset,
+        ) {
+            Label(
+                Ditto3dStrings.prefGeneralDesc(),
+                Modifier.weight(1f),
+                style = LocalType.current.small,
+                color = LocalColors.current.textMuted,
+                maxLines = 2,
+            )
+        }
+        ScrollColumn(Modifier.weight(1f).fillMaxWidth(), Modifier.padding(start = 12.dp, end = 12.dp, bottom = 12.dp)) {
+            Spacer(Modifier.height(6.dp))
+            InterfaceRows(interfaceSettings)
+        }
+    }
+}
 
 fun main(args: Array<String>) {
     Product.start(Ditto3dBrand.PRODUCT_ID, Ditto3dBrand.COMPANY)
@@ -147,14 +197,22 @@ private fun launchDesktopApp(cli: HeadlessCliOptions) {
                 loaded.settings,
                 onQuit = ::exitApplication,
                 platform = systemHost,
+                newMakesDocument = true,
             ).also { docs ->
                 initialFile?.let { docs.open(it.filePath) }
             }
         }
         val icon = drawnIcon(Ditto3dBrand::logo)
         CompositionLocalProvider(LocalAppIcon provides icon) {
-            HostWindows(state, program, rememberHostWindowState(appPreferences), icon) {
-                EditorTheme { LastCrashNotice(program.name) }
+            HostWindows(
+                state,
+                program,
+                rememberHostWindowState(appPreferences),
+                icon,
+                null,
+                { body -> Ditto3dTheme { body() } },
+            ) {
+                EditorTheme { Ditto3dTheme { LastCrashNotice(program.name) } }
                 LaunchedEffect(Unit) {
                     withFrameNanos {}
                     card.close()

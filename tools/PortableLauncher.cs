@@ -30,6 +30,9 @@ static class PortableLauncher {
     [DllImport("kernel32", CharSet = CharSet.Unicode, SetLastError = true)]
     static extern IntPtr LoadLibraryEx(string path, IntPtr file, uint flags);
 
+    [DllImport("kernel32", CharSet = CharSet.Unicode, SetLastError = true)]
+    static extern bool SetDllDirectory(string lpPathName);
+
     [DllImport("kernel32", CharSet = CharSet.Ansi, SetLastError = true)]
     static extern IntPtr GetProcAddress(IntPtr module, string name);
 
@@ -81,6 +84,11 @@ static class PortableLauncher {
     }
 
     static bool IsQuietRun(string[] args) {
+        bool testSplash = false;
+        foreach (string a in args) {
+            if (a == "--test-splash") testSplash = true;
+        }
+        if (testSplash) return false;
         foreach (string a in args) {
             if (a == "--smoke" || a == "--capture" || a == "--ui-capture" || a == "--off-screen" || a == "--write-splash" || a == "--unpack") {
                 return true;
@@ -161,16 +169,23 @@ static class PortableLauncher {
         }
         string javaHome = Path.Combine(home, "runtime");
         string bin = Path.Combine(javaHome, "bin");
+        string serverBin = Path.Combine(bin, "server");
+        // Ensure bundled JDK 25 DLLs (java.dll, splashscreen.dll, awt.dll, jvm.dll) always win over any JDK on system PATH.
+        SetDllDirectory(bin);
+        string existingPath = Environment.GetEnvironmentVariable("PATH") ?? "";
+        Environment.SetEnvironmentVariable("PATH", bin + ";" + serverBin + ";" + existingPath);
+
         string system = Environment.GetFolderPath(Environment.SpecialFolder.System);
         string windows = Environment.GetFolderPath(Environment.SpecialFolder.Windows);
         var argv = new List<string> { Path.Combine(bin, "java.exe") };
         argv.Add("-Djava.library.path=" + string.Join(";", new[] {
             bin,
+            serverBin,
             Path.Combine(home, "app", "native"),
             Path.Combine(home, "app", "jna"),
             system,
             windows,
-            Environment.GetEnvironmentVariable("PATH") ?? ""
+            existingPath
         }));
         argv.Add("-Dditto3d.exe=" + exe);
         if (!quiet) {

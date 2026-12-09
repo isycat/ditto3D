@@ -155,8 +155,9 @@ data class ViewportPreferencesState(
 )
 
 data class BrushPreferencesState(
-    val radius: Float = 0.25f,
-    val strength: Float = 0.5f,
+    val radius: Float = 0.45f,
+    val strength: Float = 0.65f,
+    val dyntopoEnabled: Boolean = true,
     val pressureAffectsRadius: Boolean = true,
     val pressureAffectsStrength: Boolean = true,
     val lazyMouseSmoothing: Float = 0.2f,

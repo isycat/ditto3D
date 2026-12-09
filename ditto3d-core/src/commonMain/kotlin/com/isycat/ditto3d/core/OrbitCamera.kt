@@ -1,6 +1,8 @@
 package com.isycat.ditto3d.core
 
 import kotlin.math.PI
+import kotlin.math.asin
+import kotlin.math.atan2
 import kotlin.math.cos
 import kotlin.math.max
 import kotlin.math.sin
@@ -113,6 +115,7 @@ data class OrbitCamera(
         internal const val EPSILON = 1e-6f
         internal const val HALF = 0.5f
         internal const val DEG_TO_RAD = (PI / 180.0).toFloat()
+        internal const val ALREADY_FACING_EPS = 1e-4f
         private const val MIN_DISTANCE = 0.05f
         private const val MAX_DISTANCE = 5000f
         private const val MIN_FRAME_RADIUS = 0.25f
@@ -180,3 +183,20 @@ object CameraMatrices {
         return out
     }
 }
+
+/** Unit vector pointing from target toward the viewer (opposite of [OrbitCamera.forward]). */
+fun OrbitCamera.facing(): Vec3 = (eye - target).normalized()
+
+/** Turns the camera to look from direction `(dx, dy, dz)`, flipping to the opposite side if already there. */
+fun OrbitCamera.lookFrom(dx: Float, dy: Float, dz: Float): OrbitCamera {
+    val dir = Vec3(dx, dy, dz).normalized()
+    if (dir.length() <= OrbitCamera.EPSILON) return this
+    val targetDir = if (facing().dot(dir) >= 1f - OrbitCamera.ALREADY_FACING_EPS) dir * -1f else dir
+    val nextPitch = asin(targetDir.y.coerceIn(-1f, 1f)).coerceIn(-NEAR_POLE_PITCH, NEAR_POLE_PITCH)
+    val horizSq = targetDir.x * targetDir.x + targetDir.z * targetDir.z
+    val nextYaw = if (horizSq > OrbitCamera.EPSILON) atan2(targetDir.x, targetDir.z) else yawRad
+    return copy(yawRad = nextYaw, pitchRad = nextPitch)
+}
+
+/** Spins the camera by [quarters] 90-degree increments about the world vertical axis. */
+fun OrbitCamera.spinQuarter(quarters: Int): OrbitCamera = copy(yawRad = yawRad + quarters * HALF_PI_F)
