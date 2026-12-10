@@ -23,7 +23,6 @@ import com.isycat.dittomat.DittoMatHostHooks
 import com.isycat.editormodule.Command
 import com.isycat.editormodule.Log
 import com.isycat.editormodule.extension.EditorExtension
-import com.isycat.editormodule.frame.HostWindows
 import com.isycat.editormodule.frame.SystemDialogs
 import com.isycat.editormodule.frame.rememberHostWindowState
 import com.isycat.editormodule.host.EditorProgram
@@ -213,13 +212,11 @@ private fun launchDesktopApp(cli: HeadlessCliOptions) {
         LaunchedEffect(pace) { pace.handOnFrames() }
         val icon = drawnIcon(Ditto3dBrand::logo)
         CompositionLocalProvider(LocalAppIcon provides icon, LocalMotion provides motion) {
-            HostWindows(
-                state,
-                program,
-                rememberHostWindowState(appPreferences),
-                icon,
-                null,
-                { body -> Ditto3dTheme { body() } },
+            Ditto3dHostWindows(
+                state = state,
+                program = program,
+                windowState = rememberHostWindowState(appPreferences),
+                icon = icon,
             ) {
                 Ditto3dTheme { LastCrashNotice(program.name) }
                 LaunchedEffect(Unit) {

@@ -23,11 +23,13 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.PointerIcon
 import androidx.compose.ui.input.pointer.pointerHoverIcon
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.isycat.ditto3d.core.ModelToolMode
 import com.isycat.ditto3d.editor.Ditto3dActionIcons
 import com.isycat.ditto3d.editor.Ditto3dDocument
 import com.isycat.ditto3d.i18n.Ditto3dStrings
+import com.isycat.ditto3d.viewport.Ditto3dTheme
 import com.isycat.dittomat.DittoMatData
 import com.isycat.dittomat.DittoMatDocument
 import com.isycat.editormodule.host.HostDocuments
@@ -49,6 +51,13 @@ import toolkit.ui.rememberHover
  */
 @Composable
 fun Ditto3dStartPage(documents: HostDocuments) {
+    Ditto3dTheme {
+        Ditto3dStartPageContent(documents)
+    }
+}
+
+@Composable
+private fun Ditto3dStartPageContent(documents: HostDocuments) {
     val colors = LocalColors.current
     val type = LocalType.current
 
@@ -67,7 +76,7 @@ fun Ditto3dStartPage(documents: HostDocuments) {
                 Spacer(Modifier.width(14.dp))
                 Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     Label(Ditto3dStrings.appName(), style = type.title, color = colors.text)
-                    Label(Ditto3dStrings.startSubtitle(), style = type.small, color = colors.textSecondary, maxLines = 2)
+                    Label(Ditto3dStrings.startSubtitle(), style = type.small, color = colors.textMuted, maxLines = 2)
                 }
             }
 
@@ -78,13 +87,12 @@ fun Ditto3dStartPage(documents: HostDocuments) {
                 Spacer(Modifier.height(16.dp))
             }
 
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 StartChoiceCard(
                     icon = Icons.Plus,
                     title = Ditto3dStrings.startNewScene(),
                     detail = Ditto3dStrings.startNewSceneDetail(),
                     shortcut = "Ctrl+N",
-                    accentIcon = true,
                     onClick = { documents.newDocument() },
                 )
                 StartChoiceCard(
@@ -92,7 +100,6 @@ fun Ditto3dStartPage(documents: HostDocuments) {
                     title = Ditto3dStrings.startNewMaterial(),
                     detail = Ditto3dStrings.startNewMaterialDetail(),
                     shortcut = null,
-                    accentIcon = true,
                     onClick = { openNewMaterial(documents) },
                 )
                 StartChoiceCard(
@@ -100,14 +107,11 @@ fun Ditto3dStartPage(documents: HostDocuments) {
                     title = Ditto3dStrings.startOpenFile(),
                     detail = Ditto3dStrings.startOpenFileDetail(),
                     shortcut = "Ctrl+O",
-                    accentIcon = false,
                     onClick = { documents.chooseFile() },
                 )
             }
 
-            Spacer(Modifier.height(22.dp))
-            Label(Ditto3dStrings.startRecent(), style = type.heading, color = colors.textSecondary)
-            Spacer(Modifier.height(8.dp))
+            StartSectionHeading(Ditto3dStrings.startRecent())
             if (documents.recent.isEmpty()) {
                 Label(
                     text = Ditto3dStrings.startRecentEmpty(),
@@ -116,30 +120,26 @@ fun Ditto3dStartPage(documents: HostDocuments) {
                     modifier = Modifier.padding(vertical = 4.dp),
                 )
             } else {
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     for (path in documents.recent.take(MAX_RECENT_ITEMS)) {
                         StartChoiceCard(
                             icon = if (path.extension.equals("dittomat", ignoreCase = true)) Icons.Layers else Ditto3dActionIcons.brandMark,
                             title = path.name,
                             detail = path.parent?.text.orEmpty(),
                             shortcut = null,
-                            accentIcon = false,
                             onClick = { documents.open(path) },
                         )
                     }
                 }
             }
 
-            Spacer(Modifier.height(22.dp))
-            Label(Ditto3dStrings.startSamples(), style = type.heading, color = colors.textSecondary)
-            Spacer(Modifier.height(8.dp))
-            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            StartSectionHeading(Ditto3dStrings.startSamples())
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 StartChoiceCard(
                     icon = Icons.Raise,
                     title = Ditto3dStrings.startSampleSculpt(),
                     detail = Ditto3dStrings.startSampleSculptDetail(),
                     shortcut = null,
-                    accentIcon = true,
                     onClick = { openSculptSample(documents) },
                 )
                 StartChoiceCard(
@@ -147,11 +147,21 @@ fun Ditto3dStartPage(documents: HostDocuments) {
                     title = Ditto3dStrings.startSampleHardsurface(),
                     detail = Ditto3dStrings.startSampleHardsurfaceDetail(),
                     shortcut = null,
-                    accentIcon = false,
                     onClick = { openHardSurfaceSample(documents) },
                 )
             }
         }
+    }
+}
+
+@Composable
+private fun StartSectionHeading(title: String) {
+    val colors = LocalColors.current
+    val type = LocalType.current
+    Column(Modifier.fillMaxWidth().padding(top = 18.dp, bottom = 10.dp)) {
+        Box(Modifier.fillMaxWidth().height(1.dp).background(colors.border))
+        Spacer(Modifier.height(10.dp))
+        Label(title, style = type.heading.copy(fontWeight = FontWeight.Bold), color = colors.accent)
     }
 }
 
@@ -182,38 +192,30 @@ private fun RecoveryCard(documents: HostDocuments) {
 }
 
 @Composable
-private fun StartChoiceCard(
-    icon: ImageVector,
-    title: String,
-    detail: String,
-    shortcut: String?,
-    accentIcon: Boolean,
-    onClick: () -> Unit,
-) {
+private fun StartChoiceCard(icon: ImageVector, title: String, detail: String, shortcut: String?, onClick: () -> Unit) {
     val colors = LocalColors.current
     val type = LocalType.current
     val hover = rememberHover()
-    val shape = RoundedCornerShape(8.dp)
+    val shape = RoundedCornerShape(12.dp)
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .clip(shape)
             .background(if (hover.hovered) colors.hover else colors.panelRaised)
-            .border(1.dp, if (hover.hovered) colors.borderStrong else colors.border, shape)
             .hoverable(hover.source)
             .clickable(hover.source, indication = null, onClick = onClick)
             .pointerHoverIcon(PointerIcon.Hand)
-            .padding(horizontal = 14.dp, vertical = 11.dp),
+            .padding(horizontal = 18.dp, vertical = 14.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Icon(
             icon,
-            size = 18.dp,
-            tint = if (accentIcon || hover.hovered) colors.accent else colors.textSecondary,
+            size = 20.dp,
+            tint = if (hover.hovered) colors.accentStrong else colors.accent,
         )
-        Spacer(Modifier.width(12.dp))
-        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
-            Label(title, style = type.body, color = colors.text)
+        Spacer(Modifier.width(16.dp))
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Label(title, style = type.body.copy(fontWeight = FontWeight.SemiBold), color = colors.text)
             if (detail.isNotBlank()) {
                 Label(detail, style = type.small, color = colors.textMuted)
             }
