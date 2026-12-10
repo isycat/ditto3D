@@ -1,6 +1,68 @@
 package com.isycat.ditto3d.kernel
 
 import java.lang.foreign.MemorySegment
+import java.lang.foreign.ValueLayout
+
+fun DittoSceneMaterialStack.beginPaintStroke(layerId: Int): Boolean =
+    (scene.native.ops.dmMatStackBeginPaintStroke.invokeExact(stackPtr, layerId) as Int) != 0
+
+fun DittoSceneMaterialStack.endPaintStroke(): Boolean = (scene.native.ops.dmMatStackEndPaintStroke.invokeExact(stackPtr) as Int) != 0
+
+class DirtyPbrPackTargets(
+    val baseArgbSeg: MemorySegment,
+    val aormArgbSeg: MemorySegment,
+    val normalArgbSeg: MemorySegment = MemorySegment.NULL,
+    val emissiveArgbSeg: MemorySegment = MemorySegment.NULL,
+    val rectSeg: MemorySegment,
+)
+
+fun DittoSceneMaterialStack.packDirtyPbr(targets: DirtyPbrPackTargets, pixelCap: Int, fullRepack: Boolean): IntArray? {
+    val changed = (
+        scene.native.ops.dmMatStackPackDirtyPbr.invokeExact(
+            stackPtr,
+            targets.baseArgbSeg,
+            targets.aormArgbSeg,
+            targets.normalArgbSeg,
+            targets.emissiveArgbSeg,
+            pixelCap,
+            if (fullRepack) 1 else 0,
+            targets.rectSeg,
+        ) as Int
+        ) != 0
+    if (!changed) return null
+    val dx = targets.rectSeg.get(ValueLayout.JAVA_INT, 0L)
+    val dy = targets.rectSeg.get(ValueLayout.JAVA_INT, INT_BYTE_STRIDE)
+    val dw = targets.rectSeg.get(ValueLayout.JAVA_INT, INT_BYTE_STRIDE * 2L)
+    val dh = targets.rectSeg.get(ValueLayout.JAVA_INT, INT_BYTE_STRIDE * 3L)
+    return if (dw > 0 && dh > 0) intArrayOf(dx, dy, dw, dh) else null
+}
+
+fun DittoSceneMaterialStack.packDirtyBaseAorm(
+    baseArgbSeg: MemorySegment,
+    aormArgbSeg: MemorySegment,
+    pixelCap: Int,
+    fullRepack: Boolean,
+    rectSeg: MemorySegment,
+): IntArray? {
+    val changed = (
+        scene.native.ops.dmMatStackPackDirtyBaseAorm.invokeExact(
+            stackPtr,
+            baseArgbSeg,
+            aormArgbSeg,
+            pixelCap,
+            if (fullRepack) 1 else 0,
+            rectSeg,
+        ) as Int
+        ) != 0
+    if (!changed) return null
+    val dx = rectSeg.get(ValueLayout.JAVA_INT, 0L)
+    val dy = rectSeg.get(ValueLayout.JAVA_INT, INT_BYTE_STRIDE)
+    val dw = rectSeg.get(ValueLayout.JAVA_INT, INT_BYTE_STRIDE * 2L)
+    val dh = rectSeg.get(ValueLayout.JAVA_INT, INT_BYTE_STRIDE * 3L)
+    return if (dw > 0 && dh > 0) intArrayOf(dx, dy, dw, dh) else null
+}
+
+private const val INT_BYTE_STRIDE = 4L
 
 fun DittoSceneMaterialStack.undoPaint(): Boolean = (scene.native.ops.dmMatStackUndo.invokeExact(stackPtr) as Int) != 0
 

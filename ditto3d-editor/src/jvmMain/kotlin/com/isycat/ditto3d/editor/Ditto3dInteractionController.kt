@@ -256,6 +256,7 @@ internal class Ditto3dInteractionController(internal val doc: Ditto3dDocument) {
     private suspend fun applyInitialPaintDab(targetId: Long, hitPos: Vec3, triIndex: Int) {
         doc.sculptCursor = SculptCursorState(hitPos, strokeNormal, doc.state.paintBrush.radius, stroking = true)
         val (tex, srv) = doc.actor.runOnKernel { scene ->
+            doc.paint.beginPaintStrokeSync(scene, targetId)
             val painted = doc.paint.paintAtSync(scene, targetId, hitPos, triIndex, recordUndo = true)
             painted to scene.surface.syncSurfaceRenderView(targetId)
         }
@@ -419,7 +420,12 @@ internal class Ditto3dInteractionController(internal val doc: Ditto3dDocument) {
         doc.sculptCursor = doc.sculptCursor?.copy(stroking = false, inverted = false)
         if (wasPaint) {
             doc.paint.recordPaintEdit(targetId, label)
-            doc.studio.refreshUvPreview()
+            doc.context.scope.launch {
+                doc.actor.runOnKernel {
+                    doc.paint.endPaintStrokeSync(targetId)
+                }
+                doc.studio.refreshUvPreview()
+            }
             return
         }
         doc.context.scope.launch {

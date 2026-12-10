@@ -151,6 +151,9 @@ class GpuViewportRenderer : AutoCloseable {
     private var backdropProg: Int = 0
     private var meshProg: Int = 0
     private var gridProg: Int = 0
+    private var backdropUniforms: BackdropUniforms? = null
+    private var meshUniforms: MeshUniforms? = null
+    private var gridUniforms: GridUniforms? = null
     private var emptyVao: Int = 0
     private val overlays = GpuOverlayRenderer()
 
@@ -172,6 +175,45 @@ class GpuViewportRenderer : AutoCloseable {
         var triCount: Int = 0,
         var runs: List<MaterialRun> = emptyList(),
     )
+
+    private class BackdropUniforms(program: Int) {
+        val topColor: Int = glGetUniformLocation(program, "uTopColor")
+        val bottomColor: Int = glGetUniformLocation(program, "uBottomColor")
+    }
+
+    private class MeshUniforms(program: Int) {
+        val viewProj: Int = glGetUniformLocation(program, "uViewProj")
+        val cameraViewDir: Int = glGetUniformLocation(program, "uCameraViewDir")
+        val accentColor: Int = glGetUniformLocation(program, "uAccentColor")
+        val shadingMode: Int = glGetUniformLocation(program, "uShadingMode")
+        val channelSolo: Int = glGetUniformLocation(program, "uChannelSolo")
+        val baseColorTex: Int = glGetUniformLocation(program, "uBaseColorTex")
+        val aormTex: Int = glGetUniformLocation(program, "uAormTex")
+        val emissiveTex: Int = glGetUniformLocation(program, "uEmissiveTex")
+        val normalTex: Int = glGetUniformLocation(program, "uNormalTex")
+        val selected: Int = glGetUniformLocation(program, "uSelected")
+        val hasBaseColor: Int = glGetUniformLocation(program, "uHasBaseColor")
+        val hasAorm: Int = glGetUniformLocation(program, "uHasAorm")
+        val hasEmissive: Int = glGetUniformLocation(program, "uHasEmissive")
+        val hasNormal: Int = glGetUniformLocation(program, "uHasNormal")
+    }
+
+    private class GridUniforms(program: Int) {
+        val eye: Int = glGetUniformLocation(program, "uEye")
+        val fwd: Int = glGetUniformLocation(program, "uFwd")
+        val right: Int = glGetUniformLocation(program, "uRight")
+        val up: Int = glGetUniformLocation(program, "uUp")
+        val halfSize: Int = glGetUniformLocation(program, "uHalfSize")
+        val ortho: Int = glGetUniformLocation(program, "uOrtho")
+        val distance: Int = glGetUniformLocation(program, "uDistance")
+        val minorStep: Int = glGetUniformLocation(program, "uMinorStep")
+        val fadeRadius: Int = glGetUniformLocation(program, "uFadeRadius")
+        val centerXZ: Int = glGetUniformLocation(program, "uCenterXZ")
+        val viewProj: Int = glGetUniformLocation(program, "uViewProj")
+        val lineColor: Int = glGetUniformLocation(program, "uLineColor")
+        val axisXColor: Int = glGetUniformLocation(program, "uAxisXColor")
+        val axisZColor: Int = glGetUniformLocation(program, "uAxisZColor")
+    }
 
     private class GpuMeshEntry(val vao: Int, val vbo: Int, val ibo: Int, val meta: GpuMeshMeta = GpuMeshMeta())
 
@@ -236,6 +278,9 @@ class GpuViewportRenderer : AutoCloseable {
         backdropProg = GpuViewportShaders.compileProgram(GpuViewportShaders.BACKDROP_VERT, GpuViewportShaders.BACKDROP_FRAG)
         meshProg = GpuViewportShaders.compileProgram(GpuViewportShaders.MESH_VERT, GpuViewportShaders.MESH_FRAG)
         gridProg = GpuViewportShaders.compileProgram(GpuViewportShaders.GRID_VERT, GpuViewportShaders.GRID_FRAG)
+        backdropUniforms = BackdropUniforms(backdropProg)
+        meshUniforms = MeshUniforms(meshProg)
+        gridUniforms = GridUniforms(gridProg)
         emptyVao = glGenVertexArrays()
         overlays.init()
     }
@@ -289,19 +334,21 @@ class GpuViewportRenderer : AutoCloseable {
 
     private fun drawBackdrop() {
         val win = Ditto3dTheme.colors.window
+        val u = backdropUniforms ?: return
         glDisable(GL_DEPTH_TEST)
         glDepthMask(false)
         glDisable(GL_BLEND)
         glUseProgram(backdropProg)
         // Flat dittoCAD background (#111118) so viewport, panes, and active titlebar tab blend seamlessly.
-        glUniform3f(glGetUniformLocation(backdropProg, "uTopColor"), win.red, win.green, win.blue)
-        glUniform3f(glGetUniformLocation(backdropProg, "uBottomColor"), win.red, win.green, win.blue)
+        glUniform3f(u.topColor, win.red, win.green, win.blue)
+        glUniform3f(u.bottomColor, win.red, win.green, win.blue)
         glBindVertexArray(emptyVao)
         glDrawArrays(GL_TRIANGLES, 0, FULLSCREEN_TRI_VERTS)
     }
 
     private fun drawMeshes(req: ViewportRenderRequest, viewProj: FloatArray, syncLock: ReentrantLock?) {
         if (req.shading == ShadingMode.Wireframe) return
+        val u = meshUniforms ?: return
         val isXRay = req.shading == ShadingMode.XRay
         glEnable(GL_DEPTH_TEST)
         glDepthMask(!isXRay)
@@ -314,33 +361,27 @@ class GpuViewportRenderer : AutoCloseable {
             glDisable(GL_BLEND)
         }
         glUseProgram(meshProg)
-        glUniformMatrix4fv(glGetUniformLocation(meshProg, "uViewProj"), false, viewProj)
+        glUniformMatrix4fv(u.viewProj, false, viewProj)
         val facing = req.camera.facing()
         val accent = Ditto3dTheme.colors.accent
-        glUniform3f(glGetUniformLocation(meshProg, "uCameraViewDir"), facing.x, facing.y, facing.z)
-        glUniform3f(glGetUniformLocation(meshProg, "uAccentColor"), accent.red, accent.green, accent.blue)
-        glUniform1i(glGetUniformLocation(meshProg, "uShadingMode"), req.shading.ordinal)
-        glUniform1i(glGetUniformLocation(meshProg, "uChannelSolo"), req.channelSolo.ordinal)
-        glUniform1i(glGetUniformLocation(meshProg, "uBaseColorTex"), 0)
-        glUniform1i(glGetUniformLocation(meshProg, "uAormTex"), 1)
-        glUniform1i(glGetUniformLocation(meshProg, "uEmissiveTex"), 2)
-        glUniform1i(glGetUniformLocation(meshProg, "uNormalTex"), NORMAL_TEX_UNIT)
-
-        val locSel = glGetUniformLocation(meshProg, "uSelected")
-        val locHasBc = glGetUniformLocation(meshProg, "uHasBaseColor")
-        val locHasAorm = glGetUniformLocation(meshProg, "uHasAorm")
-        val locHasEm = glGetUniformLocation(meshProg, "uHasEmissive")
-        val locHasNorm = glGetUniformLocation(meshProg, "uHasNormal")
+        glUniform3f(u.cameraViewDir, facing.x, facing.y, facing.z)
+        glUniform3f(u.accentColor, accent.red, accent.green, accent.blue)
+        glUniform1i(u.shadingMode, req.shading.ordinal)
+        glUniform1i(u.channelSolo, req.channelSolo.ordinal)
+        glUniform1i(u.baseColorTex, 0)
+        glUniform1i(u.aormTex, 1)
+        glUniform1i(u.emissiveTex, 2)
+        glUniform1i(u.normalTex, NORMAL_TEX_UNIT)
 
         for (mesh in req.meshes) {
             val view = mesh.surfaceView
             if (view.vertexCount <= 0 || view.triCount <= 0) continue
             val entry = syncMeshBuffers(mesh.id, view, syncLock)
-            glUniform1i(locSel, if (mesh.selected) 1 else 0)
+            glUniform1i(u.selected, if (mesh.selected) 1 else 0)
             glBindVertexArray(entry.vao)
             for (run in entry.meta.runs) {
                 val tex = mesh.textureForSlot(run.slot)
-                bindSlotTextures(tex, locHasBc, locHasAorm, locHasEm, locHasNorm)
+                bindSlotTextures(tex, u.hasBaseColor, u.hasAorm, u.hasEmissive, u.hasNormal)
                 glDrawElements(GL_TRIANGLES, run.indexCount, GL_UNSIGNED_INT, run.byteOffset)
             }
         }
@@ -373,14 +414,30 @@ class GpuViewportRenderer : AutoCloseable {
         glUniform1i(locNorm, if (normId != 0) 1 else 0)
     }
 
-    private fun stagedUploadBuffer(pixels: IntArray): IntBuffer {
+    private fun ensureUploadBuffer(capacityInts: Int): IntBuffer {
         var buf = uploadIntBuf
-        if (buf == null || buf.capacity() < pixels.size) {
-            buf = BufferUtils.createIntBuffer(pixels.size)
+        if (buf == null || buf.capacity() < capacityInts) {
+            buf = BufferUtils.createIntBuffer(capacityInts)
             uploadIntBuf = buf
         }
         buf.clear()
+        return buf
+    }
+
+    private fun stagedUploadBuffer(pixels: IntArray): IntBuffer {
+        val buf = ensureUploadBuffer(pixels.size)
         buf.put(pixels)
+        buf.flip()
+        return buf
+    }
+
+    private fun stagedSubRectBuffer(tex: Texture2D, dx: Int, dy: Int, dw: Int, dh: Int): IntBuffer {
+        val buf = ensureUploadBuffer(dw * dh)
+        val stride = tex.width
+        val pixels = tex.pixels
+        for (row in 0 until dh) {
+            buf.put(pixels, (dy + row) * stride + dx, dw)
+        }
         buf.flip()
         return buf
     }
@@ -390,11 +447,22 @@ class GpuViewportRenderer : AutoCloseable {
         if (existing != null && existing.width == tex.width && existing.height == tex.height) {
             if (existing.uploadedRevision == tex.revision) return existing.glId
             glBindTexture(GL_TEXTURE_2D, existing.glId)
-            val buf = stagedUploadBuffer(tex.pixels)
-            glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, tex.width, tex.height, GL_BGRA, GL_UNSIGNED_BYTE, buf)
+            val dirty = tex.consumeDirtyRect()
+            if (dirty != null) {
+                val dx = dirty[0]
+                val dy = dirty[1]
+                val dw = dirty[2]
+                val dh = dirty[3]
+                val buf = stagedSubRectBuffer(tex, dx, dy, dw, dh)
+                glTexSubImage2D(GL_TEXTURE_2D, 0, dx, dy, dw, dh, GL_BGRA, GL_UNSIGNED_BYTE, buf)
+            } else {
+                val buf = stagedUploadBuffer(tex.pixels)
+                glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, tex.width, tex.height, GL_BGRA, GL_UNSIGNED_BYTE, buf)
+            }
             existing.uploadedRevision = tex.revision
             return existing.glId
         }
+        tex.consumeDirtyRect()
         val id = existing?.glId ?: glGenTextures()
         glBindTexture(GL_TEXTURE_2D, id)
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_REPEAT)
@@ -433,10 +501,17 @@ class GpuViewportRenderer : AutoCloseable {
                 glBufferSubData(GL_ARRAY_BUFFER, 0L, vSlice)
             } else {
                 glBufferData(GL_ARRAY_BUFFER, vSlice, GL_DYNAMIC_DRAW)
-                val grouped = buildSortedSlotIndices(view)
                 glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, entry.ibo)
-                glBufferData(GL_ELEMENT_ARRAY_BUFFER, grouped.indices, GL_STATIC_DRAW)
-                entry.meta.runs = grouped.runs
+                if (view.materialCount <= 1) {
+                    val iBytes = view.triCount.toLong() * TRI_STRIDE_BYTES
+                    val iSlice = view.triIndices.asSlice(0L, iBytes).asByteBuffer()
+                    glBufferData(GL_ELEMENT_ARRAY_BUFFER, iSlice, GL_STATIC_DRAW)
+                    entry.meta.runs = listOf(MaterialRun(slot = 0, byteOffset = 0L, indexCount = view.triCount * VEC3_LEN))
+                } else {
+                    val grouped = buildSortedSlotIndices(view)
+                    glBufferData(GL_ELEMENT_ARRAY_BUFFER, grouped.indices, GL_STATIC_DRAW)
+                    entry.meta.runs = grouped.runs
+                }
             }
 
             entry.meta.geomGen = gens.geometry
@@ -526,26 +601,22 @@ class GpuViewportRenderer : AutoCloseable {
         val centerX = if (hitT >= 0f) eye.x + fwd.x * hitT else eye.x
         val centerZ = if (hitT >= 0f) eye.z + fwd.z * hitT else eye.z
         val colors = Ditto3dTheme.colors
+        val u = gridUniforms ?: return
 
-        glUniform3f(glGetUniformLocation(gridProg, "uEye"), eye.x, eye.y, eye.z)
-        glUniform3f(glGetUniformLocation(gridProg, "uFwd"), fwd.x, fwd.y, fwd.z)
-        glUniform3f(glGetUniformLocation(gridProg, "uRight"), right.x, right.y, right.z)
-        glUniform3f(glGetUniformLocation(gridProg, "uUp"), up.x, up.y, up.z)
-        glUniform2f(glGetUniformLocation(gridProg, "uHalfSize"), halfW, halfH)
-        glUniform1i(glGetUniformLocation(gridProg, "uOrtho"), if (isOrtho) 1 else 0)
-        glUniform1f(glGetUniformLocation(gridProg, "uDistance"), camera.distance)
-        glUniform1f(glGetUniformLocation(gridProg, "uMinorStep"), minorStep)
-        glUniform1f(glGetUniformLocation(gridProg, "uFadeRadius"), fadeRadius)
-        glUniform2f(glGetUniformLocation(gridProg, "uCenterXZ"), centerX, centerZ)
-        glUniformMatrix4fv(glGetUniformLocation(gridProg, "uViewProj"), false, viewProj)
-        glUniform3f(
-            glGetUniformLocation(gridProg, "uLineColor"),
-            colors.textSecondary.red,
-            colors.textSecondary.green,
-            colors.textSecondary.blue,
-        )
-        glUniform3f(glGetUniformLocation(gridProg, "uAxisXColor"), colors.axisX.red, colors.axisX.green, colors.axisX.blue)
-        glUniform3f(glGetUniformLocation(gridProg, "uAxisZColor"), colors.axisZ.red, colors.axisZ.green, colors.axisZ.blue)
+        glUniform3f(u.eye, eye.x, eye.y, eye.z)
+        glUniform3f(u.fwd, fwd.x, fwd.y, fwd.z)
+        glUniform3f(u.right, right.x, right.y, right.z)
+        glUniform3f(u.up, up.x, up.y, up.z)
+        glUniform2f(u.halfSize, halfW, halfH)
+        glUniform1i(u.ortho, if (isOrtho) 1 else 0)
+        glUniform1f(u.distance, camera.distance)
+        glUniform1f(u.minorStep, minorStep)
+        glUniform1f(u.fadeRadius, fadeRadius)
+        glUniform2f(u.centerXZ, centerX, centerZ)
+        glUniformMatrix4fv(u.viewProj, false, viewProj)
+        glUniform3f(u.lineColor, colors.textSecondary.red, colors.textSecondary.green, colors.textSecondary.blue)
+        glUniform3f(u.axisXColor, colors.axisX.red, colors.axisX.green, colors.axisX.blue)
+        glUniform3f(u.axisZColor, colors.axisZ.red, colors.axisZ.green, colors.axisZ.blue)
 
         glBindVertexArray(emptyVao)
         glDrawArrays(GL_TRIANGLES, 0, FULLSCREEN_TRI_VERTS)

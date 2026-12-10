@@ -1,0 +1,154 @@
+package com.isycat.ditto3d.viewport
+
+import com.isycat.ditto3d.core.OrbitCamera
+import com.isycat.ditto3d.core.ShadingMode
+import com.isycat.ditto3d.kernel.DirtyPbrPackTargets
+import com.isycat.ditto3d.kernel.DittoScene
+import com.isycat.ditto3d.kernel.DittoSceneMaterialStack
+import com.isycat.ditto3d.kernel.MaterialDab3dParams
+import com.isycat.ditto3d.kernel.PaintDab3dParams
+import com.isycat.ditto3d.kernel.RayQuery
+import com.isycat.ditto3d.kernel.packDirtyPbr
+import com.isycat.ditto3d.kernel.paint3dMaterialDab
+import java.lang.foreign.Arena
+import java.lang.foreign.MemorySegment
+import java.lang.foreign.ValueLayout
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertNotNull
+import kotlin.test.assertTrue
+
+class GpuPaintSeamAndBumpTest {
+    @Test
+    fun multiDabDarkStrokeAcrossUvSeamHasZeroWhiteSeamZigZags() {
+        val size = 512
+        val count = size * size
+        DittoScene.open().use { scene ->
+            val sphereId = scene.primitives.createIcosphere(1.2f, subdivisions = 3)
+            scene.uv.smartProject(sphereId, angleLimitRad = 0.65f, margin = 0.02f)
+            val surface = scene.surface.syncSurfaceRenderView(sphereId)
+            val pbr = PbrTextureSet(
+                baseColor = Texture2D(size, size, IntArray(count)),
+                aorm = Texture2D(size, size, IntArray(count)),
+                emissive = Texture2D(size, size, IntArray(count)),
+                normal = Texture2D(size, size, IntArray(count)),
+            )
+            val req = ViewportRenderRequest(
+                width = 200,
+                height = 200,
+                camera = OrbitCamera(yawRad = 0.45f, pitchRad = 0.30f, distance = 2.8f),
+                meshes = listOf(RenderMeshInput(sphereId, surface, selected = false, materialTextures = listOf(pbr))),
+                shading = ShadingMode.StudioPbr,
+                showGrid = false,
+            )
+            runSeamTestOnGpu(scene, sphereId, req, pbr)
+        }
+    }
+
+    private fun runSeamTestOnGpu(scene: DittoScene, sphereId: Long, req: ViewportRenderRequest, pbr: PbrTextureSet) {
+        val size = pbr.baseColor!!.width
+        val count = size * size
+        Arena.ofConfined().use { arena ->
+            val targets = DirtyPbrPackTargets(
+                baseArgbSeg = arena.allocate(ValueLayout.JAVA_INT, count.toLong()),
+                aormArgbSeg = arena.allocate(ValueLayout.JAVA_INT, count.toLong()),
+                normalArgbSeg = arena.allocate(ValueLayout.JAVA_INT, count.toLong()),
+                emissiveArgbSeg = arena.allocate(ValueLayout.JAVA_INT, count.toLong()),
+                rectSeg = arena.allocate(ValueLayout.JAVA_INT, 4L),
+            )
+            scene.studio.createMaterialStack(size, size).use { stack ->
+                paintMultiDabAcrossSeam(SeamTestCtx(scene, stack, sphereId, req, targets, pbr))
+                GpuViewportRenderer().use { gpu ->
+                    assertNoWhiteSeamInsideDarkDisc(gpu.renderToImageBitmap(req))
+                }
+            }
+        }
+    }
+
+    private class SeamTestCtx(
+        val scene: DittoScene,
+        val stack: DittoSceneMaterialStack,
+        val sphereId: Long,
+        val req: ViewportRenderRequest,
+        val targets: DirtyPbrPackTargets,
+        val pbr: PbrTextureSet,
+    )
+
+    private fun paintMultiDabAcrossSeam(ctx: SeamTestCtx) {
+        val count = ctx.pbr.baseColor!!.width * ctx.pbr.baseColor.height
+        ctx.stack.addFillLayer(0.90f, 0.90f, 0.92f, metallic = 0f, roughness = 0.45f)
+        val pl = ctx.stack.addPaintLayer()
+        copyAll(ctx.targets, ctx.pbr, assertNotNull(ctx.stack.packDirtyPbr(ctx.targets, count, fullRepack = true)), isFull = true)
+
+        val eye = ctx.req.camera.eye
+        val dir = (ctx.req.camera.target - eye).normalized()
+        val hit = assertNotNull(ctx.scene.views.raycastScene(RayQuery(eye.x, eye.y, eye.z, dir.x, dir.y, dir.z)))
+        val softDab = PaintDab3dParams(
+            pl,
+            hit.hit.posX,
+            hit.hit.posY,
+            hit.hit.posZ,
+            1,
+            0.06f,
+            0.06f,
+            0.07f,
+            1f,
+            0f,
+            0.7f,
+            0.5f,
+            0.75f,
+            0.2f,
+        )
+        assertTrue(ctx.stack.paint3dMaterialDab(ctx.sphereId, MaterialDab3dParams(dab = softDab)) > 0)
+        copyAll(ctx.targets, ctx.pbr, assertNotNull(ctx.stack.packDirtyPbr(ctx.targets, count, fullRepack = false)), isFull = false)
+
+        val darkDab = softDab.copy(strength = 1f)
+        assertTrue(ctx.stack.paint3dMaterialDab(ctx.sphereId, MaterialDab3dParams(dab = darkDab)) > 0)
+        copyAll(ctx.targets, ctx.pbr, assertNotNull(ctx.stack.packDirtyPbr(ctx.targets, count, fullRepack = false)), isFull = false)
+    }
+
+    private fun copyAll(t: DirtyPbrPackTargets, pbr: PbrTextureSet, rect: IntArray, isFull: Boolean) {
+        copyRect(t.baseArgbSeg, pbr.baseColor!!, rect, isFull)
+        copyRect(t.aormArgbSeg, pbr.aorm!!, rect, isFull)
+        copyRect(t.normalArgbSeg, pbr.normal!!, rect, isFull)
+        copyRect(t.emissiveArgbSeg, pbr.emissive!!, rect, isFull)
+    }
+
+    private fun copyRect(seg: MemorySegment, tex: Texture2D, rect: IntArray, isFull: Boolean) {
+        val dx = rect[0]
+        val dy = rect[1]
+        val dw = rect[2]
+        val dh = rect[3]
+        for (row in 0 until dh) {
+            val start = (dy + row) * tex.width + dx
+            MemorySegment.copy(seg, ValueLayout.JAVA_INT, start.toLong() * 4L, tex.pixels, start, dw)
+        }
+        if (isFull) tex.bumpRevision() else tex.markDirtyRect(dx, dy, dw, dh)
+    }
+
+    private fun assertNoWhiteSeamInsideDarkDisc(frame: androidx.compose.ui.graphics.ImageBitmap) {
+        val w = frame.width
+        val h = frame.height
+        val buf = IntArray(w * h)
+        frame.readPixels(buf)
+        val cx = w / 2
+        val cy = h / 2
+        val radius = 24
+        var brightArtifacts = 0
+        var maxBright = 0
+        for (dy in -radius..radius) {
+            for (dx in -radius..radius) {
+                if (dx * dx + dy * dy > radius * radius) continue
+                val px = buf[(cy + dy) * w + (cx + dx)]
+                val lum = (((px ushr 16) and 0xFF) + ((px ushr 8) and 0xFF) + (px and 0xFF)) / 3
+                if (lum > maxBright) maxBright = lum
+                if (lum > 145) brightArtifacts++
+            }
+        }
+        assertEquals(
+            0,
+            brightArtifacts,
+            "Found $brightArtifacts bright UV-seam artifact pixels inside painted dark disc (maxLum=$maxBright)",
+        )
+    }
+}

@@ -12,6 +12,7 @@ import com.isycat.ditto3d.core.SymmetrySettings
 import com.isycat.ditto3d.core.Vec3
 import com.isycat.ditto3d.i18n.Ditto3dStrings
 import com.isycat.ditto3d.viewport.DittoDropdown
+import com.isycat.ditto3d.viewport.DittoSliderField
 import toolkit.ui.Button
 import toolkit.ui.Checkbox
 import toolkit.ui.FieldRow
@@ -85,15 +86,14 @@ internal fun SymmetryInspectorSection(
                     horizontalArrangement = Arrangement.spacedBy(4.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    NumberField(
-                        value = activeSettings.radialCount.toDouble(),
+                    DittoSliderField(
+                        value = activeSettings.radialCount.toFloat(),
+                        range = MIN_RADIAL.toFloat()..MAX_RADIAL.toFloat(),
                         onChange = { v ->
                             val count = v.toInt().coerceIn(MIN_RADIAL.toInt(), MAX_RADIAL.toInt())
                             onUpdateSettings { it.copy(radialCount = count) }
                             doc.requestFastRender()
                         },
-                        step = 1.0,
-                        range = MIN_RADIAL..MAX_RADIAL,
                         decimals = 0,
                         modifier = Modifier.weight(1f),
                     )

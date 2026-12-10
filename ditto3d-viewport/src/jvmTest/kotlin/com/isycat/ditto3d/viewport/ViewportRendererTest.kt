@@ -6,10 +6,19 @@ import com.isycat.ditto3d.core.Vec3
 import com.isycat.ditto3d.kernel.DittoScene
 import com.isycat.ditto3d.kernel.MaterialDab3dParams
 import com.isycat.ditto3d.kernel.PaintDab3dParams
+import com.isycat.ditto3d.kernel.beginPaintStroke
+import com.isycat.ditto3d.kernel.endPaintStroke
+import com.isycat.ditto3d.kernel.packDirtyBaseAorm
 import com.isycat.ditto3d.kernel.paint3dMaterialDab
+import com.isycat.ditto3d.kernel.redoPaint
+import com.isycat.ditto3d.kernel.undoPaint
+import java.lang.foreign.Arena
+import java.lang.foreign.MemorySegment
+import java.lang.foreign.ValueLayout
 import java.nio.file.Files
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 
 class ViewportRendererTest {
@@ -104,6 +113,131 @@ class ViewportRendererTest {
                 assertFrontCenterRedAndSideGrey(gpu.renderToImageBitmap(req))
             }
         }
+    }
+
+    @Test
+    fun gpuIncrementalDirtyRectPaintUndoRedoUpdatesExactPixels() {
+        val size = 256
+        val count = size * size
+        DittoScene.open().use { scene ->
+            val sphereId = scene.primitives.createIcosphere(1.2f, subdivisions = 3)
+            scene.uv.smartProject(sphereId, angleLimitRad = 0.95f, margin = 0.02f)
+            val surface = scene.surface.syncSurfaceRenderView(sphereId)
+            val baseTex = Texture2D(size, size, IntArray(count))
+            val aormTex = Texture2D(size, size, IntArray(count))
+            val req = ViewportRenderRequest(
+                width = 160,
+                height = 160,
+                camera = OrbitCamera(yawRad = 0f, pitchRad = 0f, distance = 3.2f),
+                meshes = listOf(
+                    RenderMeshInput(
+                        sphereId,
+                        surface,
+                        selected = false,
+                        materialTextures = listOf(PbrTextureSet(baseColor = baseTex, aorm = aormTex)),
+                    ),
+                ),
+                shading = ShadingMode.StudioPbr,
+                showGrid = false,
+            )
+            runDirtyRectPaintUndoRedoSuite(scene, sphereId, req, baseTex, aormTex)
+        }
+    }
+
+    private fun runDirtyRectPaintUndoRedoSuite(
+        scene: DittoScene,
+        sphereId: Long,
+        req: ViewportRenderRequest,
+        baseTex: Texture2D,
+        aormTex: Texture2D,
+    ) {
+        val size = baseTex.width
+        val count = size * size
+        Arena.ofConfined().use { arena ->
+            val staging = TestPackStaging(
+                base = arena.allocate(ValueLayout.JAVA_INT, count.toLong()),
+                aorm = arena.allocate(ValueLayout.JAVA_INT, count.toLong()),
+                rect = arena.allocate(ValueLayout.JAVA_INT, 4L),
+                baseTex = baseTex,
+                aormTex = aormTex,
+            )
+            scene.studio.createMaterialStack(size, size).use { stack ->
+                GpuViewportRenderer().use { gpu ->
+                    verifyDirtyRectPaintUndoRedo(gpu, stack, sphereId, req, staging)
+                }
+            }
+        }
+    }
+
+    private class TestPackStaging(
+        val base: MemorySegment,
+        val aorm: MemorySegment,
+        val rect: MemorySegment,
+        val baseTex: Texture2D,
+        val aormTex: Texture2D,
+    )
+
+    private fun verifyDirtyRectPaintUndoRedo(
+        gpu: GpuViewportRenderer,
+        stack: com.isycat.ditto3d.kernel.DittoSceneMaterialStack,
+        sphereId: Long,
+        req: ViewportRenderRequest,
+        s: TestPackStaging,
+    ) {
+        val size = s.baseTex.width
+        val count = size * size
+        stack.addFillLayer(0.72f, 0.72f, 0.75f, metallic = 0f, roughness = 0.48f)
+        val paintLayerId = stack.addPaintLayer()
+        val fullRect = assertNotNull(stack.packDirtyBaseAorm(s.base, s.aorm, count, fullRepack = true, s.rect))
+        applyPackedRect(s, fullRect, isFull = true)
+        assertCenterNeutralGrey(gpu.renderToImageBitmap(req), "initial fill")
+
+        assertTrue(stack.beginPaintStroke(paintLayerId))
+        val dab = PaintDab3dParams(paintLayerId, 0f, 0f, 1.2f, 1, 0.95f, 0.06f, 0.06f, 1f, 0f, 0.4f, 0.5f, 0.35f, 1f)
+        assertTrue(stack.paint3dMaterialDab(sphereId, MaterialDab3dParams(dab = dab)) > 0)
+        assertTrue(stack.endPaintStroke())
+        val dabRect = assertNotNull(stack.packDirtyBaseAorm(s.base, s.aorm, count, fullRepack = false, s.rect))
+        assertTrue(dabRect[2] < size || dabRect[3] < size, "Expected partial dirty rect, got ${dabRect.toList()}")
+        applyPackedRect(s, dabRect, isFull = false)
+        assertFrontCenterRedAndSideGrey(gpu.renderToImageBitmap(req))
+
+        assertTrue(stack.undoPaint())
+        applyPackedRect(s, assertNotNull(stack.packDirtyBaseAorm(s.base, s.aorm, count, fullRepack = false, s.rect)), isFull = false)
+        assertCenterNeutralGrey(gpu.renderToImageBitmap(req), "after paint undo")
+
+        assertTrue(stack.redoPaint())
+        applyPackedRect(s, assertNotNull(stack.packDirtyBaseAorm(s.base, s.aorm, count, fullRepack = false, s.rect)), isFull = false)
+        assertFrontCenterRedAndSideGrey(gpu.renderToImageBitmap(req))
+    }
+
+    private fun applyPackedRect(s: TestPackStaging, rect: IntArray, isFull: Boolean) {
+        copyRectToTexture(s.base, s.baseTex, rect, isFull)
+        copyRectToTexture(s.aorm, s.aormTex, rect, isFull)
+    }
+
+    private fun copyRectToTexture(srcSeg: MemorySegment, tex: Texture2D, rect: IntArray, isFull: Boolean) {
+        val dx = rect[0]
+        val dy = rect[1]
+        val dw = rect[2]
+        val dh = rect[3]
+        for (row in 0 until dh) {
+            val start = (dy + row) * tex.width + dx
+            MemorySegment.copy(srcSeg, ValueLayout.JAVA_INT, start.toLong() * 4L, tex.pixels, start, dw)
+        }
+        if (isFull) tex.bumpRevision() else tex.markDirtyRect(dx, dy, dw, dh)
+    }
+
+    private fun assertCenterNeutralGrey(frame: androidx.compose.ui.graphics.ImageBitmap, phase: String) {
+        val buf = IntArray(frame.width * frame.height)
+        frame.readPixels(buf)
+        val centerPx = buf[(frame.height / 2) * frame.width + (frame.width / 2)]
+        val r = (centerPx ushr 16) and 0xFF
+        val g = (centerPx ushr 8) and 0xFF
+        val b = centerPx and 0xFF
+        assertTrue(
+            kotlin.math.abs(r - b) < 35 && r > 70,
+            "Center of sphere must be neutral grey on $phase, got RGB=($r,$g,$b)",
+        )
     }
 
     private fun paintRedFrontDabTexture(scene: DittoScene, sphereId: Long, size: Int): PbrTextureSet =

@@ -16,8 +16,53 @@ enum class PbrChannelSolo {
 }
 
 class Texture2D(val width: Int, val height: Int, val pixels: IntArray, var revision: Long = 0L) {
+    private var dirtyX0: Int = 0
+    private var dirtyY0: Int = 0
+    private var dirtyX1: Int = width
+    private var dirtyY1: Int = height
+    private var hasPartialDirty: Boolean = false
+
     fun bumpRevision() {
+        hasPartialDirty = false
+        dirtyX0 = 0
+        dirtyY0 = 0
+        dirtyX1 = width
+        dirtyY1 = height
         revision++
+    }
+
+    fun markDirtyRect(x: Int, y: Int, w: Int, h: Int) {
+        val x0 = x.coerceIn(0, width)
+        val y0 = y.coerceIn(0, height)
+        val x1 = (x + w).coerceIn(x0, width)
+        val y1 = (y + h).coerceIn(y0, height)
+        if (x1 <= x0 || y1 <= y0) return
+        if (hasPartialDirty) {
+            dirtyX0 = minOf(dirtyX0, x0)
+            dirtyY0 = minOf(dirtyY0, y0)
+            dirtyX1 = maxOf(dirtyX1, x1)
+            dirtyY1 = maxOf(dirtyY1, y1)
+        } else {
+            dirtyX0 = x0
+            dirtyY0 = y0
+            dirtyX1 = x1
+            dirtyY1 = y1
+            hasPartialDirty = true
+        }
+        revision++
+    }
+
+    fun consumeDirtyRect(): IntArray? {
+        if (!hasPartialDirty) return null
+        hasPartialDirty = false
+        val dw = dirtyX1 - dirtyX0
+        val dh = dirtyY1 - dirtyY0
+        val isSubRect = dw < width || dh < height
+        return if (dw > 0 && dh > 0 && isSubRect) {
+            intArrayOf(dirtyX0, dirtyY0, dw, dh)
+        } else {
+            null
+        }
     }
 
     fun sampleArgb(u: Float, v: Float): Int {

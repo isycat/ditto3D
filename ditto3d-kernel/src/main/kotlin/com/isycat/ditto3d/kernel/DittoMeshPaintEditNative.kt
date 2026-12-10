@@ -198,6 +198,40 @@ class DittoMeshPaintEditNative internal constructor(private val linker: Linker, 
         "dm_mat_stack_move_layer",
         FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.JAVA_INT, ValueLayout.JAVA_INT),
     )
+    val dmMatStackBeginPaintStroke: MethodHandle = downcall(
+        "dm_mat_stack_begin_paint_stroke",
+        FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.JAVA_INT),
+    )
+    val dmMatStackEndPaintStroke: MethodHandle = downcall(
+        "dm_mat_stack_end_paint_stroke",
+        FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS),
+    )
+    val dmMatStackPackDirtyPbr: MethodHandle = downcall(
+        "dm_mat_stack_pack_dirty_pbr",
+        FunctionDescriptor.of(
+            ValueLayout.JAVA_INT,
+            ValueLayout.ADDRESS,
+            ValueLayout.ADDRESS,
+            ValueLayout.ADDRESS,
+            ValueLayout.ADDRESS,
+            ValueLayout.ADDRESS,
+            ValueLayout.JAVA_INT,
+            ValueLayout.JAVA_INT,
+            ValueLayout.ADDRESS,
+        ),
+    )
+    val dmMatStackPackDirtyBaseAorm: MethodHandle = downcall(
+        "dm_mat_stack_pack_dirty_base_aorm",
+        FunctionDescriptor.of(
+            ValueLayout.JAVA_INT,
+            ValueLayout.ADDRESS,
+            ValueLayout.ADDRESS,
+            ValueLayout.ADDRESS,
+            ValueLayout.JAVA_INT,
+            ValueLayout.JAVA_INT,
+            ValueLayout.ADDRESS,
+        ),
+    )
     val dmMatStackUndo: MethodHandle = downcall(
         "dm_mat_stack_undo",
         FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS),

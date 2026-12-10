@@ -260,7 +260,7 @@ object DittoMatEvaluator {
         var hasEmissive = false
         for (i in 0 until count) {
             basePixels[i] = packRgb(ch.color.r[i], ch.color.g[i], ch.color.b[i])
-            aormPixels[i] = packRgb(ch.surface.ao[i], ch.surface.rough[i], ch.surface.metal[i])
+            aormPixels[i] = packRgba(ch.surface.ao[i], ch.surface.rough[i], ch.surface.metal[i], ch.surface.height[i])
             val e = ch.surface.em[i]
             if (e > EMISSIVE_EPSILON) {
                 hasEmissive = true
@@ -314,7 +314,16 @@ object DittoMatEvaluator {
         return ALPHA_OPAQUE or (ri shl RED_SHIFT) or (gi shl GREEN_SHIFT) or bi
     }
 
+    private fun packRgba(r: Float, g: Float, b: Float, a: Float): Int {
+        val ri = (r.coerceIn(0f, 1f) * MAX_BYTE).toInt()
+        val gi = (g.coerceIn(0f, 1f) * MAX_BYTE).toInt()
+        val bi = (b.coerceIn(0f, 1f) * MAX_BYTE).toInt()
+        val ai = (a.coerceIn(0f, 1f) * MAX_BYTE).toInt()
+        return (ai shl ALPHA_SHIFT) or (ri shl RED_SHIFT) or (gi shl GREEN_SHIFT) or bi
+    }
+
     const val DEFAULT_PREVIEW_SIZE: Int = 256
+    private const val ALPHA_SHIFT = 24
     private const val AO_HEIGHT_STRENGTH = 0.35f
     private const val MIN_AO = 0.25f
     private const val EMISSIVE_EPSILON = 0.01f

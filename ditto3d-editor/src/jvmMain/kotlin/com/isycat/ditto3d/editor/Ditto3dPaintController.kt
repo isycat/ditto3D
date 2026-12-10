@@ -3,9 +3,9 @@ package com.isycat.ditto3d.editor
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateMapOf
 import com.isycat.ditto3d.core.FillLayerConfig
-import com.isycat.ditto3d.core.PaintBrushState
 import com.isycat.ditto3d.core.PaintToolKind
 import com.isycat.ditto3d.core.Vec3
+import com.isycat.ditto3d.kernel.DirtyPbrPackTargets
 import com.isycat.ditto3d.kernel.DittoScene
 import com.isycat.ditto3d.kernel.DittoSceneMaterialStack
 import com.isycat.ditto3d.kernel.FalloffCurve
@@ -17,6 +17,7 @@ import com.isycat.ditto3d.kernel.addAoMask
 import com.isycat.ditto3d.kernel.addCurvatureMask
 import com.isycat.ditto3d.kernel.listLayers
 import com.isycat.ditto3d.kernel.moveLayer
+import com.isycat.ditto3d.kernel.packDirtyPbr
 import com.isycat.ditto3d.kernel.paint3dMaterialDab
 import com.isycat.ditto3d.kernel.polygonFill3d
 import com.isycat.ditto3d.kernel.removeLayer
@@ -39,13 +40,16 @@ import java.lang.foreign.ValueLayout
  * zero-alloc material stamping on both Fill layers and Paint brushes, and honors unified symmetry.
  */
 internal class Ditto3dPaintController(internal val doc: Ditto3dDocument) {
-    private val stacks = HashMap<Long, DittoSceneMaterialStack>()
+    internal val stacks = HashMap<Long, DittoSceneMaterialStack>()
     private val reusableTextures = HashMap<Long, PbrTextureSet>()
+    private val packBuffers = HashMap<Long, PackStagingBuffers>()
     private val cachedMaterialMaps = HashMap<String, NativePbrMapBuffers>()
     private val uvTopologyKey = HashMap<Long, Pair<Long, Int>>()
     private val mapArena: Arena = Arena.ofAuto()
     internal val fillConfigs = mutableStateMapOf<Int, FillLayerConfig>()
     internal val customChannels = mutableStateListOf<String>()
+
+    private class PackStagingBuffers(val width: Int, val height: Int, val targets: DirtyPbrPackTargets)
 
     fun fillConfigFor(layerId: Int): FillLayerConfig = fillConfigs[layerId] ?: FillLayerConfig()
 
@@ -221,20 +225,15 @@ internal class Ditto3dPaintController(internal val doc: Ditto3dDocument) {
         }
     }
 
-    fun updateBrush(transform: (PaintBrushState) -> PaintBrushState) {
-        doc.state = doc.state.copy(paintBrush = transform(doc.state.paintBrush))
-        doc.sculptCursor = doc.sculptCursor?.copy(radius = doc.state.paintBrush.radius)
-        doc.requestFastRender()
-    }
-
     fun closeAll() {
         for (stack in stacks.values) stack.close()
         stacks.clear()
         reusableTextures.clear()
+        packBuffers.clear()
         cachedMaterialMaps.clear()
     }
 
-    private fun resolvePaintableLayerId(stack: DittoSceneMaterialStack): Int {
+    internal fun resolvePaintableLayerId(stack: DittoSceneMaterialStack): Int {
         val existing = stack.listLayers()
         val chosen = doc.activePaintLayerId
         val active = existing.firstOrNull { it.id == chosen && it.kind == KIND_PAINT }
@@ -264,71 +263,56 @@ internal class Ditto3dPaintController(internal val doc: Ditto3dDocument) {
         val w = stack.width
         val h = stack.height
         val count = w * h
-        val baseRgba = stack.packChannelRgba8(CH_BASE_COLOR, srgb = true)
-        val metalRgba = stack.packChannelRgba8(CH_METALLIC, srgb = false)
-        val roughRgba = stack.packChannelRgba8(CH_ROUGHNESS, srgb = false)
-        val aoRgba = stack.packChannelRgba8(CH_AO, srgb = false)
-
+        val isNew = !reusableTextures.containsKey(meshId)
         val set = reusableTextures.getOrPut(meshId) {
             PbrTextureSet(
                 baseColor = Texture2D(w, h, IntArray(count)),
                 aorm = Texture2D(w, h, IntArray(count)),
+                emissive = Texture2D(w, h, IntArray(count)),
+                normal = Texture2D(w, h, IntArray(count)),
             )
         }
         val baseTex = set.baseColor ?: Texture2D(w, h, IntArray(count))
         val aormTex = set.aorm ?: Texture2D(w, h, IntArray(count))
-        val basePixels = baseTex.pixels
-        val aormPixels = aormTex.pixels
-        // Flip Y on pack: MaterialLayerStack stores v=0 at row 0 (bottom-up), while GpuViewportShaders
-        // and UvEditorCanvas sample Texture2D top-down (v=1 at row 0).
-        for (y in 0 until h) {
-            val srcRow = (h - 1 - y) * w
-            val dstRow = y * w
-            for (x in 0 until w) {
-                val dstIdx = dstRow + x
-                val o = (srcRow + x) * BYTES_PER_RGBA
-                if (o + ALPHA_BYTE_OFFSET < baseRgba.size) {
-                    val r = baseRgba[o].toInt() and BYTE_MASK
-                    val g = baseRgba[o + 1].toInt() and BYTE_MASK
-                    val b = baseRgba[o + 2].toInt() and BYTE_MASK
-                    basePixels[dstIdx] = OPAQUE_ALPHA or (r shl SHIFT_RED) or (g shl SHIFT_GREEN) or b
-                } else {
-                    basePixels[dstIdx] = DEFAULT_GREY_ARGB
-                }
-                val ao = if (o < aoRgba.size) aoRgba[o].toInt() and BYTE_MASK else BYTE_MASK
-                val rough = if (o < roughRgba.size) roughRgba[o].toInt() and BYTE_MASK else DEFAULT_ROUGH_BYTE
-                val metal = if (o < metalRgba.size) metalRgba[o].toInt() and BYTE_MASK else 0
-                aormPixels[dstIdx] = OPAQUE_ALPHA or (ao shl SHIFT_RED) or (rough shl SHIFT_GREEN) or metal
-            }
-        }
-        baseTex.bumpRevision()
-        aormTex.bumpRevision()
+        val normTex = set.normal ?: Texture2D(w, h, IntArray(count))
+        val emTex = set.emissive ?: Texture2D(w, h, IntArray(count))
+        val staging = packBuffers[meshId]?.takeIf { it.width == w && it.height == h }
+            ?: PackStagingBuffers(
+                width = w,
+                height = h,
+                targets = DirtyPbrPackTargets(
+                    baseArgbSeg = mapArena.allocate(ValueLayout.JAVA_INT, count.toLong()),
+                    aormArgbSeg = mapArena.allocate(ValueLayout.JAVA_INT, count.toLong()),
+                    normalArgbSeg = mapArena.allocate(ValueLayout.JAVA_INT, count.toLong()),
+                    emissiveArgbSeg = mapArena.allocate(ValueLayout.JAVA_INT, count.toLong()),
+                    rectSeg = mapArena.allocate(ValueLayout.JAVA_INT, RECT_INT_COUNT),
+                ),
+            ).also { packBuffers[meshId] = it }
+
+        val dirty = stack.packDirtyPbr(staging.targets, pixelCap = count, fullRepack = isNew) ?: return set
+        val isFullRect = isNew || (dirty[2] == w && dirty[3] == h)
+        syncPackedTexture(staging.targets.baseArgbSeg, baseTex, dirty, isFullRect)
+        syncPackedTexture(staging.targets.aormArgbSeg, aormTex, dirty, isFullRect)
+        syncPackedTexture(staging.targets.normalArgbSeg, normTex, dirty, isFullRect)
+        syncPackedTexture(staging.targets.emissiveArgbSeg, emTex, dirty, isFullRect)
         return set
     }
 
     internal companion object {
-        const val PAINT_TEX_SIZE = 512
-        const val MAT_MAP_SIZE = 128
+        const val PAINT_TEX_SIZE = 1024
+        const val MAT_MAP_SIZE = 256
         const val SMART_ANGLE_RAD = 0.95f
         const val SMART_MARGIN = 0.02f
         const val KIND_PAINT = 1
-        const val CH_BASE_COLOR = 0
-        const val CH_METALLIC = 1
-        const val CH_ROUGHNESS = 2
-        const val CH_AO = 5
         const val BYTES_PER_RGBA = 4
-        const val ALPHA_BYTE_OFFSET = 3
-        const val SHIFT_RED = 16
-        const val SHIFT_GREEN = 8
-        const val BYTE_MASK = 0xFF
+        const val RECT_INT_COUNT = 4L
         const val OPAQUE_ALPHA = 0xFF shl 24
         const val DEFAULT_BASE_R = 0.72f
         const val DEFAULT_BASE_G = 0.72f
         const val DEFAULT_BASE_B = 0.75f
         const val DEFAULT_ROUGH = 0.48f
-        const val DEFAULT_ROUGH_BYTE = 122
         const val DEFAULT_GREY_ARGB = 0xFFB8B8BF.toInt()
-        const val DEFAULT_AORM_ARGB = 0xFFFF7A00.toInt()
+        const val DEFAULT_AORM_ARGB = 0x80FF7A00.toInt()
         const val MIN_PAINT_STRENGTH = 0.04f
     }
 }

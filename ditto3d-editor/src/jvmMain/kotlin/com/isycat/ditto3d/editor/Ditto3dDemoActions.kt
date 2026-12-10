@@ -125,21 +125,14 @@ fun Ditto3dDocument.runSculptDemoSync() {
 }
 
 /**
- * Switches to Paint mode and applies a deterministic crimson dab directly at the front-center ray hit
- * of the active mesh so visual verification confirms exact 3D paint alignment under the cursor.
+ * Switches to Paint mode and applies a deterministic multi-dab **Aged Oak** material stroke right
+ * across the front UV seam of the active mesh so visual verification confirms seamless 3D triplanar
+ * wood grain, real height-to-normal bump relief, zero white UV-seam artifacts, and live Undo state.
  */
 fun Ditto3dDocument.runPaintDemoStroke() {
     studio.setToolMode(ModelToolMode.Paint)
-    paint.updateBrush {
-        it.copy(
-            materialPresetName = null,
-            baseR = 0.92f,
-            baseG = 0.18f,
-            baseB = 0.34f,
-            radius = 0.34f,
-            strength = 1f,
-        )
-    }
+    paint.loadPresetIntoBrush(com.isycat.dittomat.DittoMatRegistry.findByName("Aged Oak"))
+    paint.updateBrush { it.copy(radius = 0.65f, strength = 1f) }
     val id = state.activeObjectId ?: return
     runBlocking {
         val ray = camera.screenRay(0.5f, 0.5f, viewportAspect())
@@ -157,9 +150,14 @@ fun Ditto3dDocument.runPaintDemoStroke() {
             val pos = if (hit != null) Vec3(hit.hit.posX, hit.hit.posY, hit.hit.posZ) else Vec3(0f, 1.2f, 1.2f)
             val norm = if (hit != null) Vec3(hit.hit.normX, hit.hit.normY, hit.hit.normZ).normalized() else Vec3.UNIT_Z
             val tri = hit?.hit?.triIndex ?: 0
-            val packed = paint.paintAtSync(scene, id, pos, tri, recordUndo = false)
+            paint.beginPaintStrokeSync(scene, id)
+            // Apply two overlapping dabs (soft pass + full pass) to exercise multi-dab seam padding!
+            paint.paintAtSync(scene, id, pos, tri, recordUndo = true, pressure = 0.25f)
+            val packed = paint.paintAtSync(scene, id, pos, tri, recordUndo = false, pressure = 1f)
+            paint.endPaintStrokeSync(id)
             Triple(pos, norm, packed)
         }
+        paint.recordPaintEdit(id, "Paint Stroke")
         sculptCursor = SculptCursorState(center = hitPos, normal = hitNorm, radius = state.paintBrush.radius, stroking = false)
         attachMeshTexture(id, tex)
         requestRender()

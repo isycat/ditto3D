@@ -1,15 +1,18 @@
 package com.isycat.ditto3d.editor
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.hoverable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -261,6 +264,7 @@ private fun PaintLayerRow(doc: Ditto3dDocument, layer: MaterialLayerItem, stackI
             iconSize = 12.dp,
             onClick = { doc.paint.toggleLayerVisible(layer.id) },
         )
+        PaintLayerSwatch(doc, layer)
         Label(layer.name, color = if (layer.visible) colors.text else colors.textMuted, modifier = Modifier.weight(1f))
         Label(layer.kind, style = LocalType.current.small, color = colors.textMuted)
         IconButton(Icons.Up, null, size = 18.dp, iconSize = 11.dp, enabled = canMoveUp) {
@@ -270,6 +274,25 @@ private fun PaintLayerRow(doc: Ditto3dDocument, layer: MaterialLayerItem, stackI
             doc.paint.moveLayer(stackIndex, stackIndex - 1)
         }
     }
+}
+
+@Composable
+private fun PaintLayerSwatch(doc: Ditto3dDocument, layer: MaterialLayerItem) {
+    val colors = LocalColors.current
+    val swatchColor = if (layer.kind == "Fill") {
+        val cfg = doc.paint.fillConfigFor(layer.id)
+        Color(cfg.baseR.coerceIn(0f, 1f), cfg.baseG.coerceIn(0f, 1f), cfg.baseB.coerceIn(0f, 1f))
+    } else {
+        val b = doc.state.paintBrush
+        Color(b.baseR.coerceIn(0f, 1f), b.baseG.coerceIn(0f, 1f), b.baseB.coerceIn(0f, 1f))
+    }
+    Box(
+        modifier = Modifier
+            .size(14.dp)
+            .clip(RoundedCornerShape(3.dp))
+            .background(swatchColor)
+            .border(1.dp, if (layer.kind == "Paint") colors.accent else colors.border, RoundedCornerShape(3.dp)),
+    )
 }
 
 @Composable
