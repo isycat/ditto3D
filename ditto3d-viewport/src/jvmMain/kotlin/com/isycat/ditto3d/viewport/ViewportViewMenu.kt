@@ -14,7 +14,6 @@ import com.isycat.ditto3d.core.ShadingMode
 import toolkit.ui.IconButton
 import toolkit.ui.Icons
 import toolkit.ui.MenuItem
-import toolkit.ui.PopupMenu
 
 data class ViewMenuLabels(
     val viewTooltip: String = "View",
@@ -145,7 +144,7 @@ fun ViewportViewMenu(actions: ViewMenuActions, modifier: Modifier = Modifier) {
                 add(MenuItem.SEPARATOR)
                 add(MenuItem(l.resetView, shortcut = l.resetShortcut) { actions.onResetView() })
             }
-            PopupMenu(onDismiss = { open = false }, items = items)
+            ActionBarPopupMenu(onDismiss = { open = false }, items = items, alignEnd = true)
         }
     }
 }

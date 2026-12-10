@@ -114,6 +114,25 @@ data class BoxSelectQuery(
     val xray: Boolean = true,
 )
 
+data class CircleSelectQuery(
+    val viewProjColMajor: FloatArray,
+    val domain: SelectionDomain,
+    val centerX: Float,
+    val centerY: Float,
+    val radiusNdc: Float,
+    val aspect: Float,
+    val op: SelectionOp = SelectionOp.Replace,
+    val xray: Boolean = true,
+)
+
+data class LassoSelectQuery(
+    val viewProjColMajor: FloatArray,
+    val domain: SelectionDomain,
+    val polygonNdcXY: FloatArray,
+    val op: SelectionOp = SelectionOp.Replace,
+    val xray: Boolean = true,
+)
+
 data class RayHit(
     val t: Float,
     val triIndex: Int,

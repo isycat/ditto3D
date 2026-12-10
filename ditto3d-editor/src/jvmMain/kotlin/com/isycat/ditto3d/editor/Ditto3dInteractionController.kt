@@ -14,13 +14,17 @@ import com.isycat.ditto3d.core.projectToPixel
 import com.isycat.ditto3d.kernel.BoxSelectQuery
 import com.isycat.ditto3d.kernel.BrushDabParams
 import com.isycat.ditto3d.kernel.BrushKind
+import com.isycat.ditto3d.kernel.CircleSelectQuery
 import com.isycat.ditto3d.kernel.DabPoint
 import com.isycat.ditto3d.kernel.DittoScene
 import com.isycat.ditto3d.kernel.FalloffCurve
+import com.isycat.ditto3d.kernel.LassoSelectQuery
 import com.isycat.ditto3d.kernel.MeshMode
 import com.isycat.ditto3d.kernel.RayQuery
 import com.isycat.ditto3d.kernel.SelectionDomain
 import com.isycat.ditto3d.kernel.SelectionOp
+import com.isycat.ditto3d.kernel.selectCircleNdc
+import com.isycat.ditto3d.kernel.selectLassoNdc
 import com.isycat.ditto3d.viewport.SculptCursorState
 import com.isycat.ditto3d.viewport.ViewportDragEvent
 import com.isycat.ditto3d.viewport.ViewportHandles
@@ -39,6 +43,8 @@ internal data class BoxSelectRect(
     val shift: Boolean,
     val ctrl: Boolean,
 )
+
+internal data class CircleSelectSpec(val normX: Float, val normY: Float, val radiusNdc: Float, val shift: Boolean, val ctrl: Boolean)
 
 private data class SubPickSpec(val meshId: Long, val domain: SelectionDomain, val label: String, val additive: Boolean)
 
@@ -63,6 +69,7 @@ internal class Ditto3dInteractionController(internal val doc: Ditto3dDocument) {
     val gizmo: Ditto3dGizmoController = Ditto3dGizmoController(doc)
 
     private var sculptMeshId: Long? = null
+    private var strokeClaimed: Boolean = false
     private var strokeNormal: Vec3 = Vec3.UNIT_Y
     private var strokeStartPos: Vec3 = Vec3.ZERO
     private var lastDabPos: Vec3 = Vec3.ZERO
@@ -71,7 +78,7 @@ internal class Ditto3dInteractionController(internal val doc: Ditto3dDocument) {
     private val strokeInFlight = AtomicBoolean(false)
     private var pendingStroke: PendingStrokeStep? = null
 
-    fun isPrimaryToolDragActive(): Boolean = sculptMeshId != null || gizmo.isActive
+    fun isPrimaryToolDragActive(): Boolean = strokeClaimed || sculptMeshId != null || gizmo.isActive
 
     fun onHover(normX: Float, normY: Float) {
         if (doc.state.macroMode != MacroMode.Model) return
@@ -87,7 +94,7 @@ internal class Ditto3dInteractionController(internal val doc: Ditto3dDocument) {
             return
         }
         doc.gizmoLitPart = null
-        val ray = doc.state.camera.screenRay(normX, normY, doc.viewportAspect())
+        val ray = doc.camera.screenRay(normX, normY, doc.viewportAspect())
         val ticket = doc.hoverTicket.incrementAndGet()
         doc.context.scope.launch {
             val hit = doc.actor.runOnKernel { scene ->
@@ -137,13 +144,15 @@ internal class Ditto3dInteractionController(internal val doc: Ditto3dDocument) {
     }
 
     fun onPrimaryRelease(wasDrag: Boolean) {
+        strokeClaimed = false
         if (sculptMeshId != null) finishBrushStroke()
         if (gizmo.isActive) gizmo.finishDrag(commit = wasDrag)
     }
 
     fun cancelActiveDrag(): Boolean = when {
         gizmo.isActive -> true.also { gizmo.finishDrag(commit = false) }
-        sculptMeshId != null -> true.also {
+        sculptMeshId != null || strokeClaimed -> true.also {
+            strokeClaimed = false
             finishBrushStroke()
             doc.undo.undo()
         }
@@ -154,7 +163,7 @@ internal class Ditto3dInteractionController(internal val doc: Ditto3dDocument) {
         if (doc.state.macroMode != MacroMode.Model) return
         val nx = pxX / doc.viewportWidthPx().coerceAtLeast(1)
         val ny = pxY / doc.viewportHeightPx().coerceAtLeast(1)
-        val ray = doc.state.camera.screenRay(nx, ny, doc.viewportAspect())
+        val ray = doc.camera.screenRay(nx, ny, doc.viewportAspect())
         doc.context.scope.launch {
             val hit = doc.actor.runOnKernel { scene ->
                 scene.views.raycastScene(
@@ -177,7 +186,7 @@ internal class Ditto3dInteractionController(internal val doc: Ditto3dDocument) {
             pickSubElement(doc, SubPickRequest(activeId, editCtx, normX, normY, additive))
             return
         }
-        val ray = doc.state.camera.screenRay(normX, normY, doc.viewportAspect())
+        val ray = doc.camera.screenRay(normX, normY, doc.viewportAspect())
         doc.context.scope.launch {
             val hit = doc.actor.runOnKernel { scene ->
                 scene.views.raycastScene(
@@ -198,12 +207,12 @@ internal class Ditto3dInteractionController(internal val doc: Ditto3dDocument) {
         }
     }
 
-    fun boxSelect(rect: BoxSelectRect) = performBoxSelect(doc, rect)
-
     private fun beginBrushStroke(normX: Float, normY: Float, shift: Boolean, ctrl: Boolean, paintMode: Boolean) {
-        val ray = doc.state.camera.screenRay(normX, normY, doc.viewportAspect())
+        val ray = doc.camera.screenRay(normX, normY, doc.viewportAspect())
         val prefs = doc.state.brushPrefs
         val brush = if (shift && !paintMode) BrushKind.Smooth else doc.activeBrush
+        // Synchronously claim the press when hovering over the mesh so rapid drags never race classifyDrag into Orbit.
+        strokeClaimed = doc.sculptCursor != null
         strokeInFlight.set(true)
         pendingStroke = null
         doc.context.scope.launch {
@@ -212,9 +221,14 @@ internal class Ditto3dInteractionController(internal val doc: Ditto3dDocument) {
                     scene.views.raycastScene(
                         RayQuery(ray.origin.x, ray.origin.y, ray.origin.z, ray.direction.x, ray.direction.y, ray.direction.z),
                     )
-                } ?: return@launch
+                }
+                if (hit == null) {
+                    strokeClaimed = false
+                    return@launch
+                }
                 val targetId = hit.meshId
                 sculptMeshId = targetId
+                strokeClaimed = true
                 strokeIsPaint = paintMode
                 val hitPos = Vec3(hit.hit.posX, hit.hit.posY, hit.hit.posZ)
                 val hitNorm = Vec3(hit.hit.normX, hit.hit.normY, hit.hit.normZ).normalized()
@@ -223,27 +237,10 @@ internal class Ditto3dInteractionController(internal val doc: Ditto3dDocument) {
                 lastDabPos = hitPos
                 lastDyntopoPos = hitPos
                 if (paintMode) {
-                    doc.sculptCursor = SculptCursorState(hitPos, strokeNormal, doc.state.paintBrush.radius, stroking = true)
-                    val tex = doc.actor.runOnKernel { scene ->
-                        doc.paint.paintAtSync(scene, targetId, hitPos, hit.hit.triIndex, recordUndo = true)
-                    }
-                    doc.texturesByMesh = doc.texturesByMesh + (targetId to listOf(tex))
-                    doc.paint.syncActiveMeshLayers()
-                    doc.requestRender()
+                    applyInitialPaintDab(targetId, hitPos, hit.hit.triIndex)
                     return@launch
                 }
-                val params = buildSculptParams(brush, prefs, ctrl)
-                doc.sculptCursor = SculptCursorState(hitPos, strokeNormal, prefs.radius, stroking = true, inverted = ctrl)
-                doc.actor.runOnKernel { scene ->
-                    scene.setMode(targetId, MeshMode.Sculpt)
-                    val dabPt = DabPoint(hitPos.x, hitPos.y, hitPos.z, strokeNormal.x, strokeNormal.y, strokeNormal.z)
-                    scene.sculpt.beginStroke(targetId, brush, hitPos.x, hitPos.y, hitPos.z)
-                    if (prefs.dyntopoEnabled && !isGrabLikeBrush(brush)) {
-                        refineSculptRegion(scene, targetId, dabPt, prefs.radius, prefs.dyntopoDetailSize)
-                    }
-                    scene.sculpt.dab(targetId, dabPt, params)
-                }
-                doc.requestRender()
+                applyInitialSculptDab(targetId, brush, prefs, ctrl, hitPos)
             } finally {
                 strokeInFlight.set(false)
                 drainPendingStroke()
@@ -251,8 +248,47 @@ internal class Ditto3dInteractionController(internal val doc: Ditto3dDocument) {
         }
     }
 
+    private suspend fun applyInitialPaintDab(targetId: Long, hitPos: Vec3, triIndex: Int) {
+        doc.sculptCursor = SculptCursorState(hitPos, strokeNormal, doc.state.paintBrush.radius, stroking = true)
+        val (tex, srv) = doc.actor.runOnKernel { scene ->
+            val painted = doc.paint.paintAtSync(scene, targetId, hitPos, triIndex, recordUndo = true)
+            painted to scene.surface.syncSurfaceRenderView(targetId)
+        }
+        doc.directMeshInputs = doc.directMeshInputs.map { input ->
+            if (input.id == targetId) input.copy(surfaceView = srv, materialTextures = listOf(tex)) else input
+        }
+        doc.attachMeshTexture(targetId, tex)
+        if (doc.materialLayers.isEmpty()) doc.paint.syncActiveMeshLayers()
+    }
+
+    private suspend fun applyInitialSculptDab(
+        targetId: Long,
+        brush: BrushKind,
+        prefs: BrushPreferencesState,
+        ctrl: Boolean,
+        hitPos: Vec3,
+    ) {
+        val symMask = prefs.effectiveSymmetry(doc.state.sceneSymmetry).axisMask
+        val params = buildSculptParams(brush, prefs, ctrl, symmetryMask = symMask)
+        doc.sculptCursor = SculptCursorState(hitPos, strokeNormal, prefs.radius, stroking = true, inverted = ctrl)
+        val srv = doc.actor.runOnKernel { scene ->
+            scene.setMode(targetId, MeshMode.Sculpt)
+            val dabPt = DabPoint(hitPos.x, hitPos.y, hitPos.z, strokeNormal.x, strokeNormal.y, strokeNormal.z)
+            scene.sculpt.beginStroke(targetId, brush, hitPos.x, hitPos.y, hitPos.z)
+            if (prefs.dyntopoEnabled && !isGrabLikeBrush(brush)) {
+                refineSculptRegion(scene, targetId, dabPt, prefs.radius, prefs.dyntopoDetailSize)
+            }
+            scene.sculpt.dab(targetId, dabPt, params)
+            scene.surface.syncSurfaceRenderView(targetId)
+        }
+        doc.directMeshInputs = doc.directMeshInputs.map { input ->
+            if (input.id == targetId) input.copy(surfaceView = srv) else input
+        }
+        doc.requestFastRender()
+    }
+
     private fun queueBrushDrag(event: ViewportDragEvent, paintMode: Boolean) {
-        if (sculptMeshId == null) return
+        if (sculptMeshId == null && !strokeClaimed) return
         pendingStroke = PendingStrokeStep(
             normX = event.normX,
             normY = event.normY,
@@ -274,7 +310,7 @@ internal class Ditto3dInteractionController(internal val doc: Ditto3dDocument) {
             strokeInFlight.set(false)
             return
         }
-        val ray = doc.state.camera.screenRay(next.normX, next.normY, doc.viewportAspect())
+        val ray = doc.camera.screenRay(next.normX, next.normY, doc.viewportAspect())
         doc.context.scope.launch {
             try {
                 if (next.paintMode) stepPaintDrag(activeId, ray, next) else stepSculptDrag(activeId, ray, next)
@@ -312,8 +348,7 @@ internal class Ditto3dInteractionController(internal val doc: Ditto3dDocument) {
                 isEraser = step.isEraser,
             )
         }
-        doc.texturesByMesh = doc.texturesByMesh + (activeId to listOf(tex))
-        doc.requestRender()
+        doc.attachMeshTexture(activeId, tex)
     }
 
     private suspend fun stepSculptDrag(activeId: Long, ray: Ray3, step: PendingStrokeStep) {
@@ -331,9 +366,10 @@ internal class Ditto3dInteractionController(internal val doc: Ditto3dDocument) {
         val minStep = if (grabLike) GRAB_MIN_STEP else max(effectiveRadius * pen.strokeSpacing, MIN_STEP_DIST)
         if ((targetPos - lastDabPos).length() < minStep) return
         lastDabPos = targetPos
-        val params = buildSculptParams(brush, prefs, step.ctrl, effectiveRadius, effectiveStrength)
+        val symMask = prefs.effectiveSymmetry(doc.state.sceneSymmetry).axisMask
+        val params = buildSculptParams(brush, prefs, step.ctrl, effectiveRadius, effectiveStrength, symMask)
         doc.sculptCursor = SculptCursorState(targetPos, strokeNormal, effectiveRadius, stroking = true, inverted = step.ctrl)
-        doc.actor.runOnKernel { scene ->
+        val srv = doc.actor.runOnKernel { scene ->
             val dabPt = DabPoint(targetPos.x, targetPos.y, targetPos.z, strokeNormal.x, strokeNormal.y, strokeNormal.z)
             if (prefs.dyntopoEnabled && !grabLike) {
                 val dynStep = max(effectiveRadius * DYNTOPO_STEP_RATIO, prefs.dyntopoDetailSize)
@@ -343,13 +379,17 @@ internal class Ditto3dInteractionController(internal val doc: Ditto3dDocument) {
                 }
             }
             scene.sculpt.strokeTo(activeId, dabPt, params, spacingRatio = prefs.strokeSpacing)
+            scene.surface.syncSurfaceRenderView(activeId)
         }
-        doc.requestRender()
+        doc.directMeshInputs = doc.directMeshInputs.map { input ->
+            if (input.id == activeId) input.copy(surfaceView = srv) else input
+        }
+        doc.requestFastRender()
     }
 
     private suspend fun resolveSculptTarget(activeId: Long, ray: Ray3, grabLike: Boolean): Vec3? {
         if (grabLike) {
-            return ViewportHandles.intersectPlane(ray.origin, ray.direction, strokeStartPos, doc.state.camera.facing())
+            return ViewportHandles.intersectPlane(ray.origin, ray.direction, strokeStartPos, doc.camera.facing())
         }
         val hit = doc.actor.runOnKernel { scene ->
             scene.views.raycastScene(
@@ -434,13 +474,14 @@ private fun buildSculptParams(
     ctrl: Boolean,
     radius: Float = prefs.radius,
     strength: Float = prefs.strength,
+    symmetryMask: Int = prefs.symmetryMask,
 ): BrushDabParams = BrushDabParams(
     kind = brush,
     falloff = FalloffCurve.entries.getOrElse(prefs.falloffOrdinal) { FalloffCurve.Smooth },
     radius = radius,
     strength = strength.coerceIn(MIN_BRUSH_STRENGTH, 1.0f),
     invert = ctrl,
-    symmetryMask = prefs.symmetryMask,
+    symmetryMask = symmetryMask,
 )
 
 private fun refineSculptRegion(scene: DittoScene, meshId: Long, dabPt: DabPoint, radius: Float, detailSize: Float) {
@@ -454,26 +495,30 @@ private fun isSelectionBitSet(words: MemorySegment, wordCount: Int, idx: Int): B
     return (word and (1L shl (idx and WORD_MASK))) != 0L
 }
 
-private fun toggleSubPick(scene: DittoScene, spec: SubPickSpec, find: () -> Pair<Int, Boolean>): String? {
+private fun toggleSubPick(scene: DittoScene, spec: SubPickSpec, find: () -> Pair<Int, Boolean>) {
     val (idx, wasSelected) = find()
-    if (!spec.additive) scene.edit.clearSelection(spec.meshId, spec.domain)
-    if (idx < 0) return null
+    if (!spec.additive) {
+        // Void click or fresh pick clears all three sub-element domains so stale edges/verts never linger across domain switches.
+        scene.edit.clearSelection(spec.meshId, SelectionDomain.Vertex)
+        scene.edit.clearSelection(spec.meshId, SelectionDomain.Edge)
+        scene.edit.clearSelection(spec.meshId, SelectionDomain.Face)
+    }
+    if (idx < 0) return
     val selectNow = if (spec.additive) !wasSelected else true
     scene.edit.setSelected(spec.meshId, spec.domain, idx, selectNow)
-    return if (selectNow) "${spec.label} #$idx" else "Deselected ${spec.label} #$idx"
 }
 
 private data class SubPickRequest(val meshId: Long, val ctx: EditContext, val normX: Float, val normY: Float, val additive: Boolean)
 
 private fun pickSubElement(doc: Ditto3dDocument, req: SubPickRequest) {
-    val cam = doc.state.camera
+    val cam = doc.camera
     val aspect = doc.viewportAspect()
     val ndcX = req.normX * 2f - 1f
     val ndcY = 1f - req.normY * 2f
     val vp = cam.viewProjectionMatrix(aspect)
     val ray = cam.screenRay(req.normX, req.normY, aspect)
     doc.context.scope.launch {
-        val pickedLabel = doc.actor.runOnKernel { scene ->
+        doc.actor.runOnKernel { scene ->
             scene.setMode(req.meshId, MeshMode.Edit)
             val ov = scene.views.syncEditOverlay(req.meshId)
             when (req.ctx) {
@@ -494,15 +539,23 @@ private fun pickSubElement(doc: Ditto3dDocument, req: SubPickRequest) {
                     val idx = if (hit != null && hit.meshId == req.meshId) hit.hit.faceIndex else -1
                     idx to (idx >= 0 && isSelectionBitSet(ov.selection.faceSelectWords, ov.selection.faceSelectWordCount, idx))
                 }
-                else -> null
+                else -> Unit
             }
         }
-        if (pickedLabel != null) doc.announce(pickedLabel)
         doc.requestRender()
     }
 }
 
 private const val MIN_BRUSH_STRENGTH = 0.05f
+private const val MIN_LASSO_FLOATS = 6
+private const val MIN_POLY_VERTS = 3
+
+internal fun Ditto3dInteractionController.boxSelect(rect: BoxSelectRect) = performBoxSelect(doc, rect)
+
+internal fun Ditto3dInteractionController.circleSelect(spec: CircleSelectSpec) = performCircleSelect(doc, spec)
+
+internal fun Ditto3dInteractionController.lassoSelect(polyNormXY: FloatArray, shift: Boolean, ctrl: Boolean) =
+    performLassoSelect(doc, polyNormXY, shift, ctrl)
 
 private fun performBoxSelect(doc: Ditto3dDocument, rect: BoxSelectRect) {
     if (doc.state.macroMode != MacroMode.Model) return
@@ -510,36 +563,116 @@ private fun performBoxSelect(doc: Ditto3dDocument, rect: BoxSelectRect) {
     val maxNx = max(rect.startX, rect.endX)
     val minNy = min(rect.startY, rect.endY)
     val maxNy = max(rect.startY, rect.endY)
-    val op = when {
-        rect.ctrl -> SelectionOp.Subtract
-        rect.shift -> SelectionOp.Add
-        else -> SelectionOp.Replace
+    val op = selectionOpOf(rect.shift, rect.ctrl)
+    val editCtx = doc.state.editContext
+    val activeId = doc.state.activeObjectId
+    if (activeId != null && isSubElementCtx(editCtx)) {
+        val domain = domainForEditCtx(editCtx)
+        val vp = doc.camera.viewProjectionMatrix(doc.viewportAspect())
+        val xray = doc.state.viewportPrefs.xraySelection || doc.state.viewportPrefs.shading == ShadingMode.XRay
+        val query = BoxSelectQuery(vp, domain, minNx * 2f - 1f, 1f - maxNy * 2f, maxNx * 2f - 1f, 1f - minNy * 2f, op, xray)
+        doc.context.scope.launch {
+            doc.actor.runOnKernel { scene ->
+                scene.setMode(activeId, MeshMode.Edit)
+                scene.edit.selectBoxNdc(activeId, query)
+            }
+            doc.requestRender()
+        }
+        return
+    }
+    selectObjectsByScreenPredicate(doc, op) { nx, ny -> nx in minNx..maxNx && ny in minNy..maxNy }
+}
+
+private fun performCircleSelect(doc: Ditto3dDocument, spec: CircleSelectSpec) {
+    if (doc.state.macroMode != MacroMode.Model) return
+    val op = if (spec.ctrl) SelectionOp.Subtract else SelectionOp.Add
+    val editCtx = doc.state.editContext
+    val activeId = doc.state.activeObjectId
+    val aspect = doc.viewportAspect()
+    val cx = spec.normX * 2f - 1f
+    val cy = 1f - spec.normY * 2f
+    if (activeId != null && isSubElementCtx(editCtx)) {
+        val domain = domainForEditCtx(editCtx)
+        val vp = doc.camera.viewProjectionMatrix(aspect)
+        val xray = doc.state.viewportPrefs.xraySelection || doc.state.viewportPrefs.shading == ShadingMode.XRay
+        val query = CircleSelectQuery(vp, domain, cx, cy, spec.radiusNdc, aspect, op, xray)
+        doc.context.scope.launch {
+            doc.actor.runOnKernel { scene ->
+                scene.setMode(activeId, MeshMode.Edit)
+                scene.edit.selectCircleNdc(activeId, query)
+            }
+            doc.requestRender()
+        }
+        return
+    }
+    val r2 = spec.radiusNdc * spec.radiusNdc
+    selectObjectsByScreenPredicate(doc, if (spec.shift || !spec.ctrl) op else SelectionOp.Subtract) { nx, ny ->
+        val dx = (nx * 2f - 1f - cx) * aspect
+        val dy = (1f - ny * 2f) - cy
+        dx * dx + dy * dy <= r2
+    }
+}
+
+private fun performLassoSelect(doc: Ditto3dDocument, polyNormXY: FloatArray, shift: Boolean, ctrl: Boolean) {
+    if (doc.state.macroMode != MacroMode.Model || polyNormXY.size < MIN_LASSO_FLOATS) return
+    val op = selectionOpOf(shift, ctrl)
+    val polyNdc = FloatArray(polyNormXY.size)
+    var i = 0
+    while (i + 1 < polyNormXY.size) {
+        polyNdc[i] = polyNormXY[i] * 2f - 1f
+        polyNdc[i + 1] = 1f - polyNormXY[i + 1] * 2f
+        i += 2
     }
     val editCtx = doc.state.editContext
     val activeId = doc.state.activeObjectId
     if (activeId != null && isSubElementCtx(editCtx)) {
         val domain = domainForEditCtx(editCtx)
-        val vp = doc.state.camera.viewProjectionMatrix(doc.viewportAspect())
+        val vp = doc.camera.viewProjectionMatrix(doc.viewportAspect())
         val xray = doc.state.viewportPrefs.xraySelection || doc.state.viewportPrefs.shading == ShadingMode.XRay
-        val query = BoxSelectQuery(vp, domain, minNx * 2f - 1f, 1f - maxNy * 2f, maxNx * 2f - 1f, 1f - minNy * 2f, op, xray)
+        val query = LassoSelectQuery(vp, domain, polyNdc, op, xray)
         doc.context.scope.launch {
-            val count = doc.actor.runOnKernel { scene ->
+            doc.actor.runOnKernel { scene ->
                 scene.setMode(activeId, MeshMode.Edit)
-                scene.edit.selectBoxNdc(activeId, query)
+                scene.edit.selectLassoNdc(activeId, query)
             }
-            doc.announce("Selected $count ${domain.name.lowercase()}s")
             doc.requestRender()
         }
         return
     }
-    val cam = doc.state.camera
-    val w = doc.viewportWidthPx()
-    val h = doc.viewportHeightPx()
+    selectObjectsByScreenPredicate(doc, op) { nx, ny -> pointInPolyNorm(nx, ny, polyNormXY) }
+}
+
+private fun selectionOpOf(shift: Boolean, ctrl: Boolean): SelectionOp = when {
+    ctrl -> SelectionOp.Subtract
+    shift -> SelectionOp.Add
+    else -> SelectionOp.Replace
+}
+
+private fun selectObjectsByScreenPredicate(doc: Ditto3dDocument, op: SelectionOp, pred: (Float, Float) -> Boolean) {
+    val cam = doc.camera
+    val w = doc.viewportWidthPx().coerceAtLeast(1)
+    val h = doc.viewportHeightPx().coerceAtLeast(1)
+    val invW = 1f / w.toFloat()
+    val invH = 1f / h.toFloat()
     val hitIds = doc.state.order.filter { id ->
         val obj = doc.state.objectById(id) ?: return@filter false
         if (!obj.visible) return@filter false
-        val px = cam.projectToPixel(obj.bounds.center, w, h) ?: return@filter false
-        (px.first / w.toFloat()) in minNx..maxNx && (px.second / h.toFloat()) in minNy..maxNy
+        val b = obj.bounds
+        val samplePts = listOf(
+            b.center,
+            Vec3(b.min.x, b.min.y, b.min.z),
+            Vec3(b.max.x, b.min.y, b.min.z),
+            Vec3(b.min.x, b.max.y, b.min.z),
+            Vec3(b.max.x, b.max.y, b.min.z),
+            Vec3(b.min.x, b.min.y, b.max.z),
+            Vec3(b.max.x, b.min.y, b.max.z),
+            Vec3(b.min.x, b.max.y, b.max.z),
+            Vec3(b.max.x, b.max.y, b.max.z),
+        )
+        samplePts.any { pt ->
+            val px = cam.projectToPixel(pt, w, h) ?: return@any false
+            pred(px.first * invW, px.second * invH)
+        }
     }.toSet()
     val next = when (op) {
         SelectionOp.Replace -> hitIds
@@ -548,4 +681,22 @@ private fun performBoxSelect(doc: Ditto3dDocument, rect: BoxSelectRect) {
     }
     doc.state = doc.state.withSelection(next)
     doc.requestRender()
+}
+
+private fun pointInPolyNorm(x: Float, y: Float, poly: FloatArray): Boolean {
+    val n = poly.size / 2
+    if (n < MIN_POLY_VERTS) return false
+    var inside = false
+    var j = n - 1
+    for (i in 0 until n) {
+        val xi = poly[i * 2]
+        val yi = poly[i * 2 + 1]
+        val xj = poly[j * 2]
+        val yj = poly[j * 2 + 1]
+        if ((yi > y) != (yj > y) && x < (xj - xi) * (y - yi) / (yj - yi) + xi) {
+            inside = !inside
+        }
+        j = i
+    }
+    return inside
 }

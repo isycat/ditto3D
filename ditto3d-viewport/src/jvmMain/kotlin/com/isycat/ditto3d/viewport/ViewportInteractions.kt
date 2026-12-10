@@ -14,6 +14,12 @@ enum class LeftDragMode {
 
     /** Edit mode (Vertex / Edge / Face): left-drag on gizmo transforms; elsewhere draws box select. */
     BoxSelect,
+
+    /** Edit mode: left-drag paints a circle selection brush (`dm_select_circle_ndc`). */
+    CircleSelect,
+
+    /** Edit mode: left-drag draws a freeform lasso selection polygon (`dm_select_lasso_ndc`). */
+    LassoSelect,
 }
 
 /** Coalesced per-frame drag payload for primary viewport drags (sculpting, painting, and gizmos). */
@@ -55,6 +61,9 @@ data class ViewportInteractions(
     val isPrimaryToolDragActive: () -> Boolean = { false },
     val onBoxSelect: (startX: Float, startY: Float, endX: Float, endY: Float, shift: Boolean, ctrl: Boolean) -> Unit =
         { _, _, _, _, _, _ -> },
+    val onCircleSelect: (normX: Float, normY: Float, radiusNdc: Float, shift: Boolean, ctrl: Boolean) -> Unit =
+        { _, _, _, _, _ -> },
+    val onLassoSelect: (polyNormXY: FloatArray, shift: Boolean, ctrl: Boolean) -> Unit = { _, _, _ -> },
     val onHover: (normX: Float, normY: Float) -> Unit = { _, _ -> },
     val onHoverExit: () -> Unit = {},
     val onSecondaryClick: (pxX: Float, pxY: Float) -> Unit = { _, _ -> },

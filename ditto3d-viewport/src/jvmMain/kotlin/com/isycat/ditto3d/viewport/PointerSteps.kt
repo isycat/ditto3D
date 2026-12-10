@@ -8,6 +8,7 @@ import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
 import androidx.compose.ui.input.pointer.PointerEvent
+import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.PointerInputChange
 import androidx.compose.ui.input.pointer.PointerType
@@ -20,6 +21,7 @@ import androidx.compose.ui.input.pointer.isTertiaryPressed
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.math.hypot
 
 object PointerSteps {
@@ -286,11 +288,22 @@ fun Modifier.canvasPointerDrag(onPress: (PenSample) -> Unit = {}, onDrag: (PenSa
                     val sample = PenSample(ch.position.x, ch.position.y, st.pressure, st.isStylus, st.isEraser, active, sec)
                     when (ev.type) {
                         PointerEventType.Press -> {
+                            ch.consume()
                             active = true
                             curPress(sample.copy(pressed = true))
                         }
-                        PointerEventType.Move -> if (active) curDrag(sample.copy(pressed = true))
-                        PointerEventType.Release, PointerEventType.Exit -> if (active) {
+                        PointerEventType.Move -> when {
+                            active && !ch.pressed -> {
+                                active = false
+                                curRelease()
+                            }
+                            active -> {
+                                ch.consume()
+                                curDrag(sample.copy(pressed = true))
+                            }
+                        }
+                        PointerEventType.Release -> if (active) {
+                            ch.consume()
                             active = false
                             curRelease()
                         }
@@ -327,4 +340,50 @@ fun Modifier.onSecondaryClick(onClick: () -> Unit): Modifier = composed {
             }
         }
     }
+}
+
+/**
+ * Hold-or-right-click gateway for dittoCAD-style action-bar hold-menu buttons:
+ * right-click or holding past `longPressTimeoutMillis` opens the menu and suppresses the release click.
+ */
+fun Modifier.holdOrSecondaryOpens(onOpen: () -> Unit): Modifier = composed {
+    val currentOpen by rememberUpdatedState(onOpen)
+    pointerInput(Unit) {
+        val holdMs = viewConfiguration.longPressTimeoutMillis
+        awaitPointerEventScope {
+            while (true) {
+                val press = awaitPointerEvent(PointerEventPass.Initial)
+                if (press.type == PointerEventType.Press) {
+                    handleHoldMenuPress(press, holdMs) { currentOpen() }
+                }
+            }
+        }
+    }
+}
+
+private suspend fun androidx.compose.ui.input.pointer.AwaitPointerEventScope.handleHoldMenuPress(
+    press: PointerEvent,
+    holdMs: Long,
+    onOpen: () -> Unit,
+) {
+    if (press.buttons.isSecondaryPressed) {
+        press.changes.forEach { it.consume() }
+        onOpen()
+        return
+    }
+    if (!press.buttons.isPrimaryPressed) return
+    val releasedEarly = withTimeoutOrNull(holdMs) { awaitReleaseOrExit(consume = false) }
+    if (releasedEarly == null) {
+        onOpen()
+        awaitReleaseOrExit(consume = true)
+    }
+}
+
+private suspend fun androidx.compose.ui.input.pointer.AwaitPointerEventScope.awaitReleaseOrExit(consume: Boolean): Boolean {
+    var ev = awaitPointerEvent(PointerEventPass.Initial)
+    while (ev.type != PointerEventType.Release && ev.type != PointerEventType.Exit) {
+        ev = awaitPointerEvent(PointerEventPass.Initial)
+    }
+    if (consume) ev.changes.forEach { it.consume() }
+    return true
 }

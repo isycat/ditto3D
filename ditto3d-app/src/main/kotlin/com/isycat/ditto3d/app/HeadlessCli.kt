@@ -401,7 +401,7 @@ object HeadlessCli {
                 stepFrame()
                 val ready = modeApplied && when (val front = documents.front) {
                     is Ditto3dDocument ->
-                        front.frameBitmap != null &&
+                        front.hasRenderedFrame &&
                             (front.state.macroMode != MacroMode.Uv || front.uvBitmap != null)
                     is DittoMatDocument -> front.previewBitmap != null
                     else -> false

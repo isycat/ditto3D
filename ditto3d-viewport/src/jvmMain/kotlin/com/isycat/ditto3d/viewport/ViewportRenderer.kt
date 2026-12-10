@@ -28,6 +28,8 @@ data class RenderMeshInput(
     val surfaceView: SurfaceRenderView,
     val overlayView: EditOverlayView? = null,
     val overlayRenderView: ZeroCopyRenderView? = null,
+    val triToFace: MemorySegment? = null,
+    val triToFaceCount: Int = 0,
     val selected: Boolean = false,
     val materialTextures: List<PbrTextureSet> = emptyList(),
 ) {

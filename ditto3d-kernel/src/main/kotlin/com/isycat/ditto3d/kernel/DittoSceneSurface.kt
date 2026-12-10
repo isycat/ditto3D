@@ -25,6 +25,8 @@ data class SurfaceCounts(val vertexCount: Int, val triCount: Int, val materialCo
 
 class UvOverlayView(val uvEdgePairs: MemorySegment, val uvEdgeFlags: MemorySegment, val edgeCount: Int)
 
+class TriToFaceView(val triToFace: MemorySegment, val count: Int)
+
 data class MeshAuditStats(
     val vertexCount: Int,
     val edgeCount: Int,
@@ -63,6 +65,7 @@ class DittoSceneSurface internal constructor(private val scene: DittoScene) {
     private val surfaceStruct: MemorySegment = scene.scratchArena.allocate(DittoMeshSurfaceNative.SURFACE_RENDER_VIEW_LAYOUT)
     private val uvStruct: MemorySegment = scene.scratchArena.allocate(DittoMeshSurfaceNative.UV_OVERLAY_VIEW_LAYOUT)
     private val statsStruct: MemorySegment = scene.scratchArena.allocate(DittoMeshSurfaceNative.MESH_STATS_LAYOUT)
+    private val triCountBuf: MemorySegment = scene.scratchArena.allocate(ValueLayout.JAVA_INT)
     private val textBuf: MemorySegment = scene.scratchArena.allocate(TEXT_CAP.toLong())
 
     fun lastError(): String {
@@ -119,6 +122,13 @@ class DittoSceneSurface internal constructor(private val scene: DittoScene) {
         val pairs = uvStruct.get(ValueLayout.ADDRESS, UV_EDGE_PAIRS).reinterpret(edgeCount.toLong() * UV_PAIR_BYTES)
         val flags = uvStruct.get(ValueLayout.ADDRESS, UV_EDGE_FLAGS).reinterpret(edgeCount.toLong())
         return UvOverlayView(pairs, flags, edgeCount)
+    }
+
+    fun triToFace(meshId: Long): TriToFaceView {
+        val ptr = scene.native.surface.dmMeshTriToFace.invokeExact(scene.scenePtr, meshId, triCountBuf) as MemorySegment
+        val count = triCountBuf.get(ValueLayout.JAVA_INT, 0L)
+        val seg = if (ptr.address() == 0L || count <= 0) MemorySegment.NULL else ptr.reinterpret(count.toLong() * DittoScene.INT_BYTES)
+        return TriToFaceView(seg, count.coerceAtLeast(0))
     }
 
     fun materialNames(meshId: Long): List<String> {

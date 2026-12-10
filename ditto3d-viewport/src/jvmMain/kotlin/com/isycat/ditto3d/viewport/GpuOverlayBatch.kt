@@ -11,36 +11,68 @@ import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.sin
+import kotlin.math.sqrt
+
+/** Optional 3D symmetry plane indicator drawn over the viewport when symmetry is enabled. */
+data class SymmetryPlaneOverlay(
+    val mirrorX: Boolean = false,
+    val mirrorY: Boolean = false,
+    val mirrorZ: Boolean = false,
+    val origin: Vec3 = Vec3.ZERO,
+    val extent: Float = 1.6f,
+    val showPlane: Boolean = false,
+) {
+    val anyActive: Boolean get() = showPlane && (mirrorX || mirrorY || mirrorZ)
+}
 
 /**
- * Builds packed `[x, y, z, r, g, b, a]` line and triangle batches for hardware OpenGL overlays:
- * wireframe edges, Edit Mode vertices (all + selected), selected edges, selected faces, and 3D brush rings.
+ * Builds packed GPU overlay batches:
+ * - Wireframe edges `[x, y, z, nx, ny, nz, r, g, b, a]` with vertex normals for backface culling
+ * - Circular screen-space vertex dots `[x, y, z, nx, ny, nz, r, g, b, a, size]` (GL_POINTS, no 3D crosses)
+ * - Selected faces mapped via `triToFace` (exact even after dissolves/deletes)
+ * - Selected edges, 3D brush rings, and symmetry mirror plane frames
  */
 internal object GpuOverlayBatch {
     const val LINE_VERTEX_FLOATS: Int = 7
     const val LINE_VERTEX_BYTES: Int = 28
     const val LINE_COLOR_OFFSET: Long = 12L
 
+    const val WIRE_VERTEX_FLOATS: Int = 10
+    const val WIRE_VERTEX_BYTES: Int = 40
+    const val WIRE_NORMAL_OFFSET: Long = 12L
+    const val WIRE_COLOR_OFFSET: Long = 24L
+
+    const val POINT_VERTEX_FLOATS: Int = 11
+    const val POINT_VERTEX_BYTES: Int = 44
+    const val POINT_NORMAL_OFFSET: Long = 12L
+    const val POINT_COLOR_OFFSET: Long = 24L
+    const val POINT_SIZE_OFFSET: Long = 40L
+
     private const val INT_BYTES = 4L
     private const val LONG_BYTES = 8L
     private const val EDGE_PAIR_BYTES = 8L
     private const val TRI_STRIDE_BYTES = 12L
+    private const val OCT_NORMAL_OFFSET = 12L
+    private const val SHORT_BYTES = 2L
+    private const val SNORM16_INV = 1f / 32767f
     private const val TWO_PI = 2.0 * PI
     private const val NORMAL_EPS = 1e-8f
     private const val CURSOR_SEGMENTS = 36
     private const val CURSOR_LIFT_RATIO = 0.02f
     private const val CURSOR_INNER_RATIO = 0.45f
     private const val CURSOR_NORMAL_RATIO = 0.35f
-    private const val VERT_SEL_CROSS = 0.020f
-    private const val VERT_IDLE_CROSS = 0.011f
-    private const val MIN_VERT_CROSS = 0.010f
-    private const val MAX_VERT_CROSS = 0.18f
-    private const val IDLE_VERT_SCALE = 0.6f
-    private const val IDLE_VERT_ALPHA = 0.65f
+    private const val IDLE_DOT_SIZE_PX = 4.5f
+    private const val SEL_DOT_SIZE_PX = 7.5f
+    private const val IDLE_VERT_ALPHA = 0.80f
     private const val CURSOR_INNER_ALPHA = 0.55f
-    private const val FACE_SEL_ALPHA = 0.34f
-    private const val WIRE_ALPHA = 0.72f
-    private const val WIRE_UNSEL_ALPHA = 0.42f
+    private const val CURSOR_STROKE_ALPHA = 0.92f
+    private const val FACE_SEL_ALPHA = 0.36f
+    private const val WIRE_ALPHA = 0.68f
+    private const val WIRE_UNSEL_ALPHA = 0.38f
+    private const val SYM_PLANE_ALPHA = 0.55f
+    private const val MAX_IDLE_VERTEX_MARKERS = 16384
+    private const val WORD_SHIFT = 6
+    private const val WORD_MASK = 63
 
     private data class Rgba(val r: Float, val g: Float, val b: Float, val a: Float = 1f)
 
@@ -71,13 +103,14 @@ internal object GpuOverlayBatch {
                 if (a !in 0 until rv.vertexCount || c !in 0 until rv.vertexCount) continue
                 val edgeFlag = flags.get(ValueLayout.JAVA_BYTE, e.toLong()).toInt()
                 val col = if ((edgeFlag and EditOverlayView.EDGE_SELECTED_BIT) != 0) pickedEdge else baseCol
-                pushLine(out, readPos(vSeg, a, stride), readPos(vSeg, c, stride), col)
+                pushWireVertex(out, readPos(vSeg, a, stride), readOctNormal(vSeg, a, stride), col)
+                pushWireVertex(out, readPos(vSeg, c, stride), readOctNormal(vSeg, c, stride), col)
             }
         }
         return out.toFloatArray()
     }
 
-    /** Builds translucent filled triangles for every selected face in Face Edit Mode (dittoCAD highlight style). */
+    /** Builds translucent filled triangles for every selected face mapped strictly through `triToFace`. */
     fun buildSelectedFaces(meshes: List<RenderMeshInput>): FloatArray {
         val out = ArrayList<Float>()
         val fillCol = accentRgba(FACE_SEL_ALPHA)
@@ -85,23 +118,30 @@ internal object GpuOverlayBatch {
             val ov = mesh.overlayView
             val rv = mesh.overlayRenderView
             if (ov != null && rv != null && ov.selection.faceSelectWordCount > 0) {
-                appendSelectedFaces(out, ov, rv, fillCol)
+                appendSelectedFaces(out, mesh, ov, rv, fillCol)
             }
         }
         return out.toFloatArray()
     }
 
-    private fun appendSelectedFaces(out: ArrayList<Float>, ov: EditOverlayView, rv: ZeroCopyRenderView, col: Rgba) {
+    private fun appendSelectedFaces(out: ArrayList<Float>, mesh: RenderMeshInput, ov: EditOverlayView, rv: ZeroCopyRenderView, col: Rgba) {
         val stride = DittoMeshNative.MOONSHINE_VERTEX_BYTES
         val vSeg = rv.moonshineVertices
         val tris = rv.triIndices
         val words = ov.selection.faceSelectWords
         val wordCount = ov.selection.faceSelectWordCount
-        val maxTri = minOf(rv.triCount, wordCount * Long.SIZE_BITS)
-        for (t in 0 until maxTri) {
-            val wIdx = t ushr WORD_SHIFT
+        val t2f = mesh.triToFace
+        val t2fCount = mesh.triToFaceCount
+        for (t in 0 until rv.triCount) {
+            val faceIdx = if (t2f != null && t < t2fCount) {
+                t2f.get(ValueLayout.JAVA_INT, t.toLong() * INT_BYTES)
+            } else {
+                t
+            }
+            val wIdx = faceIdx ushr WORD_SHIFT
+            if (wIdx !in 0 until wordCount) continue
             val word = words.get(ValueLayout.JAVA_LONG, wIdx.toLong() * LONG_BYTES)
-            if ((word and (1L shl (t and WORD_MASK))) == 0L) continue
+            if ((word and (1L shl (faceIdx and WORD_MASK))) == 0L) continue
             val base = t.toLong() * TRI_STRIDE_BYTES
             val i0 = tris.get(ValueLayout.JAVA_INT, base)
             val i1 = tris.get(ValueLayout.JAVA_INT, base + INT_BYTES)
@@ -114,11 +154,10 @@ internal object GpuOverlayBatch {
         }
     }
 
-    /** Builds unselected vertex markers in Vertex Edit Mode so every vertex is clearly visible to pick. */
-    fun buildIdleVertices(meshes: List<RenderMeshInput>, cameraDistance: Float, editContext: EditContext): FloatArray {
+    /** Builds crisp 2D circular vertex dots (`GL_POINTS`) for Vertex Edit Mode. */
+    fun buildIdleVertexPoints(meshes: List<RenderMeshInput>, editContext: EditContext): FloatArray {
         if (editContext != EditContext.Vertex) return FloatArray(0)
         val out = ArrayList<Float>()
-        val half = (cameraDistance * VERT_IDLE_CROSS).coerceIn(MIN_VERT_CROSS * IDLE_VERT_SCALE, MAX_VERT_CROSS * IDLE_VERT_SCALE)
         val idleCol = accentRgba(IDLE_VERT_ALPHA)
         for (mesh in meshes) {
             if (!mesh.selected) continue
@@ -127,43 +166,25 @@ internal object GpuOverlayBatch {
             val vSeg = rv.moonshineVertices
             val limit = minOf(rv.vertexCount, MAX_IDLE_VERTEX_MARKERS)
             for (vIdx in 0 until limit) {
-                pushCross(out, readPos(vSeg, vIdx, stride), half, idleCol)
+                pushPoint(out, readPos(vSeg, vIdx, stride), readOctNormal(vSeg, vIdx, stride), idleCol, IDLE_DOT_SIZE_PX)
             }
         }
         return out.toFloatArray()
     }
 
-    fun buildSelectedElements(meshes: List<RenderMeshInput>, cameraDistance: Float): FloatArray {
+    /** Builds bright circular vertex dots (`GL_POINTS`) for selected vertices. */
+    fun buildSelectedVertexPoints(meshes: List<RenderMeshInput>): FloatArray {
         val out = ArrayList<Float>()
-        val half = (cameraDistance * VERT_SEL_CROSS).coerceIn(MIN_VERT_CROSS, MAX_VERT_CROSS)
         val selVertCol = warningRgba(1f)
-        val selEdgeCol = warningRgba(1f)
         for (mesh in meshes) {
-            appendMeshSelectedElements(out, mesh, half, selVertCol, selEdgeCol)
+            val ov = mesh.overlayView ?: continue
+            val rv = mesh.overlayRenderView ?: continue
+            appendSelectedVertexPoints(out, ov, rv, selVertCol)
         }
         return out.toFloatArray()
     }
 
-    private fun appendMeshSelectedElements(out: ArrayList<Float>, mesh: RenderMeshInput, half: Float, selVertCol: Rgba, selEdgeCol: Rgba) {
-        val ov = mesh.overlayView ?: return
-        val rv = mesh.overlayRenderView ?: return
-        val stride = DittoMeshNative.MOONSHINE_VERTEX_BYTES
-        val vSeg = rv.moonshineVertices
-        appendSelectedVertices(out, ov, rv, half, selVertCol)
-        val pairs = ov.edges.edgePairs
-        val flags = ov.edges.edgeFlags
-        for (e in 0 until ov.edges.edgeCount) {
-            if ((flags.get(ValueLayout.JAVA_BYTE, e.toLong()).toInt() and EditOverlayView.EDGE_SELECTED_BIT) == 0) continue
-            val base = e.toLong() * EDGE_PAIR_BYTES
-            val a = pairs.get(ValueLayout.JAVA_INT, base)
-            val c = pairs.get(ValueLayout.JAVA_INT, base + INT_BYTES)
-            if (a in 0 until rv.vertexCount && c in 0 until rv.vertexCount) {
-                pushLine(out, readPos(vSeg, a, stride), readPos(vSeg, c, stride), selEdgeCol)
-            }
-        }
-    }
-
-    private fun appendSelectedVertices(out: ArrayList<Float>, ov: EditOverlayView, rv: ZeroCopyRenderView, half: Float, col: Rgba) {
+    private fun appendSelectedVertexPoints(out: ArrayList<Float>, ov: EditOverlayView, rv: ZeroCopyRenderView, col: Rgba) {
         val stride = DittoMeshNative.MOONSHINE_VERTEX_BYTES
         val vSeg = rv.moonshineVertices
         val words = ov.selection.vertSelectWords
@@ -172,18 +193,74 @@ internal object GpuOverlayBatch {
             while (bits != 0L) {
                 val vIdx = wIdx * Long.SIZE_BITS + java.lang.Long.numberOfTrailingZeros(bits)
                 if (vIdx in 0 until rv.vertexCount) {
-                    pushCross(out, readPos(vSeg, vIdx, stride), half, col)
+                    pushPoint(out, readPos(vSeg, vIdx, stride), readOctNormal(vSeg, vIdx, stride), col, SEL_DOT_SIZE_PX)
                 }
                 bits = bits and (bits - 1L)
             }
         }
     }
 
-    fun buildForeground(cursor: SculptCursorState?): FloatArray {
-        if (cursor == null) return FloatArray(0)
+    fun buildSelectedEdges(meshes: List<RenderMeshInput>): FloatArray {
         val out = ArrayList<Float>()
-        appendSculptCursor(cursor, out)
+        val selEdgeCol = warningRgba(1f)
+        for (mesh in meshes) {
+            val ov = mesh.overlayView ?: continue
+            val rv = mesh.overlayRenderView ?: continue
+            val stride = DittoMeshNative.MOONSHINE_VERTEX_BYTES
+            val vSeg = rv.moonshineVertices
+            val pairs = ov.edges.edgePairs
+            val flags = ov.edges.edgeFlags
+            for (e in 0 until ov.edges.edgeCount) {
+                if ((flags.get(ValueLayout.JAVA_BYTE, e.toLong()).toInt() and EditOverlayView.EDGE_SELECTED_BIT) == 0) continue
+                val base = e.toLong() * EDGE_PAIR_BYTES
+                val a = pairs.get(ValueLayout.JAVA_INT, base)
+                val c = pairs.get(ValueLayout.JAVA_INT, base + INT_BYTES)
+                if (a in 0 until rv.vertexCount && c in 0 until rv.vertexCount) {
+                    pushLine(out, readPos(vSeg, a, stride), readPos(vSeg, c, stride), selEdgeCol)
+                }
+            }
+        }
         return out.toFloatArray()
+    }
+
+    fun buildForeground(cursor: SculptCursorState?, symmetry: SymmetryPlaneOverlay? = null): FloatArray {
+        val hasSym = symmetry != null && symmetry.anyActive
+        if (cursor == null && !hasSym) return FloatArray(0)
+        val out = ArrayList<Float>()
+        if (hasSym) appendSymmetryPlanes(symmetry, out)
+        if (cursor != null) appendSculptCursor(cursor, out)
+        return out.toFloatArray()
+    }
+
+    private fun appendSymmetryPlanes(sym: SymmetryPlaneOverlay, out: ArrayList<Float>) {
+        val c = Ditto3dTheme.colors
+        val o = sym.origin
+        val e = sym.extent
+        if (sym.mirrorX) {
+            val col = Rgba(c.axisX.red, c.axisX.green, c.axisX.blue, SYM_PLANE_ALPHA)
+            appendPlaneFrame(out, o, Vec3.UNIT_Y * e, Vec3.UNIT_Z * e, col)
+        }
+        if (sym.mirrorY) {
+            val col = Rgba(c.axisY.red, c.axisY.green, c.axisY.blue, SYM_PLANE_ALPHA)
+            appendPlaneFrame(out, o, Vec3.UNIT_X * e, Vec3.UNIT_Z * e, col)
+        }
+        if (sym.mirrorZ) {
+            val col = Rgba(c.axisZ.red, c.axisZ.green, c.axisZ.blue, SYM_PLANE_ALPHA)
+            appendPlaneFrame(out, o, Vec3.UNIT_X * e, Vec3.UNIT_Y * e, col)
+        }
+    }
+
+    private fun appendPlaneFrame(out: ArrayList<Float>, o: Vec3, u: Vec3, v: Vec3, col: Rgba) {
+        val p0 = o - u - v
+        val p1 = o + u - v
+        val p2 = o + u + v
+        val p3 = o - u + v
+        pushLine(out, p0, p1, col)
+        pushLine(out, p1, p2, col)
+        pushLine(out, p2, p3, col)
+        pushLine(out, p3, p0, col)
+        pushLine(out, o - u, o + u, col)
+        pushLine(out, o - v, o + v, col)
     }
 
     private fun readPos(vSeg: MemorySegment, idx: Int, stride: Long): Vec3 {
@@ -195,6 +272,17 @@ internal object GpuOverlayBatch {
         )
     }
 
+    private fun readOctNormal(vSeg: MemorySegment, idx: Int, stride: Long): Vec3 {
+        val base = idx.toLong() * stride + OCT_NORMAL_OFFSET
+        val ex = (vSeg.get(ValueLayout.JAVA_SHORT, base).toFloat() * SNORM16_INV).coerceIn(-1f, 1f)
+        val ey = (vSeg.get(ValueLayout.JAVA_SHORT, base + SHORT_BYTES).toFloat() * SNORM16_INV).coerceIn(-1f, 1f)
+        val nz = 1f - abs(ex) - abs(ey)
+        val nx = if (nz < 0f) (1f - abs(ey)) * (if (ex >= 0f) 1f else -1f) else ex
+        val ny = if (nz < 0f) (1f - abs(ex)) * (if (ey >= 0f) 1f else -1f) else ey
+        val len = sqrt(nx * nx + ny * ny + nz * nz)
+        return if (len > NORMAL_EPS) Vec3(nx / len, ny / len, nz / len) else Vec3.ZERO
+    }
+
     private fun appendSculptCursor(cursor: SculptCursorState, out: ArrayList<Float>) {
         val n = if (cursor.normal.length() > NORMAL_EPS) cursor.normal.normalized() else Vec3.UNIT_Y
         val ref = if (abs(n.y) < 0.9f) Vec3.UNIT_Y else Vec3.UNIT_X
@@ -203,7 +291,7 @@ internal object GpuOverlayBatch {
         val center = cursor.center + n * (cursor.radius * CURSOR_LIFT_RATIO)
         val col = when {
             cursor.inverted -> errorRgba()
-            cursor.stroking -> warningRgba()
+            cursor.stroking -> accentRgba(CURSOR_STROKE_ALPHA)
             else -> accentRgba()
         }
         appendCircle(out, CircleFrame(center, u, v, cursor.radius), col)
@@ -221,12 +309,6 @@ internal object GpuOverlayBatch {
         }
     }
 
-    private fun pushCross(out: ArrayList<Float>, p: Vec3, half: Float, col: Rgba) {
-        pushLine(out, p - Vec3(half, 0f, 0f), p + Vec3(half, 0f, 0f), col)
-        pushLine(out, p - Vec3(0f, half, 0f), p + Vec3(0f, half, 0f), col)
-        pushLine(out, p - Vec3(0f, 0f, half), p + Vec3(0f, 0f, half), col)
-    }
-
     private fun pushLine(out: ArrayList<Float>, a: Vec3, b: Vec3, col: Rgba) {
         pushVertex(out, a, col)
         pushVertex(out, b, col)
@@ -242,7 +324,30 @@ internal object GpuOverlayBatch {
         out.add(col.a)
     }
 
-    private const val MAX_IDLE_VERTEX_MARKERS = 8192
-    private const val WORD_SHIFT = 6
-    private const val WORD_MASK = 63
+    private fun pushWireVertex(out: ArrayList<Float>, p: Vec3, n: Vec3, col: Rgba) {
+        out.add(p.x)
+        out.add(p.y)
+        out.add(p.z)
+        out.add(n.x)
+        out.add(n.y)
+        out.add(n.z)
+        out.add(col.r)
+        out.add(col.g)
+        out.add(col.b)
+        out.add(col.a)
+    }
+
+    private fun pushPoint(out: ArrayList<Float>, p: Vec3, n: Vec3, col: Rgba, sizePx: Float) {
+        out.add(p.x)
+        out.add(p.y)
+        out.add(p.z)
+        out.add(n.x)
+        out.add(n.y)
+        out.add(n.z)
+        out.add(col.r)
+        out.add(col.g)
+        out.add(col.b)
+        out.add(col.a)
+        out.add(sizePx)
+    }
 }

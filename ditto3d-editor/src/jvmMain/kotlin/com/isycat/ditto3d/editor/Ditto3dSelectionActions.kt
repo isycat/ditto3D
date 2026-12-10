@@ -1,6 +1,8 @@
 package com.isycat.ditto3d.editor
 
 import com.isycat.ditto3d.core.EditContext
+import com.isycat.ditto3d.core.MacroMode
+import com.isycat.ditto3d.core.ModelToolMode
 import com.isycat.ditto3d.i18n.Ditto3dStrings
 import com.isycat.ditto3d.kernel.MeshMode
 import com.isycat.ditto3d.kernel.SelectionDomain
@@ -15,8 +17,12 @@ import com.isycat.ditto3d.kernel.selectMore
 import kotlinx.coroutines.launch
 import toolkit.ui.model.Edit
 
-/** Context-aware Delete: deletes selected faces/edges/verts in Edit Mode, or whole objects in Object Mode. */
+/** Context-aware Delete: deletes selected Paint layer in Paint Mode, sub-elements in Edit Mode, or objects in Object Mode. */
 fun Ditto3dDocumentActions.deleteInContext() {
+    if (doc.state.macroMode == MacroMode.Model && doc.state.toolMode == ModelToolMode.Paint) {
+        doc.activePaintLayerId?.let { layerId -> doc.paint.removeLayer(layerId) }
+        return
+    }
     val ctx = doc.state.editContext
     val id = doc.state.activeObjectId
     if (id != null && ctx in setOf(EditContext.Vertex, EditContext.Edge, EditContext.Face)) {

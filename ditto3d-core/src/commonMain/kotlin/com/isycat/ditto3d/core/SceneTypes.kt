@@ -86,6 +86,41 @@ enum class GizmoMode {
     Scale,
 }
 
+enum class SelectToolKind {
+    Box,
+    Circle,
+    Lasso,
+}
+
+enum class SymmetryLinkMode {
+    Linked,
+    Custom,
+    Off,
+}
+
+/**
+ * Unified, configurable, resettable 3D symmetry shared across Sculpt, Paint, and Edit modes:
+ * supports X/Y/Z multi-axis mirroring (8-way), radial symmetry (`1..16` around X/Y/Z),
+ * custom plane origin, and live viewport plane indicator.
+ */
+data class SymmetrySettings(
+    val mirrorX: Boolean = false,
+    val mirrorY: Boolean = false,
+    val mirrorZ: Boolean = false,
+    val radialCount: Int = 1,
+    val radialAxis: Int = 1,
+    val origin: Vec3 = Vec3.ZERO,
+    val showPlane: Boolean = true,
+) {
+    val axisMask: Int
+        get() = (if (mirrorX) 1 else 0) or (if (mirrorY) 2 else 0) or (if (mirrorZ) 4 else 0)
+
+    val anyActive: Boolean
+        get() = axisMask != 0 || radialCount > 1
+
+    fun reset(): SymmetrySettings = SymmetrySettings()
+}
+
 enum class ShadingMode {
     StudioPbr,
     MatCap,
@@ -190,9 +225,17 @@ data class BrushPreferencesState(
     val symmetryX: Boolean = false,
     val symmetryY: Boolean = false,
     val symmetryZ: Boolean = false,
+    val symmetryLink: SymmetryLinkMode = SymmetryLinkMode.Linked,
+    val customSymmetry: SymmetrySettings = SymmetrySettings(),
 ) {
     val symmetryMask: Int
         get() = (if (symmetryX) 1 else 0) or (if (symmetryY) 2 else 0) or (if (symmetryZ) 4 else 0)
+
+    fun effectiveSymmetry(sceneSymmetry: SymmetrySettings): SymmetrySettings = when (symmetryLink) {
+        SymmetryLinkMode.Linked -> sceneSymmetry
+        SymmetryLinkMode.Custom -> customSymmetry
+        SymmetryLinkMode.Off -> SymmetrySettings(showPlane = false)
+    }
 }
 
 enum class PaintToolKind {
@@ -216,13 +259,34 @@ data class PaintBrushState(
     val paintRoughness: Boolean = true,
     val paintHeight: Boolean = true,
     val symmetryX: Boolean = false,
+    val symmetryLink: SymmetryLinkMode = SymmetryLinkMode.Linked,
+    val customSymmetry: SymmetrySettings = SymmetrySettings(),
+    val materialPresetName: String? = null,
+    val materialTiling: Float = 1.0f,
 ) {
     val channelMask: Int
         get() = (if (paintBaseColor) 1 else 0) or
             (if (paintMetallic) 2 else 0) or
             (if (paintRoughness) 4 else 0) or
             (if (paintHeight) 8 else 0)
+
+    fun effectiveSymmetry(sceneSymmetry: SymmetrySettings): SymmetrySettings = when (symmetryLink) {
+        SymmetryLinkMode.Linked -> sceneSymmetry
+        SymmetryLinkMode.Custom -> customSymmetry
+        SymmetryLinkMode.Off -> SymmetrySettings(showPlane = false)
+    }
 }
+
+data class FillLayerConfig(
+    val materialPresetName: String? = null,
+    val baseR: Float = 0.72f,
+    val baseG: Float = 0.72f,
+    val baseB: Float = 0.75f,
+    val metallic: Float = 0f,
+    val roughness: Float = 0.48f,
+    val height: Float = 0f,
+    val tiling: Float = 1.0f,
+)
 
 data class InterchangePreferencesState(
     val fbxScale: Float = 1.0f,

@@ -46,7 +46,6 @@ import toolkit.ui.LocalType
 import toolkit.ui.PreferenceRow
 import toolkit.ui.PreferencesPageHeader
 import toolkit.ui.ScrollColumn
-import toolkit.ui.Separator
 import kotlin.math.hypot
 
 private const val CURVE_SAMPLES = 48
@@ -88,11 +87,9 @@ private fun PenTabletSettingsContent(modifier: Modifier) {
             Label(Ditto3dStrings.prefPenTitle(), style = LocalType.current.heading, color = LocalColors.current.text)
         }
         ScrollColumn(Modifier.weight(1f).fillMaxWidth(), Modifier.padding(end = 6.dp)) {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
                 PenMappingControls(prefs, update)
-                Separator()
                 PenCurveSection(prefs, update)
-                Separator()
                 LivePenTestPad(prefs)
             }
         }

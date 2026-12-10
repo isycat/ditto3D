@@ -48,14 +48,14 @@ internal class Ditto3dGizmoController(private val doc: Ditto3dDocument) {
         }
         val px = Offset(normX * doc.viewportWidthPx(), normY * doc.viewportHeightPx())
         doc.gizmoLitPart = ViewportHandles.hitTest(
-            GizmoHitQuery(mode, origin, doc.state.camera, doc.viewportWidthPx(), doc.viewportHeightPx(), px),
+            GizmoHitQuery(mode, origin, doc.camera, doc.viewportWidthPx(), doc.viewportHeightPx(), px),
         )
     }
 
     fun beginDrag(normX: Float, normY: Float) {
         val obj = doc.state.activeObject() ?: return
         val origin = obj.bounds.center
-        val cam = doc.state.camera
+        val cam = doc.camera
         val px = Offset(normX * doc.viewportWidthPx(), normY * doc.viewportHeightPx())
         val hitPart = ViewportHandles.hitTest(
             GizmoHitQuery(doc.state.gizmoMode, origin, cam, doc.viewportWidthPx(), doc.viewportHeightPx(), px),
@@ -90,7 +90,7 @@ internal class Ditto3dGizmoController(private val doc: Ditto3dDocument) {
 
     fun continueDrag(event: ViewportDragEvent) {
         val id = dragMeshId ?: return
-        val ray = doc.state.camera.screenRay(event.normX, event.normY, doc.viewportAspect())
+        val ray = doc.camera.screenRay(event.normX, event.normY, doc.viewportAspect())
         val (mat, readout) = computeTransform(doc.state.gizmoMode, ray, event.ctrl, event.shift)
         doc.liveHeadsUp = readout
         doc.liveHeadsUpNote = when {
@@ -148,7 +148,7 @@ internal class Ditto3dGizmoController(private val doc: Ditto3dDocument) {
             val nowParam = ViewportHandles.closestParamOnAxis(ray.origin, ray.direction, pivot, axisDir) ?: startParam
             axisDir * snapStep(nowParam - startParam, MOVE_SNAP_LARGE, MOVE_SNAP_FINE, snapLarge, fine)
         } else {
-            val planeNorm = ViewportHandles.planeNormal(part, doc.state.camera.facing())
+            val planeNorm = ViewportHandles.planeNormal(part, doc.camera.facing())
             val hit = ViewportHandles.intersectPlane(ray.origin, ray.direction, pivot, planeNorm) ?: startPlaneHit
             val raw = hit - startPlaneHit
             Vec3(
@@ -166,7 +166,7 @@ internal class Ditto3dGizmoController(private val doc: Ditto3dDocument) {
     }
 
     private fun computeRotate(ray: Ray3, snapLarge: Boolean, fine: Boolean): Pair<FloatArray, String> {
-        val axis = ViewportHandles.axisDirection(part) ?: doc.state.camera.facing()
+        val axis = ViewportHandles.axisDirection(part) ?: doc.camera.facing()
         val hit = ViewportHandles.intersectPlane(ray.origin, ray.direction, pivot, axis) ?: startPlaneHit
         val rawDeg = wrapAngleDeg((angleInAxisPlane(hit - pivot, axis) - startAngle) * RAD_TO_DEG)
         val deg = snapStep(rawDeg, ROT_SNAP_LARGE, ROT_SNAP_FINE, snapLarge, fine)
@@ -180,7 +180,7 @@ internal class Ditto3dGizmoController(private val doc: Ditto3dDocument) {
             val raw = (1f + (nowParam - startParam) / max(startDist, MIN_PIVOT_DIST)).coerceIn(MIN_SCALE, MAX_SCALE)
             snapStep(raw, SCALE_SNAP_LARGE, SCALE_SNAP_FINE, snapLarge, fine)
         } else {
-            val planeNorm = ViewportHandles.planeNormal(part, doc.state.camera.facing())
+            val planeNorm = ViewportHandles.planeNormal(part, doc.camera.facing())
             val hit = ViewportHandles.intersectPlane(ray.origin, ray.direction, pivot, planeNorm) ?: startPlaneHit
             val raw = ((hit - pivot).length() / startDist).coerceIn(MIN_SCALE, MAX_SCALE)
             snapStep(raw, SCALE_SNAP_LARGE, SCALE_SNAP_FINE, snapLarge, fine)

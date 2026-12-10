@@ -33,11 +33,11 @@ import com.isycat.ditto3d.core.GizmoMode
 import com.isycat.ditto3d.core.MacroMode
 import com.isycat.ditto3d.core.ModelToolMode
 import com.isycat.ditto3d.core.NumberFormatter
+import com.isycat.ditto3d.core.SelectToolKind
 import com.isycat.ditto3d.core.flown
 import com.isycat.ditto3d.core.lookFrom
 import com.isycat.ditto3d.core.spinQuarter
 import com.isycat.ditto3d.i18n.Ditto3dStrings
-import com.isycat.ditto3d.kernel.BrushKind
 import com.isycat.ditto3d.viewport.Ditto3dViewport
 import com.isycat.ditto3d.viewport.DittoFloatingPanel
 import com.isycat.ditto3d.viewport.DittoFloatingTopPill
@@ -51,7 +51,6 @@ import com.isycat.ditto3d.viewport.ViewMenuActions
 import com.isycat.ditto3d.viewport.ViewMenuLabels
 import com.isycat.ditto3d.viewport.ViewportHudInsets
 import com.isycat.ditto3d.viewport.ViewportInteractions
-import com.isycat.dittomat.DittoMatRegistry
 import toolkit.ui.AddMenu
 import toolkit.ui.EmptyMessage
 import toolkit.ui.Icon
@@ -296,7 +295,11 @@ private fun SharedViewportArea(doc: Ditto3dDocument, showHandles: Boolean, showA
     val leftDragMode = when {
         doc.state.macroMode != MacroMode.Model -> LeftDragMode.Orbit
         doc.state.toolMode == ModelToolMode.Sculpt || doc.state.toolMode == ModelToolMode.Paint -> LeftDragMode.SculptOrOrbit
-        doc.state.editContext in setOf(EditContext.Vertex, EditContext.Edge, EditContext.Face) -> LeftDragMode.BoxSelect
+        doc.state.toolMode == ModelToolMode.MeshEdit -> when (doc.state.selectTool) {
+            SelectToolKind.Circle -> LeftDragMode.CircleSelect
+            SelectToolKind.Lasso -> LeftDragMode.LassoSelect
+            SelectToolKind.Box -> LeftDragMode.BoxSelect
+        }
         else -> LeftDragMode.Orbit
     }
     val active = doc.state.activeObject()
@@ -313,7 +316,8 @@ private fun SharedViewportArea(doc: Ditto3dDocument, showHandles: Boolean, showA
     Box(Modifier.fillMaxSize()) {
         Ditto3dViewport(
             frameBitmap = doc.frameBitmap,
-            camera = doc.state.camera,
+            directViewport = doc.directViewport,
+            camera = doc.camera,
             leftDragMode = leftDragMode,
             headsUpText = doc.liveHeadsUp,
             headsUpNote = doc.liveHeadsUpNote,
@@ -324,7 +328,7 @@ private fun SharedViewportArea(doc: Ditto3dDocument, showHandles: Boolean, showA
             gizmoOrigin = if (showHandles) doc.activeGizmoOrigin() else null,
             gizmoLitPart = if (showHandles) doc.gizmoLitPart else null,
             viewMenu = ViewMenuActions(
-                projection = doc.state.camera.projection,
+                projection = doc.camera.projection,
                 orthoWhenFaceOn = prefs.orthoWhenFaceOn,
                 orbitAbout = prefs.orbitAbout,
                 shading = prefs.shading,
@@ -366,6 +370,12 @@ private fun SharedViewportArea(doc: Ditto3dDocument, showHandles: Boolean, showA
                 isPrimaryToolDragActive = doc.interaction::isPrimaryToolDragActive,
                 onBoxSelect = { sx, sy, ex, ey, shift, ctrl ->
                     doc.interaction.boxSelect(BoxSelectRect(sx, sy, ex, ey, shift, ctrl))
+                },
+                onCircleSelect = { nx, ny, radiusNdc, shift, ctrl ->
+                    doc.interaction.circleSelect(CircleSelectSpec(nx, ny, radiusNdc, shift, ctrl))
+                },
+                onLassoSelect = { polyNormXY, shift, ctrl ->
+                    doc.interaction.lassoSelect(polyNormXY, shift, ctrl)
                 },
                 onHover = doc.interaction::onHover,
                 onHoverExit = doc.interaction::onHoverExit,
@@ -419,61 +429,41 @@ private fun viewportContextMenu(doc: Ditto3dDocument): List<MenuItem> {
 }
 
 private fun sculptContextMenu(doc: Ditto3dDocument): List<MenuItem> = listOf(
-    MenuItem(Ditto3dStrings.brushDraw()) { doc.studio.selectBrush(BrushKind.Draw) },
-    MenuItem(Ditto3dStrings.brushClay()) { doc.studio.selectBrush(BrushKind.Clay) },
-    MenuItem(Ditto3dStrings.brushInflate()) { doc.studio.selectBrush(BrushKind.Inflate) },
-    MenuItem(Ditto3dStrings.brushSmooth()) { doc.studio.selectBrush(BrushKind.Smooth) },
-    MenuItem(Ditto3dStrings.brushGrab()) { doc.studio.selectBrush(BrushKind.Grab) },
-    MenuItem(Ditto3dStrings.brushCrease()) { doc.studio.selectBrush(BrushKind.Crease) },
-    MenuItem(Ditto3dStrings.brushSimplify()) { doc.studio.selectBrush(BrushKind.Simplify) },
+    MenuItem(Ditto3dStrings.brushMaskClear()) { doc.actions.sculptMaskOp("clear") },
+    MenuItem(Ditto3dStrings.brushMaskInvert()) { doc.actions.sculptMaskOp("invert") },
     MenuItem.SEPARATOR,
-) + Ditto3dModeMenus.sculptMenus(doc) + listOf(
-    MenuItem.SEPARATOR,
-    MenuItem(Ditto3dStrings.modVoxelRemesh()) { doc.actions.applyModifier("voxel") },
     MenuItem(Ditto3dStrings.toolModeEdit(), shortcut = "Tab") { doc.studio.setToolMode(ModelToolMode.MeshEdit) },
+    MenuItem(Ditto3dStrings.viewReset(), shortcut = doc.shortcutHint(Ditto3dKeys.frameSelection)) { doc.view.frameSelection() },
 )
 
 private fun paintContextMenu(doc: Ditto3dDocument): List<MenuItem> = listOf(
-    MenuItem(Ditto3dStrings.paintAddFill()) { doc.paint.addFillLayer() },
-    MenuItem(Ditto3dStrings.paintAddPaint()) { doc.paint.addPaintLayer() },
-    MenuItem.SEPARATOR,
-    MenuItem(Ditto3dStrings.paintEditMaterial()) { doc.studio.openActiveMaterialInEditor() },
-    MenuItem(Ditto3dStrings.paintExportSmartGroup()) { doc.studio.exportSmartGroupToMaterialEditor() },
     MenuItem(Ditto3dStrings.materialBakeMaps()) { doc.studio.bakeMaterialMaps() },
+    MenuItem(Ditto3dStrings.paintEditMaterial()) { doc.studio.openActiveMaterialInEditor() },
     MenuItem.SEPARATOR,
-) + DittoMatRegistry.library.map { mat ->
-    MenuItem("Brush: ${mat.name}") { doc.paint.loadPresetIntoBrush(mat) }
-}
+    MenuItem(Ditto3dStrings.viewReset(), shortcut = doc.shortcutHint(Ditto3dKeys.frameSelection)) { doc.view.frameSelection() },
+)
 
 private fun meshEditContextMenu(doc: Ditto3dDocument): List<MenuItem> {
     val hasActive = doc.state.activeObject() != null
     val inSubEdit = doc.state.editContext in setOf(EditContext.Vertex, EditContext.Edge, EditContext.Face)
     return buildList {
-        if (hasActive) {
+        if (hasActive && inSubEdit) {
             add(MenuItem(Ditto3dStrings.actionExtrude(), shortcut = doc.shortcutHint(Ditto3dKeys.extrude)) { doc.actions.extrudeActive() })
             add(MenuItem(Ditto3dStrings.actionInset(), shortcut = doc.shortcutHint(Ditto3dKeys.inset)) { doc.actions.insetActive() })
             add(MenuItem(Ditto3dStrings.actionBevel(), shortcut = doc.shortcutHint(Ditto3dKeys.bevel)) { doc.actions.bevelActive() })
+            add(MenuItem.SEPARATOR)
+            add(MenuItem(Ditto3dStrings.actionDissolve(), shortcut = "Ctrl+X") { doc.actions.dissolveActive() })
+            add(MenuItem(Ditto3dDocument.stripMnemonic(Ditto3dStrings.actionDelete()), shortcut = "Del") { doc.actions.deleteInContext() })
+            add(MenuItem(Ditto3dStrings.actionSelectInvert(), shortcut = "Ctrl+I") { doc.actions.invertSelection() })
+            add(MenuItem.SEPARATOR)
+        } else if (hasActive) {
+            add(MenuItem(Ditto3dStrings.actionCopy(), shortcut = "Ctrl+C") { doc.actions.copyActive() })
+            add(MenuItem(Ditto3dStrings.actionPaste(), shortcut = "Ctrl+V") { doc.actions.pasteClipboard() })
             add(
-                MenuItem(
-                    Ditto3dDocument.stripMnemonic(Ditto3dStrings.actionSubdivide()),
-                    shortcut = doc.shortcutHint(Ditto3dKeys.subdivide),
-                ) { doc.actions.subdivideActive() },
+                MenuItem(Ditto3dDocument.stripMnemonic(Ditto3dStrings.actionDuplicate()), shortcut = "Ctrl+D") {
+                    doc.actions.duplicateActive()
+                },
             )
-            add(MenuItem(Ditto3dStrings.actionSmoothSubdivide()) { doc.actions.smoothSubdivideActive() })
-            add(MenuItem.SEPARATOR)
-            addAll(Ditto3dModeMenus.contextMenuExtras(doc))
-            add(MenuItem.SEPARATOR)
-            if (inSubEdit) {
-                add(MenuItem(Ditto3dStrings.actionDissolve(), shortcut = "Ctrl+X") { doc.actions.dissolveActive() })
-            } else {
-                add(MenuItem(Ditto3dStrings.actionCopy(), shortcut = "Ctrl+C") { doc.actions.copyActive() })
-                add(MenuItem(Ditto3dStrings.actionPaste(), shortcut = "Ctrl+V") { doc.actions.pasteClipboard() })
-                add(
-                    MenuItem(Ditto3dDocument.stripMnemonic(Ditto3dStrings.actionDuplicate()), shortcut = "Ctrl+D") {
-                        doc.actions.duplicateActive()
-                    },
-                )
-            }
             add(MenuItem(Ditto3dDocument.stripMnemonic(Ditto3dStrings.actionDelete()), shortcut = "Del") { doc.actions.deleteInContext() })
             add(MenuItem.SEPARATOR)
         }

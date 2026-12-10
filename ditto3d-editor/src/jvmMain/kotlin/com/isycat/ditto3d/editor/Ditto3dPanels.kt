@@ -28,12 +28,12 @@ import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.unit.dp
 import com.isycat.ditto3d.core.Ditto3dKeys
 import com.isycat.ditto3d.core.ModelToolMode
+import com.isycat.ditto3d.core.SymmetryLinkMode
 import com.isycat.ditto3d.i18n.Ditto3dStrings
 import com.isycat.ditto3d.kernel.BrushKind
 import com.isycat.ditto3d.kernel.FalloffCurve
 import com.isycat.ditto3d.viewport.onSecondaryClick
 import toolkit.ui.AddMenu
-import toolkit.ui.Button
 import toolkit.ui.Checkbox
 import toolkit.ui.Dropdown
 import toolkit.ui.EmptyMessage
@@ -52,7 +52,6 @@ import toolkit.ui.PopupMenu
 import toolkit.ui.ScrollColumn
 import toolkit.ui.SearchField
 import toolkit.ui.Section
-import toolkit.ui.Separator
 import toolkit.ui.TextInput
 import toolkit.ui.rememberHover
 
@@ -98,7 +97,6 @@ internal fun SceneHierarchyContent(doc: Ditto3dDocument, modifier: Modifier = Mo
                 },
             )
         }
-        Separator()
         val visibleIds = doc.state.order.filter { id ->
             val obj = doc.state.objectById(id) ?: return@filter false
             query.isBlank() || obj.name.contains(query, ignoreCase = true)
@@ -311,52 +309,29 @@ private fun SculptBrushSection(doc: Ditto3dDocument) {
                     modifier = Modifier.weight(1f),
                 )
             }
-            Row(
-                Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(4.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                IconButton(Ditto3dActionIcons.voxelRemesh, Ditto3dStrings.brushFloodFill(), size = 24.dp, iconSize = 14.dp) {
-                    doc.actions.dyntopoFloodFill()
-                }
-                IconButton(Icons.Smooth, Ditto3dStrings.brushFairSurface(), size = 24.dp, iconSize = 14.dp) {
-                    doc.actions.sculptFairSurface()
-                }
-            }
         }
-        FieldRow(Ditto3dStrings.brushSymmetry()) {
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                Button("X", primary = prefs.symmetryX) { doc.updateBrushPrefs { it.copy(symmetryX = !it.symmetryX) } }
-                Button("Y", primary = prefs.symmetryY) { doc.updateBrushPrefs { it.copy(symmetryY = !it.symmetryY) } }
-                Button("Z", primary = prefs.symmetryZ) { doc.updateBrushPrefs { it.copy(symmetryZ = !it.symmetryZ) } }
-            }
-        }
-        Separator(Modifier.padding(vertical = 4.dp))
         FieldRow(Ditto3dStrings.brushVoxelSize()) {
-            Row(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
-                DpiMatchedSlider(
-                    value = prefs.voxelRemeshSize,
-                    range = 0.03..0.40,
-                    onChange = { v -> doc.updateBrushPrefs { it.copy(voxelRemeshSize = v) } },
-                    modifier = Modifier.weight(1f),
-                )
-                IconButton(Ditto3dActionIcons.voxelRemesh, Ditto3dStrings.modVoxelRemesh(), size = 24.dp, iconSize = 14.dp) {
-                    doc.actions.applyModifier("voxel")
-                }
-                AddMenu(
-                    tooltip = Ditto3dStrings.brushMask(),
-                    items = {
-                        listOf(
-                            MenuItem(Ditto3dStrings.brushMaskClear()) { doc.actions.sculptMaskOp("clear") },
-                            MenuItem(Ditto3dStrings.brushMaskInvert()) { doc.actions.sculptMaskOp("invert") },
-                            MenuItem(Ditto3dStrings.brushMaskSmooth()) { doc.actions.sculptMaskOp("smooth") },
-                            MenuItem(Ditto3dStrings.brushMaskCavity()) { doc.actions.sculptMaskOp("cavity") },
-                        )
-                    },
-                )
-            }
+            DpiMatchedSlider(
+                value = prefs.voxelRemeshSize,
+                range = 0.03..0.40,
+                onChange = { v -> doc.updateBrushPrefs { it.copy(voxelRemeshSize = v) } },
+                modifier = Modifier.weight(1f),
+            )
         }
     }
+    SymmetryInspectorSection(
+        doc = doc,
+        linkMode = prefs.symmetryLink,
+        onChangeLinkMode = { mode -> doc.updateBrushPrefs { it.copy(symmetryLink = mode) } },
+        activeSettings = prefs.effectiveSymmetry(doc.state.sceneSymmetry),
+        onUpdateSettings = { transform ->
+            if (prefs.symmetryLink == SymmetryLinkMode.Linked) {
+                doc.state = doc.state.copy(sceneSymmetry = transform(doc.state.sceneSymmetry))
+            } else {
+                doc.updateBrushPrefs { it.copy(customSymmetry = transform(it.customSymmetry)) }
+            }
+        },
+    )
 }
 
 @Composable
@@ -408,6 +383,13 @@ private fun MeshEditInspectorSections(doc: Ditto3dDocument) {
         }
         if (colors.text.alpha < 0f) Spacer(Modifier.height(0.dp))
     }
+    SymmetryInspectorSection(
+        doc = doc,
+        activeSettings = doc.state.sceneSymmetry,
+        onUpdateSettings = { transform ->
+            doc.state = doc.state.copy(sceneSymmetry = transform(doc.state.sceneSymmetry))
+        },
+    )
 }
 
 @Composable

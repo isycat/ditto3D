@@ -15,6 +15,8 @@ data class SceneDocumentState(
     val activeMaterialName: String = "Studio Clay",
     val editContext: EditContext = EditContext.Scene,
     val gizmoMode: GizmoMode = GizmoMode.Select,
+    val selectTool: SelectToolKind = SelectToolKind.Box,
+    val sceneSymmetry: SymmetrySettings = SymmetrySettings(),
     val activeTool: ActiveToolState = ActiveToolState(),
     val camera: OrbitCamera = OrbitCamera(),
     val viewportPrefs: ViewportPreferencesState = ViewportPreferencesState(),

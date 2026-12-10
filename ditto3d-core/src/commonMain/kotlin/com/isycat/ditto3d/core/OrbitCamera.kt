@@ -182,7 +182,13 @@ object CameraMatrices {
     fun projectionMatrix(camera: OrbitCamera, aspect: Float): FloatArray {
         val safeAspect = max(aspect, OrbitCamera.EPSILON)
         val f = 1f / tan(camera.fovDegrees * OrbitCamera.HALF * OrbitCamera.DEG_TO_RAD)
-        val nf = 1f / (camera.nearPlane - camera.farPlane)
+        val effectiveNear = if (camera.isOrthographic) {
+            camera.nearPlane
+        } else {
+            max(camera.nearPlane, (camera.distance * DYNAMIC_NEAR_RATIO).coerceIn(MIN_DYNAMIC_NEAR, MAX_DYNAMIC_NEAR))
+        }
+        val effectiveFar = max(camera.farPlane, camera.distance * DYNAMIC_FAR_RATIO)
+        val nf = 1f / (effectiveNear - effectiveFar)
         return if (camera.isOrthographic) {
             val halfH = camera.distance * tan(camera.fovDegrees * OrbitCamera.HALF * OrbitCamera.DEG_TO_RAD)
             val halfW = halfH * safeAspect
@@ -190,17 +196,22 @@ object CameraMatrices {
                 1f / halfW, 0f, 0f, 0f,
                 0f, 1f / halfH, 0f, 0f,
                 0f, 0f, 2f * nf, 0f,
-                0f, 0f, (camera.farPlane + camera.nearPlane) * nf, 1f,
+                0f, 0f, (effectiveFar + effectiveNear) * nf, 1f,
             )
         } else {
             floatArrayOf(
                 f / safeAspect, 0f, 0f, 0f,
                 0f, f, 0f, 0f,
-                0f, 0f, (camera.farPlane + camera.nearPlane) * nf, -1f,
-                0f, 0f, 2f * camera.farPlane * camera.nearPlane * nf, 0f,
+                0f, 0f, (effectiveFar + effectiveNear) * nf, -1f,
+                0f, 0f, 2f * effectiveFar * effectiveNear * nf, 0f,
             )
         }
     }
+
+    private const val DYNAMIC_NEAR_RATIO = 0.01f
+    private const val MIN_DYNAMIC_NEAR = 0.01f
+    private const val MAX_DYNAMIC_NEAR = 4.0f
+    private const val DYNAMIC_FAR_RATIO = 80f
 
     fun multiplyMat4(a: FloatArray, b: FloatArray): FloatArray {
         val out = FloatArray(MAT4_SIZE)

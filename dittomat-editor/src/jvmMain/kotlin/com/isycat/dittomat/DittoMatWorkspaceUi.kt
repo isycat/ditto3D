@@ -39,7 +39,7 @@ import com.isycat.ditto3d.viewport.DittoFloatingPanel
 import com.isycat.ditto3d.viewport.DittoFloatingTopPill
 import com.isycat.ditto3d.viewport.FLOATING_PANEL_GAP
 import com.isycat.ditto3d.viewport.FloatingPanelSide
-import com.isycat.ditto3d.viewport.HsvColorPicker
+import com.isycat.ditto3d.viewport.HsvColorFieldRow
 import com.isycat.ditto3d.viewport.PbrChannelSolo
 import com.isycat.ditto3d.viewport.ViewportHudInsets
 import com.isycat.ditto3d.viewport.ViewportInteractions
@@ -215,7 +215,6 @@ private fun MaterialLayerBody(doc: DittoMatDocument, modifier: Modifier) {
                 doc.removeSelectedLayer()
             }
         }
-        Separator()
         if (doc.data.layers.isEmpty()) {
             EmptyMessage(DittoMatStrings.matLayerEmpty(), Modifier.fillMaxSize().padding(16.dp))
         } else {
@@ -345,15 +344,13 @@ private fun SurfaceChannelControls(doc: DittoMatDocument, layer: MatLayer) {
                 ),
             )
         }
-        FieldRow(DittoMatStrings.matChannelBase()) {
-            HsvColorPicker(
-                r = layer.baseR,
-                g = layer.baseG,
-                b = layer.baseB,
-                onChange = { r, g, b -> doc.updateSelectedLayer { it.copy(baseR = r, baseG = g, baseB = b) } },
-                modifier = Modifier.weight(1f),
-            )
-        }
+        HsvColorFieldRow(
+            label = DittoMatStrings.matChannelBase(),
+            r = layer.baseR,
+            g = layer.baseG,
+            b = layer.baseB,
+            onChange = { r, g, b -> doc.updateSelectedLayer { it.copy(baseR = r, baseG = g, baseB = b) } },
+        )
         FieldRow(DittoMatStrings.matFieldRoughness()) {
             ChannelSliderField(layer.roughness, 0.02..1.0) { v -> doc.updateSelectedLayer { it.copy(roughness = v) } }
         }

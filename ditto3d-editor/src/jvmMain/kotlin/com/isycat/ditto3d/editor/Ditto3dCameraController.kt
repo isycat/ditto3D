@@ -32,7 +32,7 @@ internal class Ditto3dCameraController(private val doc: Ditto3dDocument) {
         val about = doc.state.viewportPrefs.orbitAbout
         activeOrbitPivot = resolveOrbitPivotFast(about)
         if (about != OrbitAbout.View && !(about == OrbitAbout.Selection && doc.state.activeObject() != null)) {
-            val ray = doc.state.camera.screenRay(normX, normY, doc.viewportAspect())
+            val ray = doc.camera.screenRay(normX, normY, doc.viewportAspect())
             doc.context.scope.launch {
                 val hit = doc.actor.runOnKernel { scene ->
                     scene.views.raycastScene(
@@ -54,7 +54,7 @@ internal class Ditto3dCameraController(private val doc: Ditto3dDocument) {
     }
 
     fun beginPan(normX: Float, normY: Float) {
-        val cam = doc.state.camera
+        val cam = doc.camera
         val fallback = lastHoverHit ?: sceneCenterOrOrigin()
         activePanDepth = cam.depthOf(fallback).takeIf { it > MIN_DEPTH } ?: cam.distance
         val ray = cam.screenRay(normX, normY, doc.viewportAspect())
@@ -65,21 +65,21 @@ internal class Ditto3dCameraController(private val doc: Ditto3dDocument) {
                 )
             }
             if (hit != null && activePanDepth != null) {
-                val d = doc.state.camera.depthOf(Vec3(hit.hit.posX, hit.hit.posY, hit.hit.posZ))
+                val d = doc.camera.depthOf(Vec3(hit.hit.posX, hit.hit.posY, hit.hit.posZ))
                 if (d > MIN_DEPTH) activePanDepth = d
             }
         }
     }
 
     fun continuePanPixels(dxPx: Float, dyPx: Float, heightPx: Int) {
-        val depth = activePanDepth ?: doc.state.camera.distance
+        val depth = activePanDepth ?: doc.camera.distance
         doc.view.updateCamera { cam -> cam.panAtDepth(dxPx, dyPx, heightPx, depth) }
     }
 
     fun endViewDrag() {
         activeOrbitPivot = null
         activePanDepth = null
-        val ray = doc.state.camera.screenRay(SCREEN_CENTER, SCREEN_CENTER, doc.viewportAspect())
+        val ray = doc.camera.screenRay(SCREEN_CENTER, SCREEN_CENTER, doc.viewportAspect())
         val fallback = nearestAlongRayToScene(ray) ?: groundAlongY0(ray)
         doc.context.scope.launch {
             val hit = doc.actor.runOnKernel { scene ->
@@ -96,14 +96,14 @@ internal class Ditto3dCameraController(private val doc: Ditto3dDocument) {
 
     fun zoomAtCursor(factor: Float, normX: Float, normY: Float) {
         val aspect = doc.viewportAspect()
-        val under = lastHoverHit ?: groundAlongY0(doc.state.camera.screenRay(normX, normY, aspect))
+        val under = lastHoverHit ?: groundAlongY0(doc.camera.screenRay(normX, normY, aspect))
         doc.view.updateCamera { it.zoomToward(factor, normX, normY, aspect, under) }
     }
 
     fun spaceMousePivot(): Vec3 = resolveOrbitPivotFast(doc.state.viewportPrefs.orbitAbout)
 
     private fun resolveOrbitPivotFast(about: OrbitAbout): Vec3 {
-        val cam = doc.state.camera
+        val cam = doc.camera
         val picked = if (about == OrbitAbout.Selection) doc.state.activeObject()?.bounds?.center else null
         return when {
             about == OrbitAbout.View -> cam.target
@@ -117,7 +117,7 @@ internal class Ditto3dCameraController(private val doc: Ditto3dDocument) {
     private fun originInViewport(): Boolean {
         val w = doc.viewportWidthPx()
         val h = doc.viewportHeightPx()
-        val px = doc.state.camera.projectToPixel(Vec3.ZERO, w, h) ?: return false
+        val px = doc.camera.projectToPixel(Vec3.ZERO, w, h) ?: return false
         return px.first in 0f..w.toFloat() && px.second in 0f..h.toFloat()
     }
 

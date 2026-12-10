@@ -1,12 +1,46 @@
 package com.isycat.ditto3d.kernel
 
 import java.lang.foreign.Arena
+import java.lang.foreign.MemorySegment
 import java.lang.foreign.ValueLayout
 
 private const val LAYER_NAME_CAP = 256
 private const val CURV_GRUNGE_AMOUNT = 0.25f
 private const val AO_GRUNGE_AMOUNT = 0.2f
 private const val DEFAULT_GRUNGE_SCALE = 4.0f
+
+data class FillValuesParams(
+    val layerId: Int,
+    val r: Float,
+    val g: Float,
+    val b: Float,
+    val a: Float = 1f,
+    val metallic: Float = 0f,
+    val roughness: Float = 0.45f,
+    val height: Float = 0f,
+    val emissiveR: Float = 0f,
+    val emissiveG: Float = 0f,
+    val emissiveB: Float = 0f,
+)
+
+data class NativePbrMapBuffers(
+    val width: Int,
+    val height: Int,
+    val baseArgb: MemorySegment,
+    val aormArgb: MemorySegment,
+    val emissiveArgb: MemorySegment,
+)
+
+data class MaterialDab3dParams(
+    val dab: PaintDab3dParams,
+    val symOriginX: Float = 0f,
+    val symOriginY: Float = 0f,
+    val symOriginZ: Float = 0f,
+    val radialCount: Int = 1,
+    val radialAxis: Int = 1,
+    val tiling: Float = 1f,
+    val maps: NativePbrMapBuffers? = null,
+)
 
 data class PaintDab3dParams(
     val layerId: Int,

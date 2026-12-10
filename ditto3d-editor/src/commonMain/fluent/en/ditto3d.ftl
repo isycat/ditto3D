@@ -146,7 +146,7 @@ macro-model = Model
 macro-uv = UV
 macro-nodes = Nodes
 macro-rig = Rig
-tool-mode-edit = Mesh Edit
+tool-mode-edit = Edit
 tool-mode-sculpt = Sculpt
 tool-mode-paint = Paint
 edit-domain-object = Object
@@ -169,8 +169,8 @@ pref-pressure-radius = Pressure Radius
 view-title = View
 view-orthographic = Orthographic
 view-perspective = Perspective
-view-persp-ortho-faces = Perspective with Ortho Faces
-view-ortho-face-on = Ortho when orbited face-on
+view-persp-ortho-faces = Perspective + Ortho
+view-ortho-face-on = Ortho when face-on
 view-orbit-around = Orbit around
 view-orbit-selection = Selection
 view-orbit-cursor = Cursor
@@ -248,6 +248,26 @@ paint-custom-channels = Custom Channels
 
 pref-pen-title = Pen & Tablet
 pref-pen-desc = Stylus pressure routing, response curves, tilt, and stroke stabilization.
+
+select-mode-box = Box Select
+select-mode-circle = Circle Select
+select-mode-lasso = Lasso Select
+
+symmetry-mode = Mode
+symmetry-linked = Linked to Scene
+symmetry-custom = Custom
+symmetry-off = Off
+symmetry-axes = Axes
+symmetry-radial = Radial
+symmetry-origin = Origin
+symmetry-show-plane = Show Plane
+symmetry-reset = Reset
+
+paint-material = Material
+paint-uniform-color = Uniform Color
+paint-tiling = Tiling
+paint-fill-properties = Fill Properties
+action-select-faces-first = Select faces first
 pref-pen-enable = Enable Pen Pressure
 pref-pen-radius-tip = Scale brush radius with stylus pressure
 pref-pen-strength-tip = Scale brush strength and flow with stylus pressure

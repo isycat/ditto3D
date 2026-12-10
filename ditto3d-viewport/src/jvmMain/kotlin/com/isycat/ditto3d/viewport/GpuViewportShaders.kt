@@ -324,7 +324,7 @@ internal object GpuViewportShaders {
             vColor = aColor;
             vec4 clip = uViewProj * vec4(aPos, 1.0);
             clip.y = -clip.y;
-            clip.z -= 0.00045 * clip.w;
+            clip.z -= 0.00012 * clip.w;
             gl_Position = clip;
         }
     """
@@ -335,6 +335,85 @@ internal object GpuViewportShaders {
         out vec4 fragColor;
         void main() {
             fragColor = vColor;
+        }
+    """
+
+    // Wireframe overlay shader with normal-based backface culling so back-side edges never bleed through on zoom-out.
+    const val WIRE_VERT: String = """
+        #version 330 core
+        layout(location = 0) in vec3 aPos;
+        layout(location = 1) in vec3 aNormal;
+        layout(location = 2) in vec4 aColor;
+        uniform mat4 uViewProj;
+        out vec3 vNormal;
+        out vec4 vColor;
+        void main() {
+            vNormal = aNormal;
+            vColor = aColor;
+            vec4 clip = uViewProj * vec4(aPos, 1.0);
+            clip.y = -clip.y;
+            clip.z -= 0.00008 * clip.w;
+            gl_Position = clip;
+        }
+    """
+
+    const val WIRE_FRAG: String = """
+        #version 330 core
+        in vec3 vNormal;
+        in vec4 vColor;
+        uniform vec3 uCameraViewDir;
+        uniform int uCullBackfaces;
+        out vec4 fragColor;
+        void main() {
+            float alpha = vColor.a;
+            if (uCullBackfaces != 0 && length(vNormal) > 0.2) {
+                float facing = dot(normalize(vNormal), normalize(uCameraViewDir));
+                if (facing < -0.12) discard;
+                alpha *= smoothstep(-0.12, 0.10, facing);
+            }
+            fragColor = vec4(vColor.rgb, alpha);
+        }
+    """
+
+    // Circular 2D screen-space vertex dot shader (GL_POINTS) replacing hairy 3D crosses.
+    const val POINT_VERT: String = """
+        #version 330 core
+        layout(location = 0) in vec3 aPos;
+        layout(location = 1) in vec3 aNormal;
+        layout(location = 2) in vec4 aColor;
+        layout(location = 3) in float aSize;
+        uniform mat4 uViewProj;
+        out vec3 vNormal;
+        out vec4 vColor;
+        void main() {
+            vNormal = aNormal;
+            vColor = aColor;
+            vec4 clip = uViewProj * vec4(aPos, 1.0);
+            clip.y = -clip.y;
+            clip.z -= 0.00018 * clip.w;
+            gl_Position = clip;
+            gl_PointSize = aSize;
+        }
+    """
+
+    const val POINT_FRAG: String = """
+        #version 330 core
+        in vec3 vNormal;
+        in vec4 vColor;
+        uniform vec3 uCameraViewDir;
+        uniform int uCullBackfaces;
+        out vec4 fragColor;
+        void main() {
+            if (uCullBackfaces != 0 && length(vNormal) > 0.2) {
+                if (dot(normalize(vNormal), normalize(uCameraViewDir)) < -0.15) discard;
+            }
+            vec2 d = gl_PointCoord - vec2(0.5);
+            float r = length(d);
+            if (r > 0.5) discard;
+            float edge = smoothstep(0.5, 0.34, r);
+            float border = smoothstep(0.30, 0.44, r);
+            vec3 rgb = mix(vColor.rgb, vColor.rgb * 0.28, border * 0.65);
+            fragColor = vec4(rgb, vColor.a * edge);
         }
     """
 }

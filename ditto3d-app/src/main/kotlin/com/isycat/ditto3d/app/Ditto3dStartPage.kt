@@ -158,11 +158,12 @@ private fun Ditto3dStartPageContent(documents: HostDocuments) {
 private fun StartSectionHeading(title: String) {
     val colors = LocalColors.current
     val type = LocalType.current
-    Column(Modifier.fillMaxWidth().padding(top = 18.dp, bottom = 10.dp)) {
-        Box(Modifier.fillMaxWidth().height(1.dp).background(colors.border))
-        Spacer(Modifier.height(10.dp))
-        Label(title, style = type.heading.copy(fontWeight = FontWeight.Bold), color = colors.accent)
-    }
+    Label(
+        text = title,
+        style = type.heading.copy(fontWeight = FontWeight.Bold),
+        color = colors.accent,
+        modifier = Modifier.fillMaxWidth().padding(top = 24.dp, bottom = 10.dp),
+    )
 }
 
 @Composable

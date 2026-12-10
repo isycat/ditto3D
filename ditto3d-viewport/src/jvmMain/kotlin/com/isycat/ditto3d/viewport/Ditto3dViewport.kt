@@ -17,6 +17,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.toComposeImageBitmap
@@ -35,7 +36,6 @@ import toolkit.ui.Label
 import toolkit.ui.LocalColors
 import toolkit.ui.LocalType
 import toolkit.ui.MenuItem
-import toolkit.ui.PopupMenu
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import kotlin.math.PI
@@ -47,13 +47,22 @@ import org.jetbrains.skia.Image as SkiaImage
 
 private data class MarqueeBox(val startX: Float, val startY: Float, val endX: Float, val endY: Float)
 
-private enum class ActiveDragKind { NONE, ORBIT, PAN, PRIMARY_TOOL, MARQUEE }
+private data class CircleOverlay(val x: Float, val y: Float, val radiusPx: Float)
+
+private enum class ActiveDragKind { NONE, ORBIT, PAN, PRIMARY_TOOL, MARQUEE, CIRCLE_SELECT, LASSO_SELECT }
 
 private class ViewportDragSession {
     var kind: ActiveDragKind = ActiveDragKind.NONE
     var startX: Float = 0f
     var startY: Float = 0f
+    val lassoPoints: ArrayList<Offset> = ArrayList()
 }
+
+private class OverlaySetters(
+    val setMarquee: (MarqueeBox?) -> Unit,
+    val setCircle: (CircleOverlay?) -> Unit,
+    val setLasso: (List<Offset>) -> Unit,
+)
 
 private class StepEnv(
     val camera: OrbitCamera,
@@ -61,7 +70,7 @@ private class StepEnv(
     val leftDragMode: LeftDragMode,
     val interactions: ViewportInteractions,
     val session: ViewportDragSession,
-    val setMarquee: (MarqueeBox?) -> Unit,
+    val overlays: OverlaySetters,
 )
 
 /**
@@ -78,6 +87,7 @@ fun Ditto3dViewport(
     headsUpText: String = "",
     interactions: ViewportInteractions,
     modifier: Modifier = Modifier,
+    directViewport: DirectViewportBridge? = null,
     leftDragMode: LeftDragMode = LeftDragMode.Orbit,
     headsUpNote: String? = null,
     announcement: HeadsUpAnnouncement? = null,
@@ -94,6 +104,8 @@ fun Ditto3dViewport(
     val density = LocalDensity.current
     var contextMenuPos by remember { mutableStateOf<Offset?>(null) }
     var marquee by remember { mutableStateOf<MarqueeBox?>(null) }
+    var circleOverlay by remember { mutableStateOf<CircleOverlay?>(null) }
+    var lassoOverlay by remember { mutableStateOf<List<Offset>>(emptyList()) }
     val dragSession = remember { ViewportDragSession() }
 
     val motion = LocalMotion.current
@@ -116,7 +128,18 @@ fun Ditto3dViewport(
         val invH = 1f / heightPx.toFloat()
 
         val env = remember(camera, widthPx, heightPx, leftDragMode, interactions) {
-            StepEnv(camera, widthPx to heightPx, leftDragMode, interactions, dragSession) { marquee = it }
+            StepEnv(
+                camera = camera,
+                sizePx = widthPx to heightPx,
+                leftDragMode = leftDragMode,
+                interactions = interactions,
+                session = dragSession,
+                overlays = OverlaySetters(
+                    setMarquee = { marquee = it },
+                    setCircle = { circleOverlay = it },
+                    setLasso = { lassoOverlay = it },
+                ),
+            )
         }
         val stepHandler = remember(env) {
             { step: PointerFrameStep -> handleViewportStep(step, env) }
@@ -148,11 +171,16 @@ fun Ditto3dViewport(
                         dragSession.kind = ActiveDragKind.NONE
                         dragSession.startX = info.x
                         dragSession.startY = info.y
+                        dragSession.lassoPoints.clear()
                     },
                     onButtonRelease = { px, py, _, wasDrag, shift, ctrl ->
                         val ended = dragSession.kind
                         dragSession.kind = ActiveDragKind.NONE
                         marquee = null
+                        circleOverlay = null
+                        val lassoPts = dragSession.lassoPoints.toList()
+                        dragSession.lassoPoints.clear()
+                        lassoOverlay = emptyList()
                         when (ended) {
                             ActiveDragKind.ORBIT, ActiveDragKind.PAN -> if (wasDrag) interactions.onViewDragEnd()
                             ActiveDragKind.MARQUEE -> if (wasDrag) {
@@ -165,15 +193,28 @@ fun Ditto3dViewport(
                                     ctrl,
                                 )
                             }
+                            ActiveDragKind.LASSO_SELECT -> if (wasDrag && lassoPts.size >= MIN_LASSO_PTS) {
+                                val flat = FloatArray(lassoPts.size * 2)
+                                for (i in lassoPts.indices) {
+                                    flat[i * 2] = lassoPts[i].x * invW
+                                    flat[i * 2 + 1] = lassoPts[i].y * invH
+                                }
+                                interactions.onLassoSelect(flat, shift, ctrl)
+                            }
                             else -> Unit
                         }
                     },
-                    onExit = interactions.onHoverExit,
+                    onExit = {
+                        circleOverlay = null
+                        interactions.onHoverExit()
+                    },
                 ),
         ) {
-            Canvas(Modifier.fillMaxSize()) {
-                if (frameBitmap != null) drawImage(frameBitmap)
-            }
+            DirectGlViewport(
+                bridge = directViewport,
+                fallbackBitmap = frameBitmap,
+                modifier = Modifier.fillMaxSize(),
+            )
 
             ViewportHandles.Overlay(
                 mode = gizmoMode,
@@ -186,6 +227,13 @@ fun Ditto3dViewport(
             val box = marquee
             if (box != null) {
                 MarqueeOverlay(box)
+            }
+            val circle = circleOverlay
+            if (circle != null) {
+                CircleSelectOverlay(circle)
+            }
+            if (lassoOverlay.size >= 2) {
+                LassoSelectOverlay(lassoOverlay)
             }
 
             HeadsUpOverlay(
@@ -224,7 +272,7 @@ fun Ditto3dViewport(
             val menuAt = contextMenuPos
             if (menuAt != null && contextMenuItems != null) {
                 Box(Modifier.offset { IntOffset(menuAt.x.roundToInt(), menuAt.y.roundToInt()) }) {
-                    PopupMenu(onDismiss = { contextMenuPos = null }, items = contextMenuItems())
+                    ActionBarPopupMenu(onDismiss = { contextMenuPos = null }, items = contextMenuItems(), preferAbove = false)
                 }
             }
         }
@@ -243,6 +291,11 @@ private fun handleViewportStep(step: PointerFrameStep, env: StepEnv) {
         if (zoomAt != null) zoomAt(zoomFactor, step.x * invW, step.y * invH) else interactions.onZoom(zoomFactor)
     }
     if (step.buttons == 0) {
+        if (env.leftDragMode == LeftDragMode.CircleSelect) {
+            env.overlays.setCircle(CircleOverlay(step.x, step.y, CIRCLE_SELECT_RADIUS_PX))
+        } else {
+            env.overlays.setCircle(null)
+        }
         interactions.onHover(step.x * invW, step.y * invH)
         return
     }
@@ -289,7 +342,7 @@ private fun dispatchActiveDrag(step: PointerFrameStep, env: StepEnv, invW: Float
                 isEraser = step.isEraser,
             ),
         )
-        ActiveDragKind.MARQUEE -> env.setMarquee(
+        ActiveDragKind.MARQUEE -> env.overlays.setMarquee(
             MarqueeBox(
                 startX = session.startX.coerceIn(0f, widthPx.toFloat()),
                 startY = session.startY.coerceIn(0f, heightPx.toFloat()),
@@ -297,9 +350,25 @@ private fun dispatchActiveDrag(step: PointerFrameStep, env: StepEnv, invW: Float
                 endY = step.y.coerceIn(0f, heightPx.toFloat()),
             ),
         )
+        ActiveDragKind.CIRCLE_SELECT -> {
+            env.overlays.setCircle(CircleOverlay(step.x, step.y, CIRCLE_SELECT_RADIUS_PX))
+            val radiusNdc = (CIRCLE_SELECT_RADIUS_PX * 2f) * invH
+            interactions.onCircleSelect(step.x * invW, step.y * invH, radiusNdc, true, step.control)
+        }
+        ActiveDragKind.LASSO_SELECT -> {
+            val pt = Offset(step.x.coerceIn(0f, widthPx.toFloat()), step.y.coerceIn(0f, heightPx.toFloat()))
+            val last = session.lassoPoints.lastOrNull()
+            if (last == null || (pt - last).getDistance() >= LASSO_MIN_STEP_PX) {
+                session.lassoPoints.add(pt)
+                env.overlays.setLasso(session.lassoPoints.toList())
+            }
+        }
         ActiveDragKind.NONE -> Unit
     }
 }
+
+private fun isEditSelectMode(mode: LeftDragMode): Boolean =
+    mode == LeftDragMode.BoxSelect || mode == LeftDragMode.CircleSelect || mode == LeftDragMode.LassoSelect
 
 private fun classifyDrag(step: PointerFrameStep, leftDragMode: LeftDragMode, interactions: ViewportInteractions): ActiveDragKind {
     val primary = (step.buttons and PointerSteps.PRIMARY) != 0
@@ -309,11 +378,13 @@ private fun classifyDrag(step: PointerFrameStep, leftDragMode: LeftDragMode, int
         // Alt+Left always orbits; Middle always pans (matches dittoCAD).
         step.alt && primary -> ActiveDragKind.ORBIT
         middle -> ActiveDragKind.PAN
-        // In Edit (BoxSelect) mode, Right-drag orbits (Shift+Right pans) since Left-drag draws marquee select.
-        secondary -> if (leftDragMode == LeftDragMode.BoxSelect && !step.shift) ActiveDragKind.ORBIT else ActiveDragKind.PAN
+        // In Edit selection modes, Right-drag orbits (Shift+Right pans) since Left-drag draws selection.
+        secondary -> if (isEditSelectMode(leftDragMode) && !step.shift) ActiveDragKind.ORBIT else ActiveDragKind.PAN
         primary -> when {
             interactions.isPrimaryToolDragActive() -> ActiveDragKind.PRIMARY_TOOL
             leftDragMode == LeftDragMode.BoxSelect -> ActiveDragKind.MARQUEE
+            leftDragMode == LeftDragMode.CircleSelect -> ActiveDragKind.CIRCLE_SELECT
+            leftDragMode == LeftDragMode.LassoSelect -> ActiveDragKind.LASSO_SELECT
             // In Object mode (and Sculpt/Paint starting on empty void), Left-drag orbits (identical to dittoCAD!).
             else -> ActiveDragKind.ORBIT
         }
@@ -338,6 +409,34 @@ private fun MarqueeOverlay(box: MarqueeBox) {
                 style = Stroke(1.5f),
             )
         }
+    }
+}
+
+@Composable
+private fun CircleSelectOverlay(circle: CircleOverlay) {
+    val accent = LocalColors.current.accent
+    Canvas(Modifier.fillMaxSize()) {
+        drawCircle(color = accent.copy(alpha = MARQUEE_FILL_ALPHA), radius = circle.radiusPx, center = Offset(circle.x, circle.y))
+        drawCircle(
+            color = accent.copy(alpha = MARQUEE_BORDER_ALPHA),
+            radius = circle.radiusPx,
+            center = Offset(circle.x, circle.y),
+            style = Stroke(1.5f),
+        )
+    }
+}
+
+@Composable
+private fun LassoSelectOverlay(points: List<Offset>) {
+    val accent = LocalColors.current.accent
+    Canvas(Modifier.fillMaxSize()) {
+        val path = Path().apply {
+            moveTo(points.first().x, points.first().y)
+            for (i in 1 until points.size) lineTo(points[i].x, points[i].y)
+            close()
+        }
+        drawPath(path, color = accent.copy(alpha = MARQUEE_FILL_ALPHA))
+        drawPath(path, color = accent.copy(alpha = MARQUEE_BORDER_ALPHA), style = Stroke(1.5f))
     }
 }
 
@@ -377,3 +476,6 @@ private const val STATS_FONT_SP = 11f
 private const val STATS_TEXT_ALPHA = 0.78f
 private const val STATS_HALO_ALPHA = 0.90f
 private const val STATS_HALO_PX = 4f
+private const val CIRCLE_SELECT_RADIUS_PX = 36f
+private const val LASSO_MIN_STEP_PX = 4f
+private const val MIN_LASSO_PTS = 3

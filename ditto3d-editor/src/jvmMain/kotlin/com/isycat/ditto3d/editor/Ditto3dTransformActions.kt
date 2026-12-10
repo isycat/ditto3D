@@ -118,8 +118,12 @@ fun Ditto3dStudioActions.openActiveMaterialInEditor() {
     val current = DittoMatRegistry.findByName(doc.state.activeMaterialName)
     val bridge = DittoMatBridge(doc.context)
     bridge.openMaterialEditor(current) { updated, tex ->
+        doc.paint.invalidateMaterialCache(updated.name)
         doc.state = doc.state.copy(activeMaterialName = updated.name)
-        if (targetId != null) {
+        val matchingFill = doc.paint.fillConfigs.entries.firstOrNull { it.value.materialPresetName == updated.name }?.key
+        if (matchingFill != null) {
+            doc.paint.updateFillLayer(matchingFill) { it }
+        } else if (targetId != null) {
             doc.texturesByMesh = doc.texturesByMesh + (targetId to listOf(tex))
             doc.requestRender()
         }
