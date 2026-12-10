@@ -178,6 +178,11 @@ internal class Ditto3dInteractionController(internal val doc: Ditto3dDocument) {
     }
 
     fun onPrimaryClick(normX: Float, normY: Float, additive: Boolean) {
+        if (doc.state.macroMode == MacroMode.Uv) {
+            val activeId = doc.state.activeObjectId ?: return
+            pickSubElement(doc, SubPickRequest(activeId, EditContext.Edge, normX, normY, additive))
+            return
+        }
         if (doc.state.macroMode != MacroMode.Model) return
         if (doc.state.toolMode == ModelToolMode.Paint && doc.state.paintBrush.tool == PaintToolKind.PolygonFill) return
         val editCtx = doc.state.editContext
@@ -330,8 +335,9 @@ internal class Ditto3dInteractionController(internal val doc: Ditto3dDocument) {
         if (hit.meshId != activeId) return
         val hitPos = Vec3(hit.hit.posX, hit.hit.posY, hit.hit.posZ)
         val pen = Ditto3dPreferencesPages.penPrefs
-        val effectiveRadius = doc.state.paintBrush.radius * pen.radiusMultiplier(step.pressure, step.isStylus)
-        if ((hitPos - lastDabPos).length() < max(effectiveRadius * pen.strokeSpacing, MIN_STEP_DIST)) return
+        val brush = doc.state.paintBrush
+        val effectiveRadius = brush.radius * pen.radiusMultiplier(step.pressure, step.isStylus)
+        if ((hitPos - lastDabPos).length() < max(effectiveRadius * brush.spacing, MIN_STEP_DIST)) return
         lastDabPos = hitPos
         val rawNorm = Vec3(hit.hit.normX, hit.hit.normY, hit.hit.normZ).normalized()
         if (rawNorm.length() > NORM_EPS) strokeNormal = rawNorm
@@ -412,6 +418,7 @@ internal class Ditto3dInteractionController(internal val doc: Ditto3dDocument) {
         pendingStroke = null
         doc.sculptCursor = doc.sculptCursor?.copy(stroking = false, inverted = false)
         if (wasPaint) {
+            doc.paint.recordPaintEdit(targetId, label)
             doc.studio.refreshUvPreview()
             return
         }
@@ -558,13 +565,13 @@ internal fun Ditto3dInteractionController.lassoSelect(polyNormXY: FloatArray, sh
     performLassoSelect(doc, polyNormXY, shift, ctrl)
 
 private fun performBoxSelect(doc: Ditto3dDocument, rect: BoxSelectRect) {
-    if (doc.state.macroMode != MacroMode.Model) return
+    if (doc.state.macroMode != MacroMode.Model && doc.state.macroMode != MacroMode.Uv) return
     val minNx = min(rect.startX, rect.endX)
     val maxNx = max(rect.startX, rect.endX)
     val minNy = min(rect.startY, rect.endY)
     val maxNy = max(rect.startY, rect.endY)
     val op = selectionOpOf(rect.shift, rect.ctrl)
-    val editCtx = doc.state.editContext
+    val editCtx = if (doc.state.macroMode == MacroMode.Uv) EditContext.Edge else doc.state.editContext
     val activeId = doc.state.activeObjectId
     if (activeId != null && isSubElementCtx(editCtx)) {
         val domain = domainForEditCtx(editCtx)

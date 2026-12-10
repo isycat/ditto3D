@@ -1,0 +1,268 @@
+package com.isycat.ditto3d.viewport
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.hoverable
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.input.pointer.PointerIcon
+import androidx.compose.ui.input.pointer.pointerHoverIcon
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.unit.dp
+import toolkit.ui.Icon
+import toolkit.ui.Icons
+import toolkit.ui.Label
+import toolkit.ui.LocalColors
+import toolkit.ui.LocalType
+import toolkit.ui.MenuItem
+import toolkit.ui.TextInput
+import toolkit.ui.rememberHover
+import java.awt.Cursor
+import kotlin.math.abs
+import kotlin.math.round
+
+private val CONTROL_HEIGHT = 24.dp
+private val CONTROL_RADIUS = 5.dp
+private val ACCENT_BAR_HEIGHT = 2.dp
+private const val CLICK_SLOP_PX = 3f
+private const val FLOAT_DECIMALS_DEFAULT = 2
+private const val FILL_ALPHA = 0.28f
+private const val DECIMAL_BASE = 10f
+
+/**
+ * `dittoCAD`-themed dropdown selector whose popup is always wrapped in [Ditto3dTheme] via
+ * [ActionBarPopupMenu], eliminating unthemed grey/blue `EditorTheme` popups.
+ */
+@Composable
+fun <T> DittoDropdown(
+    selected: T,
+    options: List<T>,
+    onSelect: (T) -> Unit,
+    modifier: Modifier = Modifier,
+    label: (T) -> String = { it.toString() },
+    preferAbove: Boolean = false,
+) {
+    val colors = LocalColors.current
+    val type = LocalType.current
+    val hover = rememberHover()
+    var open by remember { mutableStateOf(false) }
+    val shape = RoundedCornerShape(CONTROL_RADIUS)
+    val borderColor = when {
+        open -> colors.accent
+        hover.hovered -> colors.borderStrong
+        else -> colors.border
+    }
+
+    Box(modifier = modifier) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(CONTROL_HEIGHT)
+                .clip(shape)
+                .background(colors.field)
+                .border(1.dp, borderColor, shape)
+                .hoverable(hover.source)
+                .clickable(hover.source, indication = null) { open = !open }
+                .pointerHoverIcon(PointerIcon.Hand)
+                .padding(horizontal = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Label(
+                text = label(selected),
+                style = type.small,
+                color = colors.text,
+                modifier = Modifier.weight(1f),
+                maxLines = 1,
+            )
+            Spacer(Modifier.width(4.dp))
+            Icon(Icons.ChevronDown, size = 12.dp, tint = colors.textMuted)
+        }
+        if (open) {
+            val menuItems = options.map { option ->
+                MenuItem(
+                    label = label(option),
+                    checked = option == selected,
+                    action = { onSelect(option) },
+                )
+            }
+            ActionBarPopupMenu(
+                items = menuItems,
+                onDismiss = { open = false },
+                preferAbove = preferAbove,
+            )
+        }
+    }
+}
+
+/**
+ * Direct-manipulation numeric slider matching `dittoCAD`'s `MaterialField` 1:1:
+ * - Dragging horizontally maps pointer pixel X directly to `range` (`start + (x / widthPx) * span`)
+ *   at ANY display DPI scale so the fill edge stays locked under the cursor.
+ * - A quick click without dragging (or right-click) opens inline numeric entry (`Enter` commits, `Esc` cancels).
+ * - Renders the exact fill proportion and a `2.dp` lavender accent line at the bottom of the filled bar.
+ */
+@Composable
+fun DittoSliderField(
+    value: Float,
+    range: ClosedFloatingPointRange<Float>,
+    onChange: (Float) -> Unit,
+    modifier: Modifier = Modifier,
+    decimals: Int = FLOAT_DECIMALS_DEFAULT,
+    suffix: String = "",
+    onFinished: () -> Unit = {},
+) {
+    val colors = LocalColors.current
+    val type = LocalType.current
+    val hover = rememberHover()
+    val shape = RoundedCornerShape(CONTROL_RADIUS)
+    var widthPx by remember { mutableFloatStateOf(1f) }
+    var dragging by remember { mutableStateOf(false) }
+    var editing by remember { mutableStateOf(false) }
+    var pressX by remember { mutableFloatStateOf(0f) }
+    var movedDuringPress by remember { mutableStateOf(false) }
+
+    val span = (range.endInclusive - range.start).coerceAtLeast(1e-6f)
+    val clamped = value.coerceIn(range.start, range.endInclusive)
+    val fraction = ((clamped - range.start) / span).coerceIn(0f, 1f)
+    val formatted = formatSliderNumber(clamped, decimals, suffix)
+
+    val fillColor = colors.selection.copy(alpha = if (dragging) 0.78f else 0.52f)
+    val accentLine = colors.accent.copy(alpha = if (dragging || hover.hovered) 0.95f else FILL_ALPHA + 0.35f)
+    val borderColor = when {
+        editing || dragging -> colors.accent
+        hover.hovered -> colors.borderStrong
+        else -> colors.border
+    }
+
+    if (editing) {
+        SliderInlineInput(
+            initial = formatSliderNumber(clamped, decimals, ""),
+            range = range,
+            modifier = modifier.fillMaxWidth().height(CONTROL_HEIGHT),
+            onCommit = { parsed ->
+                editing = false
+                onChange(parsed)
+                onFinished()
+            },
+            onCancel = { editing = false },
+        )
+        return
+    }
+
+    val resizeCursor = remember { PointerIcon(Cursor(Cursor.E_RESIZE_CURSOR)) }
+
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            .height(CONTROL_HEIGHT)
+            .clip(shape)
+            .background(colors.field)
+            .drawBehind {
+                val fillW = (size.width * fraction).coerceIn(0f, size.width)
+                if (fillW > 0.5f) {
+                    drawRect(color = fillColor, topLeft = Offset.Zero, size = Size(fillW, size.height))
+                    val barH = ACCENT_BAR_HEIGHT.toPx()
+                    drawRect(color = accentLine, topLeft = Offset(0f, size.height - barH), size = Size(fillW, barH))
+                }
+            }
+            .border(1.dp, borderColor, shape)
+            .onSizeChanged { widthPx = it.width.toFloat().coerceAtLeast(1f) }
+            .hoverable(hover.source)
+            .pointerHoverIcon(resizeCursor)
+            .canvasPointerDrag(
+                onPress = { sample ->
+                    if (sample.secondary) {
+                        editing = true
+                    } else {
+                        pressX = sample.x
+                        movedDuringPress = false
+                        dragging = true
+                        val next = range.start + (sample.x / widthPx).coerceIn(0f, 1f) * span
+                        onChange(roundToDecimals(next, decimals).coerceIn(range.start, range.endInclusive))
+                    }
+                },
+                onDrag = { sample ->
+                    if (dragging) {
+                        if (abs(sample.x - pressX) > CLICK_SLOP_PX) movedDuringPress = true
+                        val next = range.start + (sample.x / widthPx).coerceIn(0f, 1f) * span
+                        onChange(roundToDecimals(next, decimals).coerceIn(range.start, range.endInclusive))
+                    }
+                },
+                onRelease = {
+                    if (dragging) {
+                        dragging = false
+                        if (!movedDuringPress) {
+                            onFinished()
+                        } else {
+                            onFinished()
+                        }
+                    }
+                },
+            )
+            .padding(horizontal = 8.dp),
+        contentAlignment = Alignment.CenterEnd,
+    ) {
+        Label(
+            text = formatted,
+            style = type.mono,
+            color = colors.text,
+            maxLines = 1,
+        )
+    }
+}
+
+@Composable
+private fun SliderInlineInput(
+    initial: String,
+    range: ClosedFloatingPointRange<Float>,
+    modifier: Modifier,
+    onCommit: (Float) -> Unit,
+    onCancel: () -> Unit,
+) {
+    TextInput(
+        value = initial,
+        onCommit = { raw ->
+            val parsed = raw.trim().toFloatOrNull()
+            if (parsed != null) onCommit(parsed.coerceIn(range.start, range.endInclusive)) else onCancel()
+        },
+        selectOnFocus = true,
+        onEscape = onCancel,
+        modifier = modifier,
+    )
+}
+
+private fun roundToDecimals(value: Float, decimals: Int): Float {
+    if (decimals <= 0) return round(value)
+    var scale = 1f
+    repeat(decimals) { scale *= DECIMAL_BASE }
+    return round(value * scale) / scale
+}
+
+private fun formatSliderNumber(value: Float, decimals: Int, suffix: String): String {
+    val clean = if (abs(value) < 1e-6f) 0f else value
+    val num = if (decimals <= 0) {
+        round(clean).toInt().toString()
+    } else {
+        "%.${decimals}f".format(java.util.Locale.US, clean)
+    }
+    return if (suffix.isEmpty()) num else "$num$suffix"
+}

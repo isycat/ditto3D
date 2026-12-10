@@ -2,6 +2,10 @@ package com.isycat.ditto3d.kernel
 
 import java.lang.foreign.MemorySegment
 
+fun DittoSceneMaterialStack.undoPaint(): Boolean = (scene.native.ops.dmMatStackUndo.invokeExact(stackPtr) as Int) != 0
+
+fun DittoSceneMaterialStack.redoPaint(): Boolean = (scene.native.ops.dmMatStackRedo.invokeExact(stackPtr) as Int) != 0
+
 fun DittoSceneMaterialStack.setFillValues(p: FillValuesParams): Boolean = (
     scene.native.ops.dmMatStackSetFillValues.invokeExact(
         stackPtr,

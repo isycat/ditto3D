@@ -2,6 +2,7 @@ package com.isycat.dittomat
 
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
@@ -90,8 +91,9 @@ class DittoMatDocument(
     override val untitled: Boolean get() = isUntitled
     override val title: String get() = data.name.ifBlank { DittoMatStrings.matUntitled() }
     override val icon: ImageVector get() = Icons.Layers
-    override val undo: UndoStack = UndoStack()
-    override val dirty: Boolean get() = undo.isDirty
+    private var undoRevision by mutableIntStateOf(0)
+    override val undo: UndoStack = UndoStack().apply { onChange = { undoRevision++ } }
+    override val dirty: Boolean get() = undoRevision >= 0 && undo.isDirty
 
     override fun save() {
         val snap = snapshot()

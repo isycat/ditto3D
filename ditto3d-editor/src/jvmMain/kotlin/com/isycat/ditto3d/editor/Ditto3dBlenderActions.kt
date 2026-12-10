@@ -126,6 +126,7 @@ fun Ditto3dStudioActions.runExtendedUvOp(label: String, op: (DittoScene, Long) -
     val id = doc.state.activeObjectId ?: return
     doc.context.scope.launch {
         doc.actor.runOnKernel { scene -> op(scene, id) }
+        doc.actions.recordKernelUndo(label, id)
         doc.announce(label)
         refreshUvPreview()
         doc.requestRender()

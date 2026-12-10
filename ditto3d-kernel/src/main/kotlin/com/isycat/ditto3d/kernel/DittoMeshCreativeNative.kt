@@ -118,6 +118,68 @@ class DittoMeshCreativeNative internal constructor(private val linker: Linker, p
             ValueLayout.JAVA_FLOAT,
         ),
     )
+    val dmUvProjectBox: MethodHandle = downcall(
+        "dm_uv_project_box",
+        FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.JAVA_LONG, ValueLayout.JAVA_FLOAT),
+    )
+    val dmUvProjectCylindrical: MethodHandle = downcall(
+        "dm_uv_project_cylindrical",
+        FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.JAVA_LONG),
+    )
+    val dmUvProjectSpherical: MethodHandle = downcall(
+        "dm_uv_project_spherical",
+        FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.JAVA_LONG),
+    )
+    val dmUvReset: MethodHandle = downcall(
+        "dm_uv_reset",
+        FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.JAVA_LONG),
+    )
+    val dmUvMarkSelectedSeams: MethodHandle = downcall(
+        "dm_uv_mark_selected_seams",
+        FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.JAVA_LONG, ValueLayout.JAVA_INT),
+    )
+    val dmUvSelectIslandAt: MethodHandle = downcall(
+        "dm_uv_select_island_at",
+        FunctionDescriptor.of(
+            ValueLayout.JAVA_INT,
+            ValueLayout.ADDRESS,
+            ValueLayout.JAVA_LONG,
+            ValueLayout.JAVA_FLOAT,
+            ValueLayout.JAVA_FLOAT,
+            ValueLayout.JAVA_INT,
+        ),
+    )
+    val dmUvSelectBox: MethodHandle = downcall(
+        "dm_uv_select_box",
+        FunctionDescriptor.of(
+            ValueLayout.JAVA_INT,
+            ValueLayout.ADDRESS,
+            ValueLayout.JAVA_LONG,
+            ValueLayout.JAVA_FLOAT,
+            ValueLayout.JAVA_FLOAT,
+            ValueLayout.JAVA_FLOAT,
+            ValueLayout.JAVA_FLOAT,
+            ValueLayout.JAVA_INT,
+        ),
+    )
+    val dmUvTransformSelected: MethodHandle = downcall(
+        "dm_uv_transform_selected",
+        FunctionDescriptor.of(
+            ValueLayout.JAVA_INT,
+            ValueLayout.ADDRESS,
+            ValueLayout.JAVA_LONG,
+            ValueLayout.JAVA_FLOAT,
+            ValueLayout.JAVA_FLOAT,
+            ValueLayout.JAVA_FLOAT,
+            ValueLayout.JAVA_FLOAT,
+            ValueLayout.JAVA_FLOAT,
+            ValueLayout.JAVA_INT,
+        ),
+    )
+    val dmUvOrientSelected: MethodHandle = downcall(
+        "dm_uv_orient_selected",
+        FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.JAVA_LONG),
+    )
 
     // Material Layer Stack
     val dmMatStackCreate: MethodHandle = downcall(

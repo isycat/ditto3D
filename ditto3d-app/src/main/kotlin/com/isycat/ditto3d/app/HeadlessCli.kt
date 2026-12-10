@@ -13,6 +13,7 @@ import com.isycat.ditto3d.core.ShadingMode
 import com.isycat.ditto3d.core.Vec3
 import com.isycat.ditto3d.editor.Ditto3dDocument
 import com.isycat.ditto3d.editor.Ditto3dHostHooks
+import com.isycat.ditto3d.editor.runPaintDemoStroke
 import com.isycat.ditto3d.editor.runSculptDemoSync
 import com.isycat.ditto3d.kernel.DittoScene
 import com.isycat.ditto3d.viewport.Ditto3dTheme
@@ -347,6 +348,7 @@ object HeadlessCli {
             "rig" -> doc.studio.setMacroMode(MacroMode.Rig)
             "sculpt" -> doc.studio.setToolMode(ModelToolMode.Sculpt)
             "paint" -> doc.studio.setToolMode(ModelToolMode.Paint)
+            "paint-stroke" -> doc.runPaintDemoStroke()
             "move" -> doc.view.setGizmoMode(GizmoMode.Move)
             "edit-face" -> {
                 doc.view.setEditContext(com.isycat.ditto3d.core.EditContext.Face)

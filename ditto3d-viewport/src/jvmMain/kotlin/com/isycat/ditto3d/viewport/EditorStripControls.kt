@@ -1,7 +1,6 @@
 package com.isycat.ditto3d.viewport
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.hoverable
 import androidx.compose.foundation.layout.Arrangement
@@ -76,20 +75,14 @@ fun FlatModeTab(label: String, selected: Boolean, onClick: () -> Unit, modifier:
 }
 
 /**
- * Compact segmented control rail for sub-mode switches (`Edit | Sculpt | Paint`, `Sphere | Torus`).
- * Uses subtle `colors.selection` fill + `colors.accent` text — never loud solid primary blocks.
+ * Borderless segmented control group matching `dittoCAD`'s clean top-pill toggles:
+ * sits flat inside [DittoFloatingTopPill] with ZERO nested outer border box, using a crisp
+ * `colors.selection` fill + `colors.accent` label on the active segment.
  */
 @Composable
 fun FlatSegmentedRail(modifier: Modifier = Modifier, content: @Composable RowScope.() -> Unit) {
-    val colors = LocalColors.current
-    val shape = RoundedCornerShape(STRIP_RADIUS)
     Row(
-        modifier = modifier
-            .height(24.dp)
-            .clip(shape)
-            .background(colors.window)
-            .border(1.dp, colors.border, shape)
-            .padding(2.dp),
+        modifier = modifier.height(26.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(2.dp),
         content = content,
@@ -101,7 +94,7 @@ fun FlatSegmentItem(label: String, selected: Boolean, onClick: () -> Unit) {
     val colors = LocalColors.current
     val type = LocalType.current
     val hover = rememberHover()
-    val shape = RoundedCornerShape(3.dp)
+    val shape = RoundedCornerShape(STRIP_RADIUS)
     val bg = when {
         selected -> colors.selection
         hover.hovered -> colors.hover
@@ -120,10 +113,10 @@ fun FlatSegmentItem(label: String, selected: Boolean, onClick: () -> Unit) {
             .hoverable(hover.source)
             .clickable(hover.source, indication = null, onClick = onClick)
             .pointerHoverIcon(PointerIcon.Hand)
-            .padding(horizontal = 9.dp),
+            .padding(horizontal = 10.dp),
         contentAlignment = Alignment.Center,
     ) {
-        Label(label, style = type.small, color = fg)
+        Label(label, style = if (selected) type.heading else type.small, color = fg)
     }
 }
 

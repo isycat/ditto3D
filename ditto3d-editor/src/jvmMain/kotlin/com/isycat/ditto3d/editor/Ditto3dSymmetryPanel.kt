@@ -11,9 +11,9 @@ import com.isycat.ditto3d.core.SymmetryLinkMode
 import com.isycat.ditto3d.core.SymmetrySettings
 import com.isycat.ditto3d.core.Vec3
 import com.isycat.ditto3d.i18n.Ditto3dStrings
+import com.isycat.ditto3d.viewport.DittoDropdown
 import toolkit.ui.Button
 import toolkit.ui.Checkbox
-import toolkit.ui.Dropdown
 import toolkit.ui.FieldRow
 import toolkit.ui.Icons
 import toolkit.ui.LocalColors
@@ -44,7 +44,7 @@ internal fun SymmetryInspectorSection(
     InspectorSection(title = Ditto3dStrings.brushSymmetry(), icon = Icons.Orbit) {
         if (linkMode != null && onChangeLinkMode != null) {
             FieldRow(Ditto3dStrings.symmetryMode()) {
-                Dropdown(
+                DittoDropdown(
                     selected = linkMode,
                     options = SymmetryLinkMode.entries,
                     label = { mode ->
@@ -97,7 +97,7 @@ internal fun SymmetryInspectorSection(
                         decimals = 0,
                         modifier = Modifier.weight(1f),
                     )
-                    Dropdown(
+                    DittoDropdown(
                         selected = activeSettings.radialAxis.coerceIn(0, RADIAL_AXES.lastIndex),
                         options = RADIAL_AXES.indices.toList(),
                         label = { RADIAL_AXES[it] },
@@ -105,6 +105,7 @@ internal fun SymmetryInspectorSection(
                             onUpdateSettings { it.copy(radialAxis = axis) }
                             doc.requestFastRender()
                         },
+                        modifier = Modifier.weight(0.55f),
                     )
                 }
             }

@@ -186,12 +186,13 @@ private fun launchDesktopApp(cli: HeadlessCliOptions) {
 
     val appPreferences = if (OffScreen.running) null else Preferences(Product.home().resolve(program.id))
     val initialFile = cli.openFile?.toAbsolutePath()?.normalize()?.takeIf { Files.isRegularFile(it) }
+    // Join before entering runApplication so HostSettings' Compose MutableStates exist before the initial snapshot.
+    val loaded = parts.join()
 
     runApplication {
         val scope = rememberCoroutineScope()
         val state = remember {
             card.step(Ditto3dStrings.splashOpening())
-            val loaded = parts.join()
             HostDocuments(
                 program.name,
                 loaded.extensions,

@@ -65,7 +65,6 @@ fun Ditto3dDocumentActions.selectAllInContext() {
                 scene.setMode(id, MeshMode.Edit)
                 scene.edit.selectAll(id, domain)
             }
-            doc.announce("Select All ${domain.name}s")
             doc.requestRender()
         }
     } else {
@@ -84,7 +83,6 @@ fun Ditto3dDocumentActions.invertSelection() {
             scene.setMode(id, MeshMode.Edit)
             scene.edit.selectInvert(id, domain)
         }
-        doc.announce(Ditto3dStrings.actionSelectInvert())
         doc.requestRender()
     }
 }

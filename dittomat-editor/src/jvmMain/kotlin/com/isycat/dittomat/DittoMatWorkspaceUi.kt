@@ -20,7 +20,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -28,15 +27,16 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.unit.dp
 import com.isycat.ditto3d.core.lookFrom
 import com.isycat.ditto3d.core.spinQuarter
 import com.isycat.ditto3d.viewport.ChannelChipItem
 import com.isycat.ditto3d.viewport.ChannelToggleChips
 import com.isycat.ditto3d.viewport.Ditto3dViewport
+import com.isycat.ditto3d.viewport.DittoDropdown
 import com.isycat.ditto3d.viewport.DittoFloatingPanel
 import com.isycat.ditto3d.viewport.DittoFloatingTopPill
+import com.isycat.ditto3d.viewport.DittoSliderField
 import com.isycat.ditto3d.viewport.FLOATING_PANEL_GAP
 import com.isycat.ditto3d.viewport.FloatingPanelSide
 import com.isycat.ditto3d.viewport.HsvColorFieldRow
@@ -45,7 +45,6 @@ import com.isycat.ditto3d.viewport.ViewportHudInsets
 import com.isycat.ditto3d.viewport.ViewportInteractions
 import com.isycat.dittomat.i18n.DittoMatStrings
 import toolkit.ui.Checkbox
-import toolkit.ui.Dropdown
 import toolkit.ui.EmptyMessage
 import toolkit.ui.FieldRow
 import toolkit.ui.Icon
@@ -57,7 +56,6 @@ import toolkit.ui.LocalColors
 import toolkit.ui.LocalLabelColumn
 import toolkit.ui.LocalType
 import toolkit.ui.Metrics
-import toolkit.ui.NumberField
 import toolkit.ui.ScrollColumn
 import toolkit.ui.Section
 import toolkit.ui.Separator
@@ -177,7 +175,7 @@ private fun DittoMatTopPill(doc: DittoMatDocument, modifier: Modifier = Modifier
             iconSize = 14.dp,
         ) { doc.setShape(MatPreviewShape.Torus) }
         Spacer(Modifier.width(4.dp))
-        Dropdown(
+        DittoDropdown(
             selected = doc.channelSolo,
             options = soloOptions,
             label = ::matChannelLabel,
@@ -311,7 +309,7 @@ private fun SurfaceChannelControls(doc: DittoMatDocument, layer: MatLayer) {
     val colors = LocalColors.current
     MatSection(DittoMatStrings.matSectionSurface(), Icons.Layers) {
         FieldRow(DittoMatStrings.matFieldBlend()) {
-            Dropdown(
+            DittoDropdown(
                 selected = layer.blendMode,
                 options = MatBlendMode.entries,
                 label = { it.name },
@@ -370,7 +368,7 @@ private fun SurfaceChannelControls(doc: DittoMatDocument, layer: MatLayer) {
 private fun LayerMaskControls(doc: DittoMatDocument, layer: MatLayer) {
     MatSection(DittoMatStrings.matSectionMask(), Icons.Filter) {
         FieldRow(DittoMatStrings.matFieldMask()) {
-            Dropdown(
+            DittoDropdown(
                 selected = layer.maskKind,
                 options = MatMaskKind.entries,
                 label = { it.name },
@@ -396,7 +394,7 @@ private fun LayerMaskControls(doc: DittoMatDocument, layer: MatLayer) {
 private fun GeneratorControls(doc: DittoMatDocument, layer: MatLayer) {
     MatSection(DittoMatStrings.matSectionGenerator(), Icons.Spline) {
         FieldRow(DittoMatStrings.matFieldPattern()) {
-            Dropdown(
+            DittoDropdown(
                 selected = layer.generator,
                 options = MatGeneratorKind.entries,
                 label = { it.name },
@@ -469,22 +467,14 @@ private fun CustomChannelsSection(doc: DittoMatDocument, layer: MatLayer) {
 private fun ChannelSliderField(
     value: Float,
     range: ClosedFloatingPointRange<Double>,
-    accent: Color? = null,
     modifier: Modifier = Modifier.fillMaxWidth(),
     onChange: (Float) -> Unit,
 ) {
-    var widthPx by remember { mutableIntStateOf(120) }
-    val span = (range.endInclusive - range.start).coerceAtLeast(1e-4)
-    val fill = ((value.toDouble() - range.start) / span).toFloat().coerceIn(0f, 1f)
-    val stepPerUnit = (span * 4.0) / widthPx.coerceAtLeast(60).toDouble()
-    NumberField(
-        value = value.toDouble(),
-        onChange = { onChange(it.toFloat()) },
-        step = stepPerUnit,
-        range = range,
-        fill = fill,
-        accent = accent,
-        modifier = modifier.onSizeChanged { widthPx = it.width },
+    DittoSliderField(
+        value = value,
+        range = range.start.toFloat()..range.endInclusive.toFloat(),
+        onChange = onChange,
+        modifier = modifier,
     )
 }
 

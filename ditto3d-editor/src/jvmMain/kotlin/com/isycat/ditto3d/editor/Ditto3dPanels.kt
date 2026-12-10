@@ -16,7 +16,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -24,18 +23,19 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.unit.dp
 import com.isycat.ditto3d.core.Ditto3dKeys
+import com.isycat.ditto3d.core.MacroMode
 import com.isycat.ditto3d.core.ModelToolMode
 import com.isycat.ditto3d.core.SymmetryLinkMode
 import com.isycat.ditto3d.i18n.Ditto3dStrings
 import com.isycat.ditto3d.kernel.BrushKind
 import com.isycat.ditto3d.kernel.FalloffCurve
+import com.isycat.ditto3d.viewport.DittoDropdown
+import com.isycat.ditto3d.viewport.DittoSliderField
 import com.isycat.ditto3d.viewport.onSecondaryClick
 import toolkit.ui.AddMenu
 import toolkit.ui.Checkbox
-import toolkit.ui.Dropdown
 import toolkit.ui.EmptyMessage
 import toolkit.ui.FieldRow
 import toolkit.ui.Icon
@@ -225,10 +225,14 @@ internal fun InspectorContent(doc: Ditto3dDocument, modifier: Modifier = Modifie
 
     CompositionLocalProvider(LocalLabelColumn provides labelColumn) {
         ScrollColumn(modifier, Modifier.padding(top = 0.dp, bottom = 8.dp)) {
-            when (doc.state.toolMode) {
-                ModelToolMode.MeshEdit -> MeshEditInspectorSections(doc)
-                ModelToolMode.Sculpt -> SculptBrushSection(doc)
-                ModelToolMode.Paint -> PaintStudioSections(doc)
+            if (doc.state.macroMode == MacroMode.Uv) {
+                UvInspectorSections(doc)
+            } else {
+                when (doc.state.toolMode) {
+                    ModelToolMode.MeshEdit -> MeshEditInspectorSections(doc)
+                    ModelToolMode.Sculpt -> SculptBrushSection(doc)
+                    ModelToolMode.Paint -> PaintStudioSections(doc)
+                }
             }
         }
     }
@@ -257,20 +261,16 @@ internal fun DpiMatchedSlider(
     range: ClosedFloatingPointRange<Double>,
     onChange: (Float) -> Unit,
     modifier: Modifier = Modifier,
-    accent: Color? = null,
+    decimals: Int = 2,
+    suffix: String = "",
 ) {
-    var widthPx by remember { mutableIntStateOf(120) }
-    val span = (range.endInclusive - range.start).coerceAtLeast(1e-4)
-    val fill = ((value.toDouble() - range.start) / span).toFloat().coerceIn(0f, 1f)
-    val stepPerUnit = (span * 4.0) / widthPx.coerceAtLeast(60).toDouble()
-    NumberField(
-        value = value.toDouble(),
-        onChange = { onChange(it.toFloat()) },
-        step = stepPerUnit,
-        range = range,
-        fill = fill,
-        accent = accent,
-        modifier = modifier.onSizeChanged { widthPx = it.width },
+    DittoSliderField(
+        value = value,
+        range = range.start.toFloat()..range.endInclusive.toFloat(),
+        onChange = onChange,
+        modifier = modifier,
+        decimals = decimals,
+        suffix = suffix,
     )
 }
 
@@ -289,13 +289,21 @@ private fun SculptBrushSection(doc: Ditto3dDocument) {
             DpiMatchedSlider(prefs.strength, 0.05..1.0, { v -> doc.updateBrushPrefs { it.copy(strength = v) } }, Modifier.weight(1f))
         }
         FieldRow(Ditto3dStrings.brushFalloff()) {
-            Dropdown(
+            DittoDropdown(
                 selected = FalloffCurve.entries.getOrElse(prefs.falloffOrdinal) { FalloffCurve.Smooth },
                 options = FalloffCurve.entries,
                 label = { it.name },
                 onSelect = { curve -> doc.updateBrushPrefs { it.copy(falloffOrdinal = curve.ordinal) } },
                 modifier = Modifier.weight(1f),
             )
+        }
+        FieldRow(Ditto3dStrings.brushSpacing()) {
+            DpiMatchedSlider(prefs.strokeSpacing, 0.04..0.60, { v ->
+                doc.updateBrushPrefs { it.copy(strokeSpacing = v) }
+            }, Modifier.weight(1f))
+        }
+        FieldRow(Ditto3dStrings.brushFrontFaces()) {
+            Checkbox(prefs.frontFacesOnly, onChange = { on -> doc.updateBrushPrefs { it.copy(frontFacesOnly = on) } })
         }
         FieldRow(Ditto3dStrings.brushDyntopo()) {
             Checkbox(prefs.dyntopoEnabled, onChange = { on -> doc.updateBrushPrefs { it.copy(dyntopoEnabled = on) } })

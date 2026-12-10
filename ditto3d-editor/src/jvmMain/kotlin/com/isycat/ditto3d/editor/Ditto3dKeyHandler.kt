@@ -12,6 +12,8 @@ import com.isycat.ditto3d.core.EditContext
 import com.isycat.ditto3d.core.GizmoMode
 import com.isycat.ditto3d.core.MacroMode
 import com.isycat.ditto3d.core.ModelToolMode
+import com.isycat.ditto3d.core.UvToolKind
+import toolkit.ui.TextFocus
 
 private val NUMERIC_KEY_CHARS: Map<Key, Char> = mapOf(
     Key.Zero to '0',
@@ -40,10 +42,18 @@ private val NUMERIC_KEY_CHARS: Map<Key, Char> = mapOf(
     Key.NumPadSubtract to '-',
 )
 
+private const val BRUSH_RADIUS_STEP = 1.15f
+private const val MIN_SCULPT_RADIUS = 0.05f
+private const val MAX_SCULPT_RADIUS = 3.0f
+private const val MIN_PAINT_RADIUS = 0.03f
+private const val MAX_PAINT_RADIUS = 2.5f
+
 private val AXIS_KEYS: Map<Key, Char> = mapOf(Key.X to 'X', Key.Y to 'Y', Key.Z to 'Z')
 
 internal fun handleDitto3dKeyEvent(doc: Ditto3dDocument, ev: KeyEvent): Boolean {
     if (ev.type != KeyEventType.KeyDown) return false
+    // Never hijack keystrokes while any TextInput, SearchField, or inline numeric field is focused.
+    if (TextFocus.typing) return false
     val ctrl = ev.isCtrlPressed
     val shift = ev.isShiftPressed
     val alt = ev.isAltPressed
@@ -78,7 +88,40 @@ private fun handleShiftShortcut(doc: Ditto3dDocument, key: Key): Boolean = when 
     else -> false
 }
 
-private fun handlePlainShortcut(doc: Ditto3dDocument, key: Key): Boolean {
+private fun handlePlainShortcut(doc: Ditto3dDocument, key: Key): Boolean = when {
+    handleUvShortcut(doc, key) -> true
+    handleBrushRadiusShortcut(doc, key) -> true
+    else -> handleModelPlainShortcut(doc, key)
+}
+
+private fun handleUvShortcut(doc: Ditto3dDocument, key: Key): Boolean {
+    if (doc.state.macroMode != MacroMode.Uv) return false
+    val uvTool = when (key) {
+        Key.G -> UvToolKind.Move
+        Key.R -> UvToolKind.Rotate
+        Key.S -> UvToolKind.Scale
+        Key.Q -> UvToolKind.Select
+        else -> null
+    } ?: return false
+    doc.studio.updateUvPrefs { it.copy(activeTool = uvTool) }
+    return true
+}
+
+private fun handleBrushRadiusShortcut(doc: Ditto3dDocument, key: Key): Boolean {
+    if (key != Key.LeftBracket && key != Key.RightBracket) return false
+    val factor = if (key == Key.RightBracket) BRUSH_RADIUS_STEP else 1f / BRUSH_RADIUS_STEP
+    return when (doc.state.toolMode) {
+        ModelToolMode.Sculpt -> true.also {
+            doc.updateBrushPrefs { it.copy(radius = (it.radius * factor).coerceIn(MIN_SCULPT_RADIUS, MAX_SCULPT_RADIUS)) }
+        }
+        ModelToolMode.Paint -> true.also {
+            doc.paint.updateBrush { it.copy(radius = (it.radius * factor).coerceIn(MIN_PAINT_RADIUS, MAX_PAINT_RADIUS)) }
+        }
+        ModelToolMode.MeshEdit -> false
+    }
+}
+
+private fun handleModelPlainShortcut(doc: Ditto3dDocument, key: Key): Boolean {
     val action: (() -> Unit)? = when (key) {
         Key.Delete -> doc.actions::deleteInContext
         Key.Tab -> doc.studio::toggleEditSculptMode

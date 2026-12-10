@@ -22,6 +22,7 @@ data class SceneDocumentState(
     val viewportPrefs: ViewportPreferencesState = ViewportPreferencesState(),
     val brushPrefs: BrushPreferencesState = BrushPreferencesState(),
     val paintBrush: PaintBrushState = PaintBrushState(),
+    val uvPrefs: UvPreferencesState = UvPreferencesState(),
     val interchangePrefs: InterchangePreferencesState = InterchangePreferencesState(),
     val selectionGroups: SelectionGroupsState = SelectionGroupsState(),
     val selectionHistory: SelectionHistory = SelectionHistory(),

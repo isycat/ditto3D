@@ -128,6 +128,7 @@ data class DittoMatData(
     companion object {
         const val CURRENT_VERSION: Int = 2
         private const val GLAZE_COAT = 0.85f
+        private const val CARBON_COAT = 0.7f
         private val JSON = Json {
             prettyPrint = true
             ignoreUnknownKeys = true
@@ -141,6 +142,10 @@ data class DittoMatData(
             brushedCopperPreset(),
             agedOakPreset(),
             glazedCeramicPreset(),
+            brushedAluminumPreset(),
+            rawLeatherPreset(),
+            mattePolymerPreset(),
+            carbonWeavePreset(),
         )
 
         private fun studioClayPreset(): DittoMatData = DittoMatData(
@@ -261,6 +266,119 @@ data class DittoMatData(
                     roughness = 0.22f,
                     generator = MatGeneratorKind.Bricks,
                     scale = 8f,
+                ),
+            ),
+        )
+
+        private fun brushedAluminumPreset(): DittoMatData = DittoMatData(
+            name = "Brushed Aluminum",
+            layers = listOf(
+                MatLayer(
+                    id = "alu-base",
+                    name = "Machined Alloy",
+                    kind = MatLayerKind.Fill,
+                    baseR = 0.80f,
+                    baseG = 0.82f,
+                    baseB = 0.85f,
+                    roughness = 0.24f,
+                    metallic = 0.96f,
+                ),
+                MatLayer(
+                    id = "alu-brush",
+                    name = "Anisotropic Grain",
+                    kind = MatLayerKind.Generator,
+                    opacity = 0.28f,
+                    baseR = 0.72f,
+                    baseG = 0.74f,
+                    baseB = 0.78f,
+                    roughness = 0.38f,
+                    metallic = 0.92f,
+                    generator = MatGeneratorKind.Stripes,
+                    scale = 28f,
+                ),
+            ),
+        )
+
+        private fun rawLeatherPreset(): DittoMatData = DittoMatData(
+            name = "Raw Leather",
+            layers = listOf(
+                MatLayer(
+                    id = "lea-base",
+                    name = "Saddle Hide",
+                    kind = MatLayerKind.Fill,
+                    baseR = 0.36f,
+                    baseG = 0.21f,
+                    baseB = 0.14f,
+                    roughness = 0.62f,
+                ),
+                MatLayer(
+                    id = "lea-pores",
+                    name = "Cell Grain",
+                    kind = MatLayerKind.Generator,
+                    opacity = 0.35f,
+                    baseR = 0.28f,
+                    baseG = 0.16f,
+                    baseB = 0.10f,
+                    roughness = 0.78f,
+                    height = 0.32f,
+                    generator = MatGeneratorKind.Voronoi,
+                    scale = 18f,
+                ),
+            ),
+        )
+
+        private fun mattePolymerPreset(): DittoMatData = DittoMatData(
+            name = "Matte Polymer",
+            layers = listOf(
+                MatLayer(
+                    id = "poly-base",
+                    name = "Soft-Touch Shell",
+                    kind = MatLayerKind.Fill,
+                    baseR = 0.22f,
+                    baseG = 0.23f,
+                    baseB = 0.28f,
+                    roughness = 0.74f,
+                ),
+                MatLayer(
+                    id = "poly-micro",
+                    name = "Micro Speckle",
+                    kind = MatLayerKind.Generator,
+                    opacity = 0.16f,
+                    baseR = 0.27f,
+                    baseG = 0.28f,
+                    baseB = 0.33f,
+                    roughness = 0.85f,
+                    generator = MatGeneratorKind.Fbm,
+                    scale = 24f,
+                ),
+            ),
+        )
+
+        private fun carbonWeavePreset(): DittoMatData = DittoMatData(
+            name = "Carbon Weave",
+            layers = listOf(
+                MatLayer(
+                    id = "cf-base",
+                    name = "Carbon Matrix",
+                    kind = MatLayerKind.Fill,
+                    baseR = 0.12f,
+                    baseG = 0.13f,
+                    baseB = 0.15f,
+                    roughness = 0.28f,
+                    metallic = 0.25f,
+                    customValues = mapOf("Coat" to CARBON_COAT),
+                ),
+                MatLayer(
+                    id = "cf-weave",
+                    name = "Twill Pattern",
+                    kind = MatLayerKind.Generator,
+                    opacity = 0.48f,
+                    baseR = 0.24f,
+                    baseG = 0.25f,
+                    baseB = 0.29f,
+                    roughness = 0.36f,
+                    generator = MatGeneratorKind.Checker,
+                    scale = 16f,
                 ),
             ),
         )

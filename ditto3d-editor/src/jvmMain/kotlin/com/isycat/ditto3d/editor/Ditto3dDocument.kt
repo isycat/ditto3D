@@ -2,6 +2,7 @@ package com.isycat.ditto3d.editor
 
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
@@ -34,7 +35,16 @@ import com.isycat.ditto3d.kernel.DittoSceneMaterialStack
 import com.isycat.ditto3d.kernel.DittoSceneRig
 import com.isycat.ditto3d.kernel.MeshMode
 import com.isycat.ditto3d.kernel.SelectionDomain
+import com.isycat.ditto3d.kernel.averageIslandsScale
+import com.isycat.ditto3d.kernel.markSelectedSeams
+import com.isycat.ditto3d.kernel.orientSelected
+import com.isycat.ditto3d.kernel.projectBox
+import com.isycat.ditto3d.kernel.projectCylindrical
+import com.isycat.ditto3d.kernel.projectSpherical
+import com.isycat.ditto3d.kernel.relaxUvs
+import com.isycat.ditto3d.kernel.resetUvs
 import com.isycat.ditto3d.kernel.translateSelected
+import com.isycat.ditto3d.kernel.unwrapLscm
 import com.isycat.ditto3d.viewport.DirectViewportBridge
 import com.isycat.ditto3d.viewport.Ditto3dTheme
 import com.isycat.ditto3d.viewport.GizmoPartId
@@ -46,7 +56,9 @@ import com.isycat.ditto3d.viewport.RenderMeshInput
 import com.isycat.ditto3d.viewport.SculptCursorState
 import com.isycat.ditto3d.viewport.SymmetryPlaneOverlay
 import com.isycat.ditto3d.viewport.UvCanvasRenderer
+import com.isycat.ditto3d.viewport.UvOverlaySnapshot
 import com.isycat.ditto3d.viewport.ViewportRenderRequest
+import com.isycat.ditto3d.viewport.toSnapshot
 import com.isycat.editormodule.Command
 import com.isycat.editormodule.extension.DocumentContext
 import com.isycat.editormodule.extension.DocumentSnapshot
@@ -110,6 +122,9 @@ class Ditto3dDocument(
     internal var directMeshInputs: List<RenderMeshInput> = emptyList()
 
     var uvBitmap: ImageBitmap? by mutableStateOf(null)
+        internal set
+
+    var uvOverlaySnapshot: UvOverlaySnapshot? by mutableStateOf(null)
         internal set
 
     var channelSolo: PbrChannelSolo by mutableStateOf(PbrChannelSolo.Lit)
@@ -183,8 +198,9 @@ class Ditto3dDocument(
     override val title: String
         get() = titleOverride ?: if (isUntitled) Ditto3dStrings.untitledScene() else filePath.nameWithoutExtension
     override val icon: ImageVector get() = Ditto3dActionIcons.brandMark
-    override val undo: UndoStack = UndoStack()
-    override val dirty: Boolean get() = undo.isDirty
+    private var undoRevision by mutableIntStateOf(0)
+    override val undo: UndoStack = UndoStack().apply { onChange = { undoRevision++ } }
+    override val dirty: Boolean get() = undoRevision >= 0 && undo.isDirty
 
     override fun save() {
         val snap = snapshot() ?: return
@@ -749,15 +765,19 @@ fun Ditto3dDocument.requestFastRender() {
 
 internal fun Ditto3dDocument.buildViewportRenderRequest(w: Int, h: Int): ViewportRenderRequest {
     val snap = state
-    val inSubEdit = snap.toolMode == ModelToolMode.MeshEdit &&
-        snap.editContext in setOf(EditContext.Vertex, EditContext.Edge, EditContext.Face)
+    val inUvMode = snap.macroMode == MacroMode.Uv
+    val inSubEdit = inUvMode || (
+        snap.toolMode == ModelToolMode.MeshEdit &&
+            snap.editContext in setOf(EditContext.Vertex, EditContext.Edge, EditContext.Face)
+        )
+    val effectiveEditCtx = if (inUvMode) EditContext.Edge else snap.editContext
     val activeSym = when (snap.toolMode) {
         ModelToolMode.Sculpt -> snap.brushPrefs.effectiveSymmetry(snap.sceneSymmetry)
         ModelToolMode.Paint -> snap.paintBrush.effectiveSymmetry(snap.sceneSymmetry)
         ModelToolMode.MeshEdit -> snap.sceneSymmetry
     }
     val symExtent = (snap.activeObject()?.bounds?.radius ?: 1.2f).coerceIn(0.6f, 8f) * 1.25f
-    val symOverlay = if (activeSym.showPlane && activeSym.axisMask != 0) {
+    val symOverlay = if (snap.macroMode == MacroMode.Model && activeSym.showPlane && activeSym.axisMask != 0) {
         SymmetryPlaneOverlay(
             mirrorX = activeSym.mirrorX,
             mirrorY = activeSym.mirrorY,
@@ -777,7 +797,7 @@ internal fun Ditto3dDocument.buildViewportRenderRequest(w: Int, h: Int): Viewpor
         shading = snap.viewportPrefs.shading,
         showGrid = snap.viewportPrefs.showGrid,
         showWireframeOverlay = snap.viewportPrefs.showWireframeOverlay || inSubEdit,
-        editContext = snap.editContext,
+        editContext = effectiveEditCtx,
         inSubEdit = inSubEdit,
         channelSolo = channelSolo,
         sculptCursor = sculptCursor,
@@ -883,21 +903,44 @@ class Ditto3dStudioActions internal constructor(internal val doc: Ditto3dDocumen
 
     fun runUvAction(action: String) {
         val id = doc.state.activeObjectId ?: return
+        val prefs = doc.state.uvPrefs
+        val angleRad = (prefs.angleLimitDeg * kotlin.math.PI / 180.0).toFloat()
         val label = when (action) {
             "seams" -> Ditto3dStrings.uvAutoSeams()
+            "mark-seam" -> Ditto3dStrings.uvMarkSeam()
+            "clear-seam" -> Ditto3dStrings.uvClearSeam()
             "unwrap" -> Ditto3dStrings.uvUnwrap()
+            "lscm" -> "Unwrap (LSCM)"
             "smart" -> Ditto3dStrings.uvSmartProject()
+            "box" -> Ditto3dStrings.uvProjectBox()
+            "cylinder" -> Ditto3dStrings.uvProjectCyl()
+            "sphere" -> Ditto3dStrings.uvProjectSph()
+            "reset" -> Ditto3dStrings.uvReset()
+            "orient" -> Ditto3dStrings.uvOrient()
+            "avg-scale" -> Ditto3dStrings.uvEqualize()
+            "relax" -> Ditto3dStrings.uvRelax()
             else -> Ditto3dStrings.uvPackUdim()
         }
         doc.context.scope.launch {
             doc.actor.runOnKernel { scene ->
                 when (action) {
-                    "seams" -> scene.uv.autoSeams(id)
-                    "unwrap" -> scene.uv.unwrapSlim(id)
-                    "smart" -> scene.uv.smartProject(id)
-                    "pack" -> scene.uv.packUdim(id)
+                    "seams" -> scene.uv.autoSeams(id, angleDeg = prefs.angleLimitDeg)
+                    "mark-seam" -> scene.uv.markSelectedSeams(id, seam = true)
+                    "clear-seam" -> scene.uv.markSelectedSeams(id, seam = false)
+                    "unwrap" -> scene.uv.unwrapSlim(id, iterations = prefs.relaxIterations, margin = prefs.islandMargin)
+                    "lscm" -> scene.uv.unwrapLscm(id, margin = prefs.islandMargin, relaxIters = prefs.relaxIterations)
+                    "smart" -> scene.uv.smartProject(id, angleLimitRad = angleRad, margin = prefs.islandMargin)
+                    "box" -> scene.uv.projectBox(id)
+                    "cylinder" -> scene.uv.projectCylindrical(id)
+                    "sphere" -> scene.uv.projectSpherical(id)
+                    "reset" -> scene.uv.resetUvs(id)
+                    "orient" -> scene.uv.orientSelected(id)
+                    "avg-scale" -> scene.uv.averageIslandsScale(id)
+                    "relax" -> scene.uv.relaxUvs(id, iterations = prefs.relaxIterations)
+                    "pack" -> scene.uv.packUdim(id, tileCount = prefs.udimTiles, margin = prefs.islandMargin)
                 }
             }
+            doc.actions.recordKernelUndo(label, id)
             doc.announce(label)
             refreshUvPreview()
             doc.requestRender()
@@ -907,11 +950,19 @@ class Ditto3dStudioActions internal constructor(internal val doc: Ditto3dDocumen
     fun refreshUvPreview() {
         val id = doc.state.activeObjectId ?: return
         val backdrop = doc.texturesByMesh[id]?.firstOrNull()?.baseColor
+        val prefs = doc.state.uvPrefs
+        val autoUnwrap = doc.state.macroMode == MacroMode.Uv
         doc.context.scope.launch {
-            val bitmap = doc.actor.runOnKernel { scene ->
-                val uvOverlay = scene.surface.syncUvOverlay(id)
-                UvCanvasRenderer.render(UV_PREVIEW_PX, uvOverlay, backdrop)
+            val (snap, bitmap) = doc.actor.runOnKernel { scene ->
+                var uvOverlay = scene.surface.syncUvOverlay(id)
+                if (autoUnwrap && uvOverlay.edgeCount == 0) {
+                    val angleRad = (prefs.angleLimitDeg * kotlin.math.PI / 180.0).toFloat()
+                    scene.uv.smartProject(id, angleLimitRad = angleRad, margin = prefs.islandMargin)
+                    uvOverlay = scene.surface.syncUvOverlay(id)
+                }
+                uvOverlay.toSnapshot() to UvCanvasRenderer.render(UV_PREVIEW_PX, uvOverlay, backdrop)
             }
+            doc.uvOverlaySnapshot = snap
             doc.uvBitmap = bitmap
         }
     }

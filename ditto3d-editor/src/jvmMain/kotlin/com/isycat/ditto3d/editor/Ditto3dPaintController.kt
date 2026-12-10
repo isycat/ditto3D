@@ -1,5 +1,6 @@
 package com.isycat.ditto3d.editor
 
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateMapOf
 import com.isycat.ditto3d.core.FillLayerConfig
 import com.isycat.ditto3d.core.PaintBrushState
@@ -7,6 +8,7 @@ import com.isycat.ditto3d.core.PaintToolKind
 import com.isycat.ditto3d.core.Vec3
 import com.isycat.ditto3d.kernel.DittoScene
 import com.isycat.ditto3d.kernel.DittoSceneMaterialStack
+import com.isycat.ditto3d.kernel.FalloffCurve
 import com.isycat.ditto3d.kernel.FillValuesParams
 import com.isycat.ditto3d.kernel.MaterialDab3dParams
 import com.isycat.ditto3d.kernel.NativePbrMapBuffers
@@ -17,7 +19,6 @@ import com.isycat.ditto3d.kernel.listLayers
 import com.isycat.ditto3d.kernel.moveLayer
 import com.isycat.ditto3d.kernel.paint3dMaterialDab
 import com.isycat.ditto3d.kernel.polygonFill3d
-import com.isycat.ditto3d.kernel.registerCustomChannel
 import com.isycat.ditto3d.kernel.removeLayer
 import com.isycat.ditto3d.kernel.setFillPbrMaps
 import com.isycat.ditto3d.kernel.setFillValues
@@ -41,19 +42,30 @@ internal class Ditto3dPaintController(internal val doc: Ditto3dDocument) {
     private val stacks = HashMap<Long, DittoSceneMaterialStack>()
     private val reusableTextures = HashMap<Long, PbrTextureSet>()
     private val cachedMaterialMaps = HashMap<String, NativePbrMapBuffers>()
+    private val uvTopologyKey = HashMap<Long, Pair<Long, Int>>()
     private val mapArena: Arena = Arena.ofAuto()
     internal val fillConfigs = mutableStateMapOf<Int, FillLayerConfig>()
-    internal val customChannels = ArrayList<String>()
-
-    fun customChannelNames(): List<String> = customChannels.toList()
+    internal val customChannels = mutableStateListOf<String>()
 
     fun fillConfigFor(layerId: Int): FillLayerConfig = fillConfigs[layerId] ?: FillLayerConfig()
 
     fun ensureStackSync(scene: DittoScene, meshId: Long): DittoSceneMaterialStack {
-        // Ensure mesh has UV0 so 3D painting works immediately on primitives and dyntopo meshes.
-        if (scene.surface.syncUvOverlay(meshId).edgeCount == 0) {
-            scene.uv.smartProject(meshId)
-            scene.surface.syncSurfaceRenderView(meshId)
+        // Re-unwrap automatically when UV0 is missing OR after Dyntopo/Edit topology changes
+        // so sculpted triangles never inherit stale/zero UVs and painting stays 1:1 aligned.
+        val srvBefore = scene.surface.syncSurfaceRenderView(meshId)
+        val topoKey = srvBefore.generations.topology to srvBefore.triCount
+        val prevKey = uvTopologyKey[meshId]
+        val needsUnwrap = scene.surface.syncUvOverlay(meshId).edgeCount == 0 ||
+            (prevKey != null && prevKey != topoKey)
+        if (needsUnwrap) {
+            scene.uv.smartProject(meshId, angleLimitRad = SMART_ANGLE_RAD, margin = SMART_MARGIN)
+            val srvAfter = scene.surface.syncSurfaceRenderView(meshId)
+            uvTopologyKey[meshId] = srvAfter.generations.topology to srvAfter.triCount
+            doc.directMeshInputs = doc.directMeshInputs.map { input ->
+                if (input.id == meshId) input.copy(surfaceView = srvAfter) else input
+            }
+        } else if (prevKey == null) {
+            uvTopologyKey[meshId] = topoKey
         }
         return stacks.getOrPut(meshId) {
             val stack = scene.studio.createMaterialStack(PAINT_TEX_SIZE, PAINT_TEX_SIZE)
@@ -86,11 +98,12 @@ internal class Ditto3dPaintController(internal val doc: Ditto3dDocument) {
         val brush = doc.state.paintBrush
         val pen = Ditto3dPreferencesPages.penPrefs
         val effectiveRadius = brush.radius * pen.radiusMultiplier(pressure, isStylus)
-        val effectiveStrength = (brush.strength * pen.strengthMultiplier(pressure, isStylus)).coerceIn(MIN_PAINT_STRENGTH, 1f)
+        val effectiveStrength = (brush.strength * brush.flow * pen.strengthMultiplier(pressure, isStylus)).coerceIn(MIN_PAINT_STRENGTH, 1f)
         val effectiveAlpha = pen.opacityMultiplier(pressure, isStylus).coerceIn(MIN_PAINT_STRENGTH, 1f)
         val useEraser = brush.tool == PaintToolKind.Eraser || (isEraser && pen.autoSwitchEraser)
         val layerId = resolvePaintableLayerId(stack)
         val sym = brush.effectiveSymmetry(doc.state.sceneSymmetry)
+        val falloff = FalloffCurve.entries.getOrElse(brush.falloffOrdinal) { FalloffCurve.Smooth }
         val dabParams = PaintDab3dParams(
             layerId = layerId,
             cx = hitPos.x,
@@ -106,6 +119,7 @@ internal class Ditto3dPaintController(internal val doc: Ditto3dDocument) {
             height = brush.height,
             radius = effectiveRadius,
             strength = effectiveStrength,
+            falloff = falloff,
             symmetryMask = sym.axisMask,
             eraser = useEraser,
             recordUndo = recordUndo,
@@ -149,17 +163,22 @@ internal class Ditto3dPaintController(internal val doc: Ditto3dDocument) {
         val base = set.baseColor
         val w = base?.width ?: MAT_MAP_SIZE
         val h = base?.height ?: MAT_MAP_SIZE
-        val count = w * h
-        val baseSeg = copyPixelsOffHeap(base?.pixels, count, DEFAULT_GREY_ARGB)
-        val aormSeg = copyPixelsOffHeap(set.aorm?.pixels, count, DEFAULT_AORM_ARGB)
-        val emSeg = copyPixelsOffHeap(set.emissive?.pixels, count, OPAQUE_ALPHA)
+        val baseSeg = copyPixelsOffHeapFlippedY(base?.pixels, w, h, DEFAULT_GREY_ARGB)
+        val aormSeg = copyPixelsOffHeapFlippedY(set.aorm?.pixels, w, h, DEFAULT_AORM_ARGB)
+        val emSeg = copyPixelsOffHeapFlippedY(set.emissive?.pixels, w, h, OPAQUE_ALPHA)
         return NativePbrMapBuffers(w, h, baseSeg, aormSeg, emSeg)
     }
 
-    private fun copyPixelsOffHeap(pixels: IntArray?, count: Int, fallback: Int): MemorySegment {
+    // MaterialLayerStack stores v=0 at row 0 (bottom-up), while Texture2D is top-down (v=1 at row 0).
+    private fun copyPixelsOffHeapFlippedY(pixels: IntArray?, w: Int, h: Int, fallback: Int): MemorySegment {
+        val count = w * h
         val seg = mapArena.allocate(ValueLayout.JAVA_INT, count.toLong())
         if (pixels != null && pixels.size >= count) {
-            MemorySegment.copy(pixels, 0, seg, ValueLayout.JAVA_INT, 0L, count)
+            for (y in 0 until h) {
+                val srcOff = (h - 1 - y) * w
+                val dstByte = (y * w).toLong() * BYTES_PER_RGBA
+                MemorySegment.copy(pixels, srcOff, seg, ValueLayout.JAVA_INT, dstByte, w)
+            }
         } else {
             for (i in 0 until count) seg.set(ValueLayout.JAVA_INT, i.toLong() * BYTES_PER_RGBA, fallback)
         }
@@ -194,7 +213,10 @@ internal class Ditto3dPaintController(internal val doc: Ditto3dDocument) {
             }
             doc.materialLayers = layers
             doc.attachMeshTexture(meshId, tex)
-            if (announceLabel.isNotBlank()) doc.announce(announceLabel)
+            if (announceLabel.isNotBlank()) {
+                recordPaintEdit(meshId, announceLabel)
+                doc.announce(announceLabel)
+            }
             doc.studio.refreshUvPreview()
         }
     }
@@ -238,7 +260,7 @@ internal class Ditto3dPaintController(internal val doc: Ditto3dDocument) {
         )
     }
 
-    private fun packStackTextures(meshId: Long, stack: DittoSceneMaterialStack): PbrTextureSet {
+    internal fun packStackTextures(meshId: Long, stack: DittoSceneMaterialStack): PbrTextureSet {
         val w = stack.width
         val h = stack.height
         val count = w * h
@@ -257,20 +279,27 @@ internal class Ditto3dPaintController(internal val doc: Ditto3dDocument) {
         val aormTex = set.aorm ?: Texture2D(w, h, IntArray(count))
         val basePixels = baseTex.pixels
         val aormPixels = aormTex.pixels
-        for (i in 0 until count) {
-            val o = i * BYTES_PER_RGBA
-            if (o + ALPHA_BYTE_OFFSET < baseRgba.size) {
-                val r = baseRgba[o].toInt() and BYTE_MASK
-                val g = baseRgba[o + 1].toInt() and BYTE_MASK
-                val b = baseRgba[o + 2].toInt() and BYTE_MASK
-                basePixels[i] = OPAQUE_ALPHA or (r shl SHIFT_RED) or (g shl SHIFT_GREEN) or b
-            } else {
-                basePixels[i] = DEFAULT_GREY_ARGB
+        // Flip Y on pack: MaterialLayerStack stores v=0 at row 0 (bottom-up), while GpuViewportShaders
+        // and UvEditorCanvas sample Texture2D top-down (v=1 at row 0).
+        for (y in 0 until h) {
+            val srcRow = (h - 1 - y) * w
+            val dstRow = y * w
+            for (x in 0 until w) {
+                val dstIdx = dstRow + x
+                val o = (srcRow + x) * BYTES_PER_RGBA
+                if (o + ALPHA_BYTE_OFFSET < baseRgba.size) {
+                    val r = baseRgba[o].toInt() and BYTE_MASK
+                    val g = baseRgba[o + 1].toInt() and BYTE_MASK
+                    val b = baseRgba[o + 2].toInt() and BYTE_MASK
+                    basePixels[dstIdx] = OPAQUE_ALPHA or (r shl SHIFT_RED) or (g shl SHIFT_GREEN) or b
+                } else {
+                    basePixels[dstIdx] = DEFAULT_GREY_ARGB
+                }
+                val ao = if (o < aoRgba.size) aoRgba[o].toInt() and BYTE_MASK else BYTE_MASK
+                val rough = if (o < roughRgba.size) roughRgba[o].toInt() and BYTE_MASK else DEFAULT_ROUGH_BYTE
+                val metal = if (o < metalRgba.size) metalRgba[o].toInt() and BYTE_MASK else 0
+                aormPixels[dstIdx] = OPAQUE_ALPHA or (ao shl SHIFT_RED) or (rough shl SHIFT_GREEN) or metal
             }
-            val ao = if (o < aoRgba.size) aoRgba[o].toInt() and BYTE_MASK else BYTE_MASK
-            val rough = if (o < roughRgba.size) roughRgba[o].toInt() and BYTE_MASK else DEFAULT_ROUGH_BYTE
-            val metal = if (o < metalRgba.size) metalRgba[o].toInt() and BYTE_MASK else 0
-            aormPixels[i] = OPAQUE_ALPHA or (ao shl SHIFT_RED) or (rough shl SHIFT_GREEN) or metal
         }
         baseTex.bumpRevision()
         aormTex.bumpRevision()
@@ -280,6 +309,8 @@ internal class Ditto3dPaintController(internal val doc: Ditto3dDocument) {
     internal companion object {
         const val PAINT_TEX_SIZE = 512
         const val MAT_MAP_SIZE = 128
+        const val SMART_ANGLE_RAD = 0.95f
+        const val SMART_MARGIN = 0.02f
         const val KIND_PAINT = 1
         const val CH_BASE_COLOR = 0
         const val CH_METALLIC = 1
@@ -370,13 +401,18 @@ internal fun Ditto3dPaintController.addPaintLayer() {
 
 internal fun Ditto3dPaintController.toggleLayerVisible(layerId: Int) {
     val cur = doc.materialLayers.firstOrNull { it.id == layerId } ?: return
+    val nextVis = !cur.visible
+    doc.materialLayers = doc.materialLayers.map { if (it.id == layerId) it.copy(visible = nextVis) else it }
     mutateActiveStack("") { stack ->
-        stack.setLayerProps(layerId, visible = !cur.visible, opacity = cur.opacity, blendMode = cur.blendMode)
+        stack.setLayerProps(layerId, visible = nextVis, opacity = cur.opacity, blendMode = cur.blendMode)
     }
 }
 
 internal fun Ditto3dPaintController.updateLayerProps(layerId: Int, opacity: Float, blendMode: Int) {
     val cur = doc.materialLayers.firstOrNull { it.id == layerId } ?: return
+    doc.materialLayers = doc.materialLayers.map {
+        if (it.id == layerId) it.copy(opacity = opacity, blendMode = blendMode) else it
+    }
     mutateActiveStack("") { stack ->
         stack.setLayerProps(layerId, visible = cur.visible, opacity = opacity, blendMode = blendMode)
     }
@@ -403,11 +439,4 @@ internal fun Ditto3dPaintController.removeLayer(layerId: Int) {
 
 internal fun Ditto3dPaintController.moveLayer(fromIdx: Int, toIdx: Int) {
     mutateActiveStack("") { stack -> stack.moveLayer(fromIdx, toIdx) }
-}
-
-internal fun Ditto3dPaintController.registerCustomChannel(name: String) {
-    val trimmed = name.trim()
-    if (trimmed.isEmpty()) return
-    if (trimmed !in customChannels) customChannels.add(trimmed)
-    mutateActiveStack("Channel: $trimmed") { stack -> stack.registerCustomChannel(trimmed) }
 }

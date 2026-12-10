@@ -222,6 +222,7 @@ data class BrushPreferencesState(
     val pressureAffectsStrength: Boolean = true,
     val lazyMouseSmoothing: Float = 0.2f,
     val strokeSpacing: Float = 0.18f,
+    val frontFacesOnly: Boolean = true,
     val symmetryX: Boolean = false,
     val symmetryY: Boolean = false,
     val symmetryZ: Boolean = false,
@@ -248,6 +249,10 @@ data class PaintBrushState(
     val tool: PaintToolKind = PaintToolKind.Brush,
     val radius: Float = 0.30f,
     val strength: Float = 0.85f,
+    val flow: Float = 1.0f,
+    val spacing: Float = 0.12f,
+    val falloffOrdinal: Int = 0,
+    val frontFacesOnly: Boolean = true,
     val baseR: Float = 0.74f,
     val baseG: Float = 0.69f,
     val baseB: Float = 0.94f,
@@ -286,6 +291,28 @@ data class FillLayerConfig(
     val roughness: Float = 0.48f,
     val height: Float = 0f,
     val tiling: Float = 1.0f,
+)
+
+enum class UvToolKind {
+    Select,
+    Move,
+    Rotate,
+    Scale,
+}
+
+enum class UvBackdropMode {
+    Checker,
+    Texture,
+    None,
+}
+
+data class UvPreferencesState(
+    val activeTool: UvToolKind = UvToolKind.Select,
+    val backdrop: UvBackdropMode = UvBackdropMode.Checker,
+    val angleLimitDeg: Float = 55f,
+    val islandMargin: Float = 0.02f,
+    val relaxIterations: Int = 6,
+    val udimTiles: Int = 1,
 )
 
 data class InterchangePreferencesState(

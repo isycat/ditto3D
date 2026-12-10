@@ -4,6 +4,9 @@ import com.isycat.ditto3d.core.OrbitCamera
 import com.isycat.ditto3d.core.ShadingMode
 import com.isycat.ditto3d.core.Vec3
 import com.isycat.ditto3d.kernel.DittoScene
+import com.isycat.ditto3d.kernel.MaterialDab3dParams
+import com.isycat.ditto3d.kernel.PaintDab3dParams
+import com.isycat.ditto3d.kernel.paint3dMaterialDab
 import java.nio.file.Files
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -80,6 +83,97 @@ class ViewportRendererTest {
                 assertNoAormOrangeLeak(frame2, "frame2 paint dab revision bump")
             }
         }
+    }
+
+    @Test
+    fun gpu3dPaintDabLandsAtExactFrontCenterOfRenderedSphere() {
+        DittoScene.open().use { scene ->
+            val sphereId = scene.primitives.createIcosphere(1.2f, subdivisions = 3)
+            scene.uv.smartProject(sphereId, angleLimitRad = 0.95f, margin = 0.02f)
+            val surface = scene.surface.syncSurfaceRenderView(sphereId)
+            val pbr = paintRedFrontDabTexture(scene, sphereId, size = 256)
+            val req = ViewportRenderRequest(
+                width = 160,
+                height = 160,
+                camera = OrbitCamera(yawRad = 0f, pitchRad = 0f, distance = 3.2f),
+                meshes = listOf(RenderMeshInput(sphereId, surface, selected = false, materialTextures = listOf(pbr))),
+                shading = ShadingMode.StudioPbr,
+                showGrid = false,
+            )
+            GpuViewportRenderer().use { gpu ->
+                assertFrontCenterRedAndSideGrey(gpu.renderToImageBitmap(req))
+            }
+        }
+    }
+
+    private fun paintRedFrontDabTexture(scene: DittoScene, sphereId: Long, size: Int): PbrTextureSet =
+        scene.studio.createMaterialStack(size, size).use { stack ->
+            stack.addFillLayer(0.72f, 0.72f, 0.75f, metallic = 0f, roughness = 0.48f)
+            val paintLayerId = stack.addPaintLayer()
+            val hits = stack.paint3dMaterialDab(
+                sphereId,
+                MaterialDab3dParams(
+                    dab = PaintDab3dParams(
+                        layerId = paintLayerId,
+                        cx = 0f,
+                        cy = 0f,
+                        cz = 1.2f,
+                        channelMask = 1,
+                        r = 0.95f,
+                        g = 0.06f,
+                        b = 0.06f,
+                        a = 1f,
+                        metallic = 0f,
+                        roughness = 0.4f,
+                        height = 0.5f,
+                        radius = 0.35f,
+                        strength = 1f,
+                    ),
+                ),
+            )
+            assertTrue(hits > 0, "Expected 3D dab at front of sphere to hit pixels")
+            stack.evaluateDirty()
+            PbrTextureSet(
+                baseColor = Texture2D(size, size, unpackFlippedRgba(stack.packChannelRgba8(0, srgb = true), size)),
+                aorm = Texture2D(size, size, IntArray(size * size) { 0xFFFF7A00.toInt() }),
+            )
+        }
+
+    private fun unpackFlippedRgba(rgba: ByteArray, size: Int): IntArray {
+        val pixels = IntArray(size * size)
+        for (y in 0 until size) {
+            val srcRow = (size - 1 - y) * size
+            val dstRow = y * size
+            for (x in 0 until size) {
+                val o = (srcRow + x) * 4
+                val r = rgba[o].toInt() and 0xFF
+                val g = rgba[o + 1].toInt() and 0xFF
+                val b = rgba[o + 2].toInt() and 0xFF
+                pixels[dstRow + x] = (0xFF shl 24) or (r shl 16) or (g shl 8) or b
+            }
+        }
+        return pixels
+    }
+
+    private fun assertFrontCenterRedAndSideGrey(frame: androidx.compose.ui.graphics.ImageBitmap) {
+        val buf = IntArray(frame.width * frame.height)
+        frame.readPixels(buf)
+        val centerPx = buf[(frame.height / 2) * frame.width + (frame.width / 2)]
+        val cr = (centerPx ushr 16) and 0xFF
+        val cg = (centerPx ushr 8) and 0xFF
+        val cb = centerPx and 0xFF
+        assertTrue(
+            cr > cg + 80 && cr > cb + 80,
+            "Center of rendered sphere must be painted red at exact brush hit, got RGB=($cr,$cg,$cb)",
+        )
+        val sidePx = buf[(frame.height / 2) * frame.width + (frame.width / 2 - 42)]
+        val sr = (sidePx ushr 16) and 0xFF
+        val sg = (sidePx ushr 8) and 0xFF
+        val sb = sidePx and 0xFF
+        assertTrue(
+            kotlin.math.abs(sr - sb) < 35,
+            "Unpainted side of sphere must stay neutral grey, got RGB=($sr,$sg,$sb)",
+        )
     }
 
     private fun assertNoAormOrangeLeak(bitmap: androidx.compose.ui.graphics.ImageBitmap, phase: String) {

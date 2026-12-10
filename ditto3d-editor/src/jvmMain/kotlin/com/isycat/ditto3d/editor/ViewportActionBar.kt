@@ -3,6 +3,7 @@ package com.isycat.ditto3d.editor
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
@@ -42,8 +43,8 @@ private val BAR_CORNER = 12.dp
 private val TOOL_BUTTON_SIZE = 34.dp
 private val TOOL_ICON_SIZE = 18.dp
 private val DIVIDER_HEIGHT = 24.dp
-private val HOLD_MARK_SIZE = 8.dp
-private val HOLD_MARK_INSET = 1.dp
+private val HOLD_MARK_SIZE = 6.dp
+private val HOLD_MARK_INSET = 2.dp
 private val HOLD_MARK_REACH = 14.dp
 private val HOLD_CORNER_SHAPE = GenericShape { size, _ ->
     moveTo(size.width, 0f)
@@ -121,14 +122,18 @@ private fun HoldMenuBarButton(icon: ImageVector, tooltip: String, selected: Bool
             modifier = Modifier
                 .align(Alignment.BottomEnd)
                 .size(HOLD_MARK_REACH)
-                .clickable(onClick = { open = true }),
+                .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null,
+                    onClick = { open = true },
+                ),
         ) {
             Box(
                 modifier = Modifier
                     .align(Alignment.BottomEnd)
                     .padding(HOLD_MARK_INSET)
                     .size(HOLD_MARK_SIZE)
-                    .background(colors.borderStrong, HOLD_CORNER_SHAPE),
+                    .background(colors.textMuted.copy(alpha = 0.75f), HOLD_CORNER_SHAPE),
             )
         }
         if (open) {
