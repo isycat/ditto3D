@@ -38,6 +38,7 @@ dependencies {
     implementation(libs.toolkit.files)
     implementation(libs.toolkit.bugs)
     implementation(libs.toolkit.crash)
+    implementation(libs.hid4java)
     runtimeOnly(skikoRuntime)
 
     testImplementation(kotlin("test"))

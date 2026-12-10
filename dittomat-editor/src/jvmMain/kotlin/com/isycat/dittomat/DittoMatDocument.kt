@@ -63,6 +63,9 @@ class DittoMatDocument(
     var channelSolo: PbrChannelSolo by mutableStateOf(PbrChannelSolo.Lit)
         internal set
 
+    var customSoloChannel: String? by mutableStateOf(null)
+        internal set
+
     var camera: OrbitCamera by mutableStateOf(OrbitCamera(distance = PREVIEW_CAMERA_DIST))
         internal set
 
@@ -114,8 +117,9 @@ class DittoMatDocument(
     }
 
     fun setSolo(solo: PbrChannelSolo) {
+        customSoloChannel = null
         channelSolo = solo
-        requestPreviewRender()
+        recomputeMaterial()
     }
 
     fun updateCamera(transform: (OrbitCamera) -> OrbitCamera) {
@@ -180,11 +184,6 @@ class DittoMatDocument(
         applyDataEdit("Edit Material Layer", data.copy(layers = updated), id)
     }
 
-    fun toggleLayerVisible(id: String) {
-        val updated = mapMatLayer(data.layers, id) { it.copy(visible = !it.visible) }
-        applyDataEdit("Toggle Layer Visibility", data.copy(layers = updated), selectedLayerId)
-    }
-
     fun exportSelectedSmartGroup(): DittoMatData {
         val chosen = selectedLayerId?.let { data.extractSmartGroup(it) }
             ?: data.asSmartGroupMaterial("${data.name} Smart Group")
@@ -194,7 +193,7 @@ class DittoMatDocument(
         return chosen
     }
 
-    private fun applyDataEdit(label: String, next: DittoMatData, nextSelected: String?) {
+    internal fun applyDataEdit(label: String, next: DittoMatData, nextSelected: String?) {
         val prev = data
         val prevSelected = selectedLayerId
         undo.perform(
@@ -215,13 +214,14 @@ class DittoMatDocument(
         )
     }
 
-    private fun recomputeMaterial() {
+    internal fun recomputeMaterial() {
         val snapshot = data
+        val customSolo = customSoloChannel
         context.scope.launch {
-            val tex = actor.runOnKernel { DittoMatEvaluator.evaluate(snapshot) }
+            val tex = actor.runOnKernel { DittoMatEvaluator.evaluate(snapshot, soloCustomChannel = customSolo) }
             evaluatedTextures = tex
             DittoMatRegistry.register(snapshot)
-            onLiveChanged(snapshot, tex)
+            if (customSolo == null) onLiveChanged(snapshot, tex)
             requestPreviewRender()
         }
     }
@@ -300,4 +300,41 @@ private fun mapMatLayer(layers: List<MatLayer>, id: String, fn: (MatLayer) -> Ma
         layer.children.isNotEmpty() -> layer.copy(children = mapMatLayer(layer.children, id, fn))
         else -> layer
     }
+}
+
+private fun removeMatLayer(layers: List<MatLayer>, id: String): List<MatLayer> = layers.mapNotNull { layer ->
+    when {
+        layer.id == id -> null
+        layer.children.isNotEmpty() -> layer.copy(children = removeMatLayer(layer.children, id))
+        else -> layer
+    }
+}
+
+fun DittoMatDocument.toggleLayerVisible(id: String) {
+    val updated = mapMatLayer(data.layers, id) { it.copy(visible = !it.visible) }
+    applyDataEdit("Toggle Layer Visibility", data.copy(layers = updated), selectedLayerId)
+}
+
+fun DittoMatDocument.setCustomSolo(name: String?) {
+    customSoloChannel = name
+    if (name != null) channelSolo = PbrChannelSolo.BaseColor
+    recomputeMaterial()
+}
+
+fun DittoMatDocument.addCustomChannel(name: String) {
+    val trimmed = name.trim()
+    if (trimmed.isEmpty() || data.customChannels.any { it.name.equals(trimmed, ignoreCase = true) }) return
+    applyDataEdit("Add Channel $trimmed", data.copy(customChannels = data.customChannels + CustomChannelDef(trimmed)), selectedLayerId)
+}
+
+fun DittoMatDocument.removeSelectedLayer() {
+    val id = selectedLayerId ?: return
+    val next = removeMatLayer(data.layers, id)
+    applyDataEdit("Delete Layer", data.copy(layers = next), next.firstOrNull()?.id)
+}
+
+fun DittoMatDocument.duplicateSelectedLayer() {
+    val src = selectedLayer() ?: return
+    val copy = src.copy(id = "layer-dup-${System.nanoTime()}", name = "${src.name} Copy")
+    applyDataEdit("Duplicate ${src.name}", data.copy(layers = data.layers + copy), copy.id)
 }

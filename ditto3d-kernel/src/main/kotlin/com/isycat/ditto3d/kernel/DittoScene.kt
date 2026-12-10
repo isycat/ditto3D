@@ -425,7 +425,7 @@ fun DittoSceneEdit.deleteSelectedFaces(meshId: Long): EditResult = Arena.ofConfi
 fun DittoSceneEdit.translateSelected(meshId: Long, dx: Float, dy: Float, dz: Float): Int =
     scene.native.dmEditTranslateSelected.invokeExact(scene.scenePtr, meshId, dx, dy, dz) as Int
 
-class DittoSceneSculpt internal constructor(private val scene: DittoScene) {
+class DittoSceneSculpt internal constructor(internal val scene: DittoScene) {
     private val brushStruct: MemorySegment = scene.scratchArena.allocate(DittoMeshNative.BRUSH_PARAMS_LAYOUT)
 
     fun beginStroke(meshId: Long, kind: BrushKind, cx: Float, cy: Float, cz: Float) {

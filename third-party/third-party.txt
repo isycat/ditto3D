@@ -45,6 +45,7 @@ lib | libmoonshine-audio.so libmoonshine-audio.dylib moonshine-audio.dll moonshi
 
 # JNA, which moonshine takes under the Apache licence of the two it offers, and the libffi its native library holds.
 lib | jna-*.jar jna-platform-*.jar | Java Native Access, with libffi (Anthony Green, Red Hat, Inc and others) | Apache-2.0 MIT | https://github.com/java-native-access/jna | jna/jna.txt Apache-2.0.txt jna/libffi.txt
+lib | hid4java-*.jar | hid4java (Gary Rowe) for USB HID SpaceMouse input | MIT | https://github.com/gary-rowe/hid4java | hid4java.txt
 
 lib | asm-*.jar | ASM (INRIA, France Telecom) | BSD-3-Clause | https://asm.ow2.io | asm.txt
 lib | commonmark-*.jar | commonmark-java (Atlassian Pty Ltd) | BSD-2-Clause | https://github.com/commonmark/commonmark-java | commonmark.txt

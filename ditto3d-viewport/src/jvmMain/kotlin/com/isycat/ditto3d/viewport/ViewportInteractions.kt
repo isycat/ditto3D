@@ -1,10 +1,27 @@
 package com.isycat.ditto3d.viewport
 
+import com.isycat.ditto3d.core.Flight
+import com.isycat.ditto3d.core.SixAxis
+import com.isycat.ditto3d.core.Vec3
+
+/** Governs what an unmodified left-button drag in the viewport performs. */
+enum class LeftDragMode {
+    /** Matches dittoCAD Object mode: left-drag orbits, middle/right-drag pans. */
+    Orbit,
+
+    /** Sculpt / Paint mode: left-drag starting on mesh strokes; left-drag on void orbits. */
+    SculptOrOrbit,
+
+    /** Edit mode (Vertex / Edge / Face): left-drag on gizmo transforms; elsewhere draws box select. */
+    BoxSelect,
+}
+
 /** Coalesced per-frame drag payload for primary viewport drags (sculpting, painting, and gizmos). */
 data class ViewportDragEvent(val normX: Float, val normY: Float, val dxPx: Float, val dyPx: Float, val shift: Boolean, val ctrl: Boolean)
 
 /**
- * Interactive viewport callback bundle for navigation, picking, continuous sculpting/gizmo drags,
+ * Interactive viewport callback bundle for dittoCAD-identical navigation, orbit-pivot locking,
+ * SpaceMouse flight, picking, marquee box selection, continuous sculpting/painting/gizmo drags,
  * right-click context menus, and surface hover cursor updates.
  */
 data class ViewportInteractions(
@@ -14,11 +31,20 @@ data class ViewportInteractions(
     val onZoom: (factor: Float) -> Unit,
     val onLookFrom: (CubeView) -> Unit,
     val onSpinQuarter: (Int) -> Unit,
+    val onOrbitStart: (normX: Float, normY: Float) -> Unit = { _, _ -> },
+    val onPanStart: (normX: Float, normY: Float) -> Unit = { _, _ -> },
+    val onPanPixels: ((dxPx: Float, dyPx: Float, heightPx: Int) -> Unit)? = null,
+    val onViewDragEnd: () -> Unit = {},
     val onZoomAt: ((factor: Float, normX: Float, normY: Float) -> Unit)? = null,
+    val onSpaceMouseFly: ((motion: SixAxis, seconds: Double, pivot: Vec3, flight: Flight) -> Unit)? = null,
+    val findSpaceMousePivot: (() -> Vec3)? = null,
     val onPrimaryPick: (normX: Float, normY: Float, shift: Boolean) -> Unit = { _, _, _ -> },
     val onPrimaryPress: (normX: Float, normY: Float, shift: Boolean, ctrl: Boolean, alt: Boolean) -> Unit = { _, _, _, _, _ -> },
     val onPrimaryDrag: (ViewportDragEvent) -> Unit = {},
     val onPrimaryRelease: (normX: Float, normY: Float, wasDrag: Boolean) -> Unit = { _, _, _ -> },
+    val isPrimaryToolDragActive: () -> Boolean = { false },
+    val onBoxSelect: (startX: Float, startY: Float, endX: Float, endY: Float, shift: Boolean, ctrl: Boolean) -> Unit =
+        { _, _, _, _, _, _ -> },
     val onHover: (normX: Float, normY: Float) -> Unit = { _, _ -> },
     val onHoverExit: () -> Unit = {},
     val onSecondaryClick: (pxX: Float, pxY: Float) -> Unit = { _, _ -> },

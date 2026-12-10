@@ -13,7 +13,7 @@ class Ditto3dDocumentType : FileDocumentType {
 
     override val name: String get() = Ditto3dStrings.documentTypeName()
 
-    override val icon: ImageVector get() = Icons.Model
+    override val icon: ImageVector get() = Ditto3dActionIcons.brandMark
 
     override val extensions: List<String> = listOf("d3d")
 
@@ -31,5 +31,5 @@ class Ditto3dDocumentType : FileDocumentType {
     }
 
     override fun new(context: DocumentContext): EditorDocument =
-        Ditto3dDocument.createEmpty(context).also { it.loadInitialPrimitive("cube") }
+        Ditto3dDocument.createEmpty(context).also { it.loadInitialPrimitive("icosphere") }
 }

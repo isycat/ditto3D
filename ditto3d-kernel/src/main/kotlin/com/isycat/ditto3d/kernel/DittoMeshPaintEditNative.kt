@@ -1,0 +1,224 @@
+package com.isycat.ditto3d.kernel
+
+import java.lang.foreign.FunctionDescriptor
+import java.lang.foreign.Linker
+import java.lang.foreign.SymbolLookup
+import java.lang.foreign.ValueLayout
+import java.lang.invoke.MethodHandle
+
+/**
+ * Panama FFM downcalls for Edit Mode dissolve/selection/transform, Sculpt filters/masks/flood-fill,
+ * and Substance-grade 3D multi-channel material stack painting, masks, layer management, and custom channels.
+ */
+class DittoMeshPaintEditNative internal constructor(private val linker: Linker, private val lookup: SymbolLookup) {
+    private fun downcall(name: String, descriptor: FunctionDescriptor): MethodHandle = linker.downcallHandle(
+        lookup.find(name).orElseThrow { UnsatisfiedLinkError("Missing dittomesh symbol: $name") },
+        descriptor,
+    )
+
+    // Edit Mode dissolve, collapse, mat4 transform & selection traversal
+    val dmEditDissolveSelectedVertices: MethodHandle = downcall(
+        "dm_edit_dissolve_selected_vertices",
+        FunctionDescriptor.of(DittoMeshNative.EDIT_RESULT_LAYOUT, ValueLayout.ADDRESS, ValueLayout.JAVA_LONG),
+    )
+    val dmEditDissolveSelectedEdges: MethodHandle = downcall(
+        "dm_edit_dissolve_selected_edges",
+        FunctionDescriptor.of(DittoMeshNative.EDIT_RESULT_LAYOUT, ValueLayout.ADDRESS, ValueLayout.JAVA_LONG),
+    )
+    val dmEditDissolveSelectedFaces: MethodHandle = downcall(
+        "dm_edit_dissolve_selected_faces",
+        FunctionDescriptor.of(DittoMeshNative.EDIT_RESULT_LAYOUT, ValueLayout.ADDRESS, ValueLayout.JAVA_LONG),
+    )
+    val dmEditCollapseSelectedEdges: MethodHandle = downcall(
+        "dm_edit_collapse_selected_edges",
+        FunctionDescriptor.of(DittoMeshNative.EDIT_RESULT_LAYOUT, ValueLayout.ADDRESS, ValueLayout.JAVA_LONG),
+    )
+    val dmEditTransformMat4: MethodHandle = downcall(
+        "dm_edit_transform_mat4",
+        FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.JAVA_LONG, ValueLayout.ADDRESS),
+    )
+    val dmSelectInvert: MethodHandle = downcall(
+        "dm_select_invert",
+        FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.JAVA_LONG, ValueLayout.JAVA_INT),
+    )
+    val dmSelectMore: MethodHandle = downcall(
+        "dm_select_more",
+        FunctionDescriptor.of(
+            ValueLayout.JAVA_INT,
+            ValueLayout.ADDRESS,
+            ValueLayout.JAVA_LONG,
+            ValueLayout.JAVA_INT,
+            ValueLayout.JAVA_INT,
+        ),
+    )
+    val dmSelectLess: MethodHandle = downcall(
+        "dm_select_less",
+        FunctionDescriptor.of(
+            ValueLayout.JAVA_INT,
+            ValueLayout.ADDRESS,
+            ValueLayout.JAVA_LONG,
+            ValueLayout.JAVA_INT,
+            ValueLayout.JAVA_INT,
+        ),
+    )
+
+    // Sculpt dyntopo flood fill, fairing & masks
+    val dmSculptDyntopoFloodFill: MethodHandle = downcall(
+        "dm_sculpt_dyntopo_flood_fill",
+        FunctionDescriptor.of(
+            DittoMeshNative.EDIT_RESULT_LAYOUT,
+            ValueLayout.ADDRESS,
+            ValueLayout.JAVA_LONG,
+            ValueLayout.JAVA_FLOAT,
+            ValueLayout.JAVA_INT,
+        ),
+    )
+    val dmSculptMeshFairing: MethodHandle = downcall(
+        "dm_sculpt_mesh_fairing",
+        FunctionDescriptor.of(
+            ValueLayout.JAVA_INT,
+            ValueLayout.ADDRESS,
+            ValueLayout.JAVA_LONG,
+            ValueLayout.JAVA_INT,
+            ValueLayout.JAVA_INT,
+        ),
+    )
+    val dmSculptMaskClear: MethodHandle = downcall(
+        "dm_sculpt_mask_clear",
+        FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.JAVA_LONG),
+    )
+    val dmSculptMaskInvert: MethodHandle = downcall(
+        "dm_sculpt_mask_invert",
+        FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.JAVA_LONG),
+    )
+    val dmSculptMaskSmooth: MethodHandle = downcall(
+        "dm_sculpt_mask_smooth",
+        FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.JAVA_LONG, ValueLayout.JAVA_INT),
+    )
+    val dmSculptMaskByCavity: MethodHandle = downcall(
+        "dm_sculpt_mask_by_cavity",
+        FunctionDescriptor.of(
+            ValueLayout.JAVA_INT,
+            ValueLayout.ADDRESS,
+            ValueLayout.JAVA_LONG,
+            ValueLayout.JAVA_FLOAT,
+            ValueLayout.JAVA_INT,
+        ),
+    )
+
+    // Material Stack 3D painting, smart masks, layer order/removal, undo/redo, custom channels
+    val dmMatStackPaint3dDabEx: MethodHandle = downcall(
+        "dm_mat_stack_paint_3d_dab_ex",
+        FunctionDescriptor.of(
+            ValueLayout.JAVA_INT,
+            ValueLayout.ADDRESS,
+            ValueLayout.ADDRESS,
+            ValueLayout.JAVA_LONG,
+            ValueLayout.JAVA_INT,
+            ValueLayout.JAVA_FLOAT,
+            ValueLayout.JAVA_FLOAT,
+            ValueLayout.JAVA_FLOAT,
+            ValueLayout.JAVA_INT,
+            ValueLayout.JAVA_FLOAT,
+            ValueLayout.JAVA_FLOAT,
+            ValueLayout.JAVA_FLOAT,
+            ValueLayout.JAVA_FLOAT,
+            ValueLayout.JAVA_FLOAT,
+            ValueLayout.JAVA_FLOAT,
+            ValueLayout.JAVA_FLOAT,
+            ValueLayout.JAVA_FLOAT,
+            ValueLayout.JAVA_FLOAT,
+            ValueLayout.JAVA_INT,
+            ValueLayout.JAVA_INT,
+            ValueLayout.JAVA_INT,
+            ValueLayout.JAVA_FLOAT,
+            ValueLayout.JAVA_FLOAT,
+            ValueLayout.JAVA_INT,
+        ),
+    )
+    val dmMatStackPolygonFill3d: MethodHandle = downcall(
+        "dm_mat_stack_polygon_fill_3d",
+        FunctionDescriptor.of(
+            ValueLayout.JAVA_INT,
+            ValueLayout.ADDRESS,
+            ValueLayout.ADDRESS,
+            ValueLayout.JAVA_LONG,
+            ValueLayout.JAVA_INT,
+            ValueLayout.JAVA_INT,
+            ValueLayout.JAVA_INT,
+            ValueLayout.JAVA_INT,
+            ValueLayout.JAVA_INT,
+            ValueLayout.JAVA_FLOAT,
+            ValueLayout.JAVA_FLOAT,
+            ValueLayout.JAVA_FLOAT,
+            ValueLayout.JAVA_FLOAT,
+            ValueLayout.JAVA_FLOAT,
+            ValueLayout.JAVA_FLOAT,
+            ValueLayout.JAVA_FLOAT,
+            ValueLayout.JAVA_FLOAT,
+        ),
+    )
+    val dmMatStackAddMaskCurvature: MethodHandle = downcall(
+        "dm_mat_stack_add_mask_curvature",
+        FunctionDescriptor.of(
+            ValueLayout.JAVA_INT,
+            ValueLayout.ADDRESS,
+            ValueLayout.JAVA_INT,
+            ValueLayout.JAVA_FLOAT,
+            ValueLayout.JAVA_FLOAT,
+            ValueLayout.JAVA_INT,
+            ValueLayout.JAVA_FLOAT,
+            ValueLayout.JAVA_FLOAT,
+            ValueLayout.JAVA_INT,
+            ValueLayout.JAVA_INT,
+            ValueLayout.JAVA_FLOAT,
+        ),
+    )
+    val dmMatStackAddMaskAo: MethodHandle = downcall(
+        "dm_mat_stack_add_mask_ao",
+        FunctionDescriptor.of(
+            ValueLayout.JAVA_INT,
+            ValueLayout.ADDRESS,
+            ValueLayout.JAVA_INT,
+            ValueLayout.JAVA_FLOAT,
+            ValueLayout.JAVA_FLOAT,
+            ValueLayout.JAVA_INT,
+            ValueLayout.JAVA_FLOAT,
+            ValueLayout.JAVA_FLOAT,
+            ValueLayout.JAVA_INT,
+            ValueLayout.JAVA_INT,
+            ValueLayout.JAVA_FLOAT,
+        ),
+    )
+    val dmMatStackRemoveLayer: MethodHandle = downcall(
+        "dm_mat_stack_remove_layer",
+        FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.JAVA_INT),
+    )
+    val dmMatStackMoveLayer: MethodHandle = downcall(
+        "dm_mat_stack_move_layer",
+        FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.JAVA_INT, ValueLayout.JAVA_INT),
+    )
+    val dmMatStackUndo: MethodHandle = downcall(
+        "dm_mat_stack_undo",
+        FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS),
+    )
+    val dmMatStackRedo: MethodHandle = downcall(
+        "dm_mat_stack_redo",
+        FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS),
+    )
+    val dmMatStackRegisterCustomChannel: MethodHandle = downcall(
+        "dm_mat_stack_register_custom_channel",
+        FunctionDescriptor.of(
+            ValueLayout.JAVA_INT,
+            ValueLayout.ADDRESS,
+            ValueLayout.ADDRESS,
+            ValueLayout.JAVA_FLOAT,
+            ValueLayout.JAVA_FLOAT,
+            ValueLayout.JAVA_FLOAT,
+            ValueLayout.JAVA_FLOAT,
+            ValueLayout.JAVA_INT,
+            ValueLayout.JAVA_INT,
+            ValueLayout.JAVA_INT,
+        ),
+    )
+}

@@ -154,8 +154,8 @@ class DittoSceneNodes internal constructor(private val scene: DittoScene) {
     }
 }
 
-class DittoSceneMaterialStack internal constructor(private val scene: DittoScene, val width: Int, val height: Int) : AutoCloseable {
-    private val stackPtr: MemorySegment = scene.native.creative.dmMatStackCreate.invokeExact(width, height) as MemorySegment
+class DittoSceneMaterialStack internal constructor(internal val scene: DittoScene, val width: Int, val height: Int) : AutoCloseable {
+    internal val stackPtr: MemorySegment = scene.native.creative.dmMatStackCreate.invokeExact(width, height) as MemorySegment
 
     fun addFillLayer(r: Float, g: Float, b: Float, metallic: Float = 0f, roughness: Float = 0.45f): Int =
         scene.native.creative.dmMatStackAddFillLayer.invokeExact(stackPtr, r, g, b, 1f, metallic, roughness, 0f) as Int

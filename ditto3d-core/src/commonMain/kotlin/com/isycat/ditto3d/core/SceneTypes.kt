@@ -180,12 +180,49 @@ data class BrushPreferencesState(
     val radius: Float = 0.35f,
     val strength: Float = 0.35f,
     val dyntopoEnabled: Boolean = true,
+    val dyntopoDetailSize: Float = 0.08f,
+    val voxelRemeshSize: Float = 0.12f,
+    val falloffOrdinal: Int = 0,
     val pressureAffectsRadius: Boolean = true,
     val pressureAffectsStrength: Boolean = true,
     val lazyMouseSmoothing: Float = 0.2f,
-    val strokeSpacing: Float = 0.15f,
+    val strokeSpacing: Float = 0.18f,
     val symmetryX: Boolean = false,
-)
+    val symmetryY: Boolean = false,
+    val symmetryZ: Boolean = false,
+) {
+    val symmetryMask: Int
+        get() = (if (symmetryX) 1 else 0) or (if (symmetryY) 2 else 0) or (if (symmetryZ) 4 else 0)
+}
+
+enum class PaintToolKind {
+    Brush,
+    Eraser,
+    PolygonFill,
+}
+
+data class PaintBrushState(
+    val tool: PaintToolKind = PaintToolKind.Brush,
+    val radius: Float = 0.30f,
+    val strength: Float = 0.85f,
+    val baseR: Float = 0.74f,
+    val baseG: Float = 0.69f,
+    val baseB: Float = 0.94f,
+    val metallic: Float = 0.0f,
+    val roughness: Float = 0.42f,
+    val height: Float = 0.5f,
+    val paintBaseColor: Boolean = true,
+    val paintMetallic: Boolean = true,
+    val paintRoughness: Boolean = true,
+    val paintHeight: Boolean = true,
+    val symmetryX: Boolean = false,
+) {
+    val channelMask: Int
+        get() = (if (paintBaseColor) 1 else 0) or
+            (if (paintMetallic) 2 else 0) or
+            (if (paintRoughness) 4 else 0) or
+            (if (paintHeight) 8 else 0)
+}
 
 data class InterchangePreferencesState(
     val fbxScale: Float = 1.0f,

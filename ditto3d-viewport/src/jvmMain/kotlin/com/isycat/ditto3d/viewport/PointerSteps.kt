@@ -28,11 +28,17 @@ object PointerSteps {
 
 data class PointerPressInfo(val x: Float, val y: Float, val buttons: Int, val shift: Boolean, val alt: Boolean, val ctrl: Boolean)
 
+private class ButtonCallbacks(
+    val onPress: (PointerPressInfo) -> Unit,
+    val onRelease: (x: Float, y: Float, button: Int, wasDrag: Boolean, shift: Boolean, ctrl: Boolean) -> Unit,
+)
+
 private class GestureCallbacks(
     val onPrimaryClick: (Float, Float, Boolean) -> Unit,
     val onSecondaryClick: (Float, Float) -> Unit,
     val onPrimaryPress: (PointerPressInfo) -> Unit,
     val onPrimaryRelease: (x: Float, y: Float, wasDrag: Boolean, shift: Boolean) -> Unit,
+    val buttons: ButtonCallbacks,
     val onExit: () -> Unit,
 )
 
@@ -57,7 +63,7 @@ private class GestureTracker(private val dragThresholdPx: Float, private val cal
             PointerEventType.Move, PointerEventType.Enter -> if (pos != null) handleMove(pos.x, pos.y, btnMask, mods, coalescer)
             PointerEventType.Release -> {
                 flushNow()
-                if (pos != null) handleRelease(pos.x, pos.y, btnMask, mods.isShiftPressed)
+                if (pos != null) handleRelease(pos.x, pos.y, btnMask, mods.isShiftPressed, mods.isCtrlPressed)
             }
             PointerEventType.Scroll -> if (pos != null) handleScroll(pos.x, pos.y, change.scrollDelta.y, mods, coalescer)
             PointerEventType.Exit -> {
@@ -79,17 +85,17 @@ private class GestureTracker(private val dragThresholdPx: Float, private val cal
         lastY = y
         pressedButtons = btnMask
         dragged = false
+        val info = PointerPressInfo(
+            x = x,
+            y = y,
+            buttons = btnMask,
+            shift = mods.isShiftPressed,
+            alt = mods.isAltPressed,
+            ctrl = mods.isCtrlPressed,
+        )
+        callbacks.buttons.onPress(info)
         if ((btnMask and PointerSteps.PRIMARY) != 0) {
-            callbacks.onPrimaryPress(
-                PointerPressInfo(
-                    x = x,
-                    y = y,
-                    buttons = btnMask,
-                    shift = mods.isShiftPressed,
-                    alt = mods.isAltPressed,
-                    ctrl = mods.isCtrlPressed,
-                ),
-            )
+            callbacks.onPrimaryPress(info)
         }
     }
 
@@ -112,10 +118,12 @@ private class GestureTracker(private val dragThresholdPx: Float, private val cal
         }
     }
 
-    private fun handleRelease(x: Float, y: Float, btnMask: Int, shift: Boolean) {
-        val wasPrimary = (pressedButtons and PointerSteps.PRIMARY) != 0
-        val wasSecondary = (pressedButtons and PointerSteps.SECONDARY) != 0
+    private fun handleRelease(x: Float, y: Float, btnMask: Int, shift: Boolean, ctrl: Boolean) {
+        val releasedButtons = pressedButtons
+        val wasPrimary = (releasedButtons and PointerSteps.PRIMARY) != 0
+        val wasSecondary = (releasedButtons and PointerSteps.SECONDARY) != 0
         val wasDrag = dragged
+        callbacks.buttons.onRelease(x, y, releasedButtons, wasDrag, shift, ctrl)
         if (wasPrimary) {
             callbacks.onPrimaryRelease(x, y, wasDrag, shift)
             if (!wasDrag) callbacks.onPrimaryClick(x, y, shift)
@@ -151,6 +159,9 @@ fun Modifier.viewportPointerSteps(
     onSecondaryClick: (x: Float, y: Float) -> Unit = { _, _ -> },
     onPrimaryPress: (PointerPressInfo) -> Unit = {},
     onPrimaryRelease: (x: Float, y: Float, wasDrag: Boolean, shift: Boolean) -> Unit = { _, _, _, _ -> },
+    onButtonPress: (PointerPressInfo) -> Unit = {},
+    onButtonRelease: (x: Float, y: Float, button: Int, wasDrag: Boolean, shift: Boolean, ctrl: Boolean) -> Unit =
+        { _, _, _, _, _, _ -> },
     onExit: () -> Unit = {},
 ): Modifier = composed {
     val coalescer = remember { PerFrameCoalescer() }
@@ -160,6 +171,8 @@ fun Modifier.viewportPointerSteps(
     val currentSecondary by rememberUpdatedState(onSecondaryClick)
     val currentPress by rememberUpdatedState(onPrimaryPress)
     val currentRelease by rememberUpdatedState(onPrimaryRelease)
+    val currentBtnPress by rememberUpdatedState(onButtonPress)
+    val currentBtnRelease by rememberUpdatedState(onButtonRelease)
     val currentExit by rememberUpdatedState(onExit)
 
     LaunchedEffect(coalescer) {
@@ -178,6 +191,10 @@ fun Modifier.viewportPointerSteps(
                 onSecondaryClick = { x, y -> currentSecondary(x, y) },
                 onPrimaryPress = { info -> currentPress(info) },
                 onPrimaryRelease = { x, y, wasDrag, shift -> currentRelease(x, y, wasDrag, shift) },
+                buttons = ButtonCallbacks(
+                    onPress = { info -> currentBtnPress(info) },
+                    onRelease = { x, y, btn, wasDrag, shift, ctrl -> currentBtnRelease(x, y, btn, wasDrag, shift, ctrl) },
+                ),
                 onExit = { currentExit() },
             ),
         )

@@ -98,7 +98,7 @@ internal object GpuViewportShaders {
 
         void main() {
             vWorldPos = aPos;
-            vVertNormal = (abs(aOctNormal.x) + abs(aOctNormal.y) > 1e-4) ? decodeOct(aOctNormal) : vec3(0.0);
+            vVertNormal = decodeOct(aOctNormal);
             vColor = aColor.rgb;
             vUv = aUv0;
             vec4 clip = uViewProj * vec4(aPos, 1.0);
@@ -129,7 +129,8 @@ internal object GpuViewportShaders {
         out vec4 fragColor;
 
         void main() {
-            vec3 faceN = cross(dFdx(vWorldPos), dFdy(vWorldPos));
+            // clip.y is flipped in MESH_VERT, so dFdy is negated relative to standard OpenGL screen space.
+            vec3 faceN = cross(dFdy(vWorldPos), dFdx(vWorldPos));
             float faceLen = length(faceN);
             vec3 geomN = faceLen > 1e-8 ? faceN / faceLen : vec3(0.0, 1.0, 0.0);
             vec3 n = length(vVertNormal) > 0.2 ? normalize(vVertNormal) : geomN;
@@ -302,6 +303,7 @@ internal object GpuViewportShaders {
             vColor = aColor;
             vec4 clip = uViewProj * vec4(aPos, 1.0);
             clip.y = -clip.y;
+            clip.z -= 0.00045 * clip.w;
             gl_Position = clip;
         }
     """

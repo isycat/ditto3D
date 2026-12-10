@@ -2,6 +2,7 @@ package com.isycat.ditto3d.viewport
 
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.toComposeImageBitmap
+import com.isycat.ditto3d.core.EditContext
 import com.isycat.ditto3d.core.OrbitCamera
 import com.isycat.ditto3d.core.ShadingMode
 import com.isycat.ditto3d.core.Vec3
@@ -34,6 +35,7 @@ import org.lwjgl.opengl.GL11.GL_LINEAR
 import org.lwjgl.opengl.GL11.GL_LINEAR_MIPMAP_LINEAR
 import org.lwjgl.opengl.GL11.GL_LINES
 import org.lwjgl.opengl.GL11.GL_ONE_MINUS_SRC_ALPHA
+import org.lwjgl.opengl.GL11.GL_POLYGON_OFFSET_FILL
 import org.lwjgl.opengl.GL11.GL_REPEAT
 import org.lwjgl.opengl.GL11.GL_RGBA8
 import org.lwjgl.opengl.GL11.GL_SHORT
@@ -56,6 +58,8 @@ import org.lwjgl.opengl.GL11.glDrawArrays
 import org.lwjgl.opengl.GL11.glDrawElements
 import org.lwjgl.opengl.GL11.glEnable
 import org.lwjgl.opengl.GL11.glGenTextures
+import org.lwjgl.opengl.GL11.glLineWidth
+import org.lwjgl.opengl.GL11.glPolygonOffset
 import org.lwjgl.opengl.GL11.glReadPixels
 import org.lwjgl.opengl.GL11.glTexImage2D
 import org.lwjgl.opengl.GL11.glTexParameteri
@@ -128,6 +132,7 @@ data class ViewportRenderRequest(
     val shading: ShadingMode = ShadingMode.StudioPbr,
     val showGrid: Boolean = true,
     val showWireframeOverlay: Boolean = false,
+    val editContext: EditContext = EditContext.Scene,
     val gizmoOrigin: Vec3? = null,
     val channelSolo: PbrChannelSolo = PbrChannelSolo.Lit,
     val sculptCursor: SculptCursorState? = null,
@@ -299,12 +304,8 @@ class GpuViewportRenderer : AutoCloseable {
         glDepthMask(false)
         glDisable(GL_BLEND)
         glUseProgram(backdropProg)
-        glUniform3f(
-            glGetUniformLocation(backdropProg, "uTopColor"),
-            (win.red * BACKDROP_TOP_GAIN).coerceAtMost(1f),
-            (win.green * BACKDROP_TOP_GAIN).coerceAtMost(1f),
-            (win.blue * BACKDROP_TOP_GAIN).coerceAtMost(1f),
-        )
+        // Flat dittoCAD background (#111118) so viewport, panes, and active titlebar tab blend seamlessly.
+        glUniform3f(glGetUniformLocation(backdropProg, "uTopColor"), win.red, win.green, win.blue)
         glUniform3f(glGetUniformLocation(backdropProg, "uBottomColor"), win.red, win.green, win.blue)
         glBindVertexArray(emptyVao)
         glDrawArrays(GL_TRIANGLES, 0, FULLSCREEN_TRI_VERTS)
@@ -315,6 +316,8 @@ class GpuViewportRenderer : AutoCloseable {
         val isXRay = req.shading == ShadingMode.XRay
         glEnable(GL_DEPTH_TEST)
         glDepthMask(!isXRay)
+        glEnable(GL_POLYGON_OFFSET_FILL)
+        glPolygonOffset(POLY_OFFSET_FACTOR, POLY_OFFSET_UNITS)
         if (isXRay) {
             glEnable(GL_BLEND)
             glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA)
@@ -351,6 +354,7 @@ class GpuViewportRenderer : AutoCloseable {
             }
         }
         glBindVertexArray(0)
+        glDisable(GL_POLYGON_OFFSET_FILL)
         glDepthMask(true)
     }
 
@@ -522,28 +526,34 @@ class GpuViewportRenderer : AutoCloseable {
     }
 
     private fun drawOverlays(req: ViewportRenderRequest, viewProj: FloatArray) {
-        val drawWire = req.shading == ShadingMode.Wireframe || req.showWireframeOverlay
+        val inSubEdit = req.editContext in setOf(EditContext.Vertex, EditContext.Edge, EditContext.Face)
+        val selFaces = GpuOverlayBatch.buildSelectedFaces(req.meshes)
+        if (selFaces.isNotEmpty()) flushPrimitiveBatch(selFaces, viewProj, depthTest = true, mode = GL_TRIANGLES)
+        val drawWire = req.shading == ShadingMode.Wireframe || req.showWireframeOverlay || inSubEdit
         if (drawWire) {
             val wire = GpuOverlayBatch.buildWireframe(req.meshes)
-            if (wire.isNotEmpty()) flushLineBatch(wire, viewProj, depthTest = true)
+            if (wire.isNotEmpty()) flushPrimitiveBatch(wire, viewProj, depthTest = true, mode = GL_LINES)
         }
+        val idleVerts = GpuOverlayBatch.buildIdleVertices(req.meshes, req.camera.distance, req.editContext)
+        if (idleVerts.isNotEmpty()) flushPrimitiveBatch(idleVerts, viewProj, depthTest = true, mode = GL_LINES)
         val selElems = GpuOverlayBatch.buildSelectedElements(req.meshes, req.camera.distance)
-        if (selElems.isNotEmpty()) flushLineBatch(selElems, viewProj, depthTest = false)
+        if (selElems.isNotEmpty()) flushPrimitiveBatch(selElems, viewProj, depthTest = false, mode = GL_LINES)
         val fg = GpuOverlayBatch.buildForeground(req.sculptCursor)
-        if (fg.isNotEmpty()) flushLineBatch(fg, viewProj, depthTest = false)
+        if (fg.isNotEmpty()) flushPrimitiveBatch(fg, viewProj, depthTest = false, mode = GL_LINES)
     }
 
-    private fun flushLineBatch(verts: FloatArray, viewProj: FloatArray, depthTest: Boolean) {
+    private fun flushPrimitiveBatch(verts: FloatArray, viewProj: FloatArray, depthTest: Boolean, mode: Int) {
         if (depthTest) glEnable(GL_DEPTH_TEST) else glDisable(GL_DEPTH_TEST)
         glDepthMask(false)
         glEnable(GL_BLEND)
         glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA)
+        if (mode == GL_LINES) glLineWidth(OVERLAY_LINE_WIDTH)
         glUseProgram(lineProg)
         glUniformMatrix4fv(glGetUniformLocation(lineProg, "uViewProj"), false, viewProj)
         glBindVertexArray(lineVao)
         glBindBuffer(GL_ARRAY_BUFFER, lineVbo)
         glBufferData(GL_ARRAY_BUFFER, verts, GL_DYNAMIC_DRAW)
-        glDrawArrays(GL_LINES, 0, verts.size / GpuOverlayBatch.LINE_VERTEX_FLOATS)
+        glDrawArrays(mode, 0, verts.size / GpuOverlayBatch.LINE_VERTEX_FLOATS)
         glBindVertexArray(0)
         glDepthMask(true)
         glDisable(GL_BLEND)
@@ -624,7 +634,9 @@ class GpuViewportRenderer : AutoCloseable {
         const val GRID_LINES_HALF = 40f
         const val GRID_LEVEL_MIN = 0.02
         const val GRID_GRAZING_EPS = 1e-6f
-        const val BACKDROP_TOP_GAIN = 1.18f
+        const val POLY_OFFSET_FACTOR = 1.5f
+        const val POLY_OFFSET_UNITS = 2.0f
+        const val OVERLAY_LINE_WIDTH = 1.25f
 
         const val BYTE_MASK = 0xFF
         const val SHIFT_ALPHA = 24

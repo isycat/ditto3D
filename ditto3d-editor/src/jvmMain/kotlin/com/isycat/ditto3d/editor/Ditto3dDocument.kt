@@ -60,7 +60,14 @@ import toolkit.ui.model.UndoStack
 import java.nio.file.Path
 import java.util.concurrent.atomic.AtomicLong
 
-data class MaterialLayerItem(val id: Int, val name: String, val kind: String, val visible: Boolean = true, val opacity: Float = 1f)
+data class MaterialLayerItem(
+    val id: Int,
+    val name: String,
+    val kind: String,
+    val visible: Boolean = true,
+    val opacity: Float = 1f,
+    val blendMode: Int = 0,
+)
 
 data class SkeletonBoneItem(val id: Int, val name: String, val parentId: Int)
 
@@ -101,6 +108,9 @@ class Ditto3dDocument(
     var materialLayers: List<MaterialLayerItem> by mutableStateOf(emptyList())
         internal set
 
+    var activePaintLayerId: Int? by mutableStateOf(null)
+        internal set
+
     var skeletonBones: List<SkeletonBoneItem> by mutableStateOf(emptyList())
         internal set
 
@@ -120,10 +130,12 @@ class Ditto3dDocument(
         internal set
 
     internal val hoverTicket: AtomicLong = AtomicLong(0L)
+    internal var clipboardIds: List<Long> = emptyList()
     private var announcementSerial: Long = 0L
     private var viewportWidthPx: Int = DEFAULT_VIEWPORT_W
     private var viewportHeightPx: Int = DEFAULT_VIEWPORT_H
 
+    internal val paint: Ditto3dPaintController = Ditto3dPaintController(this)
     internal val interaction: Ditto3dInteractionController = Ditto3dInteractionController(this)
     val actions: Ditto3dDocumentActions = Ditto3dDocumentActions(this)
     val view: Ditto3dViewActions = Ditto3dViewActions(this)
@@ -157,7 +169,7 @@ class Ditto3dDocument(
     override val untitled: Boolean get() = isUntitled
     override val title: String
         get() = titleOverride ?: if (isUntitled) Ditto3dStrings.untitledScene() else filePath.nameWithoutExtension
-    override val icon: ImageVector get() = Icons.Model
+    override val icon: ImageVector get() = Ditto3dActionIcons.brandMark
     override val undo: UndoStack = UndoStack()
     override val dirty: Boolean get() = undo.isDirty
 
@@ -292,6 +304,7 @@ class Ditto3dDocument(
                         shading = snapshotState.viewportPrefs.shading,
                         showGrid = snapshotState.viewportPrefs.showGrid,
                         showWireframeOverlay = snapshotState.viewportPrefs.showWireframeOverlay || inSubEdit,
+                        editContext = snapshotState.editContext,
                         channelSolo = solo,
                         sculptCursor = cursor,
                     ),
@@ -335,13 +348,12 @@ class Ditto3dDocument(
     )
 
     override fun perform(command: Command): Boolean = when (command) {
+        Command.COPY -> true.also { actions.copyActive() }
+        Command.PASTE -> true.also { actions.pasteClipboard() }
         Command.DUPLICATE -> true.also { actions.duplicateActive() }
-        Command.DELETE -> true.also { actions.deleteActive() }
+        Command.DELETE -> true.also { actions.deleteInContext() }
         Command.FRAME -> true.also { view.frameSelection() }
-        Command.SELECT_ALL -> true.also {
-            state = state.withSelection(state.order.toSet())
-            requestRender()
-        }
+        Command.SELECT_ALL -> true.also { actions.selectAllInContext() }
         else -> false
     }
 
@@ -356,6 +368,8 @@ class Ditto3dDocument(
             KeyAction(Ditto3dKeys.extrude) { actions.extrudeActive() },
             KeyAction(Ditto3dKeys.inset) { actions.insetActive() },
             KeyAction(Ditto3dKeys.bevel) { actions.bevelActive() },
+            KeyAction(Ditto3dKeys.dissolve) { actions.dissolveActive() },
+            KeyAction(Ditto3dKeys.selectInvert) { actions.invertSelection() },
             KeyAction(Ditto3dKeys.domainObject) { view.setEditContext(EditContext.Object) },
             KeyAction(Ditto3dKeys.domainVertex) { view.setEditContext(EditContext.Vertex) },
             KeyAction(Ditto3dKeys.domainEdge) { view.setEditContext(EditContext.Edge) },
@@ -387,6 +401,7 @@ class Ditto3dDocument(
     }
 
     override fun close() {
+        paint.closeAll()
         materialStack?.close()
         rig?.close()
         runCatching { gpuRenderer.close() }
@@ -816,6 +831,9 @@ class Ditto3dStudioActions internal constructor(internal val doc: Ditto3dDocumen
             }
         }
         doc.state = doc.state.copy(macroMode = MacroMode.Model, toolMode = mode, activeTool = tool)
+        if (mode == ModelToolMode.Paint) {
+            doc.paint.syncActiveMeshLayers()
+        }
         val label = when (mode) {
             ModelToolMode.MeshEdit -> Ditto3dStrings.toolModeEdit()
             ModelToolMode.Sculpt -> Ditto3dStrings.toolModeSculpt()

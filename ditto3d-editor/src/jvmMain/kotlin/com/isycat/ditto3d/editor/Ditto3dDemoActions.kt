@@ -63,42 +63,38 @@ fun Ditto3dDocumentActions.renameObject(id: Long, newName: String) {
     )
 }
 
-private const val DEMO_CUBE_SIZE = 2f
+private const val DEMO_SPHERE_RADIUS = 1.2f
+private const val DEMO_SPHERE_SUBDIV = 3
 private const val DEMO_START_X = -0.35f
-private const val DEMO_START_Y = 2.0f
-private const val DEMO_START_Z = 0.0f
+private const val DEMO_START_Y = 2.28f
+private const val DEMO_START_Z = 0.22f
 private const val DEMO_END_X = 0.35f
-private const val DEMO_END_Y = 2.0f
-private const val DEMO_END_Z = 0.15f
-private const val DEMO_CURSOR_Y = 2.08f
-private const val DEMO_REFINE_RADIUS_BROAD = 2.0f
-private const val DEMO_REFINE_RADIUS_LOCAL = 0.85f
-private const val DEMO_DETAIL_SIZE = 0.12f
-private const val DEMO_REFINE_PASSES = 3
-private const val DEMO_BRUSH_RADIUS = 0.45f
-private const val DEMO_BRUSH_STRENGTH = 0.55f
+private const val DEMO_END_Y = 2.24f
+private const val DEMO_END_Z = 0.32f
+private const val DEMO_CURSOR_Y = 2.30f
+private const val DEMO_REFINE_RADIUS_LOCAL = 0.70f
+private const val DEMO_DETAIL_SIZE = 0.09f
+private const val DEMO_BRUSH_RADIUS = 0.42f
+private const val DEMO_BRUSH_STRENGTH = 0.65f
 private const val DEMO_SPACING_RATIO = 0.15f
 
 /**
- * Runs a deterministic, watertight dynamic-detail sculpt stroke on a fresh cube in this document,
+ * Runs a deterministic, smooth dynamic-detail sculpt stroke on an organic clay sphere in this document,
  * leaving the viewport in Sculpt mode with the 3D brush cursor visible over the sculpted ridge.
  */
 fun Ditto3dDocument.runSculptDemoSync() {
     runBlocking {
         val summary = actor.runOnKernel { scene ->
-            val id = scene.primitives.createCube(DEMO_CUBE_SIZE)
+            val id = scene.primitives.createIcosphere(DEMO_SPHERE_RADIUS, DEMO_SPHERE_SUBDIV)
             scene.setMode(id, MeshMode.Edit)
             scene.edit.selectAll(id, SelectionDomain.Vertex)
-            scene.edit.translateSelected(id, 0f, DEMO_CUBE_SIZE * 0.5f, 0f)
+            scene.edit.translateSelected(id, 0f, DEMO_SPHERE_RADIUS, 0f)
             scene.edit.clearSelection(id, SelectionDomain.Vertex)
             scene.setMode(id, MeshMode.Sculpt)
             val p0 = DabPoint(DEMO_START_X, DEMO_START_Y, DEMO_START_Z, 0f, 1f, 0f)
             val p1 = DabPoint(DEMO_END_X, DEMO_END_Y, DEMO_END_Z, 0f, 1f, 0f)
             scene.sculpt.beginStroke(id, BrushKind.Draw, p0.cx, p0.cy, p0.cz)
-            scene.sculpt.dyntopoRefine(id, p0, radius = DEMO_REFINE_RADIUS_BROAD, detailSize = DEMO_DETAIL_SIZE)
-            repeat(DEMO_REFINE_PASSES) {
-                scene.sculpt.dyntopoRefine(id, p0, radius = DEMO_REFINE_RADIUS_LOCAL, detailSize = DEMO_DETAIL_SIZE)
-            }
+            scene.sculpt.dyntopoRefine(id, p0, radius = DEMO_REFINE_RADIUS_LOCAL, detailSize = DEMO_DETAIL_SIZE)
             val params = BrushDabParams(kind = BrushKind.Draw, radius = DEMO_BRUSH_RADIUS, strength = DEMO_BRUSH_STRENGTH)
             scene.sculpt.dab(id, p0, params)
             scene.sculpt.strokeTo(id, p1, params, spacingRatio = DEMO_SPACING_RATIO)
@@ -108,7 +104,7 @@ fun Ditto3dDocument.runSculptDemoSync() {
         val (id, info) = summary
         val obj = SceneObjectInfo(
             id = id,
-            name = "Sculpted Cube",
+            name = "Clay Sphere",
             location = info.bounds.center,
             vertexCount = info.vertexCount,
             triangleCount = info.triangleCount,

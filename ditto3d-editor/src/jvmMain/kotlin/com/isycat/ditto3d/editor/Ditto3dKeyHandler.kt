@@ -1,0 +1,164 @@
+package com.isycat.ditto3d.editor
+
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEvent
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.isAltPressed
+import androidx.compose.ui.input.key.isCtrlPressed
+import androidx.compose.ui.input.key.isShiftPressed
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.type
+import com.isycat.ditto3d.core.EditContext
+import com.isycat.ditto3d.core.GizmoMode
+import com.isycat.ditto3d.core.MacroMode
+import com.isycat.ditto3d.core.ModelToolMode
+
+private val NUMERIC_KEY_CHARS: Map<Key, Char> = mapOf(
+    Key.Zero to '0',
+    Key.NumPad0 to '0',
+    Key.One to '1',
+    Key.NumPad1 to '1',
+    Key.Two to '2',
+    Key.NumPad2 to '2',
+    Key.Three to '3',
+    Key.NumPad3 to '3',
+    Key.Four to '4',
+    Key.NumPad4 to '4',
+    Key.Five to '5',
+    Key.NumPad5 to '5',
+    Key.Six to '6',
+    Key.NumPad6 to '6',
+    Key.Seven to '7',
+    Key.NumPad7 to '7',
+    Key.Eight to '8',
+    Key.NumPad8 to '8',
+    Key.Nine to '9',
+    Key.NumPad9 to '9',
+    Key.Period to '.',
+    Key.NumPadDot to '.',
+    Key.Minus to '-',
+    Key.NumPadSubtract to '-',
+)
+
+private val AXIS_KEYS: Map<Key, Char> = mapOf(Key.X to 'X', Key.Y to 'Y', Key.Z to 'Z')
+
+internal fun handleDitto3dKeyEvent(doc: Ditto3dDocument, ev: KeyEvent): Boolean {
+    if (ev.type != KeyEventType.KeyDown) return false
+    val ctrl = ev.isCtrlPressed
+    val shift = ev.isShiftPressed
+    val alt = ev.isAltPressed
+    return when {
+        ev.key == Key.Escape -> handleEscapeStack(doc)
+        !ctrl && !alt && handleNumericTransformKey(doc, ev.key) -> true
+        ctrl -> handleCtrlShortcut(doc, ev.key, shift)
+        alt -> handleAltShortcut(doc, ev.key)
+        shift -> handleShiftShortcut(doc, ev.key)
+        else -> handlePlainShortcut(doc, ev.key)
+    }
+}
+
+private fun handleCtrlShortcut(doc: Ditto3dDocument, key: Key, shift: Boolean): Boolean = when (key) {
+    Key.C -> true.also { doc.actions.copyActive() }
+    Key.V -> true.also { doc.actions.pasteClipboard() }
+    Key.A -> true.also { doc.actions.selectAllInContext() }
+    Key.I -> true.also { doc.actions.invertSelection() }
+    Key.X -> true.also { doc.actions.dissolveActive() }
+    Key.B -> true.also { doc.actions.bevelActive() }
+    Key.Two -> true.also { if (shift) doc.actions.smoothSubdivideActive() else doc.actions.subdivideActive() }
+    else -> false
+}
+
+private fun handleAltShortcut(doc: Ditto3dDocument, key: Key): Boolean = when (key) {
+    Key.Z -> true.also { doc.view.toggleXRay() }
+    else -> false
+}
+
+private fun handleShiftShortcut(doc: Ditto3dDocument, key: Key): Boolean = when (key) {
+    Key.Z -> true.also { doc.view.toggleWireframeOverlay() }
+    else -> false
+}
+
+private fun handlePlainShortcut(doc: Ditto3dDocument, key: Key): Boolean {
+    val action: (() -> Unit)? = when (key) {
+        Key.Delete -> doc.actions::deleteInContext
+        Key.Tab -> doc.studio::toggleEditSculptMode
+        Key.G -> ({ doc.view.setGizmoMode(GizmoMode.Move) })
+        Key.R -> ({ doc.view.setGizmoMode(GizmoMode.Rotate) })
+        Key.S -> ({ doc.view.setGizmoMode(GizmoMode.Scale) })
+        Key.D, Key.B -> ({ doc.studio.setToolMode(ModelToolMode.Sculpt) })
+        Key.P -> ({ doc.studio.setToolMode(ModelToolMode.Paint) })
+        Key.E -> doc.actions::extrudeActive
+        Key.I -> doc.actions::insetActive
+        Key.One -> ({ doc.view.setEditContext(EditContext.Object) })
+        Key.Two -> ({ doc.view.setEditContext(EditContext.Vertex) })
+        Key.Three -> ({ doc.view.setEditContext(EditContext.Edge) })
+        Key.Four -> ({ doc.view.setEditContext(EditContext.Face) })
+        Key.F -> doc.view::frameSelection
+        else -> null
+    }
+    action?.invoke()
+    return action != null
+}
+
+private fun handleNumericTransformKey(doc: Ditto3dDocument, key: Key): Boolean {
+    val canType = doc.state.macroMode == MacroMode.Model &&
+        doc.state.toolMode == ModelToolMode.MeshEdit &&
+        doc.state.gizmoMode != GizmoMode.Select
+    if (!canType) return false
+    val mode = doc.state.gizmoMode
+    val tool = doc.state.activeTool
+    val digit = NUMERIC_KEY_CHARS[key]
+    val axis = AXIS_KEYS[key]
+    return when {
+        digit != null -> {
+            val next = tool.numericDelta + digit
+            doc.state = doc.state.copy(activeTool = tool.copy(numericDelta = next))
+            doc.liveHeadsUp = formatNumericPrompt(mode, tool.axisLock, next)
+            true
+        }
+        axis != null -> {
+            doc.state = doc.state.copy(activeTool = tool.copy(axisLock = axis))
+            doc.liveHeadsUp = formatNumericPrompt(mode, axis, tool.numericDelta)
+            true
+        }
+        key == Key.Backspace && tool.numericDelta.isNotEmpty() -> {
+            val next = tool.numericDelta.dropLast(1)
+            doc.state = doc.state.copy(activeTool = tool.copy(numericDelta = next))
+            doc.liveHeadsUp = if (next.isEmpty() && tool.axisLock == null) "" else formatNumericPrompt(mode, tool.axisLock, next)
+            true
+        }
+        (key == Key.Enter || key == Key.NumPadEnter) && tool.numericDelta.isNotEmpty() -> {
+            val value = tool.numericDelta.toFloatOrNull()
+            doc.state = doc.state.copy(activeTool = tool.copy(numericDelta = "", axisLock = null))
+            doc.liveHeadsUp = ""
+            if (value != null) doc.actions.applyNumericTransform(mode, tool.axisLock, value)
+            true
+        }
+        else -> false
+    }
+}
+
+private fun formatNumericPrompt(mode: GizmoMode, axis: Char?, digits: String): String {
+    val axisPart = axis?.let { " $it" }.orEmpty()
+    val unit = if (mode == GizmoMode.Rotate) "°" else ""
+    return "${mode.name}$axisPart: ${digits.ifEmpty { "0" }}$unit  (Enter)"
+}
+
+private fun handleEscapeStack(doc: Ditto3dDocument): Boolean {
+    val hasNumeric = doc.state.activeTool.numericDelta.isNotEmpty() || doc.state.activeTool.axisLock != null
+    val inSubEdit = doc.state.editContext in setOf(EditContext.Vertex, EditContext.Edge, EditContext.Face)
+    return when {
+        doc.interaction.cancelActiveDrag() -> true
+        hasNumeric -> true.also {
+            doc.state = doc.state.copy(activeTool = doc.state.activeTool.copy(numericDelta = "", axisLock = null))
+            doc.liveHeadsUp = ""
+        }
+        doc.state.gizmoMode != GizmoMode.Select -> true.also { doc.view.setGizmoMode(GizmoMode.Select) }
+        inSubEdit -> true.also { doc.view.setEditContext(EditContext.Object) }
+        doc.state.selectedIds.isNotEmpty() -> true.also {
+            doc.state = doc.state.withSelection(emptySet())
+            doc.requestRender()
+        }
+        else -> false
+    }
+}

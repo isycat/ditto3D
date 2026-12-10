@@ -15,13 +15,41 @@ enum class MatLayerKind {
 }
 
 @Serializable
+enum class MatBlendMode {
+    Normal,
+    Multiply,
+    Screen,
+    Overlay,
+    SoftLight,
+    Add,
+    Max,
+    Min,
+}
+
+@Serializable
+enum class MatMaskKind {
+    None,
+    Curvature,
+    AmbientOcclusion,
+    Noise,
+    Gradient,
+}
+
+@Serializable
 enum class MatGeneratorKind {
     None,
     Noise,
+    Fbm,
+    Voronoi,
     EdgeWear,
+    DirtCavity,
     Stripes,
+    Bricks,
     Checker,
 }
+
+@Serializable
+data class CustomChannelDef(val name: String, val defaultValue: Float = 0f)
 
 @Serializable
 data class MatLayer(
@@ -30,6 +58,7 @@ data class MatLayer(
     val kind: MatLayerKind,
     val visible: Boolean = true,
     val opacity: Float = 1f,
+    val blendMode: MatBlendMode = MatBlendMode.Normal,
     val baseR: Float = DEFAULT_BASE_R,
     val baseG: Float = DEFAULT_BASE_G,
     val baseB: Float = DEFAULT_BASE_B,
@@ -37,8 +66,18 @@ data class MatLayer(
     val metallic: Float = 0f,
     val height: Float = 0f,
     val emissive: Float = 0f,
+    val enableBaseColor: Boolean = true,
+    val enableRoughness: Boolean = true,
+    val enableMetallic: Boolean = true,
+    val enableHeight: Boolean = true,
+    val enableEmissive: Boolean = true,
     val generator: MatGeneratorKind = MatGeneratorKind.None,
     val scale: Float = DEFAULT_SCALE,
+    val maskKind: MatMaskKind = MatMaskKind.None,
+    val maskBalance: Float = 0.5f,
+    val maskContrast: Float = 0.6f,
+    val maskInvert: Boolean = false,
+    val customValues: Map<String, Float> = emptyMap(),
     val children: List<MatLayer> = emptyList(),
 ) {
     companion object {
@@ -51,11 +90,16 @@ data class MatLayer(
 }
 
 /**
- * Substance-style `.dittomat` material document storing an ordered stack of non-destructive PBR
- * layers and reusable Smart Groups.
+ * Substance-grade `.dittomat` material document storing an ordered stack of non-destructive PBR
+ * layers, blend modes, procedural masks/generators, user-defined custom channels, and Smart Groups.
  */
 @Serializable
-data class DittoMatData(val name: String, val layers: List<MatLayer>, val version: Int = CURRENT_VERSION) {
+data class DittoMatData(
+    val name: String,
+    val layers: List<MatLayer>,
+    val customChannels: List<CustomChannelDef> = listOf(CustomChannelDef("Coat", 0f), CustomChannelDef("Subsurface", 0f)),
+    val version: Int = CURRENT_VERSION,
+) {
     fun toJson(): String = JSON.encodeToString(this)
 
     fun extractSmartGroup(groupId: String, exportName: String? = null): DittoMatData? {
@@ -64,6 +108,7 @@ data class DittoMatData(val name: String, val layers: List<MatLayer>, val versio
         return DittoMatData(
             name = exportName?.takeIf { it.isNotBlank() } ?: group.name,
             layers = exportedLayers,
+            customChannels = customChannels,
         )
     }
 
@@ -77,10 +122,12 @@ data class DittoMatData(val name: String, val layers: List<MatLayer>, val versio
                 children = layers,
             ),
         ),
+        customChannels = customChannels,
     )
 
     companion object {
-        const val CURRENT_VERSION: Int = 1
+        const val CURRENT_VERSION: Int = 2
+        private const val GLAZE_COAT = 0.85f
         private val JSON = Json {
             prettyPrint = true
             ignoreUnknownKeys = true
@@ -112,12 +159,13 @@ data class DittoMatData(val name: String, val layers: List<MatLayer>, val versio
                     id = "clay-grain",
                     name = "Fine Surface Grain",
                     kind = MatLayerKind.Generator,
-                    opacity = 0.18f,
+                    opacity = 0.22f,
                     baseR = 0.62f,
                     baseG = 0.50f,
                     baseB = 0.44f,
                     roughness = 0.78f,
-                    generator = MatGeneratorKind.Noise,
+                    height = 0.25f,
+                    generator = MatGeneratorKind.Fbm,
                     scale = 14f,
                 ),
             ),
@@ -145,13 +193,14 @@ data class DittoMatData(val name: String, val layers: List<MatLayer>, val versio
                             id = "copper-patina",
                             name = "Patina Edge Wear",
                             kind = MatLayerKind.Generator,
-                            opacity = 0.38f,
+                            opacity = 0.42f,
                             baseR = 0.34f,
                             baseG = 0.64f,
                             baseB = 0.56f,
                             roughness = 0.72f,
                             metallic = 0.12f,
                             generator = MatGeneratorKind.EdgeWear,
+                            maskKind = MatMaskKind.Curvature,
                             scale = 7f,
                         ),
                     ),
@@ -176,10 +225,12 @@ data class DittoMatData(val name: String, val layers: List<MatLayer>, val versio
                     name = "Wood Grain",
                     kind = MatLayerKind.Generator,
                     opacity = 0.36f,
-                    baseR = 0.26f,
-                    baseG = 0.16f,
-                    baseB = 0.10f,
+                    blendMode = MatBlendMode.Multiply,
+                    baseR = 0.58f,
+                    baseG = 0.44f,
+                    baseB = 0.32f,
                     roughness = 0.80f,
+                    height = 0.3f,
                     generator = MatGeneratorKind.Stripes,
                     scale = 12f,
                 ),
@@ -197,17 +248,18 @@ data class DittoMatData(val name: String, val layers: List<MatLayer>, val versio
                     baseG = 0.86f,
                     baseB = 0.92f,
                     roughness = 0.16f,
+                    customValues = mapOf("Coat" to GLAZE_COAT),
                 ),
                 MatLayer(
                     id = "cer-trim",
                     name = "Lavender Pattern",
                     kind = MatLayerKind.Generator,
-                    opacity = 0.32f,
-                    baseR = 0.56f,
-                    baseG = 0.52f,
-                    baseB = 0.96f,
+                    opacity = 0.34f,
+                    baseR = 0.74f,
+                    baseG = 0.69f,
+                    baseB = 0.95f,
                     roughness = 0.22f,
-                    generator = MatGeneratorKind.Checker,
+                    generator = MatGeneratorKind.Bricks,
                     scale = 8f,
                 ),
             ),

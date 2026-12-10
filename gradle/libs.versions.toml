@@ -35,6 +35,7 @@ toolkit-test-agent = { module = "com.isycat:toolkit-test-agent", version.ref = "
 lwjgl-core = { module = "org.lwjgl:lwjgl", version.ref = "lwjgl" }
 lwjgl-opengl = { module = "org.lwjgl:lwjgl-opengl", version.ref = "lwjgl" }
 lwjgl-glfw = { module = "org.lwjgl:lwjgl-glfw", version.ref = "lwjgl" }
+hid4java = { module = "org.hid4java:hid4java", version = "0.8.0" }
 
 # Localization (kotlin-fluent)
 fluent-core = { module = "com.isycat:fluent-core", version.ref = "isycat-fluent" }

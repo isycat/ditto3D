@@ -15,6 +15,7 @@ import com.isycat.ditto3d.editor.Ditto3dDocument
 import com.isycat.ditto3d.editor.Ditto3dHostHooks
 import com.isycat.ditto3d.editor.runSculptDemoSync
 import com.isycat.ditto3d.kernel.DittoScene
+import com.isycat.ditto3d.viewport.Ditto3dTheme
 import com.isycat.ditto3d.viewport.PbrTextureSet
 import com.isycat.ditto3d.viewport.RenderMeshInput
 import com.isycat.ditto3d.viewport.ViewportRenderer
@@ -347,6 +348,10 @@ object HeadlessCli {
             "sculpt" -> doc.studio.setToolMode(ModelToolMode.Sculpt)
             "paint" -> doc.studio.setToolMode(ModelToolMode.Paint)
             "move" -> doc.view.setGizmoMode(GizmoMode.Move)
+            "edit-face" -> {
+                doc.view.setEditContext(com.isycat.ditto3d.core.EditContext.Face)
+                doc.view.setGizmoMode(GizmoMode.Move)
+            }
         }
     }
 
@@ -357,7 +362,9 @@ object HeadlessCli {
                 val icon = drawnIcon(Ditto3dBrand::logo)
                 CompositionLocalProvider(LocalAppIcon provides icon) {
                     EditorTheme {
-                        HostScreen(documents, program, null, WindowState(), onSearch = {})
+                        Ditto3dTheme {
+                            HostScreen(documents, program, null, WindowState(), onSearch = {})
+                        }
                     }
                 }
             }

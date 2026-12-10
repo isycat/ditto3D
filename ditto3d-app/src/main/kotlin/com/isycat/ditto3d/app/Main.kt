@@ -13,8 +13,12 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import com.isycat.ditto3d.editor.Ditto3dActionIcons
 import com.isycat.ditto3d.editor.Ditto3dHostHooks
 import com.isycat.ditto3d.i18n.Ditto3dStrings
+import com.isycat.ditto3d.viewport.Ditto3dTheme
+import com.isycat.ditto3d.viewport.LocalMotion
+import com.isycat.ditto3d.viewport.Motion
 import com.isycat.dittomat.DittoMatHostHooks
 import com.isycat.editormodule.Command
 import com.isycat.editormodule.Log
@@ -36,7 +40,6 @@ import toolkit.files.Product
 import toolkit.files.filePath
 import toolkit.shell.AppUserModel
 import toolkit.shell.Outside
-import toolkit.ui.EditorTheme
 import toolkit.ui.FirstPicture
 import toolkit.ui.Icons
 import toolkit.ui.InterfaceSetup
@@ -69,7 +72,7 @@ private val QUIET_SPLASH_FLAGS = listOf("--smoke", "--capture", "--ui-capture", 
 fun buildDitto3dProgram(): EditorProgram = EditorProgram(
     id = Ditto3dBrand.PRODUCT_ID,
     name = Ditto3dStrings.appName(),
-    icon = Icons.Model,
+    icon = Ditto3dActionIcons.brandMark,
     accent = Ditto3dBrand.ACCENT_COMPOSE,
     pages = { state ->
         listOf(
@@ -177,6 +180,7 @@ private fun copyPrimarySplashPreview(dir: Path) {
 private fun launchDesktopApp(cli: HeadlessCliOptions) {
     prepareDesktopProcess(cli.offScreen)
     val pace = PointerPace.install()
+    val motion = if (cli.offScreen) null else Motion(HidMotion.started())
     val program = buildDitto3dProgram()
     val parts = CompletableFuture.supplyAsync { loadHostParts(program) }
     val card = showOpeningSplash()
@@ -208,16 +212,16 @@ private fun launchDesktopApp(cli: HeadlessCliOptions) {
         }
         LaunchedEffect(pace) { pace.handOnFrames() }
         val icon = drawnIcon(Ditto3dBrand::logo)
-        CompositionLocalProvider(LocalAppIcon provides icon) {
+        CompositionLocalProvider(LocalAppIcon provides icon, LocalMotion provides motion) {
             HostWindows(
                 state,
                 program,
                 rememberHostWindowState(appPreferences),
                 icon,
                 null,
-                { body -> body() },
+                { body -> Ditto3dTheme { body() } },
             ) {
-                EditorTheme { LastCrashNotice(program.name) }
+                Ditto3dTheme { LastCrashNotice(program.name) }
                 LaunchedEffect(Unit) {
                     withFrameNanos {}
                     card.close()

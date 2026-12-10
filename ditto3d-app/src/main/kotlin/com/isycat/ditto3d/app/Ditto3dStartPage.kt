@@ -25,6 +25,7 @@ import androidx.compose.ui.input.pointer.PointerIcon
 import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.unit.dp
 import com.isycat.ditto3d.core.ModelToolMode
+import com.isycat.ditto3d.editor.Ditto3dActionIcons
 import com.isycat.ditto3d.editor.Ditto3dDocument
 import com.isycat.ditto3d.i18n.Ditto3dStrings
 import com.isycat.dittomat.DittoMatData
@@ -118,7 +119,7 @@ fun Ditto3dStartPage(documents: HostDocuments) {
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     for (path in documents.recent.take(MAX_RECENT_ITEMS)) {
                         StartChoiceCard(
-                            icon = if (path.extension.equals("dittomat", ignoreCase = true)) Icons.Layers else Icons.Model,
+                            icon = if (path.extension.equals("dittomat", ignoreCase = true)) Icons.Layers else Ditto3dActionIcons.brandMark,
                             title = path.name,
                             detail = path.parent?.text.orEmpty(),
                             shortcut = null,

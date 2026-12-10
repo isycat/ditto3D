@@ -15,34 +15,61 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.Shadow
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.toComposeImageBitmap
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.isycat.ditto3d.core.GizmoMode
 import com.isycat.ditto3d.core.OrbitCamera
 import com.isycat.ditto3d.core.Vec3
 import org.jetbrains.skia.ColorAlphaType
 import org.jetbrains.skia.ColorType
 import org.jetbrains.skia.ImageInfo
+import toolkit.ui.Label
 import toolkit.ui.LocalColors
+import toolkit.ui.LocalType
 import toolkit.ui.MenuItem
 import toolkit.ui.PopupMenu
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import kotlin.math.PI
+import kotlin.math.abs
+import kotlin.math.min
 import kotlin.math.roundToInt
 import kotlin.math.tan
 import org.jetbrains.skia.Image as SkiaImage
 
+private data class MarqueeBox(val startX: Float, val startY: Float, val endX: Float, val endY: Float)
+
+private enum class ActiveDragKind { NONE, ORBIT, PAN, PRIMARY_TOOL, MARQUEE }
+
+private class ViewportDragSession {
+    var kind: ActiveDragKind = ActiveDragKind.NONE
+    var startX: Float = 0f
+    var startY: Float = 0f
+}
+
+private class StepEnv(
+    val camera: OrbitCamera,
+    val sizePx: Pair<Int, Int>,
+    val leftDragMode: LeftDragMode,
+    val interactions: ViewportInteractions,
+    val session: ViewportDragSession,
+    val setMarquee: (MarqueeBox?) -> Unit,
+)
+
 /**
- * Interactive hardware GPU 3D viewport composable consuming coalesced [viewportPointerSteps]:
- * - 1:1 device-pixel Canvas draw (never stretches aspect ratio when panes resize)
- * - Screen-constant 3D transform handles (`ViewportHandles`)
- * - Borderless top-center `HeadsUpOverlay` + flash-fade `Pulse`
- * - Top-right `ViewCube` & bottom-right `ViewportViewMenu` matching dittoCAD
- * - Right-click context menu (`contextMenuItems`)
+ * Interactive hardware GPU 3D viewport matching dittoCAD:
+ * - Left-drag orbits (Object mode / Sculpt-or-Paint void), right/middle-drag pans, wheel zooms toward cursor
+ * - In Edit mode (Vertex/Edge/Face): left-drag draws marquee box select, right-drag orbits, middle/Shift+right pans
+ * - SpaceMouse 6-DOF flight via [LocalMotion]
+ * - Subtle hover stats readout at bottom-left, borderless top-center HeadsUp, ViewCube, ViewMenu, and right-click menu
  */
 @Composable
 fun Ditto3dViewport(
@@ -51,9 +78,11 @@ fun Ditto3dViewport(
     headsUpText: String = "",
     interactions: ViewportInteractions,
     modifier: Modifier = Modifier,
+    leftDragMode: LeftDragMode = LeftDragMode.Orbit,
     headsUpNote: String? = null,
     announcement: HeadsUpAnnouncement? = null,
     onAnnouncementEnded: (HeadsUpAnnouncement) -> Unit = {},
+    viewportStats: String = "",
     gizmoMode: GizmoMode = GizmoMode.Select,
     gizmoOrigin: Vec3? = null,
     gizmoLitPart: GizmoPartId? = null,
@@ -63,12 +92,21 @@ fun Ditto3dViewport(
     val colors = LocalColors.current
     val density = LocalDensity.current
     var contextMenuPos by remember { mutableStateOf<Offset?>(null) }
+    var marquee by remember { mutableStateOf<MarqueeBox?>(null) }
+    val dragSession = remember { ViewportDragSession() }
 
-    BoxWithConstraints(
-        modifier = modifier
-            .fillMaxSize()
-            .background(colors.window),
-    ) {
+    val motion = LocalMotion.current
+    val spaceFly = interactions.onSpaceMouseFly
+    if (motion != null && spaceFly != null) {
+        FlyEachFrame(
+            motion = motion,
+            findPivot = { interactions.findSpaceMousePivot?.invoke() ?: camera.target },
+            onFly = spaceFly,
+            onFlightEnd = interactions.onViewDragEnd,
+        )
+    }
+
+    BoxWithConstraints(modifier = modifier.fillMaxSize().background(colors.window)) {
         val widthPx = with(density) { maxWidth.toPx().toInt().coerceAtLeast(1) }
         val heightPx = with(density) { maxHeight.toPx().toInt().coerceAtLeast(1) }
         interactions.onViewportResize(widthPx, heightPx)
@@ -76,45 +114,11 @@ fun Ditto3dViewport(
         val invW = 1f / widthPx.toFloat()
         val invH = 1f / heightPx.toFloat()
 
-        val stepHandler = remember(camera, widthPx, heightPx, interactions) {
-            { step: PointerFrameStep ->
-                if (step.wheelDeltaY != 0f) {
-                    val zoomFactor = if (step.wheelDeltaY > 0f) ZOOM_OUT_FACTOR else ZOOM_IN_FACTOR
-                    val zoomAt = interactions.onZoomAt
-                    if (zoomAt != null) {
-                        zoomAt(zoomFactor, step.x * invW, step.y * invH)
-                    } else {
-                        interactions.onZoom(zoomFactor)
-                    }
-                }
-                val isMiddle = (step.buttons and PointerSteps.MIDDLE) != 0
-                val isAltPrimary = step.alt && (step.buttons and PointerSteps.PRIMARY) != 0
-                val isSecondary = (step.buttons and PointerSteps.SECONDARY) != 0
-                val isPrimaryDrag = !step.alt && (step.buttons and PointerSteps.PRIMARY) != 0
-                when {
-                    isMiddle || isAltPrimary || isSecondary -> {
-                        if (step.shift) {
-                            val worldH = 2f * camera.distance * tan(camera.fovDegrees * HALF * DEG_TO_RAD)
-                            val panScale = worldH * invH
-                            interactions.onPan(-step.deltaX * panScale, step.deltaY * panScale)
-                        } else {
-                            val orbitRadPerPx = PI.toFloat() * invH
-                            interactions.onOrbit(-step.deltaX * orbitRadPerPx, step.deltaY * orbitRadPerPx)
-                        }
-                    }
-                    isPrimaryDrag -> interactions.onPrimaryDrag(
-                        ViewportDragEvent(
-                            normX = step.x * invW,
-                            normY = step.y * invH,
-                            dxPx = step.deltaX,
-                            dyPx = step.deltaY,
-                            shift = step.shift,
-                            ctrl = step.control,
-                        ),
-                    )
-                    step.buttons == 0 -> interactions.onHover(step.x * invW, step.y * invH)
-                }
-            }
+        val env = remember(camera, widthPx, heightPx, leftDragMode, interactions) {
+            StepEnv(camera, widthPx to heightPx, leftDragMode, interactions, dragSession) { marquee = it }
+        }
+        val stepHandler = remember(env) {
+            { step: PointerFrameStep -> handleViewportStep(step, env) }
         }
 
         Box(
@@ -139,14 +143,35 @@ fun Ditto3dViewport(
                     onPrimaryRelease = { px, py, wasDrag, _ ->
                         interactions.onPrimaryRelease(px * invW, py * invH, wasDrag)
                     },
+                    onButtonPress = { info ->
+                        dragSession.kind = ActiveDragKind.NONE
+                        dragSession.startX = info.x
+                        dragSession.startY = info.y
+                    },
+                    onButtonRelease = { px, py, _, wasDrag, shift, ctrl ->
+                        val ended = dragSession.kind
+                        dragSession.kind = ActiveDragKind.NONE
+                        marquee = null
+                        when (ended) {
+                            ActiveDragKind.ORBIT, ActiveDragKind.PAN -> if (wasDrag) interactions.onViewDragEnd()
+                            ActiveDragKind.MARQUEE -> if (wasDrag) {
+                                interactions.onBoxSelect(
+                                    dragSession.startX * invW,
+                                    dragSession.startY * invH,
+                                    px * invW,
+                                    py * invH,
+                                    shift,
+                                    ctrl,
+                                )
+                            }
+                            else -> Unit
+                        }
+                    },
                     onExit = interactions.onHoverExit,
                 ),
         ) {
-            // Exact 1:1 device-pixel draw: never stretches the aspect ratio while panes resize.
             Canvas(Modifier.fillMaxSize()) {
-                if (frameBitmap != null) {
-                    drawImage(frameBitmap)
-                }
+                if (frameBitmap != null) drawImage(frameBitmap)
             }
 
             ViewportHandles.Overlay(
@@ -157,15 +182,25 @@ fun Ditto3dViewport(
                 modifier = Modifier.fillMaxSize(),
             )
 
+            val box = marquee
+            if (box != null) {
+                MarqueeOverlay(box)
+            }
+
             HeadsUpOverlay(
                 liveReadout = headsUpText.takeIf { it.isNotBlank() },
                 liveNote = headsUpNote,
                 announcement = announcement,
                 onAnnouncementEnded = onAnnouncementEnded,
-                modifier = Modifier
-                    .align(Alignment.TopCenter)
-                    .padding(top = 12.dp),
+                modifier = Modifier.align(Alignment.TopCenter).padding(top = 12.dp),
             )
+
+            if (viewportStats.isNotBlank()) {
+                ViewportStatsHud(
+                    text = viewportStats,
+                    modifier = Modifier.align(Alignment.BottomStart).padding(start = 12.dp, bottom = 10.dp),
+                )
+            }
 
             ViewCube(
                 camera = camera,
@@ -175,39 +210,147 @@ fun Ditto3dViewport(
                     val orbitRadPerPx = PI.toFloat() * invH
                     interactions.onOrbit(-dx * orbitRadPerPx, dy * orbitRadPerPx)
                 },
-                modifier = Modifier
-                    .align(Alignment.TopEnd)
-                    .padding(10.dp),
+                modifier = Modifier.align(Alignment.TopEnd).padding(10.dp),
             )
 
             if (viewMenu != null) {
                 ViewportViewMenu(
                     actions = viewMenu,
-                    modifier = Modifier
-                        .align(Alignment.BottomEnd)
-                        .padding(10.dp),
+                    modifier = Modifier.align(Alignment.BottomEnd).padding(10.dp),
                 )
             }
 
             val menuAt = contextMenuPos
             if (menuAt != null && contextMenuItems != null) {
                 Box(Modifier.offset { IntOffset(menuAt.x.roundToInt(), menuAt.y.roundToInt()) }) {
-                    PopupMenu(
-                        onDismiss = { contextMenuPos = null },
-                        items = contextMenuItems(),
-                    )
+                    PopupMenu(onDismiss = { contextMenuPos = null }, items = contextMenuItems())
                 }
             }
         }
     }
 }
 
+private fun handleViewportStep(step: PointerFrameStep, env: StepEnv) {
+    val (widthPx, heightPx) = env.sizePx
+    val invW = 1f / widthPx.toFloat()
+    val invH = 1f / heightPx.toFloat()
+    val interactions = env.interactions
+    val session = env.session
+    if (step.wheelDeltaY != 0f) {
+        val zoomFactor = if (step.wheelDeltaY > 0f) ZOOM_OUT_FACTOR else ZOOM_IN_FACTOR
+        val zoomAt = interactions.onZoomAt
+        if (zoomAt != null) zoomAt(zoomFactor, step.x * invW, step.y * invH) else interactions.onZoom(zoomFactor)
+    }
+    if (step.buttons == 0) {
+        interactions.onHover(step.x * invW, step.y * invH)
+        return
+    }
+    if (session.kind == ActiveDragKind.NONE) {
+        session.kind = classifyDrag(step, env.leftDragMode, interactions)
+        when (session.kind) {
+            ActiveDragKind.ORBIT -> interactions.onOrbitStart(session.startX * invW, session.startY * invH)
+            ActiveDragKind.PAN -> interactions.onPanStart(session.startX * invW, session.startY * invH)
+            else -> Unit
+        }
+    }
+    when (session.kind) {
+        ActiveDragKind.ORBIT -> {
+            val orbitRadPerPx = PI.toFloat() * invH
+            interactions.onOrbit(-step.deltaX * orbitRadPerPx, step.deltaY * orbitRadPerPx)
+        }
+        ActiveDragKind.PAN -> {
+            val panPx = interactions.onPanPixels
+            if (panPx != null) {
+                panPx(step.deltaX, step.deltaY, heightPx)
+            } else {
+                val worldH = 2f * env.camera.distance * tan(env.camera.fovDegrees * HALF * DEG_TO_RAD)
+                val panScale = worldH * invH
+                interactions.onPan(-step.deltaX * panScale, step.deltaY * panScale)
+            }
+        }
+        ActiveDragKind.PRIMARY_TOOL -> interactions.onPrimaryDrag(
+            ViewportDragEvent(
+                normX = step.x * invW,
+                normY = step.y * invH,
+                dxPx = step.deltaX,
+                dyPx = step.deltaY,
+                shift = step.shift,
+                ctrl = step.control,
+            ),
+        )
+        ActiveDragKind.MARQUEE -> env.setMarquee(
+            MarqueeBox(
+                startX = session.startX.coerceIn(0f, widthPx.toFloat()),
+                startY = session.startY.coerceIn(0f, heightPx.toFloat()),
+                endX = step.x.coerceIn(0f, widthPx.toFloat()),
+                endY = step.y.coerceIn(0f, heightPx.toFloat()),
+            ),
+        )
+        ActiveDragKind.NONE -> Unit
+    }
+}
+
+private fun classifyDrag(step: PointerFrameStep, leftDragMode: LeftDragMode, interactions: ViewportInteractions): ActiveDragKind {
+    val primary = (step.buttons and PointerSteps.PRIMARY) != 0
+    val secondary = (step.buttons and PointerSteps.SECONDARY) != 0
+    val middle = (step.buttons and PointerSteps.MIDDLE) != 0
+    return when {
+        // Alt+Left always orbits; Middle always pans (matches dittoCAD).
+        step.alt && primary -> ActiveDragKind.ORBIT
+        middle -> ActiveDragKind.PAN
+        // In Edit (BoxSelect) mode, Right-drag orbits (Shift+Right pans) since Left-drag draws marquee select.
+        secondary -> if (leftDragMode == LeftDragMode.BoxSelect && !step.shift) ActiveDragKind.ORBIT else ActiveDragKind.PAN
+        primary -> when {
+            interactions.isPrimaryToolDragActive() -> ActiveDragKind.PRIMARY_TOOL
+            leftDragMode == LeftDragMode.BoxSelect -> ActiveDragKind.MARQUEE
+            // In Object mode (and Sculpt/Paint starting on empty void), Left-drag orbits (identical to dittoCAD!).
+            else -> ActiveDragKind.ORBIT
+        }
+        else -> ActiveDragKind.NONE
+    }
+}
+
+@Composable
+private fun MarqueeOverlay(box: MarqueeBox) {
+    val accent = LocalColors.current.accent
+    Canvas(Modifier.fillMaxSize()) {
+        val left = min(box.startX, box.endX)
+        val top = min(box.startY, box.endY)
+        val w = abs(box.endX - box.startX)
+        val h = abs(box.endY - box.startY)
+        if (w >= 1f && h >= 1f) {
+            drawRect(color = accent.copy(alpha = MARQUEE_FILL_ALPHA), topLeft = Offset(left, top), size = Size(w, h))
+            drawRect(
+                color = accent.copy(alpha = MARQUEE_BORDER_ALPHA),
+                topLeft = Offset(left, top),
+                size = Size(w, h),
+                style = Stroke(1.5f),
+            )
+        }
+    }
+}
+
+@Composable
+private fun ViewportStatsHud(text: String, modifier: Modifier = Modifier) {
+    val colors = LocalColors.current
+    val base = LocalType.current.small
+    Label(
+        text = text,
+        style = TextStyle(
+            fontFamily = base.fontFamily,
+            fontSize = STATS_FONT_SP.sp,
+            color = colors.textMuted.copy(alpha = STATS_TEXT_ALPHA),
+            shadow = Shadow(color = colors.window.copy(alpha = STATS_HALO_ALPHA), offset = Offset.Zero, blurRadius = STATS_HALO_PX),
+        ),
+        color = colors.textMuted.copy(alpha = STATS_TEXT_ALPHA),
+        modifier = modifier,
+    )
+}
+
 fun IntArray.toViewportImageBitmap(width: Int, height: Int): ImageBitmap {
     val bytes = ByteArray(width * height * BYTES_PER_PIXEL)
     val buffer = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN)
-    for (argb in this) {
-        buffer.putInt(argb)
-    }
+    for (argb in this) buffer.putInt(argb)
     val info = ImageInfo(width, height, ColorType.BGRA_8888, ColorAlphaType.PREMUL)
     return SkiaImage.makeRaster(info, bytes, width * BYTES_PER_PIXEL).toComposeImageBitmap()
 }
@@ -217,3 +360,9 @@ private const val HALF = 0.5f
 private const val DEG_TO_RAD = (PI / 180.0).toFloat()
 private const val ZOOM_IN_FACTOR = 0.88f
 private const val ZOOM_OUT_FACTOR = 1.14f
+private const val MARQUEE_FILL_ALPHA = 0.16f
+private const val MARQUEE_BORDER_ALPHA = 0.85f
+private const val STATS_FONT_SP = 11f
+private const val STATS_TEXT_ALPHA = 0.78f
+private const val STATS_HALO_ALPHA = 0.90f
+private const val STATS_HALO_PX = 4f

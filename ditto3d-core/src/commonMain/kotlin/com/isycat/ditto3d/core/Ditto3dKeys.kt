@@ -126,6 +126,22 @@ object Ditto3dKeys {
         defaults = listOf(KeyChord(KeyCodes.B, control = true)),
     )
 
+    val dissolve: KeyDeclaration = KeyDeclaration(
+        id = "ditto3d.edit.dissolve",
+        title = "Dissolve",
+        explains = "Dissolve selected vertices, edges, or faces",
+        context = editContext,
+        defaults = listOf(KeyChord(KeyCodes.X, control = true)),
+    )
+
+    val selectInvert: KeyDeclaration = KeyDeclaration(
+        id = "ditto3d.edit.select_invert",
+        title = "Invert selection",
+        explains = "Invert selected mesh elements",
+        context = editContext,
+        defaults = listOf(KeyChord(KeyCodes.I, control = true)),
+    )
+
     val domainObject: KeyDeclaration = KeyDeclaration(
         id = "ditto3d.edit.domain_object",
         title = "Object mode",
@@ -221,6 +237,8 @@ object Ditto3dKeys {
         extrude,
         inset,
         bevel,
+        dissolve,
+        selectInvert,
         domainObject,
         domainVertex,
         domainEdge,

@@ -4,13 +4,9 @@ import androidx.compose.ui.graphics.Color
 import toolkit.shell.AppIcons
 import toolkit.ui.OpeningCard
 import java.awt.BasicStroke
-import java.awt.GradientPaint
 import java.awt.Graphics2D
-import java.awt.RadialGradientPaint
 import java.awt.RenderingHints
-import java.awt.geom.Ellipse2D
 import java.awt.geom.Path2D
-import java.awt.geom.Point2D
 import java.awt.geom.RoundRectangle2D
 import java.awt.image.BufferedImage
 import java.nio.file.Files
@@ -19,40 +15,27 @@ import javax.imageio.ImageIO
 import java.awt.Color as AwtColor
 
 /**
- * Visual identity of ditto3D: an organic sculpted 3D clay sphere with a flowing sculptural
- * contour ribbon in ditto-family soft lavender on a dark slate rounded tile (distinct from
- * dittoCAD's hard-edged CAD geometry).
+ * Unified flat-vector visual identity of ditto3D:
+ * Renders the exact same 16x16 organic sculptural vector silhouette as `Ditto3dActionIcons.brandMark`
+ * in ditto-family soft lavender (`#BCB1F1`) — zero cube, zero glossy sphere, zero blue mismatch.
  */
 object Ditto3dBrand {
     const val PRODUCT_ID: String = "ditto3d"
     const val COMPANY: String = "isycat"
     const val ICON_NAME: String = "ditto3d"
 
-    val ACCENT_COMPOSE: Color = Color(0xFF8AB4FF)
-    val ACCENT_AWT: AwtColor = AwtColor(0x5B, 0x8D, 0xEF)
+    val ACCENT_COMPOSE: Color = Color(0xFFBCB1F1)
+    val ACCENT_AWT: AwtColor = AwtColor(0xBC, 0xB1, 0xF1)
 
-    private val TILE_BG = AwtColor(0x1F, 0x20, 0x26)
-    private val TILE_BORDER = AwtColor(0x3A, 0x3D, 0x48)
-    private val ORB_HIGHLIGHT = AwtColor(0xE6, 0xF0, 0xFF)
-    private val ORB_MID = AwtColor(0x72, 0xA2, 0xF8)
-    private val ORB_SHADOW = AwtColor(0x2B, 0x45, 0x80)
-    private val RIBBON_LIGHT = AwtColor(0xF2, 0xF7, 0xFF, 230)
-    private val RIBBON_GLOW = AwtColor(0x9E, 0xC2, 0xFF, 155)
-    private val RIM_LIGHT = AwtColor(0xD2, 0xE3, 0xFF, 170)
+    private val TILE_BG = AwtColor(0x1D, 0x1C, 0x28)
+    private val TILE_BORDER = AwtColor(0x36, 0x35, 0x45)
+    private val MARK_FILL = AwtColor(0xBC, 0xB1, 0xF1)
 
     private const val TILE_ARC_RATIO = 0.44f
     private const val BORDER_STROKE_RATIO = 0.032f
-    private const val ORB_RADIUS_RATIO = 0.32f
-    private const val MARK_ONLY_SCALE = 1.24f
-    private const val RIBBON_STROKE_RATIO = 0.055f
-    private const val RIM_STROKE_RATIO = 0.024f
-    private const val LIGHT_OFFSET_X = 0.34f
-    private const val LIGHT_OFFSET_Y = 0.36f
-    private const val GRADIENT_RADIUS_MULT = 1.48f
-    private const val GRADIENT_MID_STOP = 0.48f
-    private const val RIBBON_GRAD_Y = 0.3f
-    private const val MIN_RIBBON_STROKE = 1.5f
-    private const val LOWER_CONTOUR_WEIGHT = 0.52f
+    private const val TILE_MARK_PAD = 0.14f
+    private const val MARK_ONLY_PAD = 0.06f
+    private const val VIEWBOX_SIZE = 16f
 
     val wordmark: OpeningCard.Wordmark = OpeningCard.Wordmark("ditto", "3D")
 
@@ -63,20 +46,20 @@ object Ditto3dBrand {
         try {
             configureQuality(g)
             drawTile(g, size.toFloat())
-            drawOrganicSculptMark(g, size.toFloat(), scale = 1f)
+            drawBrandVector(g, size.toFloat(), TILE_MARK_PAD)
         } finally {
             g.dispose()
         }
     }
 
     /**
-     * Borderless organic 3D clay mark for surfaces that draw their own container tile (`OpeningCard`).
+     * Borderless flat-vector organic ditto3D mark for surfaces that draw their own container tile (`OpeningCard`).
      */
     fun markOnly(size: Int): BufferedImage = BufferedImage(size, size, BufferedImage.TYPE_INT_ARGB).also { image ->
         val g = image.createGraphics()
         try {
             configureQuality(g)
-            drawOrganicSculptMark(g, size.toFloat(), scale = MARK_ONLY_SCALE)
+            drawBrandVector(g, size.toFloat(), MARK_ONLY_PAD)
         } finally {
             g.dispose()
         }
@@ -98,45 +81,45 @@ object Ditto3dBrand {
         g.draw(tile)
     }
 
-    private fun drawOrganicSculptMark(g: Graphics2D, s: Float, scale: Float) {
-        val cx = s * 0.5f
-        val cy = s * 0.5f
-        val r = s * ORB_RADIUS_RATIO * scale
+    /**
+     * Exact same 16x16 organic sculpted vector paths as `Ditto3dActionIcons.brandMark`.
+     */
+    private fun drawBrandVector(g: Graphics2D, s: Float, padRatio: Float) {
+        val pad = s * padRatio
+        val scale = (s - pad * 2f) / VIEWBOX_SIZE
+        fun px(x: Float): Float = pad + x * scale
+        fun py(y: Float): Float = pad + y * scale
 
-        // Smooth shaded organic clay sphere (3D specular gradient)
-        val sphere = Ellipse2D.Float(cx - r, cy - r, r * 2f, r * 2f)
-        g.paint = RadialGradientPaint(
-            Point2D.Float(cx - r * LIGHT_OFFSET_X, cy - r * LIGHT_OFFSET_Y),
-            r * GRADIENT_RADIUS_MULT,
-            floatArrayOf(0f, GRADIENT_MID_STOP, 1f),
-            arrayOf(ORB_HIGHLIGHT, ORB_MID, ORB_SHADOW),
-        )
-        g.fill(sphere)
+        val mainForm = Path2D.Float(Path2D.WIND_EVEN_ODD).apply {
+            moveTo(px(7.4f), py(1.9f))
+            curveTo(px(10.6f), py(1.6f), px(13.6f), py(3.6f), px(14.0f), py(6.7f))
+            curveTo(px(14.3f), py(9.2f), px(12.6f), py(11.4f), px(10.6f), py(12.6f))
+            curveTo(px(8.7f), py(13.8f), px(6.2f), py(14.5f), px(4.1f), py(13.4f))
+            curveTo(px(2.1f), py(12.4f), px(1.5f), py(9.8f), px(2.3f), py(7.6f))
+            curveTo(px(3.0f), py(5.7f), px(4.6f), py(5.0f), px(4.9f), py(3.7f))
+            curveTo(px(5.2f), py(2.6f), px(6.0f), py(2.0f), px(7.4f), py(1.9f))
+            closePath()
 
-        // Subtle rim highlight along upper-left curvature
-        g.color = RIM_LIGHT
-        g.stroke = BasicStroke(maxOf(1f, s * RIM_STROKE_RATIO * scale))
-        g.draw(sphere)
-
-        // Flowing S-curve sculpted contour ribbon wrapping across the organic form
-        val oldClip = g.clip
-        g.clip(sphere)
-        val ribbon = Path2D.Float().apply {
-            moveTo(cx - r * 1.05f, cy + r * 0.28f)
-            curveTo(cx - r * 0.35f, cy + r * 0.62f, cx + r * 0.28f, cy - r * 0.58f, cx + r * 1.05f, cy - r * 0.22f)
+            // Interior organic contour cut-out (even-odd)
+            moveTo(px(4.7f), py(9.7f))
+            curveTo(px(6.3f), py(11.1f), px(9.2f), py(10.3f), px(10.8f), py(8.2f))
+            curveTo(px(11.3f), py(7.5f), px(10.9f), py(6.7f), px(10.1f), py(7.0f))
+            curveTo(px(8.6f), py(7.6f), px(6.7f), py(8.1f), px(5.1f), py(8.6f))
+            curveTo(px(4.4f), py(8.8f), px(4.2f), py(9.3f), px(4.7f), py(9.7f))
+            closePath()
         }
-        g.paint = GradientPaint(cx - r, cy + r * RIBBON_GRAD_Y, RIBBON_GLOW, cx + r, cy - r * RIBBON_GRAD_Y, RIBBON_LIGHT)
-        g.stroke = BasicStroke(maxOf(MIN_RIBBON_STROKE, s * RIBBON_STROKE_RATIO * scale), BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND)
-        g.draw(ribbon)
-        val lowerContour = Path2D.Float().apply {
-            moveTo(cx - r * 0.95f, cy + r * 0.56f)
-            curveTo(cx - r * 0.20f, cy + r * 0.84f, cx + r * 0.42f, cy - r * 0.24f, cx + r * 1.02f, cy + r * 0.08f)
+
+        val accentDrop = Path2D.Float().apply {
+            moveTo(px(2.8f), py(2.5f))
+            curveTo(px(3.8f), py(2.1f), px(4.6f), py(3.1f), px(4.0f), py(4.0f))
+            curveTo(px(3.5f), py(4.7f), px(2.4f), py(4.8f), px(2.0f), py(4.0f))
+            curveTo(px(1.7f), py(3.3f), px(2.1f), py(2.7f), px(2.8f), py(2.5f))
+            closePath()
         }
-        g.color = RIBBON_GLOW
-        g.stroke =
-            BasicStroke(maxOf(1f, s * RIBBON_STROKE_RATIO * LOWER_CONTOUR_WEIGHT * scale), BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND)
-        g.draw(lowerContour)
-        g.clip = oldClip
+
+        g.color = MARK_FILL
+        g.fill(mainForm)
+        g.fill(accentDrop)
     }
 }
 
