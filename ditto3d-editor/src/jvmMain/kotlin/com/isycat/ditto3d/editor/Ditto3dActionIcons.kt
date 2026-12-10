@@ -9,17 +9,14 @@ import androidx.compose.ui.unit.dp
 import toolkit.ui.Icons
 
 /**
- * Clean 16x16 vector icons for ditto3D:
- * - [brandMark]: flat-vector organic sculptural form in the ditto-family visual language
- *   (shared 1:1 across title bar, tabs, Start Page, splash, and desktop icon — zero cube, zero glossy sphere)
- * - [organicMesh]: organic mesh row icon for Scene Hierarchy
- * - Clean 16x16 line icons for the icon-only floating ActionBar (matching dittoCAD's `ToolButton` language)
+ * Vector icons for ditto3D:
+ * - [brandMark]: flat-vector organic sculptural form in the ditto-family visual language (16x16)
+ * - All line icons via `Icons.line(...)` use the exact 24x24 grid centered on `(12, 12)` (`3.5..20.5`),
+ *   matching `Icons.Move`, `Icons.Rotate`, and `Icons.Scale` in size, weight, and optical balance.
  */
 object Ditto3dActionIcons {
     /**
      * Flat-vector organic 3D sculptural mark (16x16 normalized coordinates shared with `Ditto3dBrand`).
-     * A smooth organic sculpted clay silhouette with a flowing interior contour and floating accent lobe,
-     * visually cohesive with dittoCAD's organic flat-lavender mark while unmistakably organic 3D.
      */
     val brandMark: ImageVector = ImageVector.Builder(
         name = "Ditto3dBrandMark",
@@ -28,7 +25,6 @@ object Ditto3dActionIcons {
         viewportWidth = 16f,
         viewportHeight = 16f,
     ).apply {
-        // Primary sculpted organic form (smooth S-contoured twin-lobe clay silhouette)
         path(fill = SolidColor(Color.White), pathFillType = PathFillType.EvenOdd) {
             moveTo(7.4f, 1.9f)
             curveTo(10.6f, 1.6f, 13.6f, 3.6f, 14.0f, 6.7f)
@@ -38,7 +34,6 @@ object Ditto3dActionIcons {
             curveTo(3.0f, 5.7f, 4.6f, 5.0f, 4.9f, 3.7f)
             curveTo(5.2f, 2.6f, 6.0f, 2.0f, 7.4f, 1.9f)
             close()
-            // Sculpted negative-space organic contour ribbon carving through the form (even-odd hole)
             moveTo(4.7f, 9.7f)
             curveTo(6.3f, 11.1f, 9.2f, 10.3f, 10.8f, 8.2f)
             curveTo(11.3f, 7.5f, 10.9f, 6.7f, 10.1f, 7.0f)
@@ -46,7 +41,6 @@ object Ditto3dActionIcons {
             curveTo(4.4f, 8.8f, 4.2f, 9.3f, 4.7f, 9.7f)
             close()
         }
-        // Small detached floating ditto accent droplet (echoes dittoCAD's twin-silhouette motif)
         path(fill = SolidColor(Color.White)) {
             moveTo(2.8f, 2.5f)
             curveTo(3.8f, 2.1f, 4.6f, 3.1f, 4.0f, 4.0f)
@@ -56,98 +50,108 @@ object Ditto3dActionIcons {
         }
     }.build()
 
+    // Optically centered 24x24 select arrow (`x = 6.2..18.5`, `y = 4.5..19.5`, center `(12, 12)`).
+    val selectTool: ImageVector = Icons.line(
+        "M6.4,4.5 L18.6,11.6 L13.1,13.3 L10.5,19.4 Z",
+    )
+
     val organicMesh: ImageVector = Icons.line(
-        "M8,2.2 C11.2,2.2 13.8,4.8 13.8,8 C13.8,11.2 11.2,13.8 8,13.8 C4.8,13.8 2.2,11.2 2.2,8 C2.2,4.8 4.8,2.2 8,2.2 Z",
-        "M8,2.2 C9.9,4.2 9.9,11.8 8,13.8",
-        "M2.6,8 C5.0,9.4 11.0,9.4 13.4,8",
+        "M12,3.5 A8.5,8.5 0 1,0 12,20.5 A8.5,8.5 0 1,0 12,3.5 Z",
+        "M12,3.5 C15.2,6.5 15.2,17.5 12,20.5",
+        "M3.8,12 C7.2,14.2 16.8,14.2 20.2,12",
     )
 
     val domainObject: ImageVector = organicMesh
 
     val domainVertex: ImageVector = Icons.line(
-        "M3,3 L13,3 L13,13 L3,13 Z",
-        "M3,3 m-1.6,0 a1.6,1.6 0 1,0 3.2,0 a1.6,1.6 0 1,0 -3.2,0",
-        "M13,3 m-1.6,0 a1.6,1.6 0 1,0 3.2,0 a1.6,1.6 0 1,0 -3.2,0",
-        "M3,13 m-1.6,0 a1.6,1.6 0 1,0 3.2,0 a1.6,1.6 0 1,0 -3.2,0",
-        "M13,13 m-1.6,0 a1.6,1.6 0 1,0 3.2,0 a1.6,1.6 0 1,0 -3.2,0",
+        "M5.5,5.5 L18.5,5.5 L18.5,18.5 L5.5,18.5 Z",
+        "M5.5,5.5 m-1.9,0 a1.9,1.9 0 1,0 3.8,0 a1.9,1.9 0 1,0 -3.8,0",
+        "M18.5,5.5 m-1.9,0 a1.9,1.9 0 1,0 3.8,0 a1.9,1.9 0 1,0 -3.8,0",
+        "M5.5,18.5 m-1.9,0 a1.9,1.9 0 1,0 3.8,0 a1.9,1.9 0 1,0 -3.8,0",
+        "M18.5,18.5 m-1.9,0 a1.9,1.9 0 1,0 3.8,0 a1.9,1.9 0 1,0 -3.8,0",
     )
 
     val domainEdge: ImageVector = Icons.line(
-        "M3,12 L13,4",
-        "M3,12 m-1.5,0 a1.5,1.5 0 1,0 3,0 a1.5,1.5 0 1,0 -3,0",
-        "M13,4 m-1.5,0 a1.5,1.5 0 1,0 3,0 a1.5,1.5 0 1,0 -3,0",
+        "M6.8,17.2 L17.2,6.8",
+        "M5.4,18.6 m-2.0,0 a2.0,2.0 0 1,0 4.0,0 a2.0,2.0 0 1,0 -4.0,0",
+        "M18.6,5.4 m-2.0,0 a2.0,2.0 0 1,0 4.0,0 a2.0,2.0 0 1,0 -4.0,0",
     )
 
     val domainFace: ImageVector = Icons.line(
-        "M3,4 L13,4 L13,12 L3,12 Z",
-        "M3,8 L13,8",
-        "M8,4 L8,12",
+        "M4.2,4.2 L19.8,4.2 L19.8,19.8 L4.2,19.8 Z",
+        "M8.5,8.5 L15.5,8.5 L15.5,15.5 L8.5,15.5 Z",
+    )
+
+    val subdivide: ImageVector = Icons.line(
+        "M4.2,4.2 L19.8,4.2 L19.8,19.8 L4.2,19.8 Z",
+        "M4.2,12 L19.8,12",
+        "M12,4.2 L12,19.8",
     )
 
     val dissolve: ImageVector = Icons.line(
-        "M2.5,4 L13.5,4 L13.5,12 L2.5,12 Z",
-        "M6,4 L6,6.5",
-        "M10,9.5 L10,12",
-        "M5,11 L11,5",
+        "M4.2,4.2 L19.8,4.2 L19.8,19.8 L4.2,19.8 Z",
+        "M12,4.2 L12,7.2",
+        "M12,10.5 L12,13.5",
+        "M12,16.8 L12,19.8",
     )
 
     val brushClay: ImageVector = Icons.line(
-        "M2,11.5 C4.5,6.5 11.5,6.5 14,11.5",
-        "M3.5,13 L12.5,13",
-        "M5.5,7.5 L10.5,7.5",
+        "M3.2,17.0 C6.8,9.8 17.2,9.8 20.8,17.0",
+        "M5.2,19.5 L18.8,19.5",
+        "M8.2,11.2 L15.8,11.2",
     )
 
     val brushInflate: ImageVector = Icons.line(
-        "M8,8 m-4.5,0 a4.5,4.5 0 1,0 9,0 a4.5,4.5 0 1,0 -9,0",
-        "M8,2 L8,4.2",
-        "M8,11.8 L8,14",
-        "M2,8 L4.2,8",
-        "M11.8,8 L14,8",
+        "M12,12 m-6.5,0 a6.5,6.5 0 1,0 13,0 a6.5,6.5 0 1,0 -13,0",
+        "M12,3.0 L12,6.2",
+        "M12,17.8 L12,21.0",
+        "M3.0,12 L6.2,12",
+        "M17.8,12 L21.0,12",
     )
 
     val brushGrab: ImageVector = Icons.line(
-        "M3,12 C5,7 9,7 11,4",
-        "M8.5,3.5 L11.5,3.5 L11.5,6.5",
-        "M2.5,12 L6.5,12",
+        "M4.5,18.0 C7.5,10.5 13.5,10.5 16.5,6.0",
+        "M12.8,5.2 L17.4,5.2 L17.4,9.8",
+        "M3.8,18.0 L9.8,18.0",
     )
 
     val brushCrease: ImageVector = Icons.line(
-        "M2,5.5 L8,11.5 L14,5.5",
-        "M8,2.5 L8,8.5",
+        "M3.2,8.2 L12,17.2 L20.8,8.2",
+        "M12,3.8 L12,12.8",
     )
 
     val brushPinch: ImageVector = Icons.line(
-        "M2,8 L6,8",
-        "M14,8 L10,8",
-        "M4.5,6 L6.5,8 L4.5,10",
-        "M11.5,6 L9.5,8 L11.5,10",
-        "M8,3 L8,13",
+        "M3.0,12 L9.2,12",
+        "M21.0,12 L14.8,12",
+        "M6.8,9.0 L9.8,12 L6.8,15.0",
+        "M17.2,9.0 L14.2,12 L17.2,15.0",
+        "M12,4.5 L12,19.5",
     )
 
     val brushSimplify: ImageVector = Icons.line(
-        "M2.5,12.5 L8,3 L13.5,12.5 Z",
-        "M5.5,8 L10.5,8",
+        "M3.8,18.8 L12,4.5 L20.2,18.8 Z",
+        "M8.2,12.0 L15.8,12.0",
     )
 
     val brushMask: ImageVector = Icons.line(
-        "M8,8 m-5,0 a5,5 0 1,0 10,0 a5,5 0 1,0 -10,0",
-        "M8,3 L8,13",
-        "M8,5.5 L12.2,5.5",
-        "M8,8 L13,8",
-        "M8,10.5 L12.2,10.5",
+        "M12,12 m-7.5,0 a7.5,7.5 0 1,0 15,0 a7.5,7.5 0 1,0 -15,0",
+        "M12,4.5 L12,19.5",
+        "M12,8.2 L18.3,8.2",
+        "M12,12.0 L19.5,12.0",
+        "M12,15.8 L18.3,15.8",
     )
 
     val voxelRemesh: ImageVector = Icons.line(
-        "M3,3 L13,3 L13,13 L3,13 Z",
-        "M6.3,3 L6.3,13",
-        "M9.7,3 L9.7,13",
-        "M3,6.3 L13,6.3",
-        "M3,9.7 L13,9.7",
+        "M4.2,4.2 L19.8,4.2 L19.8,19.8 L4.2,19.8 Z",
+        "M9.4,4.2 L9.4,19.8",
+        "M14.6,4.2 L14.6,19.8",
+        "M4.2,9.4 L19.8,9.4",
+        "M4.2,14.6 L19.8,14.6",
     )
 
     val polyFill: ImageVector = Icons.line(
-        "M3,4 L12,3 L13,12 L4,13 Z",
-        "M4,13 L12,3",
-        "M6,7 L10,9",
+        "M4.5,6.0 L18.0,4.5 L19.5,18.0 L6.0,19.5 Z",
+        "M6.0,19.5 L18.0,4.5",
+        "M9.0,10.5 L15.0,13.5",
     )
 }

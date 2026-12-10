@@ -7,6 +7,7 @@ import kotlinx.coroutines.withContext
 import java.nio.file.Path
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicLong
+import java.util.concurrent.locks.ReentrantLock
 
 /**
  * Snapshot of a mesh's metadata read directly from native `DmSurfaceRenderView` + `DmEditOverlayView`
@@ -35,6 +36,7 @@ class JvmSceneActor(private val libraryPath: Path = DittoMeshLibrary.locate()) :
     }
     private val dispatcher = executor.asCoroutineDispatcher()
     private val revisionCounter = AtomicLong(0L)
+    val nativeLock: ReentrantLock = ReentrantLock()
     private var scene: DittoScene? = null
 
     private fun ensureScene(): DittoScene = scene ?: DittoScene.open(libraryPath).also { scene = it }
@@ -44,7 +46,12 @@ class JvmSceneActor(private val libraryPath: Path = DittoMeshLibrary.locate()) :
     fun currentRevision(): Long = revisionCounter.get()
 
     suspend fun <T> runOnKernel(block: (DittoScene) -> T): T = withContext(dispatcher) {
-        block(ensureScene())
+        nativeLock.lock()
+        try {
+            block(ensureScene())
+        } finally {
+            nativeLock.unlock()
+        }
     }
 
     /**
@@ -52,7 +59,13 @@ class JvmSceneActor(private val libraryPath: Path = DittoMeshLibrary.locate()) :
      */
     suspend fun <T> runLatest(ticket: Long, block: (DittoScene) -> T): T? = withContext(dispatcher) {
         if (ticket < revisionCounter.get()) return@withContext null
-        block(ensureScene())
+        nativeLock.lock()
+        try {
+            if (ticket < revisionCounter.get()) return@withContext null
+            block(ensureScene())
+        } finally {
+            nativeLock.unlock()
+        }
     }
 
     fun summarizeSync(nativeScene: DittoScene, meshId: Long): MeshSummary {

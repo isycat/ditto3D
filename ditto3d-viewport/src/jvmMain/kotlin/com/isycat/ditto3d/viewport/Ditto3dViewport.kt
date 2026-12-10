@@ -88,6 +88,7 @@ fun Ditto3dViewport(
     gizmoLitPart: GizmoPartId? = null,
     viewMenu: ViewMenuActions? = null,
     contextMenuItems: (() -> List<MenuItem>)? = null,
+    hudInsets: ViewportHudInsets = ViewportHudInsets(),
 ) {
     val colors = LocalColors.current
     val density = LocalDensity.current
@@ -192,13 +193,13 @@ fun Ditto3dViewport(
                 liveNote = headsUpNote,
                 announcement = announcement,
                 onAnnouncementEnded = onAnnouncementEnded,
-                modifier = Modifier.align(Alignment.TopCenter).padding(top = 12.dp),
+                modifier = Modifier.align(Alignment.TopCenter).padding(top = hudInsets.headsUpTop),
             )
 
             if (viewportStats.isNotBlank()) {
                 ViewportStatsHud(
                     text = viewportStats,
-                    modifier = Modifier.align(Alignment.BottomStart).padding(start = 12.dp, bottom = 10.dp),
+                    modifier = Modifier.align(Alignment.BottomStart).padding(start = hudInsets.bottomStart, bottom = 10.dp),
                 )
             }
 
@@ -210,13 +211,13 @@ fun Ditto3dViewport(
                     val orbitRadPerPx = PI.toFloat() * invH
                     interactions.onOrbit(-dx * orbitRadPerPx, dy * orbitRadPerPx)
                 },
-                modifier = Modifier.align(Alignment.TopEnd).padding(10.dp),
+                modifier = Modifier.align(Alignment.TopEnd).padding(top = 10.dp, end = hudInsets.topEnd),
             )
 
             if (viewMenu != null) {
                 ViewportViewMenu(
                     actions = viewMenu,
-                    modifier = Modifier.align(Alignment.BottomEnd).padding(10.dp),
+                    modifier = Modifier.align(Alignment.BottomEnd).padding(end = hudInsets.bottomEnd, bottom = 10.dp),
                 )
             }
 
@@ -253,6 +254,13 @@ private fun handleViewportStep(step: PointerFrameStep, env: StepEnv) {
             else -> Unit
         }
     }
+    dispatchActiveDrag(step, env, invW, invH)
+}
+
+private fun dispatchActiveDrag(step: PointerFrameStep, env: StepEnv, invW: Float, invH: Float) {
+    val (widthPx, heightPx) = env.sizePx
+    val interactions = env.interactions
+    val session = env.session
     when (session.kind) {
         ActiveDragKind.ORBIT -> {
             val orbitRadPerPx = PI.toFloat() * invH
@@ -276,6 +284,9 @@ private fun handleViewportStep(step: PointerFrameStep, env: StepEnv) {
                 dyPx = step.deltaY,
                 shift = step.shift,
                 ctrl = step.control,
+                pressure = step.pressure,
+                isStylus = step.isStylus,
+                isEraser = step.isEraser,
             ),
         )
         ActiveDragKind.MARQUEE -> env.setMarquee(

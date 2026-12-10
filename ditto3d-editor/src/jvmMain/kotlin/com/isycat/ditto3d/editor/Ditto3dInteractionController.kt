@@ -42,7 +42,16 @@ internal data class BoxSelectRect(
 
 private data class SubPickSpec(val meshId: Long, val domain: SelectionDomain, val label: String, val additive: Boolean)
 
-private data class PendingStrokeStep(val normX: Float, val normY: Float, val shift: Boolean, val ctrl: Boolean, val paintMode: Boolean)
+private data class PendingStrokeStep(
+    val normX: Float,
+    val normY: Float,
+    val shift: Boolean,
+    val ctrl: Boolean,
+    val paintMode: Boolean,
+    val pressure: Float = 1f,
+    val isStylus: Boolean = false,
+    val isEraser: Boolean = false,
+)
 
 /**
  * Coordinates 3D viewport interactions: coalesced sculpt strokes (with Grab/Elastic off-mesh
@@ -72,12 +81,12 @@ internal class Ditto3dInteractionController(internal val doc: Ditto3dDocument) {
         if (!showRing) {
             if (doc.sculptCursor != null) {
                 doc.sculptCursor = null
-                doc.requestRender()
+                doc.requestFastRender()
             }
             gizmo.updateHover(normX, normY)
-        } else {
-            doc.gizmoLitPart = null
+            return
         }
+        doc.gizmoLitPart = null
         val ray = doc.state.camera.screenRay(normX, normY, doc.viewportAspect())
         val ticket = doc.hoverTicket.incrementAndGet()
         doc.context.scope.launch {
@@ -88,17 +97,15 @@ internal class Ditto3dInteractionController(internal val doc: Ditto3dDocument) {
             }
             if (doc.hoverTicket.get() != ticket) return@launch
             camera.lastHoverHit = hit?.let { Vec3(it.hit.posX, it.hit.posY, it.hit.posZ) }
-            if (showRing) {
-                doc.sculptCursor = hit?.let {
-                    SculptCursorState(
-                        center = Vec3(it.hit.posX, it.hit.posY, it.hit.posZ),
-                        normal = Vec3(it.hit.normX, it.hit.normY, it.hit.normZ),
-                        radius = radius,
-                        stroking = false,
-                    )
-                }
-                doc.requestRender()
+            doc.sculptCursor = hit?.let {
+                SculptCursorState(
+                    center = Vec3(it.hit.posX, it.hit.posY, it.hit.posZ),
+                    normal = Vec3(it.hit.normX, it.hit.normY, it.hit.normZ),
+                    radius = radius,
+                    stroking = false,
+                )
             }
+            doc.requestFastRender()
         }
     }
 
@@ -123,8 +130,8 @@ internal class Ditto3dInteractionController(internal val doc: Ditto3dDocument) {
     fun onPrimaryDrag(event: ViewportDragEvent) {
         if (doc.state.macroMode != MacroMode.Model) return
         when (doc.state.toolMode) {
-            ModelToolMode.Sculpt -> queueBrushDrag(event.normX, event.normY, event.shift, event.ctrl, paintMode = false)
-            ModelToolMode.Paint -> queueBrushDrag(event.normX, event.normY, event.shift, event.ctrl, paintMode = true)
+            ModelToolMode.Sculpt -> queueBrushDrag(event, paintMode = false)
+            ModelToolMode.Paint -> queueBrushDrag(event, paintMode = true)
             ModelToolMode.MeshEdit -> if (gizmo.isActive) gizmo.continueDrag(event)
         }
     }
@@ -244,9 +251,18 @@ internal class Ditto3dInteractionController(internal val doc: Ditto3dDocument) {
         }
     }
 
-    private fun queueBrushDrag(normX: Float, normY: Float, shift: Boolean, ctrl: Boolean, paintMode: Boolean) {
+    private fun queueBrushDrag(event: ViewportDragEvent, paintMode: Boolean) {
         if (sculptMeshId == null) return
-        pendingStroke = PendingStrokeStep(normX, normY, shift, ctrl, paintMode)
+        pendingStroke = PendingStrokeStep(
+            normX = event.normX,
+            normY = event.normY,
+            shift = event.shift,
+            ctrl = event.ctrl,
+            paintMode = paintMode,
+            pressure = event.pressure,
+            isStylus = event.isStylus,
+            isEraser = event.isEraser,
+        )
         drainPendingStroke()
     }
 
@@ -261,7 +277,7 @@ internal class Ditto3dInteractionController(internal val doc: Ditto3dDocument) {
         val ray = doc.state.camera.screenRay(next.normX, next.normY, doc.viewportAspect())
         doc.context.scope.launch {
             try {
-                if (next.paintMode) stepPaintDrag(activeId, ray) else stepSculptDrag(activeId, ray, next.shift, next.ctrl)
+                if (next.paintMode) stepPaintDrag(activeId, ray, next) else stepSculptDrag(activeId, ray, next)
             } finally {
                 strokeInFlight.set(false)
                 if (pendingStroke != null && sculptMeshId != null) drainPendingStroke()
@@ -269,7 +285,7 @@ internal class Ditto3dInteractionController(internal val doc: Ditto3dDocument) {
         }
     }
 
-    private suspend fun stepPaintDrag(activeId: Long, ray: Ray3) {
+    private suspend fun stepPaintDrag(activeId: Long, ray: Ray3, step: PendingStrokeStep) {
         val hit = doc.actor.runOnKernel { scene ->
             scene.views.raycastScene(
                 RayQuery(ray.origin.x, ray.origin.y, ray.origin.z, ray.direction.x, ray.direction.y, ray.direction.z),
@@ -277,35 +293,53 @@ internal class Ditto3dInteractionController(internal val doc: Ditto3dDocument) {
         } ?: return
         if (hit.meshId != activeId) return
         val hitPos = Vec3(hit.hit.posX, hit.hit.posY, hit.hit.posZ)
-        if ((hitPos - lastDabPos).length() < max(doc.state.paintBrush.radius * PAINT_SPACING_RATIO, MIN_STEP_DIST)) return
+        val pen = Ditto3dPreferencesPages.penPrefs
+        val effectiveRadius = doc.state.paintBrush.radius * pen.radiusMultiplier(step.pressure, step.isStylus)
+        if ((hitPos - lastDabPos).length() < max(effectiveRadius * pen.strokeSpacing, MIN_STEP_DIST)) return
         lastDabPos = hitPos
         val rawNorm = Vec3(hit.hit.normX, hit.hit.normY, hit.hit.normZ).normalized()
         if (rawNorm.length() > NORM_EPS) strokeNormal = rawNorm
-        doc.sculptCursor = SculptCursorState(hitPos, strokeNormal, doc.state.paintBrush.radius, stroking = true)
+        doc.sculptCursor = SculptCursorState(hitPos, strokeNormal, effectiveRadius, stroking = true)
         val tex = doc.actor.runOnKernel { scene ->
-            doc.paint.paintAtSync(scene, activeId, hitPos, hit.hit.triIndex, recordUndo = false)
+            doc.paint.paintAtSync(
+                scene = scene,
+                meshId = activeId,
+                hitPos = hitPos,
+                triIndex = hit.hit.triIndex,
+                recordUndo = false,
+                pressure = step.pressure,
+                isStylus = step.isStylus,
+                isEraser = step.isEraser,
+            )
         }
         doc.texturesByMesh = doc.texturesByMesh + (activeId to listOf(tex))
         doc.requestRender()
     }
 
-    private suspend fun stepSculptDrag(activeId: Long, ray: Ray3, shift: Boolean, ctrl: Boolean) {
+    private suspend fun stepSculptDrag(activeId: Long, ray: Ray3, step: PendingStrokeStep) {
         val prefs = doc.state.brushPrefs
-        val brush = if (shift) BrushKind.Smooth else doc.activeBrush
+        val pen = Ditto3dPreferencesPages.penPrefs
+        val brush = when {
+            step.shift -> BrushKind.Smooth
+            step.isEraser && pen.autoSwitchEraser -> BrushKind.Smooth
+            else -> doc.activeBrush
+        }
         val grabLike = isGrabLikeBrush(brush)
         val targetPos = resolveSculptTarget(activeId, ray, grabLike) ?: return
-        val minStep = if (grabLike) GRAB_MIN_STEP else max(prefs.radius * prefs.strokeSpacing, MIN_STEP_DIST)
+        val effectiveRadius = prefs.radius * pen.radiusMultiplier(step.pressure, step.isStylus)
+        val effectiveStrength = (prefs.strength * pen.strengthMultiplier(step.pressure, step.isStylus)).coerceIn(MIN_BRUSH_STRENGTH, 1f)
+        val minStep = if (grabLike) GRAB_MIN_STEP else max(effectiveRadius * pen.strokeSpacing, MIN_STEP_DIST)
         if ((targetPos - lastDabPos).length() < minStep) return
         lastDabPos = targetPos
-        val params = buildSculptParams(brush, prefs, ctrl)
-        doc.sculptCursor = SculptCursorState(targetPos, strokeNormal, prefs.radius, stroking = true, inverted = ctrl)
+        val params = buildSculptParams(brush, prefs, step.ctrl, effectiveRadius, effectiveStrength)
+        doc.sculptCursor = SculptCursorState(targetPos, strokeNormal, effectiveRadius, stroking = true, inverted = step.ctrl)
         doc.actor.runOnKernel { scene ->
             val dabPt = DabPoint(targetPos.x, targetPos.y, targetPos.z, strokeNormal.x, strokeNormal.y, strokeNormal.z)
             if (prefs.dyntopoEnabled && !grabLike) {
-                val dynStep = max(prefs.radius * DYNTOPO_STEP_RATIO, prefs.dyntopoDetailSize)
+                val dynStep = max(effectiveRadius * DYNTOPO_STEP_RATIO, prefs.dyntopoDetailSize)
                 if ((targetPos - lastDyntopoPos).length() >= dynStep) {
                     lastDyntopoPos = targetPos
-                    refineSculptRegion(scene, activeId, dabPt, prefs.radius, prefs.dyntopoDetailSize)
+                    refineSculptRegion(scene, activeId, dabPt, effectiveRadius, prefs.dyntopoDetailSize)
                 }
             }
             scene.sculpt.strokeTo(activeId, dabPt, params, spacingRatio = prefs.strokeSpacing)
@@ -394,11 +428,17 @@ private fun isGrabLikeBrush(brush: BrushKind): Boolean = brush in setOf(
     BrushKind.Pose,
 )
 
-private fun buildSculptParams(brush: BrushKind, prefs: BrushPreferencesState, ctrl: Boolean): BrushDabParams = BrushDabParams(
+private fun buildSculptParams(
+    brush: BrushKind,
+    prefs: BrushPreferencesState,
+    ctrl: Boolean,
+    radius: Float = prefs.radius,
+    strength: Float = prefs.strength,
+): BrushDabParams = BrushDabParams(
     kind = brush,
     falloff = FalloffCurve.entries.getOrElse(prefs.falloffOrdinal) { FalloffCurve.Smooth },
-    radius = prefs.radius,
-    strength = prefs.strength.coerceIn(MIN_BRUSH_STRENGTH, 1.0f),
+    radius = radius,
+    strength = strength.coerceIn(MIN_BRUSH_STRENGTH, 1.0f),
     invert = ctrl,
     symmetryMask = prefs.symmetryMask,
 )

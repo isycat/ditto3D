@@ -1,7 +1,6 @@
 package com.isycat.ditto3d.viewport
 
 import androidx.compose.ui.graphics.ImageBitmap
-import androidx.compose.ui.graphics.toComposeImageBitmap
 import com.isycat.ditto3d.core.EditContext
 import com.isycat.ditto3d.core.OrbitCamera
 import com.isycat.ditto3d.core.ShadingMode
@@ -9,9 +8,6 @@ import com.isycat.ditto3d.core.Vec3
 import com.isycat.ditto3d.core.facing
 import com.isycat.ditto3d.kernel.DittoMeshNative
 import com.isycat.ditto3d.kernel.SurfaceRenderView
-import org.jetbrains.skia.ColorAlphaType
-import org.jetbrains.skia.ColorType
-import org.jetbrains.skia.ImageInfo
 import org.lwjgl.BufferUtils
 import org.lwjgl.glfw.GLFW.GLFW_CONTEXT_VERSION_MAJOR
 import org.lwjgl.glfw.GLFW.GLFW_CONTEXT_VERSION_MINOR
@@ -60,27 +56,25 @@ import org.lwjgl.opengl.GL11.glEnable
 import org.lwjgl.opengl.GL11.glGenTextures
 import org.lwjgl.opengl.GL11.glLineWidth
 import org.lwjgl.opengl.GL11.glPolygonOffset
-import org.lwjgl.opengl.GL11.glReadPixels
 import org.lwjgl.opengl.GL11.glTexImage2D
 import org.lwjgl.opengl.GL11.glTexParameteri
+import org.lwjgl.opengl.GL11.glTexSubImage2D
 import org.lwjgl.opengl.GL11.glViewport
 import org.lwjgl.opengl.GL12.GL_BGRA
 import org.lwjgl.opengl.GL13.GL_TEXTURE0
 import org.lwjgl.opengl.GL13.GL_TEXTURE1
 import org.lwjgl.opengl.GL13.GL_TEXTURE2
+import org.lwjgl.opengl.GL13.GL_TEXTURE3
 import org.lwjgl.opengl.GL13.glActiveTexture
 import org.lwjgl.opengl.GL15.GL_ARRAY_BUFFER
 import org.lwjgl.opengl.GL15.GL_DYNAMIC_DRAW
 import org.lwjgl.opengl.GL15.GL_ELEMENT_ARRAY_BUFFER
-import org.lwjgl.opengl.GL15.GL_READ_ONLY
 import org.lwjgl.opengl.GL15.GL_STATIC_DRAW
-import org.lwjgl.opengl.GL15.GL_STREAM_READ
 import org.lwjgl.opengl.GL15.glBindBuffer
 import org.lwjgl.opengl.GL15.glBufferData
+import org.lwjgl.opengl.GL15.glBufferSubData
 import org.lwjgl.opengl.GL15.glDeleteBuffers
 import org.lwjgl.opengl.GL15.glGenBuffers
-import org.lwjgl.opengl.GL15.glMapBuffer
-import org.lwjgl.opengl.GL15.glUnmapBuffer
 import org.lwjgl.opengl.GL20.glDeleteProgram
 import org.lwjgl.opengl.GL20.glEnableVertexAttribArray
 import org.lwjgl.opengl.GL20.glGetUniformLocation
@@ -91,7 +85,6 @@ import org.lwjgl.opengl.GL20.glUniform3f
 import org.lwjgl.opengl.GL20.glUniformMatrix4fv
 import org.lwjgl.opengl.GL20.glUseProgram
 import org.lwjgl.opengl.GL20.glVertexAttribPointer
-import org.lwjgl.opengl.GL21.GL_PIXEL_PACK_BUFFER
 import org.lwjgl.opengl.GL30.GL_COLOR_ATTACHMENT0
 import org.lwjgl.opengl.GL30.GL_DEPTH24_STENCIL8
 import org.lwjgl.opengl.GL30.GL_DEPTH_STENCIL_ATTACHMENT
@@ -113,8 +106,8 @@ import org.lwjgl.opengl.GL30.glGenerateMipmap
 import org.lwjgl.opengl.GL30.glRenderbufferStorage
 import org.lwjgl.system.MemoryUtil
 import java.lang.foreign.ValueLayout
-import java.nio.ByteBuffer
 import java.util.IdentityHashMap
+import java.util.concurrent.locks.ReentrantLock
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.floor
@@ -122,7 +115,6 @@ import kotlin.math.log10
 import kotlin.math.max
 import kotlin.math.pow
 import kotlin.math.tan
-import org.jetbrains.skia.Image as SkiaImage
 
 data class ViewportRenderRequest(
     val width: Int,
@@ -155,9 +147,7 @@ class GpuViewportRenderer : AutoCloseable {
     private var depthRbo: Int = 0
     private var fbWidth: Int = 0
     private var fbHeight: Int = 0
-    private var readbackBuf: ByteBuffer = BufferUtils.createByteBuffer(0)
-    private var readbackBytes: ByteArray = ByteArray(0)
-    private var pboId: Int = 0
+    private val pboReadback = AsyncPboReadback()
 
     private var backdropProg: Int = 0
     private var meshProg: Int = 0
@@ -168,23 +158,31 @@ class GpuViewportRenderer : AutoCloseable {
     private var lineVbo: Int = 0
 
     private val meshCache = HashMap<Long, GpuMeshEntry>()
-    private val textureCache = IdentityHashMap<Texture2D, Int>()
+    private val textureCache = IdentityHashMap<Texture2D, GpuTexEntry>()
 
     private enum class GlState { UNINITIALIZED, READY, UNAVAILABLE }
 
     private class MaterialRun(val slot: Int, val byteOffset: Long, val indexCount: Int)
 
+    private class GpuTexEntry(val glId: Int, var uploadedRevision: Long, val width: Int, val height: Int)
+
     private class GpuMeshMeta(
         var geomGen: Long = -1L,
         var topoGen: Long = -1L,
+        var attrGen: Long = -1L,
         var vertCount: Int = 0,
         var triCount: Int = 0,
         var runs: List<MaterialRun> = emptyList(),
     )
 
+    private var wireVao: Int = 0
+    private var wireVbo: Int = 0
+    private var wireCacheKey: Long = Long.MIN_VALUE
+    private var wireVertCount: Int = 0
+
     private class GpuMeshEntry(val vao: Int, val vbo: Int, val ibo: Int, val meta: GpuMeshMeta = GpuMeshMeta())
 
-    fun renderToImageBitmap(req: ViewportRenderRequest): ImageBitmap {
+    fun renderToImageBitmap(req: ViewportRenderRequest, syncLock: ReentrantLock? = null, asyncPbo: Boolean = false): ImageBitmap {
         val w = max(req.width, 1)
         val h = max(req.height, 1)
         if (!ensureGlReady()) {
@@ -204,19 +202,52 @@ class GpuViewportRenderer : AutoCloseable {
         }
         glfwMakeContextCurrent(windowHandle)
         ensureFramebuffer(w, h)
-        val viewProj = req.camera.viewProjectionMatrix(w.toFloat() / h.toFloat())
-
         glBindFramebuffer(GL_FRAMEBUFFER, fbo)
         glViewport(0, 0, w, h)
         glDepthMask(true)
         glClear(GL_COLOR_BUFFER_BIT or GL_DEPTH_BUFFER_BIT)
 
-        drawBackdrop()
-        drawMeshes(req, viewProj)
-        if (req.showGrid) drawGroundGrid(req.camera, w, h, viewProj)
-        drawOverlays(req, viewProj)
+        renderScenePass(req, w, h, syncLock)
 
-        return readFramebuffer(w, h)
+        return pboReadback.read(w, h, async = asyncPbo)
+    }
+
+    internal fun flushPendingAsyncFrame(): ImageBitmap? {
+        if (glState != GlState.READY) return null
+        glfwMakeContextCurrent(windowHandle)
+        return pboReadback.flushPending()
+    }
+
+    internal fun renderScenePass(req: ViewportRenderRequest, w: Int, h: Int, syncLock: ReentrantLock?) {
+        val viewProj = req.camera.viewProjectionMatrix(w.toFloat() / h.toFloat())
+        drawBackdrop()
+        drawMeshes(req, viewProj, syncLock)
+        if (req.showGrid) drawGroundGrid(req.camera, w, h, viewProj)
+        drawOverlays(req, viewProj, syncLock)
+    }
+
+    internal fun ensureCurrentGlPrograms(): Boolean {
+        if (glState == GlState.READY) return true
+        if (glState == GlState.UNAVAILABLE) return false
+        return runCatching {
+            initShadersAndVaos()
+            glState = GlState.READY
+            true
+        }.getOrElse {
+            glState = GlState.UNAVAILABLE
+            false
+        }
+    }
+
+    private fun initShadersAndVaos() {
+        backdropProg = GpuViewportShaders.compileProgram(GpuViewportShaders.BACKDROP_VERT, GpuViewportShaders.BACKDROP_FRAG)
+        meshProg = GpuViewportShaders.compileProgram(GpuViewportShaders.MESH_VERT, GpuViewportShaders.MESH_FRAG)
+        gridProg = GpuViewportShaders.compileProgram(GpuViewportShaders.GRID_VERT, GpuViewportShaders.GRID_FRAG)
+        lineProg = GpuViewportShaders.compileProgram(GpuViewportShaders.LINE_VERT, GpuViewportShaders.LINE_FRAG)
+        emptyVao = glGenVertexArrays()
+        lineVao = glGenVertexArrays()
+        lineVbo = glGenBuffers()
+        configureLineVao()
     }
 
     private fun ensureGlReady(): Boolean {
@@ -234,14 +265,7 @@ class GpuViewportRenderer : AutoCloseable {
             windowHandle = win
             glfwMakeContextCurrent(win)
             GL.createCapabilities()
-            backdropProg = GpuViewportShaders.compileProgram(GpuViewportShaders.BACKDROP_VERT, GpuViewportShaders.BACKDROP_FRAG)
-            meshProg = GpuViewportShaders.compileProgram(GpuViewportShaders.MESH_VERT, GpuViewportShaders.MESH_FRAG)
-            gridProg = GpuViewportShaders.compileProgram(GpuViewportShaders.GRID_VERT, GpuViewportShaders.GRID_FRAG)
-            lineProg = GpuViewportShaders.compileProgram(GpuViewportShaders.LINE_VERT, GpuViewportShaders.LINE_FRAG)
-            emptyVao = glGenVertexArrays()
-            lineVao = glGenVertexArrays()
-            lineVbo = glGenBuffers()
-            configureLineVao()
+            initShadersAndVaos()
             glState = GlState.READY
             true
         }.getOrElse {
@@ -262,10 +286,6 @@ class GpuViewportRenderer : AutoCloseable {
 
     private fun ensureFramebuffer(w: Int, h: Int) {
         if (fbWidth == w && fbHeight == h && fbo != 0) return
-        if (pboId != 0) {
-            glDeleteBuffers(pboId)
-            pboId = 0
-        }
         if (fbo != 0) {
             glDeleteFramebuffers(fbo)
             glDeleteRenderbuffers(colorRbo)
@@ -284,18 +304,7 @@ class GpuViewportRenderer : AutoCloseable {
         check(glCheckFramebufferStatus(GL_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE) { "Incomplete GL framebuffer" }
         fbWidth = w
         fbHeight = h
-        val bytes = w * h * BYTES_PER_PIXEL
-        readbackBuf = BufferUtils.createByteBuffer(bytes)
-        readbackBytes = ByteArray(bytes)
-        recreatePbos(bytes)
-    }
-
-    private fun recreatePbos(bytes: Int) {
-        if (pboId != 0) glDeleteBuffers(pboId)
-        pboId = glGenBuffers()
-        glBindBuffer(GL_PIXEL_PACK_BUFFER, pboId)
-        glBufferData(GL_PIXEL_PACK_BUFFER, bytes.toLong(), GL_STREAM_READ)
-        glBindBuffer(GL_PIXEL_PACK_BUFFER, 0)
+        pboReadback.ensureSize(w, h)
     }
 
     private fun drawBackdrop() {
@@ -311,7 +320,7 @@ class GpuViewportRenderer : AutoCloseable {
         glDrawArrays(GL_TRIANGLES, 0, FULLSCREEN_TRI_VERTS)
     }
 
-    private fun drawMeshes(req: ViewportRenderRequest, viewProj: FloatArray) {
+    private fun drawMeshes(req: ViewportRenderRequest, viewProj: FloatArray, syncLock: ReentrantLock?) {
         if (req.shading == ShadingMode.Wireframe) return
         val isXRay = req.shading == ShadingMode.XRay
         glEnable(GL_DEPTH_TEST)
@@ -335,21 +344,23 @@ class GpuViewportRenderer : AutoCloseable {
         glUniform1i(glGetUniformLocation(meshProg, "uBaseColorTex"), 0)
         glUniform1i(glGetUniformLocation(meshProg, "uAormTex"), 1)
         glUniform1i(glGetUniformLocation(meshProg, "uEmissiveTex"), 2)
+        glUniform1i(glGetUniformLocation(meshProg, "uNormalTex"), NORMAL_TEX_UNIT)
 
         val locSel = glGetUniformLocation(meshProg, "uSelected")
         val locHasBc = glGetUniformLocation(meshProg, "uHasBaseColor")
         val locHasAorm = glGetUniformLocation(meshProg, "uHasAorm")
         val locHasEm = glGetUniformLocation(meshProg, "uHasEmissive")
+        val locHasNorm = glGetUniformLocation(meshProg, "uHasNormal")
 
         for (mesh in req.meshes) {
             val view = mesh.surfaceView
             if (view.vertexCount <= 0 || view.triCount <= 0) continue
-            val entry = syncMeshBuffers(mesh.id, view)
+            val entry = syncMeshBuffers(mesh.id, view, syncLock)
             glUniform1i(locSel, if (mesh.selected) 1 else 0)
             glBindVertexArray(entry.vao)
             for (run in entry.meta.runs) {
                 val tex = mesh.textureForSlot(run.slot)
-                bindSlotTextures(tex, locHasBc, locHasAorm, locHasEm)
+                bindSlotTextures(tex, locHasBc, locHasAorm, locHasEm, locHasNorm)
                 glDrawElements(GL_TRIANGLES, run.indexCount, GL_UNSIGNED_INT, run.byteOffset)
             }
         }
@@ -358,7 +369,7 @@ class GpuViewportRenderer : AutoCloseable {
         glDepthMask(true)
     }
 
-    private fun bindSlotTextures(tex: PbrTextureSet, locBc: Int, locAorm: Int, locEm: Int) {
+    private fun bindSlotTextures(tex: PbrTextureSet, locBc: Int, locAorm: Int, locEm: Int, locNorm: Int) {
         val bcId = tex.baseColor?.let(::uploadTexture) ?: 0
         glActiveTexture(GL_TEXTURE0)
         glBindTexture(GL_TEXTURE_2D, bcId)
@@ -373,54 +384,81 @@ class GpuViewportRenderer : AutoCloseable {
         glActiveTexture(GL_TEXTURE2)
         glBindTexture(GL_TEXTURE_2D, emId)
         glUniform1i(locEm, if (emId != 0) 1 else 0)
+
+        val normId = tex.normal?.let(::uploadTexture) ?: 0
+        glActiveTexture(GL_TEXTURE3)
+        glBindTexture(GL_TEXTURE_2D, normId)
+        glUniform1i(locNorm, if (normId != 0) 1 else 0)
     }
 
-    private fun uploadTexture(tex: Texture2D): Int = textureCache.getOrPut(tex) {
-        val id = glGenTextures()
+    private fun uploadTexture(tex: Texture2D): Int {
+        val existing = textureCache[tex]
+        if (existing != null && existing.width == tex.width && existing.height == tex.height) {
+            if (existing.uploadedRevision == tex.revision) return existing.glId
+            glBindTexture(GL_TEXTURE_2D, existing.glId)
+            val buf = BufferUtils.createIntBuffer(tex.pixels.size).put(tex.pixels)
+            buf.flip()
+            glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, tex.width, tex.height, GL_BGRA, GL_UNSIGNED_BYTE, buf)
+            glGenerateMipmap(GL_TEXTURE_2D)
+            existing.uploadedRevision = tex.revision
+            return existing.glId
+        }
+        val id = existing?.glId ?: glGenTextures()
         glBindTexture(GL_TEXTURE_2D, id)
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_REPEAT)
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_REPEAT)
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_LINEAR)
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR)
-        val buf = BufferUtils.createByteBuffer(tex.width * tex.height * BYTES_PER_PIXEL)
-        for (argb in tex.pixels) {
-            buf.put((argb and BYTE_MASK).toByte())
-            buf.put(((argb ushr SHIFT_GREEN) and BYTE_MASK).toByte())
-            buf.put(((argb ushr SHIFT_RED) and BYTE_MASK).toByte())
-            buf.put(((argb ushr SHIFT_ALPHA) and BYTE_MASK).toByte())
-        }
+        val buf = BufferUtils.createIntBuffer(tex.pixels.size).put(tex.pixels)
         buf.flip()
         glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, tex.width, tex.height, 0, GL_BGRA, GL_UNSIGNED_BYTE, buf)
         glGenerateMipmap(GL_TEXTURE_2D)
-        id
+        textureCache[tex] = GpuTexEntry(id, tex.revision, tex.width, tex.height)
+        return id
     }
 
-    private fun syncMeshBuffers(id: Long, view: SurfaceRenderView): GpuMeshEntry {
+    private fun syncMeshBuffers(id: Long, view: SurfaceRenderView, syncLock: ReentrantLock?): GpuMeshEntry {
         val existing = meshCache[id]
+        val gens = view.generations
         val unchanged = existing != null &&
-            existing.meta.geomGen == view.generations.geometry &&
-            existing.meta.topoGen == view.generations.topology &&
+            existing.meta.geomGen == gens.geometry &&
+            existing.meta.topoGen == gens.topology &&
+            existing.meta.attrGen == gens.attribute &&
             existing.meta.vertCount == view.vertexCount &&
             existing.meta.triCount == view.triCount
         if (unchanged) return existing
 
-        val entry = existing ?: createMeshEntry(id)
-        glBindVertexArray(entry.vao)
-        glBindBuffer(GL_ARRAY_BUFFER, entry.vbo)
-        val vBytes = view.vertexCount.toLong() * DittoMeshNative.MOONSHINE_VERTEX_BYTES
-        glBufferData(GL_ARRAY_BUFFER, view.moonshineVertices.asSlice(0L, vBytes).asByteBuffer(), GL_DYNAMIC_DRAW)
+        syncLock?.lock()
+        try {
+            val entry = existing ?: createMeshEntry(id)
+            glBindVertexArray(entry.vao)
+            glBindBuffer(GL_ARRAY_BUFFER, entry.vbo)
+            val vBytes = view.vertexCount.toLong() * DittoMeshNative.MOONSHINE_VERTEX_BYTES
+            val vSlice = view.moonshineVertices.asSlice(0L, vBytes).asByteBuffer()
+            val sameTopology = existing != null &&
+                existing.meta.topoGen == gens.topology &&
+                existing.meta.vertCount == view.vertexCount &&
+                existing.meta.triCount == view.triCount
+            if (sameTopology) {
+                glBufferSubData(GL_ARRAY_BUFFER, 0L, vSlice)
+            } else {
+                glBufferData(GL_ARRAY_BUFFER, vSlice, GL_DYNAMIC_DRAW)
+                val grouped = buildSortedSlotIndices(view)
+                glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, entry.ibo)
+                glBufferData(GL_ELEMENT_ARRAY_BUFFER, grouped.indices, GL_STATIC_DRAW)
+                entry.meta.runs = grouped.runs
+            }
 
-        val grouped = buildSortedSlotIndices(view)
-        glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, entry.ibo)
-        glBufferData(GL_ELEMENT_ARRAY_BUFFER, grouped.indices, GL_STATIC_DRAW)
-
-        entry.meta.geomGen = view.generations.geometry
-        entry.meta.topoGen = view.generations.topology
-        entry.meta.vertCount = view.vertexCount
-        entry.meta.triCount = view.triCount
-        entry.meta.runs = grouped.runs
-        glBindVertexArray(0)
-        return entry
+            entry.meta.geomGen = gens.geometry
+            entry.meta.topoGen = gens.topology
+            entry.meta.attrGen = gens.attribute
+            entry.meta.vertCount = view.vertexCount
+            entry.meta.triCount = view.triCount
+            glBindVertexArray(0)
+            return entry
+        } finally {
+            syncLock?.unlock()
+        }
     }
 
     private fun createMeshEntry(id: Long): GpuMeshEntry {
@@ -525,21 +563,73 @@ class GpuViewportRenderer : AutoCloseable {
         glDisable(GL_BLEND)
     }
 
-    private fun drawOverlays(req: ViewportRenderRequest, viewProj: FloatArray) {
+    private fun drawOverlays(req: ViewportRenderRequest, viewProj: FloatArray, syncLock: ReentrantLock?) {
         val inSubEdit = req.editContext in setOf(EditContext.Vertex, EditContext.Edge, EditContext.Face)
-        val selFaces = GpuOverlayBatch.buildSelectedFaces(req.meshes)
-        if (selFaces.isNotEmpty()) flushPrimitiveBatch(selFaces, viewProj, depthTest = true, mode = GL_TRIANGLES)
         val drawWire = req.shading == ShadingMode.Wireframe || req.showWireframeOverlay || inSubEdit
-        if (drawWire) {
-            val wire = GpuOverlayBatch.buildWireframe(req.meshes)
-            if (wire.isNotEmpty()) flushPrimitiveBatch(wire, viewProj, depthTest = true, mode = GL_LINES)
+        if (inSubEdit) {
+            val selFaces = GpuOverlayBatch.buildSelectedFaces(req.meshes)
+            if (selFaces.isNotEmpty()) flushPrimitiveBatch(selFaces, viewProj, depthTest = true, mode = GL_TRIANGLES)
         }
-        val idleVerts = GpuOverlayBatch.buildIdleVertices(req.meshes, req.camera.distance, req.editContext)
-        if (idleVerts.isNotEmpty()) flushPrimitiveBatch(idleVerts, viewProj, depthTest = true, mode = GL_LINES)
-        val selElems = GpuOverlayBatch.buildSelectedElements(req.meshes, req.camera.distance)
-        if (selElems.isNotEmpty()) flushPrimitiveBatch(selElems, viewProj, depthTest = false, mode = GL_LINES)
+        if (drawWire) {
+            drawCachedWireframe(req.meshes, viewProj, syncLock)
+        }
+        if (inSubEdit) {
+            val idleVerts = GpuOverlayBatch.buildIdleVertices(req.meshes, req.camera.distance, req.editContext)
+            if (idleVerts.isNotEmpty()) flushPrimitiveBatch(idleVerts, viewProj, depthTest = true, mode = GL_LINES)
+            val selElems = GpuOverlayBatch.buildSelectedElements(req.meshes, req.camera.distance)
+            if (selElems.isNotEmpty()) flushPrimitiveBatch(selElems, viewProj, depthTest = false, mode = GL_LINES)
+        }
         val fg = GpuOverlayBatch.buildForeground(req.sculptCursor)
         if (fg.isNotEmpty()) flushPrimitiveBatch(fg, viewProj, depthTest = false, mode = GL_LINES)
+    }
+
+    private fun drawCachedWireframe(meshes: List<RenderMeshInput>, viewProj: FloatArray, syncLock: ReentrantLock?) {
+        var key = WIRE_KEY_SEED
+        for (m in meshes) {
+            val g = m.surfaceView.generations
+            key = key * WIRE_KEY_PRIME + m.id
+            key = key * WIRE_KEY_PRIME + g.geometry
+            key = key * WIRE_KEY_PRIME + g.topology
+            key = key * WIRE_KEY_PRIME + g.attribute
+            key = key * WIRE_KEY_PRIME + (m.overlayView?.edges?.edgeCount ?: 0)
+        }
+        if (wireVao == 0) {
+            wireVao = glGenVertexArrays()
+            wireVbo = glGenBuffers()
+            val stride = GpuOverlayBatch.LINE_VERTEX_FLOATS * BYTES_PER_PIXEL
+            glBindVertexArray(wireVao)
+            glBindBuffer(GL_ARRAY_BUFFER, wireVbo)
+            glEnableVertexAttribArray(0)
+            glVertexAttribPointer(0, VEC3_LEN, GL_FLOAT, false, stride, 0L)
+            glEnableVertexAttribArray(1)
+            glVertexAttribPointer(1, VEC4_LEN, GL_FLOAT, false, stride, VEC3_LEN * INT_BYTES)
+            glBindVertexArray(0)
+        }
+        if (key != wireCacheKey) {
+            syncLock?.lock()
+            val verts = try {
+                GpuOverlayBatch.buildWireframe(meshes)
+            } finally {
+                syncLock?.unlock()
+            }
+            wireVertCount = verts.size / GpuOverlayBatch.LINE_VERTEX_FLOATS
+            glBindBuffer(GL_ARRAY_BUFFER, wireVbo)
+            glBufferData(GL_ARRAY_BUFFER, verts, GL_STATIC_DRAW)
+            wireCacheKey = key
+        }
+        if (wireVertCount <= 0) return
+        glEnable(GL_DEPTH_TEST)
+        glDepthMask(false)
+        glEnable(GL_BLEND)
+        glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA)
+        glLineWidth(OVERLAY_LINE_WIDTH)
+        glUseProgram(lineProg)
+        glUniformMatrix4fv(glGetUniformLocation(lineProg, "uViewProj"), false, viewProj)
+        glBindVertexArray(wireVao)
+        glDrawArrays(GL_LINES, 0, wireVertCount)
+        glBindVertexArray(0)
+        glDepthMask(true)
+        glDisable(GL_BLEND)
     }
 
     private fun flushPrimitiveBatch(verts: FloatArray, viewProj: FloatArray, depthTest: Boolean, mode: Int) {
@@ -559,54 +649,48 @@ class GpuViewportRenderer : AutoCloseable {
         glDisable(GL_BLEND)
     }
 
-    private fun readFramebuffer(w: Int, h: Int): ImageBitmap {
-        glBindBuffer(GL_PIXEL_PACK_BUFFER, pboId)
-        glReadPixels(0, 0, w, h, GL_BGRA, GL_UNSIGNED_BYTE, 0L)
-        val mapped = glMapBuffer(GL_PIXEL_PACK_BUFFER, GL_READ_ONLY)
-        if (mapped != null) {
-            mapped.get(readbackBytes, 0, readbackBytes.size)
-            glUnmapBuffer(GL_PIXEL_PACK_BUFFER)
-        } else {
-            glBindBuffer(GL_PIXEL_PACK_BUFFER, 0)
-            readbackBuf.clear()
-            glReadPixels(0, 0, w, h, GL_BGRA, GL_UNSIGNED_BYTE, readbackBuf)
-            readbackBuf.get(readbackBytes)
-        }
-        glBindBuffer(GL_PIXEL_PACK_BUFFER, 0)
-        val info = ImageInfo(w, h, ColorType.BGRA_8888, ColorAlphaType.PREMUL)
-        return SkiaImage.makeRaster(info, readbackBytes, w * BYTES_PER_PIXEL).toComposeImageBitmap()
-    }
-
     override fun close() {
         if (glState != GlState.READY) return
-        glfwMakeContextCurrent(windowHandle)
+        if (windowHandle != 0L) glfwMakeContextCurrent(windowHandle)
+        releaseGlObjects()
+        if (windowHandle != 0L) {
+            glfwDestroyWindow(windowHandle)
+            windowHandle = 0L
+        }
+        glState = GlState.UNAVAILABLE
+    }
+
+    private fun releaseGlObjects() {
         for (entry in meshCache.values) {
             glDeleteVertexArrays(entry.vao)
             glDeleteBuffers(entry.vbo)
             glDeleteBuffers(entry.ibo)
         }
         meshCache.clear()
-        for (texId in textureCache.values) glDeleteTextures(texId)
+        for (tex in textureCache.values) glDeleteTextures(tex.glId)
         textureCache.clear()
-        if (pboId != 0) {
-            glDeleteBuffers(pboId)
-            pboId = 0
-        }
+        pboReadback.release()
         if (fbo != 0) {
             glDeleteFramebuffers(fbo)
-            glDeleteRenderbuffers(colorRbo)
-            glDeleteRenderbuffers(depthRbo)
+            if (colorRbo != 0) glDeleteRenderbuffers(colorRbo)
+            if (depthRbo != 0) glDeleteRenderbuffers(depthRbo)
+            fbo = 0
+            colorRbo = 0
+            depthRbo = 0
         }
         glDeleteVertexArrays(emptyVao)
         glDeleteVertexArrays(lineVao)
         glDeleteBuffers(lineVbo)
+        if (wireVao != 0) {
+            glDeleteVertexArrays(wireVao)
+            glDeleteBuffers(wireVbo)
+            wireVao = 0
+            wireVbo = 0
+        }
         glDeleteProgram(backdropProg)
         glDeleteProgram(meshProg)
         glDeleteProgram(gridProg)
         glDeleteProgram(lineProg)
-        glfwDestroyWindow(windowHandle)
-        windowHandle = 0L
-        glState = GlState.UNAVAILABLE
     }
 
     private companion object {
@@ -636,6 +720,9 @@ class GpuViewportRenderer : AutoCloseable {
         const val GRID_GRAZING_EPS = 1e-6f
         const val POLY_OFFSET_FACTOR = 1.5f
         const val POLY_OFFSET_UNITS = 2.0f
+        const val NORMAL_TEX_UNIT = 3
+        const val WIRE_KEY_SEED = 17L
+        const val WIRE_KEY_PRIME = 31L
         const val OVERLAY_LINE_WIDTH = 1.25f
 
         const val BYTE_MASK = 0xFF

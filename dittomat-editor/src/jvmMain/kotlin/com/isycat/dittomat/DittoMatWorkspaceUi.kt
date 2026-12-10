@@ -32,11 +32,18 @@ import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.unit.dp
 import com.isycat.ditto3d.core.lookFrom
 import com.isycat.ditto3d.core.spinQuarter
+import com.isycat.ditto3d.viewport.ChannelChipItem
+import com.isycat.ditto3d.viewport.ChannelToggleChips
 import com.isycat.ditto3d.viewport.Ditto3dViewport
+import com.isycat.ditto3d.viewport.DittoFloatingPanel
+import com.isycat.ditto3d.viewport.DittoFloatingTopPill
+import com.isycat.ditto3d.viewport.FLOATING_PANEL_GAP
+import com.isycat.ditto3d.viewport.FloatingPanelSide
+import com.isycat.ditto3d.viewport.HsvColorPicker
 import com.isycat.ditto3d.viewport.PbrChannelSolo
+import com.isycat.ditto3d.viewport.ViewportHudInsets
 import com.isycat.ditto3d.viewport.ViewportInteractions
 import com.isycat.dittomat.i18n.DittoMatStrings
-import toolkit.ui.Button
 import toolkit.ui.Checkbox
 import toolkit.ui.Dropdown
 import toolkit.ui.EmptyMessage
@@ -57,66 +64,103 @@ import toolkit.ui.Separator
 import toolkit.ui.TextInput
 import toolkit.ui.rememberHover
 
-private val LAYER_SIDEBAR_WIDTH = 272.dp
-private val INSPECTOR_SIDEBAR_WIDTH = 316.dp
+private val LAYER_PANEL_WIDTH = 272.dp
+private val INSPECTOR_PANEL_WIDTH = 324.dp
+private val MAT_HEADS_UP_TOP = 54.dp
 
 @Composable
 internal fun DittoMatWorkspace(doc: DittoMatDocument, modifier: Modifier = Modifier) {
     val colors = LocalColors.current
+    var leftWidth by remember { mutableStateOf(LAYER_PANEL_WIDTH) }
+    var leftCollapsed by remember { mutableStateOf(false) }
+    var rightWidth by remember { mutableStateOf(INSPECTOR_PANEL_WIDTH) }
+    var rightCollapsed by remember { mutableStateOf(false) }
+
+    val leftInset = if (leftCollapsed) FLOATING_PANEL_GAP else leftWidth + FLOATING_PANEL_GAP * 2
+    val rightInset = if (rightCollapsed) FLOATING_PANEL_GAP else rightWidth + FLOATING_PANEL_GAP * 2
     val stats = "${doc.data.layers.size} layers · " +
         "${doc.data.customChannels.size} custom · " +
         "${DittoMatEvaluator.DEFAULT_PREVIEW_SIZE} px"
-    Column(modifier.fillMaxSize().background(colors.window)) {
-        DittoMatTopBar(doc)
-        Separator()
-        Row(Modifier.weight(1f).fillMaxWidth()) {
-            MaterialLayerSidebar(doc, Modifier.width(LAYER_SIDEBAR_WIDTH).fillMaxHeight())
-            Separator(vertical = true)
-            Box(Modifier.weight(1f).fillMaxHeight()) {
-                Ditto3dViewport(
-                    frameBitmap = doc.previewBitmap,
-                    camera = doc.camera,
-                    headsUpText = doc.statusText,
-                    viewportStats = stats,
-                    interactions = ViewportInteractions(
-                        onViewportResize = doc::onPreviewResize,
-                        onOrbit = { dy, dp -> doc.updateCamera { it.orbit(dy, dp) } },
-                        onPan = { dx, dy -> doc.updateCamera { it.pan(dx, dy) } },
-                        onZoom = { f -> doc.updateCamera { it.zoom(f) } },
-                        onLookFrom = { v -> doc.updateCamera { it.lookFrom(v.x.toFloat(), v.y.toFloat(), v.z.toFloat()) } },
-                        onSpinQuarter = { q -> doc.updateCamera { it.spinQuarter(q) } },
-                    ),
-                    modifier = Modifier.fillMaxSize(),
-                )
-            }
-            Separator(vertical = true)
-            MaterialPropertiesSidebar(doc, Modifier.width(INSPECTOR_SIDEBAR_WIDTH).fillMaxHeight())
+
+    Box(modifier.fillMaxSize().background(colors.window)) {
+        Ditto3dViewport(
+            frameBitmap = doc.previewBitmap,
+            camera = doc.camera,
+            headsUpText = doc.statusText,
+            viewportStats = stats,
+            hudInsets = ViewportHudInsets(
+                headsUpTop = MAT_HEADS_UP_TOP,
+                topEnd = rightInset,
+                bottomStart = leftInset,
+                bottomEnd = rightInset,
+            ),
+            interactions = ViewportInteractions(
+                onViewportResize = doc::onPreviewResize,
+                onOrbit = { dy, dp -> doc.updateCamera { it.orbit(dy, dp) } },
+                onPan = { dx, dy -> doc.updateCamera { it.pan(dx, dy) } },
+                onZoom = { f -> doc.updateCamera { it.zoom(f) } },
+                onLookFrom = { v -> doc.updateCamera { it.lookFrom(v.x.toFloat(), v.y.toFloat(), v.z.toFloat()) } },
+                onSpinQuarter = { q -> doc.updateCamera { it.spinQuarter(q) } },
+            ),
+            modifier = Modifier.fillMaxSize(),
+        )
+
+        DittoMatTopPill(
+            doc = doc,
+            modifier = Modifier.align(Alignment.TopCenter).padding(top = FLOATING_PANEL_GAP),
+        )
+
+        DittoFloatingPanel(
+            title = DittoMatStrings.matLayersTitle(),
+            side = FloatingPanelSide.Left,
+            width = leftWidth,
+            collapsed = leftCollapsed,
+            onToggleCollapsed = { leftCollapsed = !leftCollapsed },
+            onResizeWidth = { leftWidth = it },
+            modifier = Modifier
+                .align(Alignment.TopStart)
+                .padding(FLOATING_PANEL_GAP)
+                .then(if (leftCollapsed) Modifier else Modifier.fillMaxHeight()),
+        ) {
+            MaterialLayerBody(doc, Modifier.weight(1f).fillMaxWidth())
+        }
+
+        DittoFloatingPanel(
+            title = DittoMatStrings.matInspectorTitle(),
+            side = FloatingPanelSide.Right,
+            width = rightWidth,
+            collapsed = rightCollapsed,
+            onToggleCollapsed = { rightCollapsed = !rightCollapsed },
+            onResizeWidth = { rightWidth = it },
+            modifier = Modifier
+                .align(Alignment.TopEnd)
+                .padding(FLOATING_PANEL_GAP)
+                .then(if (rightCollapsed) Modifier else Modifier.fillMaxHeight()),
+        ) {
+            MaterialPropertiesBody(doc, Modifier.weight(1f).fillMaxWidth())
         }
     }
 }
 
 @Composable
-private fun DittoMatTopBar(doc: DittoMatDocument) {
+private fun DittoMatTopPill(doc: DittoMatDocument, modifier: Modifier = Modifier) {
     val colors = LocalColors.current
     val soloOptions = listOf(
         PbrChannelSolo.Lit,
         PbrChannelSolo.BaseColor,
+        PbrChannelSolo.Normal,
         PbrChannelSolo.Roughness,
         PbrChannelSolo.Metallic,
         PbrChannelSolo.AmbientOcclusion,
         PbrChannelSolo.Emissive,
     )
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .height(32.dp)
-            .background(colors.header)
-            .padding(horizontal = 10.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
+    DittoFloatingTopPill(modifier = modifier) {
+        Spacer(Modifier.width(4.dp))
         Icon(Icons.Layers, size = 14.dp, tint = colors.accent)
+        Spacer(Modifier.width(6.dp))
         Label(doc.data.name, style = LocalType.current.heading, color = colors.text)
+        Spacer(Modifier.width(6.dp))
+        Separator(Modifier.height(16.dp), vertical = true)
         Spacer(Modifier.width(4.dp))
         IconButton(
             icon = Icons.Sphere,
@@ -132,13 +176,13 @@ private fun DittoMatTopBar(doc: DittoMatDocument) {
             size = 24.dp,
             iconSize = 14.dp,
         ) { doc.setShape(MatPreviewShape.Torus) }
-        Spacer(Modifier.weight(1f))
+        Spacer(Modifier.width(4.dp))
         Dropdown(
             selected = doc.channelSolo,
             options = soloOptions,
             label = ::matChannelLabel,
             onSelect = doc::setSolo,
-            modifier = Modifier.width(120.dp),
+            modifier = Modifier.width(124.dp),
         )
         IconButton(
             icon = Icons.Duplicate,
@@ -150,21 +194,20 @@ private fun DittoMatTopBar(doc: DittoMatDocument) {
 }
 
 @Composable
-private fun MaterialLayerSidebar(doc: DittoMatDocument, modifier: Modifier) {
-    val colors = LocalColors.current
+private fun MaterialLayerBody(doc: DittoMatDocument, modifier: Modifier) {
     val hasSelected = doc.selectedLayer() != null
-    Column(modifier.background(colors.panel)) {
+    Column(modifier) {
         Row(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 8.dp),
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(3.dp),
         ) {
-            Label(DittoMatStrings.matLayersTitle(), style = LocalType.current.heading, modifier = Modifier.weight(1f))
             IconButton(Icons.Plus, DittoMatStrings.matAddFill(), size = 22.dp) { doc.addLayer(MatLayerKind.Fill) }
             IconButton(Icons.Paint, DittoMatStrings.matAddPaint(), size = 22.dp) { doc.addLayer(MatLayerKind.Paint) }
             IconButton(Icons.Spline, DittoMatStrings.matAddGenerator(), size = 22.dp) { doc.addLayer(MatLayerKind.Generator) }
             IconButton(Icons.Filter, DittoMatStrings.matAddAdjustment(), size = 22.dp) { doc.addLayer(MatLayerKind.Adjustment) }
             IconButton(Icons.Layers, DittoMatStrings.matAddSmartGroup(), size = 22.dp) { doc.addLayer(MatLayerKind.SmartGroup) }
+            Spacer(Modifier.weight(1f))
             IconButton(Icons.Duplicate, DittoMatStrings.matDuplicateLayer(), size = 22.dp, enabled = hasSelected) {
                 doc.duplicateSelectedLayer()
             }
@@ -230,14 +273,13 @@ private fun MaterialLayerRow(doc: DittoMatDocument, layer: MatLayer, depth: Int)
 }
 
 @Composable
-private fun MaterialPropertiesSidebar(doc: DittoMatDocument, modifier: Modifier) {
-    val colors = LocalColors.current
+private fun MaterialPropertiesBody(doc: DittoMatDocument, modifier: Modifier) {
     var labelWidth by remember { mutableStateOf(112.dp) }
     val labelColumn = remember(labelWidth) { LabelColumn(labelWidth, 96.0..180.0) { labelWidth = it } }
     val selected = doc.selectedLayer()
 
     CompositionLocalProvider(LocalLabelColumn provides labelColumn) {
-        ScrollColumn(modifier.background(colors.panel), Modifier.padding(top = 0.dp, bottom = 8.dp)) {
+        ScrollColumn(modifier, Modifier.padding(top = 0.dp, bottom = 8.dp)) {
             if (selected == null) {
                 EmptyMessage(DittoMatStrings.matSelectLayer(), Modifier.fillMaxWidth().padding(20.dp))
             } else {
@@ -281,33 +323,36 @@ private fun SurfaceChannelControls(doc: DittoMatDocument, layer: MatLayer) {
         FieldRow(DittoMatStrings.matFieldOpacity()) {
             ChannelSliderField(layer.opacity, 0.0..1.0) { v -> doc.updateSelectedLayer { it.copy(opacity = v) } }
         }
-        FieldRow(DittoMatStrings.matFieldChannels()) {
-            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                Button("C", primary = layer.enableBaseColor) {
-                    doc.updateSelectedLayer { it.copy(enableBaseColor = !it.enableBaseColor) }
-                }
-                Button("R", primary = layer.enableRoughness) {
-                    doc.updateSelectedLayer { it.copy(enableRoughness = !it.enableRoughness) }
-                }
-                Button("M", primary = layer.enableMetallic) {
-                    doc.updateSelectedLayer { it.copy(enableMetallic = !it.enableMetallic) }
-                }
-                Button("H", primary = layer.enableHeight) {
-                    doc.updateSelectedLayer { it.copy(enableHeight = !it.enableHeight) }
-                }
-                Button("E", primary = layer.enableEmissive) {
-                    doc.updateSelectedLayer { it.copy(enableEmissive = !it.enableEmissive) }
-                }
-            }
+        Column(Modifier.fillMaxWidth().padding(vertical = 2.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Label(DittoMatStrings.matFieldChannels(), style = LocalType.current.small, color = colors.textSecondary)
+            ChannelToggleChips(
+                items = listOf(
+                    ChannelChipItem(DittoMatStrings.matChannelBase(), layer.enableBaseColor, colors.accent) {
+                        doc.updateSelectedLayer { it.copy(enableBaseColor = !it.enableBaseColor) }
+                    },
+                    ChannelChipItem(DittoMatStrings.matChannelRoughness(), layer.enableRoughness, colors.axisY) {
+                        doc.updateSelectedLayer { it.copy(enableRoughness = !it.enableRoughness) }
+                    },
+                    ChannelChipItem(DittoMatStrings.matChannelMetallic(), layer.enableMetallic, colors.axisZ) {
+                        doc.updateSelectedLayer { it.copy(enableMetallic = !it.enableMetallic) }
+                    },
+                    ChannelChipItem(DittoMatStrings.matFieldHeight(), layer.enableHeight, colors.warning) {
+                        doc.updateSelectedLayer { it.copy(enableHeight = !it.enableHeight) }
+                    },
+                    ChannelChipItem(DittoMatStrings.matChannelEmissive(), layer.enableEmissive, colors.axisX) {
+                        doc.updateSelectedLayer { it.copy(enableEmissive = !it.enableEmissive) }
+                    },
+                ),
+            )
         }
-        FieldRow(DittoMatStrings.matFieldRed()) {
-            ChannelSliderField(layer.baseR, 0.0..1.0, colors.axisX) { v -> doc.updateSelectedLayer { it.copy(baseR = v) } }
-        }
-        FieldRow(DittoMatStrings.matFieldGreen()) {
-            ChannelSliderField(layer.baseG, 0.0..1.0, colors.axisY) { v -> doc.updateSelectedLayer { it.copy(baseG = v) } }
-        }
-        FieldRow(DittoMatStrings.matFieldBlue()) {
-            ChannelSliderField(layer.baseB, 0.0..1.0, colors.axisZ) { v -> doc.updateSelectedLayer { it.copy(baseB = v) } }
+        FieldRow(DittoMatStrings.matChannelBase()) {
+            HsvColorPicker(
+                r = layer.baseR,
+                g = layer.baseG,
+                b = layer.baseB,
+                onChange = { r, g, b -> doc.updateSelectedLayer { it.copy(baseR = r, baseG = g, baseB = b) } },
+                modifier = Modifier.weight(1f),
+            )
         }
         FieldRow(DittoMatStrings.matFieldRoughness()) {
             ChannelSliderField(layer.roughness, 0.02..1.0) { v -> doc.updateSelectedLayer { it.copy(roughness = v) } }
@@ -449,9 +494,9 @@ private fun ChannelSliderField(
 private fun matChannelLabel(solo: PbrChannelSolo): String = when (solo) {
     PbrChannelSolo.Lit -> DittoMatStrings.matChannelLit()
     PbrChannelSolo.BaseColor -> DittoMatStrings.matChannelBase()
+    PbrChannelSolo.Normal -> DittoMatStrings.matChannelNormal()
     PbrChannelSolo.Roughness -> DittoMatStrings.matChannelRoughness()
     PbrChannelSolo.Metallic -> DittoMatStrings.matChannelMetallic()
     PbrChannelSolo.AmbientOcclusion -> DittoMatStrings.matChannelAo()
     PbrChannelSolo.Emissive -> DittoMatStrings.matChannelEmissive()
-    PbrChannelSolo.Normal -> DittoMatStrings.matChannelLit()
 }

@@ -61,10 +61,9 @@ import toolkit.ui.rememberHover
  */
 @Composable
 internal fun SceneHierarchyContent(doc: Ditto3dDocument, modifier: Modifier = Modifier) {
-    val colors = LocalColors.current
     var query by remember { mutableStateOf("") }
 
-    Column(modifier = modifier.background(colors.panel)) {
+    Column(modifier = modifier) {
         Row(
             modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
@@ -223,12 +222,11 @@ private fun HierarchyObjectRow(doc: Ditto3dDocument, id: Long, name: String, sel
  */
 @Composable
 internal fun InspectorContent(doc: Ditto3dDocument, modifier: Modifier = Modifier) {
-    val colors = LocalColors.current
     var labelWidth by remember { mutableStateOf(112.dp) }
     val labelColumn = remember(labelWidth) { LabelColumn(labelWidth, 96.0..180.0) { labelWidth = it } }
 
     CompositionLocalProvider(LocalLabelColumn provides labelColumn) {
-        ScrollColumn(modifier.background(colors.panel), Modifier.padding(top = 0.dp, bottom = 8.dp)) {
+        ScrollColumn(modifier, Modifier.padding(top = 0.dp, bottom = 8.dp)) {
             when (doc.state.toolMode) {
                 ModelToolMode.MeshEdit -> MeshEditInspectorSections(doc)
                 ModelToolMode.Sculpt -> SculptBrushSection(doc)

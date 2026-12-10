@@ -2,7 +2,6 @@ package com.isycat.ditto3d.editor
 
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -17,10 +16,12 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.input.key.onKeyEvent
@@ -38,15 +39,20 @@ import com.isycat.ditto3d.core.spinQuarter
 import com.isycat.ditto3d.i18n.Ditto3dStrings
 import com.isycat.ditto3d.kernel.BrushKind
 import com.isycat.ditto3d.viewport.Ditto3dViewport
+import com.isycat.ditto3d.viewport.DittoFloatingPanel
+import com.isycat.ditto3d.viewport.DittoFloatingTopPill
+import com.isycat.ditto3d.viewport.FLOATING_PANEL_GAP
 import com.isycat.ditto3d.viewport.FlatModeTab
 import com.isycat.ditto3d.viewport.FlatSegmentItem
 import com.isycat.ditto3d.viewport.FlatSegmentedRail
+import com.isycat.ditto3d.viewport.FloatingPanelSide
 import com.isycat.ditto3d.viewport.LeftDragMode
 import com.isycat.ditto3d.viewport.ViewMenuActions
 import com.isycat.ditto3d.viewport.ViewMenuLabels
+import com.isycat.ditto3d.viewport.ViewportHudInsets
 import com.isycat.ditto3d.viewport.ViewportInteractions
 import com.isycat.dittomat.DittoMatRegistry
-import toolkit.ui.Button
+import toolkit.ui.AddMenu
 import toolkit.ui.EmptyMessage
 import toolkit.ui.Icon
 import toolkit.ui.IconButton
@@ -57,16 +63,17 @@ import toolkit.ui.MenuItem
 import toolkit.ui.Metrics
 import toolkit.ui.ScrollColumn
 import toolkit.ui.Separator
-import toolkit.ui.Shape
 
-private val LEFT_SIDEBAR_WIDTH = 224.dp
-private val RIGHT_SIDEBAR_WIDTH = 316.dp
+private val DEFAULT_LEFT_WIDTH = 224.dp
+private val DEFAULT_RIGHT_WIDTH = 316.dp
+private val HEADS_UP_BELOW_PILL = 54.dp
 
 /**
- * Primary workspace inside [Ditto3dDocument]:
- * - Top Macro Mode bar (`Model | UV | Nodes | Rig`) + Tool Mode toggle (`Mesh Edit | Sculpt | Paint`)
- * - Persistent Scene Hierarchy on the left across ALL macro modes (including UV, Nodes, and Rig!)
- * - Subtle viewport stats HUD at bottom-left, icon-only ActionBar at bottom-center, ViewCube + ViewMenu
+ * Primary workspace inside [Ditto3dDocument] matching `dittoCAD`'s visual architecture:
+ * - Full-bleed 3D viewport filling 100% of the canvas under the native title bar
+ * - Translucent rounded [DittoFloatingPanel]s for Scene Hierarchy (left) and Inspector (right)
+ * - Floating top-center [DittoFloatingTopPill] for Macro Mode + Tool Mode switching
+ * - Icon-only floating ActionBar at bottom-center, ViewCube + ViewMenu inset clear of panels
  */
 @Composable
 internal fun Ditto3dWorkspace(doc: Ditto3dDocument, modifier: Modifier = Modifier) {
@@ -74,7 +81,22 @@ internal fun Ditto3dWorkspace(doc: Ditto3dDocument, modifier: Modifier = Modifie
     val focusRequester = remember { FocusRequester() }
     LaunchedEffect(Unit) { runCatching { focusRequester.requestFocus() } }
 
-    Column(
+    var leftWidth by remember { mutableStateOf(DEFAULT_LEFT_WIDTH) }
+    var leftCollapsed by remember { mutableStateOf(false) }
+    var rightWidth by remember { mutableStateOf(DEFAULT_RIGHT_WIDTH) }
+    var rightCollapsed by remember { mutableStateOf(false) }
+
+    val showInspector = doc.state.macroMode == MacroMode.Model
+    val leftInset = if (leftCollapsed) FLOATING_PANEL_GAP else leftWidth + FLOATING_PANEL_GAP * 2
+    val rightInset = if (!showInspector || rightCollapsed) FLOATING_PANEL_GAP else rightWidth + FLOATING_PANEL_GAP * 2
+    val hudInsets = ViewportHudInsets(
+        headsUpTop = HEADS_UP_BELOW_PILL,
+        topEnd = rightInset,
+        bottomStart = leftInset,
+        bottomEnd = rightInset,
+    )
+
+    Box(
         modifier = modifier
             .fillMaxSize()
             .background(colors.window)
@@ -82,23 +104,54 @@ internal fun Ditto3dWorkspace(doc: Ditto3dDocument, modifier: Modifier = Modifie
             .focusable()
             .onKeyEvent { ev -> handleDitto3dKeyEvent(doc, ev) },
     ) {
-        MacroModeTopBar(doc)
-        Separator()
-        Row(Modifier.weight(1f).fillMaxWidth()) {
-            LeftSceneSidebar(doc, Modifier.width(LEFT_SIDEBAR_WIDTH).fillMaxHeight())
-            Separator(vertical = true)
-            when (doc.state.macroMode) {
-                MacroMode.Model -> ModelMacroContent(doc, Modifier.weight(1f).fillMaxHeight())
-                MacroMode.Uv -> UvMacroContent(doc, Modifier.weight(1f).fillMaxHeight())
-                MacroMode.Nodes -> NodesMacroContent(doc, Modifier.weight(1f).fillMaxHeight())
-                MacroMode.Rig -> RigMacroContent(doc, Modifier.weight(1f).fillMaxHeight())
+        when (doc.state.macroMode) {
+            MacroMode.Model -> SharedViewportArea(doc, showHandles = true, showActionBar = true, hudInsets = hudInsets)
+            MacroMode.Rig -> SharedViewportArea(doc, showHandles = false, showActionBar = false, hudInsets = hudInsets)
+            MacroMode.Uv -> UvSplitContent(doc, leftInset, hudInsets.copy(bottomStart = FLOATING_PANEL_GAP))
+            MacroMode.Nodes -> NodesSplitContent(doc, leftInset, hudInsets.copy(bottomStart = FLOATING_PANEL_GAP))
+        }
+
+        FloatingModePill(
+            doc = doc,
+            modifier = Modifier.align(Alignment.TopCenter).padding(top = FLOATING_PANEL_GAP),
+        )
+
+        DittoFloatingPanel(
+            title = Ditto3dStrings.panelHierarchy(),
+            side = FloatingPanelSide.Left,
+            width = leftWidth,
+            collapsed = leftCollapsed,
+            onToggleCollapsed = { leftCollapsed = !leftCollapsed },
+            onResizeWidth = { leftWidth = it },
+            modifier = Modifier
+                .align(Alignment.TopStart)
+                .padding(FLOATING_PANEL_GAP)
+                .then(if (leftCollapsed) Modifier else Modifier.fillMaxHeight()),
+        ) {
+            LeftSceneBody(doc, Modifier.weight(1f).fillMaxWidth())
+        }
+
+        if (showInspector) {
+            DittoFloatingPanel(
+                title = Ditto3dStrings.panelInspector(),
+                side = FloatingPanelSide.Right,
+                width = rightWidth,
+                collapsed = rightCollapsed,
+                onToggleCollapsed = { rightCollapsed = !rightCollapsed },
+                onResizeWidth = { rightWidth = it },
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(FLOATING_PANEL_GAP)
+                    .then(if (rightCollapsed) Modifier else Modifier.fillMaxHeight()),
+            ) {
+                InspectorContent(doc, Modifier.weight(1f).fillMaxWidth())
             }
         }
     }
 }
 
 @Composable
-private fun LeftSceneSidebar(doc: Ditto3dDocument, modifier: Modifier) {
+private fun LeftSceneBody(doc: Ditto3dDocument, modifier: Modifier) {
     if (doc.state.macroMode != MacroMode.Rig) {
         SceneHierarchyContent(doc, modifier)
         return
@@ -113,7 +166,7 @@ private fun LeftSceneSidebar(doc: Ditto3dDocument, modifier: Modifier) {
 @Composable
 private fun SkeletonBonesPanel(doc: Ditto3dDocument, modifier: Modifier) {
     val colors = LocalColors.current
-    Column(modifier.background(colors.panel)) {
+    Column(modifier) {
         if (doc.skeletonBones.isEmpty()) {
             EmptyMessage(Ditto3dStrings.timelineEmpty(), Modifier.fillMaxSize().padding(16.dp))
         } else {
@@ -131,24 +184,17 @@ private fun SkeletonBonesPanel(doc: Ditto3dDocument, modifier: Modifier) {
 }
 
 @Composable
-private fun MacroModeTopBar(doc: Ditto3dDocument) {
+private fun FloatingModePill(doc: Ditto3dDocument, modifier: Modifier = Modifier) {
     val colors = LocalColors.current
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .height(32.dp)
-            .background(colors.header)
-            .padding(horizontal = 6.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
+    DittoFloatingTopPill(modifier = modifier) {
         FlatModeTab(Ditto3dStrings.macroModel(), doc.state.macroMode == MacroMode.Model, { doc.studio.setMacroMode(MacroMode.Model) })
         FlatModeTab(Ditto3dStrings.macroUv(), doc.state.macroMode == MacroMode.Uv, { doc.studio.setMacroMode(MacroMode.Uv) })
         FlatModeTab(Ditto3dStrings.macroNodes(), doc.state.macroMode == MacroMode.Nodes, { doc.studio.setMacroMode(MacroMode.Nodes) })
         FlatModeTab(Ditto3dStrings.macroRig(), doc.state.macroMode == MacroMode.Rig, { doc.studio.setMacroMode(MacroMode.Rig) })
 
-        Spacer(Modifier.width(8.dp))
+        Spacer(Modifier.width(4.dp))
         Separator(Modifier.height(16.dp), vertical = true)
-        Spacer(Modifier.width(10.dp))
+        Spacer(Modifier.width(6.dp))
 
         when (doc.state.macroMode) {
             MacroMode.Model -> FlatSegmentedRail {
@@ -171,6 +217,7 @@ private fun MacroModeTopBar(doc: Ditto3dDocument) {
                     doc.studio.runUvAction("smart")
                 }
                 IconButton(Icons.Layers, Ditto3dStrings.uvPackUdim(), size = 24.dp, iconSize = 14.dp) { doc.studio.runUvAction("pack") }
+                AddMenu(tooltip = Ditto3dStrings.macroUv(), items = { listOf(Ditto3dModeMenus.uvMenu(doc)) })
             }
             MacroMode.Nodes -> Row(horizontalArrangement = Arrangement.spacedBy(2.dp), verticalAlignment = Alignment.CenterVertically) {
                 IconButton(Icons.Sphere, Ditto3dStrings.nodeNoiseSphere(), size = 24.dp, iconSize = 14.dp) {
@@ -190,71 +237,61 @@ private fun MacroModeTopBar(doc: Ditto3dDocument) {
                 IconButton(Icons.Link, Ditto3dStrings.skelBindWeights(), size = 24.dp, iconSize = 14.dp) {
                     doc.studio.bindSkinWeights()
                 }
+                AddMenu(tooltip = Ditto3dStrings.macroRig(), items = { Ditto3dModeMenus.rigMenus(doc) })
             }
         }
-        Spacer(Modifier.weight(1f))
     }
 }
 
 @Composable
-private fun ModelMacroContent(doc: Ditto3dDocument, modifier: Modifier) {
-    Row(modifier) {
-        Box(Modifier.weight(1f).fillMaxHeight()) {
-            SharedViewportArea(doc, showHandles = true, showActionBar = true)
-        }
-        Separator(vertical = true)
-        InspectorContent(doc, Modifier.width(RIGHT_SIDEBAR_WIDTH).fillMaxHeight())
-    }
-}
-
-@Composable
-private fun UvMacroContent(doc: Ditto3dDocument, modifier: Modifier) {
+private fun UvSplitContent(doc: Ditto3dDocument, leftClearance: androidx.compose.ui.unit.Dp, hudInsets: ViewportHudInsets) {
     val colors = LocalColors.current
-    Row(modifier) {
+    Row(Modifier.fillMaxSize()) {
         Box(
-            modifier = Modifier.weight(1f).fillMaxHeight().background(colors.window),
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxHeight()
+                .background(colors.window)
+                .padding(start = leftClearance, top = HEADS_UP_BELOW_PILL, end = 12.dp, bottom = 12.dp),
             contentAlignment = Alignment.Center,
         ) {
             val bmp = doc.uvBitmap
             if (bmp != null) {
-                Image(bmp, contentDescription = null, contentScale = ContentScale.Fit, modifier = Modifier.fillMaxSize().padding(14.dp))
+                Image(bmp, contentDescription = null, contentScale = ContentScale.Fit, modifier = Modifier.fillMaxSize())
             } else {
                 EmptyMessage(Ditto3dStrings.uvEmpty(), Modifier.padding(16.dp))
             }
         }
         Separator(vertical = true)
         Box(Modifier.weight(1f).fillMaxHeight()) {
-            SharedViewportArea(doc, showHandles = false, showActionBar = false)
+            SharedViewportArea(doc, showHandles = false, showActionBar = false, hudInsets = hudInsets)
         }
     }
 }
 
 @Composable
-private fun NodesMacroContent(doc: Ditto3dDocument, modifier: Modifier) {
+private fun NodesSplitContent(doc: Ditto3dDocument, leftClearance: androidx.compose.ui.unit.Dp, hudInsets: ViewportHudInsets) {
     val colors = LocalColors.current
-    Row(modifier) {
+    Row(Modifier.fillMaxSize()) {
         Box(
-            modifier = Modifier.weight(1f).fillMaxHeight().background(colors.window),
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxHeight()
+                .background(colors.window)
+                .padding(start = leftClearance, top = HEADS_UP_BELOW_PILL),
             contentAlignment = Alignment.Center,
         ) {
             EmptyMessage(Ditto3dStrings.nodesEmpty(), Modifier.padding(16.dp))
         }
         Separator(vertical = true)
         Box(Modifier.weight(1f).fillMaxHeight()) {
-            SharedViewportArea(doc, showHandles = false, showActionBar = false)
+            SharedViewportArea(doc, showHandles = false, showActionBar = false, hudInsets = hudInsets)
         }
     }
 }
 
 @Composable
-private fun RigMacroContent(doc: Ditto3dDocument, modifier: Modifier) {
-    Box(modifier) {
-        SharedViewportArea(doc, showHandles = false, showActionBar = false)
-    }
-}
-
-@Composable
-private fun SharedViewportArea(doc: Ditto3dDocument, showHandles: Boolean, showActionBar: Boolean) {
+private fun SharedViewportArea(doc: Ditto3dDocument, showHandles: Boolean, showActionBar: Boolean, hudInsets: ViewportHudInsets) {
     val prefs = doc.state.viewportPrefs
     val leftDragMode = when {
         doc.state.macroMode != MacroMode.Model -> LeftDragMode.Orbit
@@ -303,6 +340,7 @@ private fun SharedViewportArea(doc: Ditto3dDocument, showHandles: Boolean, showA
                 onResetView = doc.view::frameSelection,
             ),
             contextMenuItems = { viewportContextMenu(doc) },
+            hudInsets = hudInsets,
             interactions = ViewportInteractions(
                 onViewportResize = doc::onViewportResize,
                 onOrbitStart = doc.interaction.camera::beginOrbit,
@@ -338,7 +376,7 @@ private fun SharedViewportArea(doc: Ditto3dDocument, showHandles: Boolean, showA
         if (showActionBar) {
             ViewportActionBar(
                 doc = doc,
-                modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 12.dp),
+                modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = FLOATING_PANEL_GAP),
             )
         }
     }
@@ -365,7 +403,9 @@ private fun buildViewMenuLabels(doc: Ditto3dDocument): ViewMenuLabels = ViewMenu
 
 private fun viewportContextMenu(doc: Ditto3dDocument): List<MenuItem> {
     if (doc.state.macroMode != MacroMode.Model) {
-        return listOf(
+        val extras = Ditto3dModeMenus.contextMenuExtras(doc)
+        return extras + listOfNotNull(
+            MenuItem.SEPARATOR.takeIf { extras.isNotEmpty() },
             MenuItem(Ditto3dStrings.viewReset(), shortcut = doc.shortcutHint(Ditto3dKeys.frameSelection)) {
                 doc.view.frameSelection()
             },
@@ -387,8 +427,9 @@ private fun sculptContextMenu(doc: Ditto3dDocument): List<MenuItem> = listOf(
     MenuItem(Ditto3dStrings.brushCrease()) { doc.studio.selectBrush(BrushKind.Crease) },
     MenuItem(Ditto3dStrings.brushSimplify()) { doc.studio.selectBrush(BrushKind.Simplify) },
     MenuItem.SEPARATOR,
+) + Ditto3dModeMenus.sculptMenus(doc) + listOf(
+    MenuItem.SEPARATOR,
     MenuItem(Ditto3dStrings.modVoxelRemesh()) { doc.actions.applyModifier("voxel") },
-    MenuItem(Ditto3dStrings.brushFloodFill()) { doc.actions.dyntopoFloodFill() },
     MenuItem(Ditto3dStrings.toolModeEdit(), shortcut = "Tab") { doc.studio.setToolMode(ModelToolMode.MeshEdit) },
 )
 
@@ -419,12 +460,11 @@ private fun meshEditContextMenu(doc: Ditto3dDocument): List<MenuItem> {
                 ) { doc.actions.subdivideActive() },
             )
             add(MenuItem(Ditto3dStrings.actionSmoothSubdivide()) { doc.actions.smoothSubdivideActive() })
+            add(MenuItem.SEPARATOR)
+            addAll(Ditto3dModeMenus.contextMenuExtras(doc))
+            add(MenuItem.SEPARATOR)
             if (inSubEdit) {
                 add(MenuItem(Ditto3dStrings.actionDissolve(), shortcut = "Ctrl+X") { doc.actions.dissolveActive() })
-                add(MenuItem(Ditto3dStrings.actionSelectAll(), shortcut = "Ctrl+A") { doc.actions.selectAllInContext() })
-                add(MenuItem(Ditto3dStrings.actionSelectInvert(), shortcut = "Ctrl+I") { doc.actions.invertSelection() })
-                add(MenuItem(Ditto3dStrings.actionSelectMore()) { doc.actions.growSelection() })
-                add(MenuItem(Ditto3dStrings.actionSelectLess()) { doc.actions.shrinkSelection() })
             } else {
                 add(MenuItem(Ditto3dStrings.actionCopy(), shortcut = "Ctrl+C") { doc.actions.copyActive() })
                 add(MenuItem(Ditto3dStrings.actionPaste(), shortcut = "Ctrl+V") { doc.actions.pasteClipboard() })
@@ -434,7 +474,6 @@ private fun meshEditContextMenu(doc: Ditto3dDocument): List<MenuItem> {
                     },
                 )
             }
-            add(MenuItem.SEPARATOR)
             add(MenuItem(Ditto3dDocument.stripMnemonic(Ditto3dStrings.actionDelete()), shortcut = "Del") { doc.actions.deleteInContext() })
             add(MenuItem.SEPARATOR)
         }

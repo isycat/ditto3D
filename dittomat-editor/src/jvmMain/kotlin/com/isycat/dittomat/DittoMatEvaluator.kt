@@ -38,6 +38,7 @@ object DittoMatEvaluator {
         val ao = FloatArray(count) { 1f }
         val rough = FloatArray(count) { DEFAULT_ROUGH }
         val metal = FloatArray(count) { 0f }
+        val height = FloatArray(count) { 0f }
         val em = FloatArray(count) { 0f }
         val customBufs = material.customChannels.associate { ch ->
             ch.name to FloatArray(count) { ch.defaultValue.coerceIn(0f, 1f) }
@@ -46,7 +47,7 @@ object DittoMatEvaluator {
         val flatLayers = flattenVisible(material.layers)
         val channels = MaterialChannels(
             color = ColorChannels(r, g, b),
-            surface = SurfaceChannels(ao, rough, metal, em),
+            surface = SurfaceChannels(ao, rough, metal, height, em),
             custom = customBufs,
         )
         for (layer in flatLayers) {
@@ -66,7 +67,13 @@ object DittoMatEvaluator {
 
     private class ColorChannels(val r: FloatArray, val g: FloatArray, val b: FloatArray)
 
-    private class SurfaceChannels(val ao: FloatArray, val rough: FloatArray, val metal: FloatArray, val em: FloatArray)
+    private class SurfaceChannels(
+        val ao: FloatArray,
+        val rough: FloatArray,
+        val metal: FloatArray,
+        val height: FloatArray,
+        val em: FloatArray,
+    )
 
     private class MaterialChannels(val color: ColorChannels, val surface: SurfaceChannels, val custom: Map<String, FloatArray>)
 
@@ -121,6 +128,7 @@ object DittoMatEvaluator {
             ch.surface.em[idx] = blendScalar(ch.surface.em[idx], layer.emissive, mode, mask)
         }
         if (layer.enableHeight) {
+            ch.surface.height[idx] = blendScalar(ch.surface.height[idx], layer.height, mode, mask)
             ch.surface.ao[idx] = (ch.surface.ao[idx] - abs(layer.height) * mask * AO_HEIGHT_STRENGTH).coerceIn(MIN_AO, 1f)
         }
         for ((name, targetVal) in layer.customValues) {
@@ -261,11 +269,42 @@ object DittoMatEvaluator {
                 emPixels[i] = ALPHA_OPAQUE
             }
         }
+        val normalPixels = buildSobelNormals(ch.surface.height, size)
         return PbrTextureSet(
             baseColor = Texture2D(size, size, basePixels),
             aorm = Texture2D(size, size, aormPixels),
             emissive = if (hasEmissive) Texture2D(size, size, emPixels) else null,
+            normal = normalPixels?.let { Texture2D(size, size, it) },
         )
+    }
+
+    private fun buildSobelNormals(height: FloatArray, size: Int): IntArray? {
+        var minH = height[0]
+        var maxH = height[0]
+        for (h in height) {
+            if (h < minH) minH = h
+            if (h > maxH) maxH = h
+        }
+        if (maxH - minH < NORMAL_EPS) return null
+        val out = IntArray(size * size)
+        val mask = size - 1
+        val powerOfTwo = (size and mask) == 0
+        for (y in 0 until size) {
+            val yUp = if (powerOfTwo) (y - 1) and mask else (y - 1 + size) % size
+            val yDn = if (powerOfTwo) (y + 1) and mask else (y + 1) % size
+            for (x in 0 until size) {
+                val xL = if (powerOfTwo) (x - 1) and mask else (x - 1 + size) % size
+                val xR = if (powerOfTwo) (x + 1) and mask else (x + 1) % size
+                val dx = (height[y * size + xR] - height[y * size + xL]) * NORMAL_STRENGTH
+                val dy = (height[yDn * size + x] - height[yUp * size + x]) * NORMAL_STRENGTH
+                val invLen = 1f / kotlin.math.sqrt(dx * dx + dy * dy + 1f)
+                val nx = -dx * invLen * MASK_BIAS + MASK_BIAS
+                val ny = -dy * invLen * MASK_BIAS + MASK_BIAS
+                val nz = invLen * MASK_BIAS + MASK_BIAS
+                out[y * size + x] = packRgb(nx, ny, nz)
+            }
+        }
+        return out
     }
 
     private fun packRgb(r: Float, g: Float, b: Float): Int {
@@ -298,4 +337,6 @@ object DittoMatEvaluator {
     private const val BRICK_MAX_X = 0.94f
     private const val BRICK_MIN_Y = 0.08f
     private const val BRICK_MAX_Y = 0.92f
+    private const val NORMAL_EPS = 1e-4f
+    private const val NORMAL_STRENGTH = 3.2f
 }

@@ -33,7 +33,7 @@ class Ditto3dEditorTests {
         assertTrue("glb" in host.fileTypes.first().imports)
         assertTrue(host.panels.isEmpty(), "Ditto3dExtension must not leak empty panels onto the Home Page")
         assertTrue(host.keys.isNotEmpty())
-        assertTrue(host.preferences.size == 3)
+        assertEquals(4, host.preferences.size)
         assertTrue(Ditto3dBridge::class in host.services)
     }
 
@@ -49,7 +49,8 @@ class Ditto3dEditorTests {
     @Test
     fun labelsWholeAndPreferencesPagesHaveNonEmptyMetadata() {
         val pages = Ditto3dPreferencesPages.all()
-        assertEquals(3, pages.size)
+        assertEquals(4, pages.size)
+        assertTrue(pages.any { it.id == "ditto3d.pen" })
         for (page in pages) {
             assertTrue(page.title.isNotBlank())
             assertTrue(page.description.isNotBlank())

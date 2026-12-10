@@ -17,7 +17,17 @@ enum class LeftDragMode {
 }
 
 /** Coalesced per-frame drag payload for primary viewport drags (sculpting, painting, and gizmos). */
-data class ViewportDragEvent(val normX: Float, val normY: Float, val dxPx: Float, val dyPx: Float, val shift: Boolean, val ctrl: Boolean)
+data class ViewportDragEvent(
+    val normX: Float,
+    val normY: Float,
+    val dxPx: Float,
+    val dyPx: Float,
+    val shift: Boolean,
+    val ctrl: Boolean,
+    val pressure: Float = 1f,
+    val isStylus: Boolean = false,
+    val isEraser: Boolean = false,
+)
 
 /**
  * Interactive viewport callback bundle for dittoCAD-identical navigation, orbit-pivot locking,

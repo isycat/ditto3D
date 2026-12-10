@@ -5,7 +5,7 @@ import java.lang.foreign.MemorySegment
 import java.lang.foreign.SegmentAllocator
 import java.lang.foreign.ValueLayout
 
-class DittoSceneUv internal constructor(private val scene: DittoScene) {
+class DittoSceneUv internal constructor(internal val scene: DittoScene) {
     fun autoSeams(meshId: Long, angleDeg: Float = DEFAULT_SEAM_ANGLE): Int =
         scene.native.creative.dmUvAutoSeams.invokeExact(scene.scenePtr, meshId, angleDeg) as Int
 
@@ -217,7 +217,7 @@ class DittoSceneStudio internal constructor(private val scene: DittoScene) {
     }
 }
 
-class DittoSceneRig internal constructor(private val scene: DittoScene) : AutoCloseable {
+class DittoSceneRig internal constructor(internal val scene: DittoScene) : AutoCloseable {
     internal val skelPtr: MemorySegment = scene.native.creative.dmSkeletonCreate.invokeExact() as MemorySegment
 
     fun boneCount(): Int = scene.native.surface.dmSkeletonBoneCount.invokeExact(skelPtr) as Int

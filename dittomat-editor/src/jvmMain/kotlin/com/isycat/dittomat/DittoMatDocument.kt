@@ -13,7 +13,7 @@ import com.isycat.ditto3d.core.ShadingMode
 import com.isycat.ditto3d.core.lookFrom
 import com.isycat.ditto3d.core.spinQuarter
 import com.isycat.ditto3d.viewport.Ditto3dTheme
-import com.isycat.ditto3d.viewport.GpuViewportRenderer
+import com.isycat.ditto3d.viewport.GpuViewportThread
 import com.isycat.ditto3d.viewport.PbrChannelSolo
 import com.isycat.ditto3d.viewport.PbrTextureSet
 import com.isycat.ditto3d.viewport.RenderMeshInput
@@ -43,7 +43,9 @@ class DittoMatDocument(
     private val onLiveChanged: (DittoMatData, PbrTextureSet) -> Unit = { _, _ -> },
 ) : EditorDocument {
     private val actor = JvmSceneActor()
-    private val gpuRenderer = GpuViewportRenderer()
+    private val gpuThread = GpuViewportThread(actor.nativeLock) { frame ->
+        context.scope.launch { previewBitmap = frame }
+    }
     private var previewMeshId: Long = 0L
     private var previewWidth: Int = DEFAULT_PREVIEW_W
     private var previewHeight: Int = DEFAULT_PREVIEW_H
@@ -71,6 +73,9 @@ class DittoMatDocument(
 
     var previewBitmap: ImageBitmap? by mutableStateOf(null)
         private set
+
+    @Volatile
+    private var directMeshInputs: List<RenderMeshInput> = emptyList()
 
     var statusText: String by mutableStateOf("")
         internal set
@@ -124,6 +129,10 @@ class DittoMatDocument(
 
     fun updateCamera(transform: (OrbitCamera) -> OrbitCamera) {
         camera = transform(camera)
+        if (directMeshInputs.isNotEmpty()) {
+            submitPreviewGpu(asyncPbo = true)
+            return
+        }
         requestPreviewRender()
     }
 
@@ -131,6 +140,10 @@ class DittoMatDocument(
         if (width == previewWidth && height == previewHeight) return
         previewWidth = width
         previewHeight = height
+        if (directMeshInputs.isNotEmpty()) {
+            submitPreviewGpu(asyncPbo = false)
+            return
+        }
         requestPreviewRender()
     }
 
@@ -242,27 +255,28 @@ class DittoMatDocument(
         val meshId = previewMeshId
         if (meshId <= 0L) return
         val ticket = actor.nextRevision()
-        val cam = camera
-        val solo = channelSolo
         val tex = evaluatedTextures
-        val w = previewWidth
-        val h = previewHeight
         context.scope.launch {
-            val bitmap = actor.runLatest(ticket) { scene ->
+            val inputs = actor.runLatest(ticket) { scene ->
                 val srv = scene.surface.syncSurfaceRenderView(meshId)
-                gpuRenderer.renderToImageBitmap(
-                    ViewportRenderRequest(
-                        width = w,
-                        height = h,
-                        camera = cam,
-                        meshes = listOf(RenderMeshInput(meshId, srv, selected = false, materialTextures = listOf(tex))),
-                        shading = ShadingMode.StudioPbr,
-                        showGrid = false,
-                        channelSolo = solo,
-                    ),
-                )
-            }
-            if (bitmap != null) previewBitmap = bitmap
+                listOf(RenderMeshInput(meshId, srv, selected = false, materialTextures = listOf(tex)))
+            } ?: return@launch
+            directMeshInputs = inputs
+            submitPreviewGpu(asyncPbo = false)
+        }
+    }
+
+    private fun submitPreviewGpu(asyncPbo: Boolean) {
+        gpuThread.submit(asyncPbo = asyncPbo) {
+            ViewportRenderRequest(
+                width = previewWidth,
+                height = previewHeight,
+                camera = camera,
+                meshes = directMeshInputs,
+                shading = ShadingMode.StudioPbr,
+                showGrid = false,
+                channelSolo = channelSolo,
+            )
         }
     }
 
@@ -274,7 +288,7 @@ class DittoMatDocument(
     }
 
     override fun close() {
-        actor.runCatching { gpuRenderer.close() }
+        runCatching { gpuThread.close() }
         actor.close()
     }
 

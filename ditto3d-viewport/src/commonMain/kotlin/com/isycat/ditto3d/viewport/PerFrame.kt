@@ -13,6 +13,9 @@ data class PointerFrameStep(
     val shift: Boolean,
     val alt: Boolean,
     val control: Boolean,
+    val pressure: Float = 1f,
+    val isStylus: Boolean = false,
+    val isEraser: Boolean = false,
 )
 
 /**
@@ -33,6 +36,9 @@ class PerFrameCoalescer {
     private var shift = false
     private var alt = false
     private var control = false
+    private var pressure = 1f
+    private var isStylus = false
+    private var isEraser = false
 
     fun recordMove(
         x: Float,
@@ -43,6 +49,9 @@ class PerFrameCoalescer {
         shift: Boolean = false,
         alt: Boolean = false,
         control: Boolean = false,
+        pressure: Float = 1f,
+        isStylus: Boolean = false,
+        isEraser: Boolean = false,
     ) {
         lastX = x
         lastY = y
@@ -52,6 +61,9 @@ class PerFrameCoalescer {
         this.shift = shift
         this.alt = alt
         this.control = control
+        this.pressure = pressure
+        this.isStylus = isStylus
+        this.isEraser = isEraser
         hasPending = true
     }
 
@@ -77,6 +89,9 @@ class PerFrameCoalescer {
             shift = shift,
             alt = alt,
             control = control,
+            pressure = pressure,
+            isStylus = isStylus,
+            isEraser = isEraser,
         )
         hasPending = false
         accumDx = 0f

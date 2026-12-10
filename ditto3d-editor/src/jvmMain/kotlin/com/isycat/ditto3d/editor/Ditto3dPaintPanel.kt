@@ -1,11 +1,9 @@
 package com.isycat.ditto3d.editor
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.hoverable
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -25,7 +23,9 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import com.isycat.ditto3d.core.PaintBrushState
 import com.isycat.ditto3d.i18n.Ditto3dStrings
-import toolkit.ui.Button
+import com.isycat.ditto3d.viewport.ChannelChipItem
+import com.isycat.ditto3d.viewport.ChannelToggleChips
+import com.isycat.ditto3d.viewport.HsvColorPicker
 import toolkit.ui.Checkbox
 import toolkit.ui.Dropdown
 import toolkit.ui.FieldRow
@@ -193,7 +193,6 @@ private fun PaintLayerRow(doc: Ditto3dDocument, layer: MaterialLayerItem, stackI
 
 @Composable
 private fun PaintBrushSection(doc: Ditto3dDocument) {
-    val colors = LocalColors.current
     val brush = doc.state.paintBrush
     InspectorSection(title = Ditto3dStrings.paintSectionBrush(), icon = Icons.Paint) {
         FieldRow(Ditto3dStrings.brushRadius()) {
@@ -202,39 +201,26 @@ private fun PaintBrushSection(doc: Ditto3dDocument) {
         FieldRow(Ditto3dStrings.brushStrength()) {
             DpiMatchedSlider(brush.strength, 0.05..1.0, { v -> doc.paint.updateBrush { it.copy(strength = v) } }, Modifier.weight(1f))
         }
-        FieldRow(Ditto3dStrings.paintChannelBase()) {
-            Box(
-                Modifier
-                    .fillMaxWidth()
-                    .height(18.dp)
-                    .clip(RoundedCornerShape(4.dp))
-                    .background(Color(brush.baseR, brush.baseG, brush.baseB))
-                    .border(1.dp, colors.borderStrong, RoundedCornerShape(4.dp)),
+        FieldRow(Ditto3dStrings.channelBaseColor()) {
+            HsvColorPicker(
+                r = brush.baseR,
+                g = brush.baseG,
+                b = brush.baseB,
+                onChange = { r, g, b -> doc.paint.updateBrush { it.copy(baseR = r, baseG = g, baseB = b) } },
+                modifier = Modifier.weight(1f),
             )
         }
-        FieldRow(Ditto3dStrings.paintChannelRgb()) {
-            Row(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                DpiMatchedSlider(brush.baseR, 0.0..1.0, { v ->
-                    doc.paint.updateBrush { it.copy(baseR = v) }
-                }, Modifier.weight(1f), colors.axisX)
-                DpiMatchedSlider(brush.baseG, 0.0..1.0, { v ->
-                    doc.paint.updateBrush { it.copy(baseG = v) }
-                }, Modifier.weight(1f), colors.axisY)
-                DpiMatchedSlider(brush.baseB, 0.0..1.0, { v ->
-                    doc.paint.updateBrush { it.copy(baseB = v) }
-                }, Modifier.weight(1f), colors.axisZ)
-            }
-        }
-        FieldRow(Ditto3dStrings.paintChannelRoughness()) {
+        FieldRow(Ditto3dStrings.channelRoughness()) {
             DpiMatchedSlider(brush.roughness, 0.02..1.0, { v -> doc.paint.updateBrush { it.copy(roughness = v) } }, Modifier.weight(1f))
         }
-        FieldRow(Ditto3dStrings.paintChannelMetallic()) {
+        FieldRow(Ditto3dStrings.channelMetallic()) {
             DpiMatchedSlider(brush.metallic, 0.0..1.0, { v -> doc.paint.updateBrush { it.copy(metallic = v) } }, Modifier.weight(1f))
         }
-        FieldRow(Ditto3dStrings.paintChannelHeight()) {
+        FieldRow(Ditto3dStrings.channelHeight()) {
             DpiMatchedSlider(brush.height, 0.0..1.0, { v -> doc.paint.updateBrush { it.copy(height = v) } }, Modifier.weight(1f))
         }
-        FieldRow(Ditto3dStrings.paintChannels()) {
+        Column(Modifier.fillMaxWidth().padding(vertical = 2.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Label(Ditto3dStrings.paintChannels(), style = LocalType.current.small, color = LocalColors.current.textSecondary)
             ChannelToggleRow(brush) { next -> doc.paint.updateBrush { next } }
         }
         FieldRow(Ditto3dStrings.brushSymmetryX()) {
@@ -245,10 +231,21 @@ private fun PaintBrushSection(doc: Ditto3dDocument) {
 
 @Composable
 private fun ChannelToggleRow(brush: PaintBrushState, onUpdate: (PaintBrushState) -> Unit) {
-    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-        Button("C", primary = brush.paintBaseColor) { onUpdate(brush.copy(paintBaseColor = !brush.paintBaseColor)) }
-        Button("M", primary = brush.paintMetallic) { onUpdate(brush.copy(paintMetallic = !brush.paintMetallic)) }
-        Button("R", primary = brush.paintRoughness) { onUpdate(brush.copy(paintRoughness = !brush.paintRoughness)) }
-        Button("H", primary = brush.paintHeight) { onUpdate(brush.copy(paintHeight = !brush.paintHeight)) }
-    }
+    val colors = LocalColors.current
+    ChannelToggleChips(
+        items = listOf(
+            ChannelChipItem(Ditto3dStrings.channelBaseColor(), brush.paintBaseColor, colors.accent) {
+                onUpdate(brush.copy(paintBaseColor = !brush.paintBaseColor))
+            },
+            ChannelChipItem(Ditto3dStrings.channelRoughness(), brush.paintRoughness, colors.axisY) {
+                onUpdate(brush.copy(paintRoughness = !brush.paintRoughness))
+            },
+            ChannelChipItem(Ditto3dStrings.channelMetallic(), brush.paintMetallic, colors.axisZ) {
+                onUpdate(brush.copy(paintMetallic = !brush.paintMetallic))
+            },
+            ChannelChipItem(Ditto3dStrings.channelHeight(), brush.paintHeight, colors.warning) {
+                onUpdate(brush.copy(paintHeight = !brush.paintHeight))
+            },
+        ),
+    )
 }

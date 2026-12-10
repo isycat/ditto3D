@@ -26,6 +26,7 @@ import kotlinx.coroutines.launch
  */
 internal class Ditto3dPaintController(internal val doc: Ditto3dDocument) {
     private val stacks = HashMap<Long, DittoSceneMaterialStack>()
+    private val reusableTextures = HashMap<Long, PbrTextureSet>()
     internal val customChannels = ArrayList<String>()
 
     fun customChannelNames(): List<String> = customChannels.toList()
@@ -39,9 +40,23 @@ internal class Ditto3dPaintController(internal val doc: Ditto3dDocument) {
         stack
     }
 
-    fun paintAtSync(scene: DittoScene, meshId: Long, hitPos: Vec3, triIndex: Int, recordUndo: Boolean): PbrTextureSet {
+    fun paintAtSync(
+        scene: DittoScene,
+        meshId: Long,
+        hitPos: Vec3,
+        triIndex: Int,
+        recordUndo: Boolean,
+        pressure: Float = 1f,
+        isStylus: Boolean = false,
+        isEraser: Boolean = false,
+    ): PbrTextureSet {
         val stack = ensureStackSync(scene, meshId)
         val brush = doc.state.paintBrush
+        val pen = Ditto3dPreferencesPages.penPrefs
+        val effectiveRadius = brush.radius * pen.radiusMultiplier(pressure, isStylus)
+        val effectiveStrength = (brush.strength * pen.strengthMultiplier(pressure, isStylus)).coerceIn(MIN_PAINT_STRENGTH, 1f)
+        val effectiveAlpha = pen.opacityMultiplier(pressure, isStylus).coerceIn(MIN_PAINT_STRENGTH, 1f)
+        val useEraser = brush.tool == PaintToolKind.Eraser || (isEraser && pen.autoSwitchEraser)
         val layerId = resolvePaintableLayerId(stack)
         val params = PaintDab3dParams(
             layerId = layerId,
@@ -52,14 +67,14 @@ internal class Ditto3dPaintController(internal val doc: Ditto3dDocument) {
             r = brush.baseR,
             g = brush.baseG,
             b = brush.baseB,
-            a = 1f,
+            a = effectiveAlpha,
             metallic = brush.metallic,
             roughness = brush.roughness,
             height = brush.height,
-            radius = brush.radius,
-            strength = brush.strength,
+            radius = effectiveRadius,
+            strength = effectiveStrength,
             symmetryMask = if (brush.symmetryX) 1 else 0,
-            eraser = brush.tool == PaintToolKind.Eraser,
+            eraser = useEraser,
             recordUndo = recordUndo,
         )
         if (brush.tool == PaintToolKind.PolygonFill) {
@@ -68,7 +83,7 @@ internal class Ditto3dPaintController(internal val doc: Ditto3dDocument) {
             stack.paint3dDab(meshId, params)
         }
         stack.evaluateDirty()
-        return packStackTextures(stack)
+        return packStackTextures(meshId, stack)
     }
 
     fun syncActiveMeshLayers() {
@@ -91,7 +106,7 @@ internal class Ditto3dPaintController(internal val doc: Ditto3dDocument) {
                 val stack = ensureStackSync(scene, meshId)
                 block(stack)
                 stack.evaluateDirty()
-                mapLayers(stack) to packStackTextures(stack)
+                mapLayers(stack) to packStackTextures(meshId, stack)
             }
             doc.materialLayers = layers
             doc.texturesByMesh = doc.texturesByMesh + (meshId to listOf(tex))
@@ -110,6 +125,7 @@ internal class Ditto3dPaintController(internal val doc: Ditto3dDocument) {
     fun closeAll() {
         for (stack in stacks.values) stack.close()
         stacks.clear()
+        reusableTextures.clear()
     }
 
     private fun resolvePaintableLayerId(stack: DittoSceneMaterialStack): Int {
@@ -138,7 +154,7 @@ internal class Ditto3dPaintController(internal val doc: Ditto3dDocument) {
         )
     }
 
-    private fun packStackTextures(stack: DittoSceneMaterialStack): PbrTextureSet {
+    private fun packStackTextures(meshId: Long, stack: DittoSceneMaterialStack): PbrTextureSet {
         val w = stack.width
         val h = stack.height
         val count = w * h
@@ -147,8 +163,16 @@ internal class Ditto3dPaintController(internal val doc: Ditto3dDocument) {
         val roughRgba = stack.packChannelRgba8(CH_ROUGHNESS, srgb = false)
         val aoRgba = stack.packChannelRgba8(CH_AO, srgb = false)
 
-        val basePixels = IntArray(count)
-        val aormPixels = IntArray(count)
+        val set = reusableTextures.getOrPut(meshId) {
+            PbrTextureSet(
+                baseColor = Texture2D(w, h, IntArray(count)),
+                aorm = Texture2D(w, h, IntArray(count)),
+            )
+        }
+        val baseTex = set.baseColor ?: Texture2D(w, h, IntArray(count))
+        val aormTex = set.aorm ?: Texture2D(w, h, IntArray(count))
+        val basePixels = baseTex.pixels
+        val aormPixels = aormTex.pixels
         for (i in 0 until count) {
             val o = i * BYTES_PER_RGBA
             if (o + ALPHA_BYTE_OFFSET < baseRgba.size) {
@@ -164,7 +188,9 @@ internal class Ditto3dPaintController(internal val doc: Ditto3dDocument) {
             val metal = if (o < metalRgba.size) metalRgba[o].toInt() and BYTE_MASK else 0
             aormPixels[i] = OPAQUE_ALPHA or (ao shl SHIFT_RED) or (rough shl SHIFT_GREEN) or metal
         }
-        return PbrTextureSet(baseColor = Texture2D(w, h, basePixels), aorm = Texture2D(w, h, aormPixels))
+        baseTex.bumpRevision()
+        aormTex.bumpRevision()
+        return set
     }
 
     internal companion object {
@@ -186,6 +212,7 @@ internal class Ditto3dPaintController(internal val doc: Ditto3dDocument) {
         const val DEFAULT_ROUGH = 0.48f
         const val DEFAULT_ROUGH_BYTE = 122
         const val DEFAULT_GREY_ARGB = 0xFFB8B8BF.toInt()
+        const val MIN_PAINT_STRENGTH = 0.04f
     }
 }
 

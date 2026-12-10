@@ -10,6 +10,10 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -23,12 +27,12 @@ import com.isycat.ditto3d.core.PaintToolKind
 import com.isycat.ditto3d.i18n.Ditto3dStrings
 import com.isycat.ditto3d.kernel.BrushKind
 import com.isycat.dittomat.DittoMatRegistry
-import toolkit.ui.AddMenu
 import toolkit.ui.Icon
 import toolkit.ui.IconButton
 import toolkit.ui.Icons
 import toolkit.ui.LocalColors
 import toolkit.ui.MenuItem
+import toolkit.ui.PopupMenu
 import toolkit.ui.Separator
 
 private val BAR_HEIGHT = 46.dp
@@ -41,7 +45,7 @@ private const val FLOATING_ALPHA = 0.86f
 /**
  * Icon-only floating ActionBar matching dittoCAD's `ActionBarDock` + `CreateBar` (`ToolButton`):
  * - Translucent rounded `FloatingSurface` (`46.dp` tall, `12.dp` radius) with drag grip
- * - Pure icon buttons (`34.dp`, tooltips carry name + live rebound shortcut) — zero bulky text pills
+ * - Strictly uniform `34.dp` icon buttons (`18.dp` centered 24x24 vectors) across every tool & menu
  * - Single source of truth for active tool/brush selection (never duplicated in Inspector)
  */
 @Composable
@@ -84,6 +88,17 @@ private fun BarIcon(icon: ImageVector, tooltip: String, selected: Boolean = fals
 }
 
 @Composable
+private fun BarMenuButton(icon: ImageVector = Icons.Plus, tooltip: String, items: () -> List<MenuItem>) {
+    var open by remember { mutableStateOf(false) }
+    Box {
+        BarIcon(icon = icon, tooltip = tooltip, selected = open) { open = true }
+        if (open) {
+            PopupMenu(onDismiss = { open = false }, items = items())
+        }
+    }
+}
+
+@Composable
 private fun BarDivider() {
     Separator(Modifier.padding(horizontal = 4.dp).height(DIVIDER_HEIGHT), vertical = true)
 }
@@ -92,30 +107,27 @@ private fun BarDivider() {
 private fun MeshEditActionButtons(doc: Ditto3dDocument) {
     val hasSelection = doc.state.activeObject() != null
     val inSubEdit = doc.state.editContext in setOf(EditContext.Vertex, EditContext.Edge, EditContext.Face)
-    BarIcon(Icons.Select, Ditto3dStrings.toolSelect(), selected = doc.state.gizmoMode == GizmoMode.Select) {
+    BarIcon(Ditto3dActionIcons.selectTool, Ditto3dStrings.toolSelect(), selected = doc.state.gizmoMode == GizmoMode.Select) {
         doc.view.setGizmoMode(GizmoMode.Select)
     }
     BarIcon(
         Icons.Move,
         doc.tipWithShortcut(Ditto3dStrings.toolMove(), Ditto3dKeys.toolMove),
-        selected =
-        doc.state.gizmoMode == GizmoMode.Move,
+        selected = doc.state.gizmoMode == GizmoMode.Move,
     ) {
         doc.view.setGizmoMode(GizmoMode.Move)
     }
     BarIcon(
         Icons.Rotate,
         doc.tipWithShortcut(Ditto3dStrings.toolRotate(), Ditto3dKeys.toolRotate),
-        selected =
-        doc.state.gizmoMode == GizmoMode.Rotate,
+        selected = doc.state.gizmoMode == GizmoMode.Rotate,
     ) {
         doc.view.setGizmoMode(GizmoMode.Rotate)
     }
     BarIcon(
         Icons.Scale,
         doc.tipWithShortcut(Ditto3dStrings.toolScale(), Ditto3dKeys.toolScale),
-        selected =
-        doc.state.gizmoMode == GizmoMode.Scale,
+        selected = doc.state.gizmoMode == GizmoMode.Scale,
     ) {
         doc.view.setGizmoMode(GizmoMode.Scale)
     }
@@ -142,7 +154,7 @@ private fun MeshEditActionButtons(doc: Ditto3dDocument) {
     ) { doc.view.setEditContext(EditContext.Face) }
     BarDivider()
     BarIcon(
-        Icons.Tools,
+        Ditto3dActionIcons.subdivide,
         doc.tipWithShortcut(Ditto3dDocument.stripMnemonic(Ditto3dStrings.actionSubdivide()), Ditto3dKeys.subdivide),
         enabled = hasSelection,
     ) { doc.actions.subdivideActive() }
@@ -161,13 +173,22 @@ private fun MeshEditActionButtons(doc: Ditto3dDocument) {
         "${Ditto3dDocument.stripMnemonic(Ditto3dStrings.actionDelete())} (Del)",
         enabled = hasSelection,
     ) { doc.actions.deleteInContext() }
-    AddMenu(
+    BarMenuButton(
         tooltip = Ditto3dStrings.actionModelingOps(),
         items = {
             listOf(
                 MenuItem(Ditto3dStrings.actionSmoothSubdivide()) { doc.actions.smoothSubdivideActive() },
                 MenuItem(Ditto3dStrings.actionInset(), shortcut = "I") { doc.actions.insetActive() },
                 MenuItem(Ditto3dStrings.actionBevel(), shortcut = "Ctrl+B") { doc.actions.bevelActive() },
+                MenuItem.SEPARATOR,
+                Ditto3dBlenderMenus.normalsSubmenu(doc),
+                Ditto3dBlenderMenus.shadingSubmenu(doc),
+                Ditto3dBlenderMenus.vertexSubmenu(doc),
+                Ditto3dBlenderMenus.edgeSubmenu(doc),
+                Ditto3dBlenderMenus.faceSubmenu(doc),
+                Ditto3dBlenderMenus.cleanUpSubmenu(doc),
+                Ditto3dBlenderMenus.meshExtraSubmenu(doc),
+                Ditto3dBlenderMenus.selectSubmenu(doc),
                 MenuItem.SEPARATOR,
                 MenuItem(Ditto3dStrings.modVoxelRemesh()) { doc.actions.applyModifier("voxel") },
                 MenuItem(Ditto3dStrings.modDecimate()) { doc.actions.applyModifier("decimate") },
@@ -196,7 +217,7 @@ private fun SculptActionButtons(doc: Ditto3dDocument) {
     for ((kind, icon, label) in primaryBrushes) {
         BarIcon(icon, label, selected = doc.activeBrush == kind) { doc.studio.selectBrush(kind) }
     }
-    AddMenu(
+    BarMenuButton(
         tooltip = Ditto3dStrings.brushMore(),
         items = { extraSculptBrushItems(doc) },
     )
@@ -204,6 +225,11 @@ private fun SculptActionButtons(doc: Ditto3dDocument) {
     BarIcon(Ditto3dActionIcons.voxelRemesh, Ditto3dStrings.modVoxelRemesh()) {
         doc.actions.applyModifier("voxel")
     }
+    BarMenuButton(
+        icon = Icons.Menu,
+        tooltip = Ditto3dStrings.toolModeSculpt(),
+        items = { Ditto3dModeMenus.sculptMenus(doc) },
+    )
 }
 
 private fun extraSculptBrushItems(doc: Ditto3dDocument): List<MenuItem> = listOf(
@@ -242,7 +268,7 @@ private fun PaintActionButtons(doc: Ditto3dDocument) {
     BarIcon(Icons.Pen, Ditto3dStrings.paintAddPaint()) { doc.paint.addPaintLayer() }
     BarIcon(Icons.Tools, Ditto3dStrings.materialBakeMaps()) { doc.studio.bakeMaterialMaps() }
     BarDivider()
-    AddMenu(
+    BarMenuButton(
         tooltip = Ditto3dStrings.paintSectionMaterials(),
         items = {
             DittoMatRegistry.library.map { preset ->

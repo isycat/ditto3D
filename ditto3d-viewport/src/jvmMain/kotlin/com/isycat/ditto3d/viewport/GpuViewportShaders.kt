@@ -122,11 +122,27 @@ internal object GpuViewportShaders {
         uniform int uHasBaseColor;
         uniform int uHasAorm;
         uniform int uHasEmissive;
+        uniform int uHasNormal;
         uniform sampler2D uBaseColorTex;
         uniform sampler2D uAormTex;
         uniform sampler2D uEmissiveTex;
+        uniform sampler2D uNormalTex;
 
         out vec4 fragColor;
+
+        vec3 perturbNormal(vec3 N, vec3 pos, vec2 uv, vec3 mapN) {
+            vec3 dp1 = dFdx(pos);
+            vec3 dp2 = dFdy(pos);
+            vec2 duv1 = dFdx(uv);
+            vec2 duv2 = dFdy(uv);
+            vec3 dp2perp = cross(dp2, N);
+            vec3 dp1perp = cross(N, dp1);
+            vec3 T = dp2perp * duv1.x + dp1perp * duv2.x;
+            vec3 B = dp2perp * duv1.y + dp1perp * duv2.y;
+            float invmax = inversesqrt(max(dot(T, T), dot(B, B)) + 1e-8);
+            mat3 TBN = mat3(T * invmax, B * invmax, N);
+            return normalize(TBN * mapN);
+        }
 
         void main() {
             // clip.y is flipped in MESH_VERT, so dFdy is negated relative to standard OpenGL screen space.
@@ -165,6 +181,11 @@ internal object GpuViewportShaders {
                 }
                 if (uHasEmissive != 0) {
                     emissive = texture(uEmissiveTex, uv).rgb;
+                }
+                if (uHasNormal != 0) {
+                    vec3 mapN = texture(uNormalTex, uv).rgb * 2.0 - 1.0;
+                    n = perturbNormal(n, vWorldPos, uv, mapN);
+                    ndotv = max(0.0, dot(n, viewDir));
                 }
             }
 

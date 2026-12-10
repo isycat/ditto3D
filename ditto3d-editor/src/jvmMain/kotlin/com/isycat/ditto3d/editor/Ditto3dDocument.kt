@@ -37,7 +37,7 @@ import com.isycat.ditto3d.kernel.SelectionDomain
 import com.isycat.ditto3d.kernel.translateSelected
 import com.isycat.ditto3d.viewport.Ditto3dTheme
 import com.isycat.ditto3d.viewport.GizmoPartId
-import com.isycat.ditto3d.viewport.GpuViewportRenderer
+import com.isycat.ditto3d.viewport.GpuViewportThread
 import com.isycat.ditto3d.viewport.HeadsUpAnnouncement
 import com.isycat.ditto3d.viewport.PbrChannelSolo
 import com.isycat.ditto3d.viewport.PbrTextureSet
@@ -82,7 +82,9 @@ class Ditto3dDocument(
     private val titleOverride: String? = null,
 ) : EditorDocument {
     internal val actor = JvmSceneActor()
-    private val gpuRenderer = GpuViewportRenderer()
+    internal val gpuThread = GpuViewportThread(actor.nativeLock) { frame ->
+        context.scope.launch { frameBitmap = frame }
+    }
     internal var texturesByMesh: Map<Long, List<PbrTextureSet>> = emptyMap()
     internal var materialStack: DittoSceneMaterialStack? = null
     internal var rig: DittoSceneRig? = null
@@ -94,7 +96,10 @@ class Ditto3dDocument(
         internal set
 
     var frameBitmap: ImageBitmap? by mutableStateOf(null)
-        private set
+        internal set
+
+    @Volatile
+    internal var directMeshInputs: List<RenderMeshInput> = emptyList()
 
     var uvBitmap: ImageBitmap? by mutableStateOf(null)
         internal set
@@ -149,7 +154,7 @@ class Ditto3dDocument(
         if (w != viewportWidthPx || h != viewportHeightPx) {
             viewportWidthPx = w
             viewportHeightPx = h
-            requestRender()
+            requestFastRender()
         }
     }
 
@@ -269,18 +274,14 @@ class Ditto3dDocument(
     fun requestRender() {
         val ticket = actor.nextRevision()
         val snapshotState = state
-        val solo = channelSolo
         val texMap = texturesByMesh
-        val cursor = sculptCursor
-        val w = viewportWidthPx
-        val h = viewportHeightPx
         val inSubEdit = snapshotState.editContext in setOf(EditContext.Vertex, EditContext.Edge, EditContext.Face)
         context.scope.launch {
-            val bitmap = actor.runLatest(ticket) { scene ->
+            val inputs = actor.runLatest(ticket) { scene ->
                 val needOverlay = snapshotState.viewportPrefs.showWireframeOverlay ||
                     snapshotState.viewportPrefs.shading == ShadingMode.Wireframe ||
                     inSubEdit
-                val inputs = snapshotState.order.mapNotNull { id ->
+                snapshotState.order.mapNotNull { id ->
                     val info = snapshotState.objectById(id) ?: return@mapNotNull null
                     if (!info.visible) return@mapNotNull null
                     val srv = scene.surface.syncSurfaceRenderView(id)
@@ -295,22 +296,9 @@ class Ditto3dDocument(
                         materialTextures = texMap[id].orEmpty(),
                     )
                 }
-                gpuRenderer.renderToImageBitmap(
-                    ViewportRenderRequest(
-                        width = w,
-                        height = h,
-                        camera = snapshotState.camera,
-                        meshes = inputs,
-                        shading = snapshotState.viewportPrefs.shading,
-                        showGrid = snapshotState.viewportPrefs.showGrid,
-                        showWireframeOverlay = snapshotState.viewportPrefs.showWireframeOverlay || inSubEdit,
-                        editContext = snapshotState.editContext,
-                        channelSolo = solo,
-                        sculptCursor = cursor,
-                    ),
-                )
-            }
-            if (bitmap != null) frameBitmap = bitmap
+            } ?: return@launch
+            directMeshInputs = inputs
+            submitGpuFrame(asyncPbo = false)
         }
     }
 
@@ -331,12 +319,14 @@ class Ditto3dDocument(
             label = Ditto3dStrings.actionMenuMesh(),
             icon = Icons.Tools,
             children = listOf(
-                MenuItem(stripMnemonic(Ditto3dStrings.actionSubdivide()), shortcut = shortcutHint(Ditto3dKeys.subdivide)) {
-                    actions.subdivideActive()
-                },
-                MenuItem(Ditto3dStrings.actionSmoothSubdivide(), shortcut = shortcutHint(Ditto3dKeys.smoothSubdivide)) {
-                    actions.smoothSubdivideActive()
-                },
+                Ditto3dBlenderMenus.normalsSubmenu(this),
+                Ditto3dBlenderMenus.shadingSubmenu(this),
+                Ditto3dBlenderMenus.vertexSubmenu(this),
+                Ditto3dBlenderMenus.edgeSubmenu(this),
+                Ditto3dBlenderMenus.faceSubmenu(this),
+                Ditto3dBlenderMenus.cleanUpSubmenu(this),
+                Ditto3dBlenderMenus.meshExtraSubmenu(this),
+                Ditto3dBlenderMenus.selectSubmenu(this),
                 MenuItem.SEPARATOR,
                 MenuItem(Ditto3dStrings.modVoxelRemesh()) { actions.applyModifier("voxel") },
                 MenuItem(Ditto3dStrings.modDecimate()) { actions.applyModifier("decimate") },
@@ -344,6 +334,17 @@ class Ditto3dDocument(
                 MenuItem(Ditto3dStrings.modMirror()) { actions.applyModifier("mirror") },
                 MenuItem(Ditto3dStrings.modSmooth()) { actions.applyModifier("smooth") },
             ),
+        ),
+        MenuItem(
+            label = Ditto3dStrings.toolModeSculpt(),
+            icon = Icons.Raise,
+            children = Ditto3dModeMenus.sculptMenus(this),
+        ),
+        Ditto3dModeMenus.uvMenu(this),
+        MenuItem(
+            label = Ditto3dStrings.macroRig(),
+            icon = Icons.Animation,
+            children = Ditto3dModeMenus.rigMenus(this),
         ),
     )
 
@@ -404,7 +405,7 @@ class Ditto3dDocument(
         paint.closeAll()
         materialStack?.close()
         rig?.close()
-        runCatching { gpuRenderer.close() }
+        runCatching { gpuThread.close() }
         actor.close()
     }
 
@@ -727,12 +728,12 @@ class Ditto3dViewActions internal constructor(internal val doc: Ditto3dDocument)
 
     fun setChannelSolo(solo: PbrChannelSolo) {
         doc.channelSolo = solo
-        doc.requestRender()
+        doc.requestFastRender()
     }
 
     fun toggleGrid() {
         doc.state = doc.state.copy(viewportPrefs = doc.state.viewportPrefs.copy(showGrid = !doc.state.viewportPrefs.showGrid))
-        doc.requestRender()
+        doc.requestFastRender()
     }
 
     fun toggleWireframeOverlay() {
@@ -747,12 +748,44 @@ class Ditto3dViewActions internal constructor(internal val doc: Ditto3dDocument)
             ?: doc.state.order.firstOrNull()?.let { doc.state.objectById(it)?.bounds }
             ?: return
         doc.state = doc.state.copy(camera = doc.state.camera.frameBounds(targetBounds))
-        doc.requestRender()
+        doc.requestFastRender()
     }
 
     fun updateCamera(transform: (OrbitCamera) -> OrbitCamera) {
         doc.state = doc.state.copy(camera = transform(doc.state.camera))
-        doc.requestRender()
+        doc.requestFastRender()
+    }
+}
+
+/**
+ * Ultra-fast render trigger for camera orbit/pan/zoom, brush ring hover, and uniform changes:
+ * skips `ditto3d-kernel` completely and submits directly to the dedicated `ditto3d-gpu` thread
+ * with latest-frame coalescing and double-buffered async PBO transfer.
+ */
+fun Ditto3dDocument.requestFastRender() {
+    if (directMeshInputs.isNotEmpty()) {
+        submitGpuFrame(asyncPbo = true)
+        return
+    }
+    requestRender()
+}
+
+internal fun Ditto3dDocument.submitGpuFrame(asyncPbo: Boolean) {
+    gpuThread.submit(asyncPbo = asyncPbo) {
+        val snap = state
+        val inSubEdit = snap.editContext in setOf(EditContext.Vertex, EditContext.Edge, EditContext.Face)
+        ViewportRenderRequest(
+            width = viewportWidthPx(),
+            height = viewportHeightPx(),
+            camera = snap.camera,
+            meshes = directMeshInputs,
+            shading = snap.viewportPrefs.shading,
+            showGrid = snap.viewportPrefs.showGrid,
+            showWireframeOverlay = snap.viewportPrefs.showWireframeOverlay || inSubEdit,
+            editContext = snap.editContext,
+            channelSolo = channelSolo,
+            sculptCursor = sculptCursor,
+        )
     }
 }
 

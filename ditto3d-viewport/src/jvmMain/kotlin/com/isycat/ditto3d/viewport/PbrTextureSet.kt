@@ -15,7 +15,11 @@ enum class PbrChannelSolo {
     Emissive,
 }
 
-class Texture2D(val width: Int, val height: Int, val pixels: IntArray) {
+class Texture2D(val width: Int, val height: Int, val pixels: IntArray, var revision: Long = 0L) {
+    fun bumpRevision() {
+        revision++
+    }
+
     fun sampleArgb(u: Float, v: Float): Int {
         val wu = u - floor(u)
         val wv = 1f - (v - floor(v))

@@ -31,6 +31,7 @@ mat-preview-sphere = Sphere
 mat-preview-torus = Torus
 mat-channel-lit = Lit
 mat-channel-base = Base Color
+mat-channel-normal = Normal
 mat-channel-roughness = Roughness
 mat-channel-metallic = Metallic
 mat-channel-ao = AO

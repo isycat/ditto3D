@@ -9,6 +9,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
 import androidx.compose.ui.input.pointer.PointerEvent
 import androidx.compose.ui.input.pointer.PointerEventType
+import androidx.compose.ui.input.pointer.PointerInputChange
+import androidx.compose.ui.input.pointer.PointerType
 import androidx.compose.ui.input.pointer.isAltPressed
 import androidx.compose.ui.input.pointer.isCtrlPressed
 import androidx.compose.ui.input.pointer.isPrimaryPressed
@@ -26,7 +28,45 @@ object PointerSteps {
     const val MIDDLE: Int = 4
 }
 
-data class PointerPressInfo(val x: Float, val y: Float, val buttons: Int, val shift: Boolean, val alt: Boolean, val ctrl: Boolean)
+data class PointerPressInfo(
+    val x: Float,
+    val y: Float,
+    val buttons: Int,
+    val shift: Boolean,
+    val alt: Boolean,
+    val ctrl: Boolean,
+    val pressure: Float = 1f,
+    val isStylus: Boolean = false,
+    val isEraser: Boolean = false,
+)
+
+data class PenSample(
+    val x: Float,
+    val y: Float,
+    val pressure: Float,
+    val isStylus: Boolean,
+    val isEraser: Boolean,
+    val pressed: Boolean,
+    val secondary: Boolean = false,
+)
+
+private data class StylusReading(val pressure: Float, val isStylus: Boolean, val isEraser: Boolean)
+
+private data class MoveInput(
+    val x: Float,
+    val y: Float,
+    val btnMask: Int,
+    val mods: androidx.compose.ui.input.pointer.PointerKeyboardModifiers,
+    val stylus: StylusReading,
+)
+
+private fun readStylus(change: PointerInputChange?): StylusReading {
+    if (change == null) return StylusReading(1f, isStylus = false, isEraser = false)
+    val isEraser = change.type == PointerType.Eraser
+    val isStylus = change.type == PointerType.Stylus || isEraser
+    val pressure = if (isStylus) change.pressure.coerceIn(0f, 1f) else 1f
+    return StylusReading(pressure, isStylus, isEraser)
+}
 
 private class ButtonCallbacks(
     val onPress: (PointerPressInfo) -> Unit,
@@ -55,12 +95,15 @@ private class GestureTracker(private val dragThresholdPx: Float, private val cal
         val pos = change?.position
         val mods = event.keyboardModifiers
         val btnMask = buttonMask(event)
+        val stylus = readStylus(change)
         when (event.type) {
             PointerEventType.Press -> {
                 flushNow()
-                if (pos != null) handlePress(pos.x, pos.y, btnMask, mods)
+                if (pos != null) handlePress(pos.x, pos.y, btnMask, mods, stylus)
             }
-            PointerEventType.Move, PointerEventType.Enter -> if (pos != null) handleMove(pos.x, pos.y, btnMask, mods, coalescer)
+            PointerEventType.Move, PointerEventType.Enter -> if (pos != null) {
+                handleMove(MoveInput(pos.x, pos.y, btnMask, mods, stylus), coalescer)
+            }
             PointerEventType.Release -> {
                 flushNow()
                 if (pos != null) handleRelease(pos.x, pos.y, btnMask, mods.isShiftPressed, mods.isCtrlPressed)
@@ -78,7 +121,13 @@ private class GestureTracker(private val dragThresholdPx: Float, private val cal
         (if (event.buttons.isSecondaryPressed) PointerSteps.SECONDARY else 0) or
         (if (event.buttons.isTertiaryPressed) PointerSteps.MIDDLE else 0)
 
-    private fun handlePress(x: Float, y: Float, btnMask: Int, mods: androidx.compose.ui.input.pointer.PointerKeyboardModifiers) {
+    private fun handlePress(
+        x: Float,
+        y: Float,
+        btnMask: Int,
+        mods: androidx.compose.ui.input.pointer.PointerKeyboardModifiers,
+        stylus: StylusReading,
+    ) {
         pressX = x
         pressY = y
         lastX = x
@@ -92,6 +141,9 @@ private class GestureTracker(private val dragThresholdPx: Float, private val cal
             shift = mods.isShiftPressed,
             alt = mods.isAltPressed,
             ctrl = mods.isCtrlPressed,
+            pressure = stylus.pressure,
+            isStylus = stylus.isStylus,
+            isEraser = stylus.isEraser,
         )
         callbacks.buttons.onPress(info)
         if ((btnMask and PointerSteps.PRIMARY) != 0) {
@@ -99,22 +151,28 @@ private class GestureTracker(private val dragThresholdPx: Float, private val cal
         }
     }
 
-    private fun handleMove(
-        x: Float,
-        y: Float,
-        btnMask: Int,
-        mods: androidx.compose.ui.input.pointer.PointerKeyboardModifiers,
-        coalescer: PerFrameCoalescer,
-    ) {
-        val dx = x - lastX
-        val dy = y - lastY
-        lastX = x
-        lastY = y
-        if (pressedButtons != 0 && !dragged && hypot(x - pressX, y - pressY) >= dragThresholdPx) {
+    private fun handleMove(input: MoveInput, coalescer: PerFrameCoalescer) {
+        val dx = input.x - lastX
+        val dy = input.y - lastY
+        lastX = input.x
+        lastY = input.y
+        if (pressedButtons != 0 && !dragged && hypot(input.x - pressX, input.y - pressY) >= dragThresholdPx) {
             dragged = true
         }
-        if (dragged || btnMask == 0) {
-            coalescer.recordMove(x, y, dx, dy, btnMask, mods.isShiftPressed, mods.isAltPressed, mods.isCtrlPressed)
+        if (dragged || input.btnMask == 0) {
+            coalescer.recordMove(
+                x = input.x,
+                y = input.y,
+                dx = dx,
+                dy = dy,
+                buttons = input.btnMask,
+                shift = input.mods.isShiftPressed,
+                alt = input.mods.isAltPressed,
+                control = input.mods.isCtrlPressed,
+                pressure = input.stylus.pressure,
+                isStylus = input.stylus.isStylus,
+                isEraser = input.stylus.isEraser,
+            )
         }
     }
 
@@ -207,6 +265,41 @@ fun Modifier.viewportPointerSteps(
         }
     }
 }
+
+/**
+ * Gateway modifier for interactive 2D canvases (Pen & Tablet curve editor, live stylus test pad,
+ * and HSV color picker) so all pointer input stays inside `PointerSteps.kt` (`PointerInputRuleTest`).
+ */
+fun Modifier.canvasPointerDrag(onPress: (PenSample) -> Unit = {}, onDrag: (PenSample) -> Unit = {}, onRelease: () -> Unit = {}): Modifier =
+    composed {
+        val curPress by rememberUpdatedState(onPress)
+        val curDrag by rememberUpdatedState(onDrag)
+        val curRelease by rememberUpdatedState(onRelease)
+        pointerInput(Unit) {
+            var active = false
+            awaitPointerEventScope {
+                while (true) {
+                    val ev = awaitPointerEvent()
+                    val ch = ev.changes.firstOrNull() ?: continue
+                    val st = readStylus(ch)
+                    val sec = ev.buttons.isSecondaryPressed
+                    val sample = PenSample(ch.position.x, ch.position.y, st.pressure, st.isStylus, st.isEraser, active, sec)
+                    when (ev.type) {
+                        PointerEventType.Press -> {
+                            active = true
+                            curPress(sample.copy(pressed = true))
+                        }
+                        PointerEventType.Move -> if (active) curDrag(sample.copy(pressed = true))
+                        PointerEventType.Release, PointerEventType.Exit -> if (active) {
+                            active = false
+                            curRelease()
+                        }
+                        else -> Unit
+                    }
+                }
+            }
+        }
+    }
 
 /**
  * Single secondary-click (right-click) modifier routed through the pointer input gateway so UI rows

@@ -12,6 +12,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import com.isycat.ditto3d.core.BrushPreferencesState
 import com.isycat.ditto3d.core.InterchangePreferencesState
+import com.isycat.ditto3d.core.PenTabletPreferences
 import com.isycat.ditto3d.core.ViewportPreferencesState
 import com.isycat.ditto3d.i18n.Ditto3dStrings
 import toolkit.appshell.PreferencesPage
@@ -31,10 +32,12 @@ import toolkit.ui.PreferencesPageHeader
 object Ditto3dPreferencesPages {
     var viewportPrefs: ViewportPreferencesState by mutableStateOf(ViewportPreferencesState())
     var brushPrefs: BrushPreferencesState by mutableStateOf(BrushPreferencesState())
+    var penPrefs: PenTabletPreferences by mutableStateOf(PenTabletPreferences())
     var interchangePrefs: InterchangePreferencesState by mutableStateOf(InterchangePreferencesState())
 
     fun all(): List<PreferencesPage> = listOf(
         viewportPage(),
+        createPenTabletPreferencesPage(),
         brushPage(),
         interchangePage(),
     )
