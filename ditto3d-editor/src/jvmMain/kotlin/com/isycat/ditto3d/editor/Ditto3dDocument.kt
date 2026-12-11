@@ -3,6 +3,7 @@ package com.isycat.ditto3d.editor
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -44,6 +45,7 @@ import com.isycat.ditto3d.kernel.projectCylindrical
 import com.isycat.ditto3d.kernel.projectSpherical
 import com.isycat.ditto3d.kernel.relaxUvs
 import com.isycat.ditto3d.kernel.resetUvs
+import com.isycat.ditto3d.kernel.subdivideCatmullClark
 import com.isycat.ditto3d.kernel.translateSelected
 import com.isycat.ditto3d.kernel.unwrapLscm
 import com.isycat.ditto3d.viewport.DirectViewportBridge
@@ -99,7 +101,9 @@ class Ditto3dDocument(
     internal val actor = JvmSceneActor()
     internal val directViewport: DirectViewportBridge = DirectViewportBridge()
     internal val gpuThread = GpuViewportThread(actor.nativeLock, directViewport)
-    internal var texturesByMesh: Map<Long, List<PbrTextureSet>> = emptyMap()
+    internal var texturesByMesh: Map<Long, List<PbrTextureSet>> by mutableStateOf(emptyMap())
+    var textureRevision: Long by mutableLongStateOf(0L)
+        internal set
     internal var materialStack: DittoSceneMaterialStack? = null
     internal var rig: DittoSceneRig? = null
 
@@ -305,8 +309,10 @@ class Ditto3dDocument(
         val ticket = actor.nextRevision()
         val snapshotState = state
         val texMap = texturesByMesh
-        val inSubEdit = snapshotState.toolMode == ModelToolMode.MeshEdit &&
-            snapshotState.editContext in setOf(EditContext.Vertex, EditContext.Edge, EditContext.Face)
+        val inSubEdit = snapshotState.macroMode == MacroMode.Uv || (
+            snapshotState.toolMode == ModelToolMode.MeshEdit &&
+                snapshotState.editContext in setOf(EditContext.Vertex, EditContext.Edge, EditContext.Face)
+            )
         context.scope.launch {
             val inputs = actor.runLatest(ticket) { scene ->
                 val needOverlay = snapshotState.viewportPrefs.showWireframeOverlay ||
@@ -343,6 +349,7 @@ class Ditto3dDocument(
             icon = Icons.Plus,
             children = listOf(
                 MenuItem(stripMnemonic(Ditto3dStrings.actionAddCube()), icon = Icons.BoxCollider) { actions.addPrimitive("cube") },
+                MenuItem(stripMnemonic(Ditto3dStrings.actionAddQuadSphere()), icon = Icons.Sphere) { actions.addPrimitive("quadsphere") },
                 MenuItem(stripMnemonic(Ditto3dStrings.actionAddSphere()), icon = Icons.Sphere) { actions.addPrimitive("sphere") },
                 MenuItem(stripMnemonic(Ditto3dStrings.actionAddCylinder()), icon = Icons.Model) { actions.addPrimitive("cylinder") },
                 MenuItem(stripMnemonic(Ditto3dStrings.actionAddTorus()), icon = Icons.Orbit) { actions.addPrimitive("torus") },
@@ -436,10 +443,15 @@ class Ditto3dDocument(
     }
 
     override fun close() {
-        paint.closeAll()
-        materialStack?.close()
-        rig?.close()
         runCatching { gpuThread.close() }
+        actor.nativeLock.lock()
+        try {
+            paint.closeAll()
+            materialStack?.close()
+            rig?.close()
+        } finally {
+            actor.nativeLock.unlock()
+        }
         actor.close()
     }
 
@@ -461,7 +473,7 @@ class Ditto3dDocument(
 class Ditto3dDocumentActions internal constructor(internal val doc: Ditto3dDocument) {
     fun loadInitialPrimitive(kind: String = "cube") {
         doc.context.scope.launch {
-            val info = createPrimitiveInfo(kind, kind.replaceFirstChar { it.uppercase() })
+            val info = createPrimitiveInfo(kind, primitiveDisplayName(kind))
             val framed = doc.camera.frameBounds(info.bounds)
             doc.camera = framed
             doc.state = doc.state.withAddedObject(info, select = true).copy(camera = framed)
@@ -472,7 +484,7 @@ class Ditto3dDocumentActions internal constructor(internal val doc: Ditto3dDocum
 
     fun addPrimitive(kind: String) {
         doc.context.scope.launch {
-            val label = "${kind.replaceFirstChar { it.uppercase() }} ${doc.state.stats.objectCount + 1}"
+            val label = "${primitiveDisplayName(kind)} ${doc.state.stats.objectCount + 1}"
             val info = createPrimitiveInfo(kind, label)
             doc.undo.perform(
                 object : Edit {
@@ -638,6 +650,9 @@ class Ditto3dDocumentActions internal constructor(internal val doc: Ditto3dDocum
 
     private suspend fun createPrimitiveInfo(kind: String, name: String): SceneObjectInfo = doc.actor.runOnKernel { scene ->
         val id = when (kind) {
+            "quadsphere" -> scene.primitives.createCube(size = 2.0f).also { cubeId ->
+                scene.edit.subdivideCatmullClark(cubeId, levels = QUAD_SPHERE_LEVELS)
+            }
             "sphere" -> scene.primitives.createUvSphere()
             "icosphere" -> scene.primitives.createIcosphere(radius = 1.2f, subdivisions = 4)
             "cylinder" -> scene.primitives.createCylinder()
@@ -666,8 +681,14 @@ class Ditto3dDocumentActions internal constructor(internal val doc: Ditto3dDocum
         )
     }
 
+    private fun primitiveDisplayName(kind: String): String = when (kind) {
+        "quadsphere" -> "Quad Sphere"
+        else -> kind.replaceFirstChar { it.uppercase() }
+    }
+
     private companion object {
         const val MOVE_EPS = 1e-5f
+        const val QUAD_SPHERE_LEVELS = 4
     }
 }
 
@@ -774,7 +795,9 @@ internal fun Ditto3dDocument.buildViewportRenderRequest(w: Int, h: Int): Viewpor
         snap.toolMode == ModelToolMode.MeshEdit &&
             snap.editContext in setOf(EditContext.Vertex, EditContext.Edge, EditContext.Face)
         )
-    val effectiveEditCtx = if (inUvMode) EditContext.Edge else snap.editContext
+    val uvEditCtx = snap.editContext.takeIf { it in setOf(EditContext.Vertex, EditContext.Edge, EditContext.Face) } ?: EditContext.Face
+    val effectiveEditCtx = if (inUvMode) uvEditCtx else snap.editContext
+    val showMaterialBumps = snap.macroMode == MacroMode.Model && snap.toolMode == ModelToolMode.Paint
     val activeSym = when (snap.toolMode) {
         ModelToolMode.Sculpt -> snap.brushPrefs.effectiveSymmetry(snap.sceneSymmetry)
         ModelToolMode.Paint -> snap.paintBrush.effectiveSymmetry(snap.sceneSymmetry)
@@ -806,6 +829,7 @@ internal fun Ditto3dDocument.buildViewportRenderRequest(w: Int, h: Int): Viewpor
         channelSolo = channelSolo,
         sculptCursor = sculptCursor,
         symmetryOverlay = symOverlay,
+        showMaterialBumps = showMaterialBumps,
     )
 }
 
@@ -1026,6 +1050,11 @@ class Ditto3dStudioActions internal constructor(internal val doc: Ditto3dDocumen
             doc.requestRender()
             refreshUvPreview()
         }
+    }
+
+    private fun primitiveDisplayName(kind: String): String = when (kind) {
+        "quadsphere" -> "Quad Sphere"
+        else -> kind.replaceFirstChar { it.uppercase() }
     }
 
     private companion object {

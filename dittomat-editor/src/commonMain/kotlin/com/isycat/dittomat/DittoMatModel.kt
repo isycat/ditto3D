@@ -5,6 +5,17 @@ import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 
 @Serializable
+enum class MatAlignment {
+    BrushAligned,
+    ModelAligned,
+    WorldAligned,
+    Uv,
+    ;
+
+    val code: Int get() = ordinal
+}
+
+@Serializable
 enum class MatLayerKind {
     Fill,
     Paint,
@@ -98,6 +109,7 @@ data class DittoMatData(
     val name: String,
     val layers: List<MatLayer>,
     val customChannels: List<CustomChannelDef> = listOf(CustomChannelDef("Coat", 0f), CustomChannelDef("Subsurface", 0f)),
+    val alignment: MatAlignment = MatAlignment.ModelAligned,
     val version: Int = CURRENT_VERSION,
 ) {
     fun toJson(): String = JSON.encodeToString(this)
@@ -146,7 +158,7 @@ data class DittoMatData(
             rawLeatherPreset(),
             mattePolymerPreset(),
             carbonWeavePreset(),
-        )
+        ) + DittoMatExtraPresets.all()
 
         private fun studioClayPreset(): DittoMatData = DittoMatData(
             name = "Studio Clay",

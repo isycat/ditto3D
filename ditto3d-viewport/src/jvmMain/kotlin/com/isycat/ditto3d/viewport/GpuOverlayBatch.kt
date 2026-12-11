@@ -78,13 +78,35 @@ internal object GpuOverlayBatch {
 
     private class CircleFrame(val center: Vec3, val u: Vec3, val v: Vec3, val radius: Float)
 
+    private class FloatBatch(initialCap: Int = 256) {
+        private var buf: FloatArray = FloatArray(initialCap.coerceAtLeast(16))
+        var size: Int = 0
+            private set
+
+        fun ensure(extra: Int) {
+            val need = size + extra
+            if (need <= buf.size) return
+            var next = buf.size
+            while (next < need) next = next shl 1
+            buf = buf.copyOf(next)
+        }
+
+        fun put(v: Float) {
+            buf[size++] = v
+        }
+
+        fun toArray(): FloatArray = if (size == buf.size) buf else buf.copyOf(size)
+    }
+
     private fun accentRgba(alpha: Float = 1f): Rgba = Ditto3dTheme.colors.accent.let { Rgba(it.red, it.green, it.blue, alpha) }
     private fun warningRgba(alpha: Float = 1f): Rgba = Ditto3dTheme.colors.warning.let { Rgba(it.red, it.green, it.blue, alpha) }
     private fun errorRgba(alpha: Float = 1f): Rgba = Ditto3dTheme.colors.error.let { Rgba(it.red, it.green, it.blue, alpha) }
     private fun wireDefaultRgba(): Rgba = Ditto3dTheme.colors.textMuted.let { Rgba(it.red, it.green, it.blue, WIRE_UNSEL_ALPHA) }
 
     fun buildWireframe(meshes: List<RenderMeshInput>): FloatArray {
-        val out = ArrayList<Float>()
+        val totalEdges = meshes.sumOf { it.overlayView?.edges?.edgeCount ?: 0 }
+        if (totalEdges == 0) return FloatArray(0)
+        val out = FloatBatch(totalEdges * WIRE_VERTEX_FLOATS * 2)
         val selWire = accentRgba(WIRE_ALPHA)
         val idleWire = wireDefaultRgba()
         val pickedEdge = warningRgba(1f)
@@ -107,12 +129,12 @@ internal object GpuOverlayBatch {
                 pushWireVertex(out, readPos(vSeg, c, stride), readOctNormal(vSeg, c, stride), col)
             }
         }
-        return out.toFloatArray()
+        return out.toArray()
     }
 
     /** Builds translucent filled triangles for every selected face mapped strictly through `triToFace`. */
     fun buildSelectedFaces(meshes: List<RenderMeshInput>): FloatArray {
-        val out = ArrayList<Float>()
+        val out = FloatBatch(512)
         val fillCol = accentRgba(FACE_SEL_ALPHA)
         for (mesh in meshes) {
             val ov = mesh.overlayView
@@ -121,10 +143,10 @@ internal object GpuOverlayBatch {
                 appendSelectedFaces(out, mesh, ov, rv, fillCol)
             }
         }
-        return out.toFloatArray()
+        return out.toArray()
     }
 
-    private fun appendSelectedFaces(out: ArrayList<Float>, mesh: RenderMeshInput, ov: EditOverlayView, rv: ZeroCopyRenderView, col: Rgba) {
+    private fun appendSelectedFaces(out: FloatBatch, mesh: RenderMeshInput, ov: EditOverlayView, rv: ZeroCopyRenderView, col: Rgba) {
         val stride = DittoMeshNative.MOONSHINE_VERTEX_BYTES
         val vSeg = rv.moonshineVertices
         val tris = rv.triIndices
@@ -157,7 +179,9 @@ internal object GpuOverlayBatch {
     /** Builds crisp 2D circular vertex dots (`GL_POINTS`) for Vertex Edit Mode. */
     fun buildIdleVertexPoints(meshes: List<RenderMeshInput>, editContext: EditContext): FloatArray {
         if (editContext != EditContext.Vertex) return FloatArray(0)
-        val out = ArrayList<Float>()
+        val totalVerts = meshes.sumOf { if (it.selected) minOf(it.overlayRenderView?.vertexCount ?: 0, MAX_IDLE_VERTEX_MARKERS) else 0 }
+        if (totalVerts == 0) return FloatArray(0)
+        val out = FloatBatch(totalVerts * POINT_VERTEX_FLOATS)
         val idleCol = accentRgba(IDLE_VERT_ALPHA)
         for (mesh in meshes) {
             if (!mesh.selected) continue
@@ -169,22 +193,22 @@ internal object GpuOverlayBatch {
                 pushPoint(out, readPos(vSeg, vIdx, stride), readOctNormal(vSeg, vIdx, stride), idleCol, IDLE_DOT_SIZE_PX)
             }
         }
-        return out.toFloatArray()
+        return out.toArray()
     }
 
     /** Builds bright circular vertex dots (`GL_POINTS`) for selected vertices. */
     fun buildSelectedVertexPoints(meshes: List<RenderMeshInput>): FloatArray {
-        val out = ArrayList<Float>()
+        val out = FloatBatch(256)
         val selVertCol = warningRgba(1f)
         for (mesh in meshes) {
             val ov = mesh.overlayView ?: continue
             val rv = mesh.overlayRenderView ?: continue
             appendSelectedVertexPoints(out, ov, rv, selVertCol)
         }
-        return out.toFloatArray()
+        return out.toArray()
     }
 
-    private fun appendSelectedVertexPoints(out: ArrayList<Float>, ov: EditOverlayView, rv: ZeroCopyRenderView, col: Rgba) {
+    private fun appendSelectedVertexPoints(out: FloatBatch, ov: EditOverlayView, rv: ZeroCopyRenderView, col: Rgba) {
         val stride = DittoMeshNative.MOONSHINE_VERTEX_BYTES
         val vSeg = rv.moonshineVertices
         val words = ov.selection.vertSelectWords
@@ -201,7 +225,7 @@ internal object GpuOverlayBatch {
     }
 
     fun buildSelectedEdges(meshes: List<RenderMeshInput>): FloatArray {
-        val out = ArrayList<Float>()
+        val out = FloatBatch(512)
         val selEdgeCol = warningRgba(1f)
         for (mesh in meshes) {
             val ov = mesh.overlayView ?: continue
@@ -220,19 +244,19 @@ internal object GpuOverlayBatch {
                 }
             }
         }
-        return out.toFloatArray()
+        return out.toArray()
     }
 
     fun buildForeground(cursor: SculptCursorState?, symmetry: SymmetryPlaneOverlay? = null): FloatArray {
         val hasSym = symmetry != null && symmetry.anyActive
         if (cursor == null && !hasSym) return FloatArray(0)
-        val out = ArrayList<Float>()
+        val out = FloatBatch(1024)
         if (hasSym) appendSymmetryPlanes(symmetry, out)
         if (cursor != null) appendSculptCursor(cursor, out)
-        return out.toFloatArray()
+        return out.toArray()
     }
 
-    private fun appendSymmetryPlanes(sym: SymmetryPlaneOverlay, out: ArrayList<Float>) {
+    private fun appendSymmetryPlanes(sym: SymmetryPlaneOverlay, out: FloatBatch) {
         val c = Ditto3dTheme.colors
         val o = sym.origin
         val e = sym.extent
@@ -250,7 +274,7 @@ internal object GpuOverlayBatch {
         }
     }
 
-    private fun appendPlaneFrame(out: ArrayList<Float>, o: Vec3, u: Vec3, v: Vec3, col: Rgba) {
+    private fun appendPlaneFrame(out: FloatBatch, o: Vec3, u: Vec3, v: Vec3, col: Rgba) {
         val p0 = o - u - v
         val p1 = o + u - v
         val p2 = o + u + v
@@ -283,7 +307,7 @@ internal object GpuOverlayBatch {
         return if (len > NORMAL_EPS) Vec3(nx / len, ny / len, nz / len) else Vec3.ZERO
     }
 
-    private fun appendSculptCursor(cursor: SculptCursorState, out: ArrayList<Float>) {
+    private fun appendSculptCursor(cursor: SculptCursorState, out: FloatBatch) {
         val n = if (cursor.normal.length() > NORMAL_EPS) cursor.normal.normalized() else Vec3.UNIT_Y
         val ref = if (abs(n.y) < 0.9f) Vec3.UNIT_Y else Vec3.UNIT_X
         val u = ref.cross(n).normalized()
@@ -299,7 +323,7 @@ internal object GpuOverlayBatch {
         pushLine(out, center, center + n * (cursor.radius * CURSOR_NORMAL_RATIO), col)
     }
 
-    private fun appendCircle(out: ArrayList<Float>, frame: CircleFrame, col: Rgba) {
+    private fun appendCircle(out: FloatBatch, frame: CircleFrame, col: Rgba) {
         var prev = frame.center + frame.u * frame.radius
         for (i in 1..CURSOR_SEGMENTS) {
             val ang = (i.toDouble() / CURSOR_SEGMENTS * TWO_PI).toFloat()
@@ -309,45 +333,48 @@ internal object GpuOverlayBatch {
         }
     }
 
-    private fun pushLine(out: ArrayList<Float>, a: Vec3, b: Vec3, col: Rgba) {
+    private fun pushLine(out: FloatBatch, a: Vec3, b: Vec3, col: Rgba) {
         pushVertex(out, a, col)
         pushVertex(out, b, col)
     }
 
-    private fun pushVertex(out: ArrayList<Float>, p: Vec3, col: Rgba) {
-        out.add(p.x)
-        out.add(p.y)
-        out.add(p.z)
-        out.add(col.r)
-        out.add(col.g)
-        out.add(col.b)
-        out.add(col.a)
+    private fun pushVertex(out: FloatBatch, p: Vec3, col: Rgba) {
+        out.ensure(LINE_VERTEX_FLOATS)
+        out.put(p.x)
+        out.put(p.y)
+        out.put(p.z)
+        out.put(col.r)
+        out.put(col.g)
+        out.put(col.b)
+        out.put(col.a)
     }
 
-    private fun pushWireVertex(out: ArrayList<Float>, p: Vec3, n: Vec3, col: Rgba) {
-        out.add(p.x)
-        out.add(p.y)
-        out.add(p.z)
-        out.add(n.x)
-        out.add(n.y)
-        out.add(n.z)
-        out.add(col.r)
-        out.add(col.g)
-        out.add(col.b)
-        out.add(col.a)
+    private fun pushWireVertex(out: FloatBatch, p: Vec3, n: Vec3, col: Rgba) {
+        out.ensure(WIRE_VERTEX_FLOATS)
+        out.put(p.x)
+        out.put(p.y)
+        out.put(p.z)
+        out.put(n.x)
+        out.put(n.y)
+        out.put(n.z)
+        out.put(col.r)
+        out.put(col.g)
+        out.put(col.b)
+        out.put(col.a)
     }
 
-    private fun pushPoint(out: ArrayList<Float>, p: Vec3, n: Vec3, col: Rgba, sizePx: Float) {
-        out.add(p.x)
-        out.add(p.y)
-        out.add(p.z)
-        out.add(n.x)
-        out.add(n.y)
-        out.add(n.z)
-        out.add(col.r)
-        out.add(col.g)
-        out.add(col.b)
-        out.add(col.a)
-        out.add(sizePx)
+    private fun pushPoint(out: FloatBatch, p: Vec3, n: Vec3, col: Rgba, sizePx: Float) {
+        out.ensure(POINT_VERTEX_FLOATS)
+        out.put(p.x)
+        out.put(p.y)
+        out.put(p.z)
+        out.put(n.x)
+        out.put(n.y)
+        out.put(n.z)
+        out.put(col.r)
+        out.put(col.g)
+        out.put(col.b)
+        out.put(col.a)
+        out.put(sizePx)
     }
 }

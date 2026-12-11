@@ -39,6 +39,9 @@ internal object Ditto3dModeMenus {
                 MenuItem("Sharpen") { Ditto3dBlenderDispatcher.runSculptMenuAction(doc, "filter-sharpen") },
                 MenuItem("Fair Surface") { doc.actions.sculptFairSurface() },
                 MenuItem("Flood Fill Detail") { doc.actions.dyntopoFloodFill() },
+                MenuItem.SEPARATOR,
+                MenuItem("Cloth Inflate") { Ditto3dRound3Actions.clothFilter(doc, forceKind = 1) },
+                MenuItem("Cloth Gravity") { Ditto3dRound3Actions.clothFilter(doc, forceKind = 0) },
             ),
         ),
         MenuItem(
@@ -65,6 +68,8 @@ internal object Ditto3dModeMenus {
             MenuItem("Pack UDIM Tiles") { doc.studio.runUvAction("pack") },
             MenuItem("Average Islands Scale") { Ditto3dBlenderDispatcher.runUvMenuAction(doc, "avg-scale") },
             MenuItem("Relax UVs") { Ditto3dBlenderDispatcher.runUvMenuAction(doc, "relax") },
+            MenuItem("Mirror Horizontal (U)") { Ditto3dRound3Actions.mirrorSelectedUvs(doc, axis = 0) },
+            MenuItem("Mirror Vertical (V)") { Ditto3dRound3Actions.mirrorSelectedUvs(doc, axis = 1) },
             MenuItem("Randomize Islands") { Ditto3dBlenderDispatcher.runUvMenuAction(doc, "randomize") },
         ),
     )

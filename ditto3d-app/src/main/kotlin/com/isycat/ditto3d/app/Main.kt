@@ -141,7 +141,7 @@ private fun dispatchHeadlessCommand(cli: HeadlessCliOptions): Boolean {
     if (cli.uiCaptureFile != null) {
         val file = HeadlessCli.runUiCapture(cli)
         println("DITTO3D UI CAPTURE OK -> $file")
-        return true
+        exitProcess(0)
     }
     return false
 }
@@ -201,7 +201,7 @@ private fun launchDesktopApp(cli: HeadlessCliOptions) {
                 scope,
                 appPreferences,
                 loaded.settings,
-                onQuit = ::exitApplication,
+                onQuit = { shutdownDesktopApp(::exitApplication) },
                 platform = systemHost,
                 newMakesDocument = true,
             ).also { docs ->
@@ -218,6 +218,7 @@ private fun launchDesktopApp(cli: HeadlessCliOptions) {
                 program = program,
                 windowState = rememberHostWindowState(appPreferences),
                 icon = icon,
+                motion = motion,
             ) {
                 Ditto3dTheme { LastCrashNotice(program.name) }
                 LaunchedEffect(Unit) {
@@ -235,6 +236,12 @@ private fun launchDesktopApp(cli: HeadlessCliOptions) {
     }
     Crashes.ended()
     exitProcess(0)
+}
+
+private fun shutdownDesktopApp(exit: () -> Unit) {
+    HidMotion.stop()
+    Crashes.ended()
+    exit()
 }
 
 private fun prepareDesktopProcess(offScreen: Boolean) {

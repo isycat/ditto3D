@@ -6,14 +6,17 @@ import com.isycat.ditto3d.core.ModelToolMode
 import com.isycat.ditto3d.i18n.Ditto3dStrings
 import com.isycat.ditto3d.kernel.MeshMode
 import com.isycat.ditto3d.kernel.SelectionDomain
+import com.isycat.ditto3d.kernel.SelectionOp
 import com.isycat.ditto3d.kernel.collapseSelectedEdges
 import com.isycat.ditto3d.kernel.deleteSelectedFaces
 import com.isycat.ditto3d.kernel.dissolveSelectedEdges
 import com.isycat.ditto3d.kernel.dissolveSelectedFaces
 import com.isycat.ditto3d.kernel.dissolveSelectedVertices
+import com.isycat.ditto3d.kernel.selectBox
 import com.isycat.ditto3d.kernel.selectInvert
 import com.isycat.ditto3d.kernel.selectLess
 import com.isycat.ditto3d.kernel.selectMore
+import com.isycat.ditto3d.viewport.toSnapshot
 import kotlinx.coroutines.launch
 import toolkit.ui.model.Edit
 
@@ -58,6 +61,28 @@ fun Ditto3dDocumentActions.dissolveActive() {
 fun Ditto3dDocumentActions.selectAllInContext() {
     val ctx = doc.state.editContext
     val id = doc.state.activeObjectId
+    if (doc.state.macroMode == MacroMode.Uv && id != null) {
+        val uvCtx = ctx.takeIf { it in setOf(EditContext.Vertex, EditContext.Edge, EditContext.Face) } ?: EditContext.Face
+        val domain = editDomainOf(uvCtx)
+        doc.context.scope.launch {
+            val snap = doc.actor.runOnKernel { scene ->
+                scene.setMode(id, MeshMode.Edit)
+                scene.edit.selectAll(id, domain)
+                scene.uv.selectBox(
+                    id,
+                    -UV_SELECT_ALL_BOUND,
+                    -UV_SELECT_ALL_BOUND,
+                    UV_SELECT_ALL_BOUND,
+                    UV_SELECT_ALL_BOUND,
+                    SelectionOp.Replace,
+                )
+                scene.surface.syncUvOverlay(id).toSnapshot()
+            }
+            doc.uvOverlaySnapshot = snap
+            doc.requestRender()
+        }
+        return
+    }
     if (id != null && ctx in setOf(EditContext.Vertex, EditContext.Edge, EditContext.Face)) {
         val domain = editDomainOf(ctx)
         doc.context.scope.launch {
@@ -166,6 +191,8 @@ fun Ditto3dDocumentActions.pasteClipboard() {
         doc.announce(label)
     }
 }
+
+private const val UV_SELECT_ALL_BOUND = 1e6f
 
 private fun editDomainOf(ctx: EditContext): SelectionDomain = when (ctx) {
     EditContext.Vertex -> SelectionDomain.Vertex

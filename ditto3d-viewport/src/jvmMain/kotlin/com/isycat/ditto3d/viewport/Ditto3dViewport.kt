@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -59,9 +60,10 @@ private class ViewportDragSession {
 }
 
 private class OverlaySetters(
+    val brushSelectRadiusPx: Float,
     val setMarquee: (MarqueeBox?) -> Unit,
     val setCircle: (CircleOverlay?) -> Unit,
-    val setLasso: (List<Offset>) -> Unit,
+    val bumpLasso: () -> Unit,
 )
 
 private class StepEnv(
@@ -89,6 +91,7 @@ fun Ditto3dViewport(
     modifier: Modifier = Modifier,
     directViewport: DirectViewportBridge? = null,
     leftDragMode: LeftDragMode = LeftDragMode.Orbit,
+    brushSelectRadiusPx: Float = DEFAULT_BRUSH_SELECT_RADIUS_PX,
     headsUpNote: String? = null,
     announcement: HeadsUpAnnouncement? = null,
     onAnnouncementEnded: (HeadsUpAnnouncement) -> Unit = {},
@@ -105,7 +108,7 @@ fun Ditto3dViewport(
     var contextMenuPos by remember { mutableStateOf<Offset?>(null) }
     var marquee by remember { mutableStateOf<MarqueeBox?>(null) }
     var circleOverlay by remember { mutableStateOf<CircleOverlay?>(null) }
-    var lassoOverlay by remember { mutableStateOf<List<Offset>>(emptyList()) }
+    var lassoRevision by remember { mutableIntStateOf(0) }
     val dragSession = remember { ViewportDragSession() }
 
     val motion = LocalMotion.current
@@ -127,7 +130,7 @@ fun Ditto3dViewport(
         val invW = 1f / widthPx.toFloat()
         val invH = 1f / heightPx.toFloat()
 
-        val env = remember(camera, widthPx, heightPx, leftDragMode, interactions) {
+        val env = remember(camera, widthPx, heightPx, leftDragMode, brushSelectRadiusPx, interactions) {
             StepEnv(
                 camera = camera,
                 sizePx = widthPx to heightPx,
@@ -135,9 +138,10 @@ fun Ditto3dViewport(
                 interactions = interactions,
                 session = dragSession,
                 overlays = OverlaySetters(
+                    brushSelectRadiusPx = brushSelectRadiusPx,
                     setMarquee = { marquee = it },
                     setCircle = { circleOverlay = it },
-                    setLasso = { lassoOverlay = it },
+                    bumpLasso = { lassoRevision++ },
                 ),
             )
         }
@@ -180,7 +184,7 @@ fun Ditto3dViewport(
                         circleOverlay = null
                         val lassoPts = dragSession.lassoPoints.toList()
                         dragSession.lassoPoints.clear()
-                        lassoOverlay = emptyList()
+                        lassoRevision++
                         when (ended) {
                             ActiveDragKind.ORBIT, ActiveDragKind.PAN -> if (wasDrag) interactions.onViewDragEnd()
                             ActiveDragKind.MARQUEE -> if (wasDrag) {
@@ -194,10 +198,11 @@ fun Ditto3dViewport(
                                 )
                             }
                             ActiveDragKind.LASSO_SELECT -> if (wasDrag && lassoPts.size >= MIN_LASSO_PTS) {
-                                val flat = FloatArray(lassoPts.size * 2)
-                                for (i in lassoPts.indices) {
-                                    flat[i * 2] = lassoPts[i].x * invW
-                                    flat[i * 2 + 1] = lassoPts[i].y * invH
+                                val smoothed = smoothLassoPolygon(lassoPts)
+                                val flat = FloatArray(smoothed.size * 2)
+                                for (i in smoothed.indices) {
+                                    flat[i * 2] = smoothed[i].x * invW
+                                    flat[i * 2 + 1] = smoothed[i].y * invH
                                 }
                                 interactions.onLassoSelect(flat, shift, ctrl)
                             }
@@ -232,9 +237,7 @@ fun Ditto3dViewport(
             if (circle != null) {
                 CircleSelectOverlay(circle)
             }
-            if (lassoOverlay.size >= 2) {
-                LassoSelectOverlay(lassoOverlay)
-            }
+            LassoSelectOverlay(dragSession.lassoPoints) { lassoRevision }
 
             HeadsUpOverlay(
                 liveReadout = headsUpText.takeIf { it.isNotBlank() },
@@ -292,7 +295,7 @@ private fun handleViewportStep(step: PointerFrameStep, env: StepEnv) {
     }
     if (step.buttons == 0) {
         if (env.leftDragMode == LeftDragMode.CircleSelect) {
-            env.overlays.setCircle(CircleOverlay(step.x, step.y, CIRCLE_SELECT_RADIUS_PX))
+            env.overlays.setCircle(CircleOverlay(step.x, step.y, env.overlays.brushSelectRadiusPx))
         } else {
             env.overlays.setCircle(null)
         }
@@ -351,19 +354,25 @@ private fun dispatchActiveDrag(step: PointerFrameStep, env: StepEnv, invW: Float
             ),
         )
         ActiveDragKind.CIRCLE_SELECT -> {
-            env.overlays.setCircle(CircleOverlay(step.x, step.y, CIRCLE_SELECT_RADIUS_PX))
-            val radiusNdc = (CIRCLE_SELECT_RADIUS_PX * 2f) * invH
-            interactions.onCircleSelect(step.x * invW, step.y * invH, radiusNdc, true, step.control)
+            val radiusPx = env.overlays.brushSelectRadiusPx
+            env.overlays.setCircle(CircleOverlay(step.x, step.y, radiusPx))
+            interactions.onCircleSelect(step.x * invW, step.y * invH, (radiusPx * 2f) * invH, true, step.control)
         }
-        ActiveDragKind.LASSO_SELECT -> {
-            val pt = Offset(step.x.coerceIn(0f, widthPx.toFloat()), step.y.coerceIn(0f, heightPx.toFloat()))
-            val last = session.lassoPoints.lastOrNull()
-            if (last == null || (pt - last).getDistance() >= LASSO_MIN_STEP_PX) {
-                session.lassoPoints.add(pt)
-                env.overlays.setLasso(session.lassoPoints.toList())
-            }
-        }
+        ActiveDragKind.LASSO_SELECT -> appendLassoPoint(step, env, widthPx.toFloat(), heightPx.toFloat())
         ActiveDragKind.NONE -> Unit
+    }
+}
+
+private fun appendLassoPoint(step: PointerFrameStep, env: StepEnv, maxW: Float, maxH: Float) {
+    val session = env.session
+    val pt = Offset(step.x.coerceIn(0f, maxW), step.y.coerceIn(0f, maxH))
+    if (session.lassoPoints.isEmpty()) {
+        session.lassoPoints.add(Offset(session.startX.coerceIn(0f, maxW), session.startY.coerceIn(0f, maxH)))
+    }
+    val last = session.lassoPoints.lastOrNull()
+    if (last == null || (pt - last).getDistance() >= LASSO_MIN_STEP_PX) {
+        session.lassoPoints.add(pt)
+        env.overlays.bumpLasso()
     }
 }
 
@@ -427,17 +436,45 @@ private fun CircleSelectOverlay(circle: CircleOverlay) {
 }
 
 @Composable
-private fun LassoSelectOverlay(points: List<Offset>) {
+private fun LassoSelectOverlay(points: List<Offset>, revision: () -> Int) {
     val accent = LocalColors.current.accent
     Canvas(Modifier.fillMaxSize()) {
+        // Read revision strictly inside draw scope so dragging a lasso NEVER recomposes Ditto3dViewport.
+        if (revision() < 0 || points.size < 2) return@Canvas
         val path = Path().apply {
-            moveTo(points.first().x, points.first().y)
-            for (i in 1 until points.size) lineTo(points[i].x, points[i].y)
+            moveTo(points[0].x, points[0].y)
+            if (points.size == 2) {
+                lineTo(points[1].x, points[1].y)
+            } else {
+                for (i in 1 until points.lastIndex) {
+                    val cur = points[i]
+                    val next = points[i + 1]
+                    quadraticTo(cur.x, cur.y, (cur.x + next.x) * HALF, (cur.y + next.y) * HALF)
+                }
+                lineTo(points.last().x, points.last().y)
+            }
             close()
         }
         drawPath(path, color = accent.copy(alpha = MARQUEE_FILL_ALPHA))
         drawPath(path, color = accent.copy(alpha = MARQUEE_BORDER_ALPHA), style = Stroke(1.5f))
     }
+}
+
+private const val CHAIKIN_QUARTER = 0.25f
+
+private fun smoothLassoPolygon(points: List<Offset>): List<Offset> {
+    if (points.size < MIN_LASSO_PTS) return points
+    val out = ArrayList<Offset>(points.size * 2)
+    out.add(points[0])
+    for (i in 1 until points.lastIndex) {
+        val prev = points[i - 1]
+        val cur = points[i]
+        val next = points[i + 1]
+        out.add(Offset((prev.x + cur.x * 2f + next.x) * CHAIKIN_QUARTER, (prev.y + cur.y * 2f + next.y) * CHAIKIN_QUARTER))
+        out.add(Offset((cur.x + next.x) * HALF, (cur.y + next.y) * HALF))
+    }
+    out.add(points.last())
+    return out
 }
 
 @Composable
@@ -476,6 +513,6 @@ private const val STATS_FONT_SP = 11f
 private const val STATS_TEXT_ALPHA = 0.78f
 private const val STATS_HALO_ALPHA = 0.90f
 private const val STATS_HALO_PX = 4f
-private const val CIRCLE_SELECT_RADIUS_PX = 36f
-private const val LASSO_MIN_STEP_PX = 4f
+private const val DEFAULT_BRUSH_SELECT_RADIUS_PX = 36f
+private const val LASSO_MIN_STEP_PX = 2f
 private const val MIN_LASSO_PTS = 3

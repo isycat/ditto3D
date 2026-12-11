@@ -28,6 +28,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
+import com.isycat.ditto3d.core.flown
 import com.isycat.ditto3d.core.lookFrom
 import com.isycat.ditto3d.core.spinQuarter
 import com.isycat.ditto3d.viewport.ChannelChipItem
@@ -98,6 +99,9 @@ internal fun DittoMatWorkspace(doc: DittoMatDocument, modifier: Modifier = Modif
                 onOrbit = { dy, dp -> doc.updateCamera { it.orbit(dy, dp) } },
                 onPan = { dx, dy -> doc.updateCamera { it.pan(dx, dy) } },
                 onZoom = { f -> doc.updateCamera { it.zoom(f) } },
+                onSpaceMouseFly = { motion, seconds, pivot, flight ->
+                    doc.updateCamera { it.flown(motion, seconds, pivot, flight) }
+                },
                 onLookFrom = { v -> doc.updateCamera { it.lookFrom(v.x.toFloat(), v.y.toFloat(), v.z.toFloat()) } },
                 onSpinQuarter = { q -> doc.updateCamera { it.spinQuarter(q) } },
             ),
@@ -303,6 +307,7 @@ private fun MaterialPropertiesBody(doc: DittoMatDocument, modifier: Modifier) {
 
     CompositionLocalProvider(LocalLabelColumn provides labelColumn) {
         ScrollColumn(modifier, Modifier.padding(top = 0.dp, bottom = 8.dp)) {
+            MaterialSettingsSection(doc)
             if (selected == null) {
                 EmptyMessage(DittoMatStrings.matSelectLayer(), Modifier.fillMaxWidth().padding(20.dp))
             } else {
@@ -315,6 +320,28 @@ private fun MaterialPropertiesBody(doc: DittoMatDocument, modifier: Modifier) {
             }
         }
     }
+}
+
+@Composable
+private fun MaterialSettingsSection(doc: DittoMatDocument) {
+    MatSection(DittoMatStrings.matSectionSettings(), Icons.Settings) {
+        FieldRow(DittoMatStrings.matFieldAlignment()) {
+            DittoDropdown(
+                selected = doc.data.alignment,
+                options = MatAlignment.entries,
+                label = ::matAlignmentLabel,
+                onSelect = doc::setAlignment,
+                modifier = Modifier.weight(1f),
+            )
+        }
+    }
+}
+
+private fun matAlignmentLabel(alignment: MatAlignment): String = when (alignment) {
+    MatAlignment.BrushAligned -> DittoMatStrings.matAlignBrush()
+    MatAlignment.ModelAligned -> DittoMatStrings.matAlignModel()
+    MatAlignment.WorldAligned -> DittoMatStrings.matAlignWorld()
+    MatAlignment.Uv -> DittoMatStrings.matAlignUv()
 }
 
 @Composable

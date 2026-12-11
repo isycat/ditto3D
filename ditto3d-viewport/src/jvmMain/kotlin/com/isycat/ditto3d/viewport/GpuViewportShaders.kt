@@ -115,10 +115,8 @@ internal object GpuViewportShaders {
         in vec2 vUv;
 
         uniform vec3 uCameraViewDir;
-        uniform vec3 uAccentColor;
         uniform int uShadingMode;
         uniform int uChannelSolo;
-        uniform int uSelected;
         uniform int uHasBaseColor;
         uniform int uHasAorm;
         uniform int uHasEmissive;
@@ -214,14 +212,65 @@ internal object GpuViewportShaders {
                 + vec3(0.76, 0.75, 0.74) * keyDot
                 + vec3(0.24, 0.25, 0.27) * fillDot;
             vec3 specTint = mix(vec3(1.0), base, metal);
-            vec3 selRim = uSelected != 0 ? uAccentColor * (0.05 + 0.40 * rimTerm * rimTerm) : vec3(0.0);
             vec3 lit = base * diffuseLight * aoScale
                 + specTint * spec
                 + vec3(0.16, 0.17, 0.19) * rim
-                + selRim
                 + emissive * 1.25;
             float alpha = uShadingMode == 3 ? 0.55 : 1.0;
             fragColor = vec4(clamp(lit, 0.0, 1.0), alpha);
+        }
+    """
+
+    const val OUTLINE_MASK_VERT: String = """
+        #version 330 core
+        layout(location = 0) in vec3 aPos;
+        uniform mat4 uViewProj;
+        void main() {
+            vec4 clip = uViewProj * vec4(aPos, 1.0);
+            clip.y = -clip.y;
+            gl_Position = clip;
+        }
+    """
+
+    const val OUTLINE_MASK_FRAG: String = """
+        #version 330 core
+        out float maskVal;
+        void main() {
+            maskVal = 1.0;
+        }
+    """
+
+    // Blender/moonshine-style crisp anti-aliased silhouette outline around selected objects (zero interior tint).
+    const val OUTLINE_COMP_FRAG: String = """
+        #version 330 core
+        in vec2 vUv;
+        uniform sampler2D uMaskTex;
+        uniform vec2 uTexelSize;
+        uniform vec3 uOutlineColor;
+        out vec4 fragColor;
+
+        float ringHit(float radius) {
+            vec2 o = uTexelSize * radius;
+            vec2 d = o * 0.70710678;
+            float m = 0.0;
+            m = max(m, texture(uMaskTex, vUv + vec2(o.x, 0.0)).r);
+            m = max(m, texture(uMaskTex, vUv - vec2(o.x, 0.0)).r);
+            m = max(m, texture(uMaskTex, vUv + vec2(0.0, o.y)).r);
+            m = max(m, texture(uMaskTex, vUv - vec2(0.0, o.y)).r);
+            m = max(m, texture(uMaskTex, vUv + d).r);
+            m = max(m, texture(uMaskTex, vUv - d).r);
+            m = max(m, texture(uMaskTex, vUv + vec2(d.x, -d.y)).r);
+            m = max(m, texture(uMaskTex, vUv + vec2(-d.x, d.y)).r);
+            return m;
+        }
+
+        void main() {
+            if (texture(uMaskTex, vUv).r > 0.5) discard;
+            float inner = ringHit(1.0);
+            float outer = ringHit(2.0);
+            float alpha = max(inner * 0.95, outer * 0.45);
+            if (alpha < 0.01) discard;
+            fragColor = vec4(uOutlineColor, alpha);
         }
     """
 
@@ -338,7 +387,8 @@ internal object GpuViewportShaders {
         }
     """
 
-    // Wireframe overlay shader with normal-based backface culling so back-side edges never bleed through on zoom-out.
+    // Wireframe overlay shader: relies on hardware Z-buffer + solid-pass glPolygonOffset(2,2) with minimal clip bias
+    // so front-facing sculpted edges & vertices never vanish while back-side edges stay cleanly occluded at any zoom.
     const val WIRE_VERT: String = """
         #version 330 core
         layout(location = 0) in vec3 aPos;
@@ -352,7 +402,7 @@ internal object GpuViewportShaders {
             vColor = aColor;
             vec4 clip = uViewProj * vec4(aPos, 1.0);
             clip.y = -clip.y;
-            clip.z -= 0.00008 * clip.w;
+            clip.z -= 0.000015 * clip.w;
             gl_Position = clip;
         }
     """
@@ -365,13 +415,7 @@ internal object GpuViewportShaders {
         uniform int uCullBackfaces;
         out vec4 fragColor;
         void main() {
-            float alpha = vColor.a;
-            if (uCullBackfaces != 0 && length(vNormal) > 0.2) {
-                float facing = dot(normalize(vNormal), normalize(uCameraViewDir));
-                if (facing < -0.12) discard;
-                alpha *= smoothstep(-0.12, 0.10, facing);
-            }
-            fragColor = vec4(vColor.rgb, alpha);
+            fragColor = vColor;
         }
     """
 
@@ -390,7 +434,7 @@ internal object GpuViewportShaders {
             vColor = aColor;
             vec4 clip = uViewProj * vec4(aPos, 1.0);
             clip.y = -clip.y;
-            clip.z -= 0.00018 * clip.w;
+            clip.z -= 0.00003 * clip.w;
             gl_Position = clip;
             gl_PointSize = aSize;
         }
@@ -404,9 +448,6 @@ internal object GpuViewportShaders {
         uniform int uCullBackfaces;
         out vec4 fragColor;
         void main() {
-            if (uCullBackfaces != 0 && length(vNormal) > 0.2) {
-                if (dot(normalize(vNormal), normalize(uCameraViewDir)) < -0.15) discard;
-            }
             vec2 d = gl_PointCoord - vec2(0.5);
             float r = length(d);
             if (r > 0.5) discard;

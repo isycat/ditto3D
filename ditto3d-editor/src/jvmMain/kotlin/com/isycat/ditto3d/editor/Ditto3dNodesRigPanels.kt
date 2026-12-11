@@ -15,6 +15,11 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -24,7 +29,9 @@ import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.isycat.ditto3d.i18n.Ditto3dStrings
+import com.isycat.ditto3d.viewport.DittoDropdown
 import com.isycat.ditto3d.viewport.PbrChannelSolo
+import toolkit.ui.Button
 import toolkit.ui.FieldRow
 import toolkit.ui.Icon
 import toolkit.ui.Icons
@@ -181,11 +188,63 @@ internal fun RigFloatingActionBar(doc: Ditto3dDocument, modifier: Modifier = Mod
 @Composable
 internal fun RigInspectorSections(doc: Ditto3dDocument) {
     val colors = LocalColors.current
+    val bones = doc.skeletonBones
+    var selectedBoneIdx by remember { mutableIntStateOf(0) }
+    var pitchDeg by remember { mutableFloatStateOf(0f) }
+    var yawDeg by remember { mutableFloatStateOf(0f) }
+    var rollDeg by remember { mutableFloatStateOf(0f) }
+
     InspectorSection(title = Ditto3dStrings.rigSectionSkeleton(), icon = Icons.Animation) {
         FieldRow(Ditto3dStrings.rigBoneCount()) {
-            Label("${doc.skeletonBones.size}", color = colors.text, modifier = Modifier.weight(1f))
+            Label("${bones.size}", color = colors.text, modifier = Modifier.weight(1f))
         }
         Spacer(Modifier.height(2.dp))
+    }
+    if (bones.isNotEmpty()) {
+        val safeIdx = selectedBoneIdx.coerceIn(0, bones.lastIndex)
+        val bone = bones[safeIdx]
+        InspectorSection(title = Ditto3dStrings.rigPoseSection(), icon = Icons.Rotate) {
+            FieldRow(Ditto3dStrings.rigBoneCount()) {
+                DittoDropdown(
+                    selected = safeIdx,
+                    options = bones.indices.toList(),
+                    label = { bones[it].name },
+                    onSelect = { next ->
+                        selectedBoneIdx = next
+                        pitchDeg = 0f
+                        yawDeg = 0f
+                        rollDeg = 0f
+                    },
+                    modifier = Modifier.weight(1f),
+                )
+            }
+            FieldRow(Ditto3dStrings.rigPosePitch()) {
+                DpiMatchedSlider(pitchDeg, -180.0..180.0, { v ->
+                    pitchDeg = v
+                    Ditto3dRound3Actions.poseBoneEuler(doc, bone.id, pitchDeg, yawDeg, rollDeg)
+                }, Modifier.weight(1f), decimals = 0, suffix = "°")
+            }
+            FieldRow(Ditto3dStrings.rigPoseYaw()) {
+                DpiMatchedSlider(yawDeg, -180.0..180.0, { v ->
+                    yawDeg = v
+                    Ditto3dRound3Actions.poseBoneEuler(doc, bone.id, pitchDeg, yawDeg, rollDeg)
+                }, Modifier.weight(1f), decimals = 0, suffix = "°")
+            }
+            FieldRow(Ditto3dStrings.rigPoseRoll()) {
+                DpiMatchedSlider(rollDeg, -180.0..180.0, { v ->
+                    rollDeg = v
+                    Ditto3dRound3Actions.poseBoneEuler(doc, bone.id, pitchDeg, yawDeg, rollDeg)
+                }, Modifier.weight(1f), decimals = 0, suffix = "°")
+            }
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                Button(Ditto3dStrings.rigPoseReset()) {
+                    pitchDeg = 0f
+                    yawDeg = 0f
+                    rollDeg = 0f
+                    Ditto3dRound3Actions.poseBoneEuler(doc, bone.id, 0f, 0f, 0f)
+                }
+            }
+        }
     }
     SymmetryInspectorSection(
         doc = doc,

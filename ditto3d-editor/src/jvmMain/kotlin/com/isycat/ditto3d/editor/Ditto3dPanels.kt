@@ -28,15 +28,16 @@ import com.isycat.ditto3d.core.Ditto3dKeys
 import com.isycat.ditto3d.core.MacroMode
 import com.isycat.ditto3d.core.ModelToolMode
 import com.isycat.ditto3d.core.SculptAlphaPreset
+import com.isycat.ditto3d.core.SelectToolKind
 import com.isycat.ditto3d.core.SymmetryLinkMode
 import com.isycat.ditto3d.i18n.Ditto3dStrings
 import com.isycat.ditto3d.kernel.BrushKind
 import com.isycat.ditto3d.kernel.FalloffCurve
+import com.isycat.ditto3d.viewport.ActionBarPopupMenu
 import com.isycat.ditto3d.viewport.DittoDropdown
 import com.isycat.ditto3d.viewport.DittoNumberField
 import com.isycat.ditto3d.viewport.DittoSliderField
 import com.isycat.ditto3d.viewport.onSecondaryClick
-import toolkit.ui.AddMenu
 import toolkit.ui.Checkbox
 import toolkit.ui.EmptyMessage
 import toolkit.ui.FieldRow
@@ -49,7 +50,6 @@ import toolkit.ui.LocalColors
 import toolkit.ui.LocalLabelColumn
 import toolkit.ui.MenuItem
 import toolkit.ui.Metrics
-import toolkit.ui.PopupMenu
 import toolkit.ui.ScrollColumn
 import toolkit.ui.SearchField
 import toolkit.ui.Section
@@ -75,28 +75,7 @@ internal fun SceneHierarchyContent(doc: Ditto3dDocument, modifier: Modifier = Mo
                 placeholder = Ditto3dStrings.hierarchySearch(),
                 modifier = Modifier.weight(1f),
             )
-            AddMenu(
-                tooltip = Ditto3dStrings.actionAddMenu(),
-                items = {
-                    listOf(
-                        MenuItem(Ditto3dDocument.stripMnemonic(Ditto3dStrings.actionAddCube()), icon = Icons.BoxCollider) {
-                            doc.actions.addPrimitive("cube")
-                        },
-                        MenuItem(Ditto3dDocument.stripMnemonic(Ditto3dStrings.actionAddSphere()), icon = Icons.Sphere) {
-                            doc.actions.addPrimitive("sphere")
-                        },
-                        MenuItem(Ditto3dDocument.stripMnemonic(Ditto3dStrings.actionAddCylinder()), icon = Icons.Model) {
-                            doc.actions.addPrimitive("cylinder")
-                        },
-                        MenuItem(Ditto3dDocument.stripMnemonic(Ditto3dStrings.actionAddTorus()), icon = Icons.Orbit) {
-                            doc.actions.addPrimitive("torus")
-                        },
-                        MenuItem(Ditto3dDocument.stripMnemonic(Ditto3dStrings.actionAddSculptGrid()), icon = Icons.Grid) {
-                            doc.actions.addPrimitive("grid")
-                        },
-                    )
-                },
-            )
+            HierarchyAddButton(doc)
         }
         val visibleIds = doc.state.order.filter { id ->
             val obj = doc.state.objectById(id) ?: return@filter false
@@ -118,6 +97,48 @@ internal fun SceneHierarchyContent(doc: Ditto3dDocument, modifier: Modifier = Mo
                     )
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun HierarchyAddButton(doc: Ditto3dDocument) {
+    var open by remember { mutableStateOf(false) }
+    Box {
+        IconButton(
+            icon = Icons.Plus,
+            tooltip = Ditto3dStrings.actionAddMenu(),
+            selected = open,
+            size = 24.dp,
+            iconSize = 14.dp,
+            onClick = { open = true },
+        )
+        if (open) {
+            ActionBarPopupMenu(
+                onDismiss = { open = false },
+                alignEnd = true,
+                preferAbove = false,
+                items = listOf(
+                    MenuItem(Ditto3dDocument.stripMnemonic(Ditto3dStrings.actionAddCube()), icon = Icons.BoxCollider) {
+                        doc.actions.addPrimitive("cube")
+                    },
+                    MenuItem(Ditto3dDocument.stripMnemonic(Ditto3dStrings.actionAddQuadSphere()), icon = Icons.Sphere) {
+                        doc.actions.addPrimitive("quadsphere")
+                    },
+                    MenuItem(Ditto3dDocument.stripMnemonic(Ditto3dStrings.actionAddSphere()), icon = Icons.Sphere) {
+                        doc.actions.addPrimitive("sphere")
+                    },
+                    MenuItem(Ditto3dDocument.stripMnemonic(Ditto3dStrings.actionAddCylinder()), icon = Icons.Model) {
+                        doc.actions.addPrimitive("cylinder")
+                    },
+                    MenuItem(Ditto3dDocument.stripMnemonic(Ditto3dStrings.actionAddTorus()), icon = Icons.Orbit) {
+                        doc.actions.addPrimitive("torus")
+                    },
+                    MenuItem(Ditto3dDocument.stripMnemonic(Ditto3dStrings.actionAddSculptGrid()), icon = Icons.Grid) {
+                        doc.actions.addPrimitive("grid")
+                    },
+                ),
+            )
         }
     }
 }
@@ -186,8 +207,9 @@ private fun HierarchyObjectRow(doc: Ditto3dDocument, id: Long, name: String, sel
             )
         }
         if (menuOpen) {
-            PopupMenu(
+            ActionBarPopupMenu(
                 onDismiss = { menuOpen = false },
+                preferAbove = false,
                 items = listOf(
                     MenuItem(Ditto3dStrings.actionRename(), shortcut = "F2") { renaming = true },
                     MenuItem(
@@ -354,35 +376,6 @@ private fun SculptBrushSection(doc: Ditto3dDocument) {
             }
         }
     }
-    val prop = doc.state.proportionalEdit
-    InspectorSection(title = Ditto3dStrings.editSectionProportional(), icon = Icons.Smooth) {
-        FieldRow(Ditto3dStrings.editPropEnabled()) {
-            Checkbox(prop.enabled, onChange = { on ->
-                doc.state = doc.state.copy(proportionalEdit = prop.copy(enabled = on))
-            })
-        }
-        if (prop.enabled) {
-            FieldRow(Ditto3dStrings.editPropRadius()) {
-                DpiMatchedSlider(prop.radius, 0.1..4.0, { v ->
-                    doc.state = doc.state.copy(proportionalEdit = prop.copy(radius = v))
-                }, Modifier.weight(1f))
-            }
-            FieldRow(Ditto3dStrings.brushFalloff()) {
-                DittoDropdown(
-                    selected = FalloffCurve.entries.getOrElse(prop.falloffOrdinal) { FalloffCurve.Smooth },
-                    options = FalloffCurve.entries,
-                    label = { it.name },
-                    onSelect = { c -> doc.state = doc.state.copy(proportionalEdit = prop.copy(falloffOrdinal = c.ordinal)) },
-                    modifier = Modifier.weight(1f),
-                )
-            }
-            FieldRow(Ditto3dStrings.editPropConnected()) {
-                Checkbox(prop.connectedOnly, onChange = { on ->
-                    doc.state = doc.state.copy(proportionalEdit = prop.copy(connectedOnly = on))
-                })
-            }
-        }
-    }
     SymmetryInspectorSection(
         doc = doc,
         linkMode = prefs.symmetryLink,
@@ -446,6 +439,22 @@ private fun MeshEditInspectorSections(doc: Ditto3dDocument) {
             )
         }
         if (colors.text.alpha < 0f) Spacer(Modifier.height(0.dp))
+    }
+    if (doc.state.selectTool == SelectToolKind.Circle) {
+        InspectorSection(title = Ditto3dStrings.selectModeCircle(), icon = Icons.Orbit) {
+            FieldRow(Ditto3dStrings.selectBrushRadius()) {
+                DpiMatchedSlider(
+                    value = doc.state.viewportPrefs.brushSelectRadiusPx,
+                    range = 8.0..200.0,
+                    onChange = { v ->
+                        doc.state = doc.state.copy(viewportPrefs = doc.state.viewportPrefs.copy(brushSelectRadiusPx = v))
+                    },
+                    modifier = Modifier.weight(1f),
+                    decimals = 0,
+                    suffix = " px",
+                )
+            }
+        }
     }
     val prop = doc.state.proportionalEdit
     InspectorSection(title = Ditto3dStrings.editSectionProportional(), icon = Icons.Smooth) {

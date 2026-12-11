@@ -10,6 +10,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.Dp
+import com.isycat.ditto3d.core.EditContext
 import com.isycat.ditto3d.core.UvBackdropMode
 import com.isycat.ditto3d.core.UvPreferencesState
 import com.isycat.ditto3d.core.UvToolKind
@@ -46,48 +47,72 @@ internal fun UvWorkspaceContent(doc: Ditto3dDocument, leftClearance: Dp, hudInse
     val activeId = doc.state.activeObjectId
     val backdropTex = activeId?.let { doc.texturesByMesh[it]?.firstOrNull()?.baseColor }
 
-    Row(Modifier.fillMaxSize()) {
-        Box(
-            modifier = Modifier
-                .weight(1.25f)
-                .fillMaxHeight()
-                .background(LocalColors.current.window),
-        ) {
-            UvEditorCanvas(
-                snapshot = doc.uvOverlaySnapshot,
-                backdropTexture = backdropTex,
-                backdropMode = uvPrefs.backdrop,
-                activeTool = uvPrefs.activeTool,
-                udimTiles = uvPrefs.udimTiles,
-                interactions = UvCanvasInteractions(
-                    onClickSelect = { u, v, add -> doc.studio.selectUvIslandAt(u, v, add) },
-                    onBoxSelect = { minU, minV, maxU, maxV, add ->
-                        doc.studio.selectUvBox(minU, minV, maxU, maxV, add)
-                    },
-                    onTransformStep = { du, dv, rot, su, sv, recordUndo ->
-                        doc.studio.transformSelectedUvs(UvTransformStep(du, dv, rot, su, sv, recordUndo))
-                    },
-                    onTransformFinish = { doc.studio.finishUvTransform() },
-                    onUvSculptDab = { kind, u, v, du, dv ->
-                        Ditto3dRound2Actions.runUvSculptDab(doc, UvSculptDabSpec(kind, u, v, du, dv))
-                    },
-                ),
-                leftClearance = leftClearance,
-                modifier = Modifier.fillMaxSize(),
-            )
-            UvFloatingActionBar(
-                doc = doc,
+    Box(Modifier.fillMaxSize()) {
+        Row(Modifier.fillMaxSize()) {
+            Box(
                 modifier = Modifier
-                    .align(Alignment.BottomCenter)
-                    .padding(start = leftClearance, end = FLOATING_PANEL_GAP, bottom = FLOATING_PANEL_GAP),
-            )
+                    .weight(1.25f)
+                    .fillMaxHeight()
+                    .background(LocalColors.current.window),
+            ) {
+                UvEditorCanvas(
+                    snapshot = doc.uvOverlaySnapshot,
+                    backdropTexture = backdropTex,
+                    textureRevision = doc.textureRevision,
+                    backdropMode = uvPrefs.backdrop,
+                    activeTool = uvPrefs.activeTool,
+                    udimTiles = uvPrefs.udimTiles,
+                    interactions = UvCanvasInteractions(
+                        onClickSelect = { u, v, add -> doc.studio.selectUvIslandAt(u, v, add) },
+                        onBoxSelect = { minU, minV, maxU, maxV, add ->
+                            doc.studio.selectUvBox(minU, minV, maxU, maxV, add)
+                        },
+                        onTransformStep = { du, dv, rot, su, sv, recordUndo ->
+                            doc.studio.transformSelectedUvs(UvTransformStep(du, dv, rot, su, sv, recordUndo))
+                        },
+                        onTransformFinish = { doc.studio.finishUvTransform() },
+                        onUvSculptDab = { kind, u, v, du, dv ->
+                            Ditto3dRound2Actions.runUvSculptDab(doc, UvSculptDabSpec(kind, u, v, du, dv))
+                        },
+                    ),
+                    contextMenuItems = { uvCanvasContextMenu(doc) },
+                    leftClearance = leftClearance,
+                    modifier = Modifier.fillMaxSize(),
+                )
+            }
+            Separator(vertical = true)
+            Box(Modifier.weight(1f).fillMaxHeight()) {
+                SharedViewportArea(doc, showHandles = false, showActionBar = false, hudInsets = hudInsets)
+            }
         }
-        Separator(vertical = true)
-        Box(Modifier.weight(1f).fillMaxHeight()) {
-            SharedViewportArea(doc, showHandles = false, showActionBar = false, hudInsets = hudInsets)
-        }
+        UvFloatingActionBar(
+            doc = doc,
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .padding(bottom = FLOATING_PANEL_GAP),
+        )
     }
 }
+
+private fun uvCanvasContextMenu(doc: Ditto3dDocument): List<MenuItem> = listOf(
+    MenuItem(Ditto3dStrings.actionSelectAll(), shortcut = "Ctrl+A") { doc.actions.selectAllInContext() },
+    MenuItem.SEPARATOR,
+    MenuItem(Ditto3dStrings.uvMarkSeam()) { doc.studio.runUvAction("mark-seam") },
+    MenuItem(Ditto3dStrings.uvClearSeam()) { doc.studio.runUvAction("clear-seam") },
+    MenuItem(Ditto3dStrings.uvAutoSeams()) { doc.studio.runUvAction("seams") },
+    MenuItem.SEPARATOR,
+    MenuItem(Ditto3dStrings.uvUnwrap()) { doc.studio.runUvAction("unwrap") },
+    MenuItem(Ditto3dStrings.uvUnwrapLscm()) { doc.studio.runUvAction("lscm") },
+    MenuItem(Ditto3dStrings.uvSmartProject()) { doc.studio.runUvAction("smart") },
+    MenuItem.SEPARATOR,
+    MenuItem(Ditto3dStrings.uvOrient()) { doc.studio.runUvAction("orient") },
+    MenuItem(Ditto3dStrings.uvEqualize()) { doc.studio.runUvAction("avg-scale") },
+    MenuItem(Ditto3dStrings.uvPackUdim()) { doc.studio.runUvAction("pack") },
+    MenuItem(Ditto3dStrings.uvRelax()) { doc.studio.runUvAction("relax") },
+    MenuItem.SEPARATOR,
+    MenuItem(Ditto3dStrings.uvMirrorU()) { Ditto3dRound3Actions.mirrorSelectedUvs(doc, axis = 0) },
+    MenuItem(Ditto3dStrings.uvMirrorV()) { Ditto3dRound3Actions.mirrorSelectedUvs(doc, axis = 1) },
+)
 
 @Composable
 private fun UvFloatingActionBar(doc: Ditto3dDocument, modifier: Modifier = Modifier) {
@@ -128,6 +153,19 @@ private fun UvFloatingActionBar(doc: Ditto3dDocument, modifier: Modifier = Modif
             },
         )
         BarDivider()
+        val uvDomain = doc.state.editContext.takeIf {
+            it in setOf(EditContext.Vertex, EditContext.Edge, EditContext.Face)
+        } ?: EditContext.Face
+        BarIcon(Ditto3dActionIcons.domainVertex, Ditto3dStrings.editDomainVertex(), selected = uvDomain == EditContext.Vertex) {
+            doc.view.setEditContext(EditContext.Vertex)
+        }
+        BarIcon(Ditto3dActionIcons.domainEdge, Ditto3dStrings.editDomainEdge(), selected = uvDomain == EditContext.Edge) {
+            doc.view.setEditContext(EditContext.Edge)
+        }
+        BarIcon(Ditto3dActionIcons.domainFace, Ditto3dStrings.editDomainFace(), selected = uvDomain == EditContext.Face) {
+            doc.view.setEditContext(EditContext.Face)
+        }
+        BarDivider()
         BarIcon(Ditto3dActionIcons.domainEdge, Ditto3dStrings.uvMarkSeam(), enabled = hasActive) {
             doc.studio.runUvAction("mark-seam")
         }
@@ -155,6 +193,8 @@ private fun UvFloatingActionBar(doc: Ditto3dDocument, modifier: Modifier = Modif
                     MenuItem(Ditto3dStrings.uvProjectCyl()) { doc.studio.runUvAction("cylinder") },
                     MenuItem(Ditto3dStrings.uvProjectSph()) { doc.studio.runUvAction("sphere") },
                     MenuItem.SEPARATOR,
+                    MenuItem(Ditto3dStrings.uvMirrorU()) { Ditto3dRound3Actions.mirrorSelectedUvs(doc, axis = 0) },
+                    MenuItem(Ditto3dStrings.uvMirrorV()) { Ditto3dRound3Actions.mirrorSelectedUvs(doc, axis = 1) },
                     MenuItem(Ditto3dStrings.uvReset()) { doc.studio.runUvAction("reset") },
                 )
             },
@@ -193,6 +233,7 @@ internal fun UvInspectorSections(doc: Ditto3dDocument) {
                     when (mode) {
                         UvBackdropMode.Checker -> Ditto3dStrings.uvBackdropChecker()
                         UvBackdropMode.Texture -> Ditto3dStrings.uvBackdropTexture()
+                        UvBackdropMode.Stretch -> Ditto3dStrings.uvBackdropStretch()
                         UvBackdropMode.None -> Ditto3dStrings.uvBackdropNone()
                     }
                 },

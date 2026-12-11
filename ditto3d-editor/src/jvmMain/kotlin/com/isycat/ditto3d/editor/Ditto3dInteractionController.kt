@@ -8,6 +8,7 @@ import com.isycat.ditto3d.core.ModelToolMode
 import com.isycat.ditto3d.core.PaintToolKind
 import com.isycat.ditto3d.core.Ray3
 import com.isycat.ditto3d.core.ShadingMode
+import com.isycat.ditto3d.core.SymmetrySettings
 import com.isycat.ditto3d.core.Vec3
 import com.isycat.ditto3d.core.facing
 import com.isycat.ditto3d.core.projectToPixel
@@ -184,7 +185,8 @@ internal class Ditto3dInteractionController(internal val doc: Ditto3dDocument) {
     fun onPrimaryClick(normX: Float, normY: Float, additive: Boolean) {
         if (doc.state.macroMode == MacroMode.Uv) {
             val activeId = doc.state.activeObjectId ?: return
-            pickSubElement(doc, SubPickRequest(activeId, EditContext.Edge, normX, normY, additive))
+            val uvCtx = doc.state.editContext.takeIf(::isSubElementCtx) ?: EditContext.Face
+            pickSubElement(doc, SubPickRequest(activeId, uvCtx, normX, normY, additive))
             return
         }
         if (doc.state.macroMode != MacroMode.Model) return
@@ -195,25 +197,7 @@ internal class Ditto3dInteractionController(internal val doc: Ditto3dDocument) {
             pickSubElement(doc, SubPickRequest(activeId, editCtx, normX, normY, additive))
             return
         }
-        val ray = doc.camera.screenRay(normX, normY, doc.viewportAspect())
-        doc.context.scope.launch {
-            val hit = doc.actor.runOnKernel { scene ->
-                scene.views.raycastScene(
-                    RayQuery(ray.origin.x, ray.origin.y, ray.origin.z, ray.direction.x, ray.direction.y, ray.direction.z),
-                )
-            }
-            if (hit != null && hit.meshId in doc.state.objectsById) {
-                if (additive && hit.meshId in doc.state.selectedIds) {
-                    doc.state = doc.state.withSelection(doc.state.selectedIds - hit.meshId)
-                    doc.requestRender()
-                } else {
-                    doc.actions.selectObject(hit.meshId, additive = additive)
-                }
-            } else if (!additive) {
-                doc.state = doc.state.withSelection(emptySet())
-                doc.requestRender()
-            }
-        }
+        pickObjectByRay(doc, normX, normY, additive)
     }
 
     private fun beginBrushStroke(normX: Float, normY: Float, shift: Boolean, ctrl: Boolean, paintMode: Boolean) {
@@ -282,15 +266,15 @@ internal class Ditto3dInteractionController(internal val doc: Ditto3dDocument) {
         ctrl: Boolean,
         hitPos: Vec3,
     ) {
-        val symMask = prefs.effectiveSymmetry(doc.state.sceneSymmetry).axisMask
-        val params = buildSculptParams(brush, prefs, ctrl, symmetryMask = symMask)
+        val sym = prefs.effectiveSymmetry(doc.state.sceneSymmetry)
+        val params = buildSculptParams(brush, prefs, ctrl, sym = sym)
         doc.sculptCursor = SculptCursorState(hitPos, strokeNormal, prefs.radius, stroking = true, inverted = ctrl)
         val srv = doc.actor.runOnKernel { scene ->
             scene.setMode(targetId, MeshMode.Sculpt)
             val dabPt = DabPoint(hitPos.x, hitPos.y, hitPos.z, strokeNormal.x, strokeNormal.y, strokeNormal.z)
             scene.sculpt.beginStroke(targetId, brush, hitPos.x, hitPos.y, hitPos.z)
             if (prefs.dyntopoEnabled && !isGrabLikeBrush(brush)) {
-                refineSculptRegion(scene, targetId, dabPt, prefs.radius, prefs.dyntopoDetailSize)
+                refineSculptRegion(scene, targetId, DyntopoRefineSpec(dabPt, prefs.radius, prefs.dyntopoDetailSize, sym))
             }
             scene.sculpt.dab(targetId, dabPt, params)
             scene.surface.syncSurfaceRenderView(targetId)
@@ -417,8 +401,8 @@ internal class Ditto3dInteractionController(internal val doc: Ditto3dDocument) {
         val effectiveRadius = prefs.radius * pen.radiusMultiplier(step.pressure, step.isStylus)
         val effectiveStrength = (prefs.strength * pen.strengthMultiplier(step.pressure, step.isStylus)).coerceIn(MIN_BRUSH_STRENGTH, 1f)
         val minStep = if (grabLike) GRAB_MIN_STEP else max(effectiveRadius * prefs.strokeSpacing, MIN_STEP_DIST)
-        val symMask = prefs.effectiveSymmetry(doc.state.sceneSymmetry).axisMask
-        val params = buildSculptParams(brush, prefs, step.ctrl, effectiveRadius, effectiveStrength, symMask)
+        val sym = prefs.effectiveSymmetry(doc.state.sceneSymmetry)
+        val params = buildSculptParams(brush, prefs, step.ctrl, effectiveRadius, effectiveStrength, sym)
         val prevDab = lastDabPos
         val prevDyn = lastDyntopoPos
         val curNorm = strokeNormal
@@ -432,7 +416,7 @@ internal class Ditto3dInteractionController(internal val doc: Ditto3dDocument) {
                 val dynStep = max(effectiveRadius * DYNTOPO_STEP_RATIO, prefs.dyntopoDetailSize)
                 if ((targetPos - prevDyn).length() >= dynStep) {
                     nextDyn = targetPos
-                    refineSculptRegion(scene, activeId, dabPt, effectiveRadius, prefs.dyntopoDetailSize)
+                    refineSculptRegion(scene, activeId, DyntopoRefineSpec(dabPt, effectiveRadius, prefs.dyntopoDetailSize, sym))
                 }
             }
             scene.sculpt.strokeTo(activeId, dabPt, params, spacingRatio = prefs.strokeSpacing)
@@ -557,18 +541,65 @@ private fun buildSculptParams(
     ctrl: Boolean,
     radius: Float = prefs.radius,
     strength: Float = prefs.strength,
-    symmetryMask: Int = prefs.symmetryMask,
+    sym: SymmetrySettings = SymmetrySettings(),
 ): BrushDabParams = BrushDabParams(
     kind = brush,
     falloff = FalloffCurve.entries.getOrElse(prefs.falloffOrdinal) { FalloffCurve.Smooth },
     radius = radius,
     strength = strength.coerceIn(MIN_BRUSH_STRENGTH, 1.0f),
     invert = ctrl,
-    symmetryMask = symmetryMask,
+    symmetryMask = sym.axisMask,
+    radialX = if (sym.radialAxis == 0) sym.radialCount.coerceAtLeast(1) else 1,
+    radialY = if (sym.radialAxis == 1) sym.radialCount.coerceAtLeast(1) else 1,
+    radialZ = if (sym.radialAxis == 2) sym.radialCount.coerceAtLeast(1) else 1,
 )
 
-private fun refineSculptRegion(scene: DittoScene, meshId: Long, dabPt: DabPoint, radius: Float, detailSize: Float) {
-    scene.sculpt.dyntopoRefine(meshId, dabPt, radius, detailSize.coerceIn(MIN_DYNTOPO_DETAIL, MAX_DYNTOPO_DETAIL))
+private data class DyntopoRefineSpec(val dabPt: DabPoint, val radius: Float, val detailSize: Float, val sym: SymmetrySettings)
+
+private fun refineSculptRegion(scene: DittoScene, meshId: Long, spec: DyntopoRefineSpec) {
+    val detail = spec.detailSize.coerceIn(MIN_DYNTOPO_DETAIL, MAX_DYNTOPO_DETAIL)
+    val sym = spec.sym
+    val dabPt = spec.dabPt
+    val sxList = if (sym.mirrorX) listOf(1f, -1f) else listOf(1f)
+    val syList = if (sym.mirrorY) listOf(1f, -1f) else listOf(1f)
+    val szList = if (sym.mirrorZ) listOf(1f, -1f) else listOf(1f)
+    for (sx in sxList) {
+        for (sy in syList) {
+            for (sz in szList) {
+                val pt = DabPoint(
+                    cx = sym.origin.x + (dabPt.cx - sym.origin.x) * sx,
+                    cy = sym.origin.y + (dabPt.cy - sym.origin.y) * sy,
+                    cz = sym.origin.z + (dabPt.cz - sym.origin.z) * sz,
+                    nx = dabPt.nx * sx,
+                    ny = dabPt.ny * sy,
+                    nz = dabPt.nz * sz,
+                )
+                scene.sculpt.dyntopoRefine(meshId, pt, spec.radius, detail)
+            }
+        }
+    }
+}
+
+private fun pickObjectByRay(doc: Ditto3dDocument, normX: Float, normY: Float, additive: Boolean) {
+    val ray = doc.camera.screenRay(normX, normY, doc.viewportAspect())
+    doc.context.scope.launch {
+        val hit = doc.actor.runOnKernel { scene ->
+            scene.views.raycastScene(
+                RayQuery(ray.origin.x, ray.origin.y, ray.origin.z, ray.direction.x, ray.direction.y, ray.direction.z),
+            )
+        }
+        if (hit != null && hit.meshId in doc.state.objectsById) {
+            if (additive && hit.meshId in doc.state.selectedIds) {
+                doc.state = doc.state.withSelection(doc.state.selectedIds - hit.meshId)
+                doc.requestRender()
+            } else {
+                doc.actions.selectObject(hit.meshId, additive = additive)
+            }
+        } else if (!additive) {
+            doc.state = doc.state.withSelection(emptySet())
+            doc.requestRender()
+        }
+    }
 }
 
 private fun isSelectionBitSet(words: MemorySegment, wordCount: Int, idx: Int): Boolean {
@@ -647,7 +678,11 @@ private fun performBoxSelect(doc: Ditto3dDocument, rect: BoxSelectRect) {
     val minNy = min(rect.startY, rect.endY)
     val maxNy = max(rect.startY, rect.endY)
     val op = selectionOpOf(rect.shift, rect.ctrl)
-    val editCtx = if (doc.state.macroMode == MacroMode.Uv) EditContext.Edge else doc.state.editContext
+    val editCtx = if (doc.state.macroMode == MacroMode.Uv) {
+        doc.state.editContext.takeIf(::isSubElementCtx) ?: EditContext.Face
+    } else {
+        doc.state.editContext
+    }
     val activeId = doc.state.activeObjectId
     if (activeId != null && isSubElementCtx(editCtx)) {
         val domain = domainForEditCtx(editCtx)

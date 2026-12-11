@@ -75,6 +75,8 @@ class DittoMatDocument(
     var previewBitmap: ImageBitmap? by mutableStateOf(null)
         private set
 
+    val hasRenderedFrame: Boolean get() = directViewport.currentFrame != null || previewBitmap != null
+
     @Volatile
     private var directMeshInputs: List<RenderMeshInput> = emptyList()
 
@@ -353,4 +355,9 @@ fun DittoMatDocument.duplicateSelectedLayer() {
     val src = selectedLayer() ?: return
     val copy = src.copy(id = "layer-dup-${System.nanoTime()}", name = "${src.name} Copy")
     applyDataEdit("Duplicate ${src.name}", data.copy(layers = data.layers + copy), copy.id)
+}
+
+fun DittoMatDocument.setAlignment(alignment: MatAlignment) {
+    if (data.alignment == alignment) return
+    applyDataEdit("Set Alignment ${alignment.name}", data.copy(alignment = alignment), selectedLayerId)
 }

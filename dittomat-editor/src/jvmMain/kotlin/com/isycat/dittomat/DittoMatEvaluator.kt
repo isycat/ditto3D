@@ -153,13 +153,14 @@ object DittoMatEvaluator {
 
     private fun sampleLayerMask(layer: MatLayer, u: Float, v: Float): Float {
         if (layer.maskKind == MatMaskKind.None) return 1f
-        val sc = layer.scale.coerceAtLeast(1f)
+        val sc = kotlin.math.round(layer.scale.coerceAtLeast(1f))
+        val p = sc.toInt().coerceAtLeast(1)
         val raw = when (layer.maskKind) {
             MatMaskKind.None -> 1f
-            MatMaskKind.Curvature -> fbm(u * sc, v * sc) * WEAR_COARSE_W +
-                valueNoise(u * sc * CURV_FINE_FREQ, v * sc * CURV_FINE_FREQ) * WEAR_FINE_W
-            MatMaskKind.AmbientOcclusion -> 1f - fbm(u * sc * AO_MASK_FREQ, v * sc * AO_MASK_FREQ)
-            MatMaskKind.Noise -> valueNoise(u * sc, v * sc)
+            MatMaskKind.Curvature -> fbm(u * sc, v * sc, p) * WEAR_COARSE_W +
+                valueNoise(u * sc * 2f, v * sc * 2f, p * 2) * WEAR_FINE_W
+            MatMaskKind.AmbientOcclusion -> 1f - fbm(u * sc, v * sc, p)
+            MatMaskKind.Noise -> valueNoise(u * sc, v * sc, p)
             MatMaskKind.Gradient -> v
         }
         val centered = (raw - (1f - layer.maskBalance)) * (1f + layer.maskContrast * MASK_CONTRAST_GAIN) + MASK_BIAS
@@ -169,20 +170,22 @@ object DittoMatEvaluator {
 
     private fun samplePattern(layer: MatLayer, u: Float, v: Float): Float {
         if (layer.kind == MatLayerKind.Fill || layer.kind == MatLayerKind.Paint || layer.kind == MatLayerKind.Adjustment) return 1f
-        val sc = layer.scale.coerceAtLeast(1f)
+        val sc = kotlin.math.round(layer.scale.coerceAtLeast(1f))
+        val p = sc.toInt().coerceAtLeast(1)
         return when (layer.generator) {
             MatGeneratorKind.None -> 1f
-            MatGeneratorKind.Noise -> valueNoise(u * sc, v * sc)
-            MatGeneratorKind.Fbm -> fbm(u * sc, v * sc)
-            MatGeneratorKind.Voronoi -> voronoi(u * sc, v * sc)
+            MatGeneratorKind.Noise -> valueNoise(u * sc, v * sc, p)
+            MatGeneratorKind.Fbm -> fbm(u * sc, v * sc, p)
+            MatGeneratorKind.Voronoi -> voronoi(u * sc, v * sc, p)
             MatGeneratorKind.EdgeWear -> {
-                val n = valueNoise(u * sc, v * sc) * WEAR_COARSE_W +
-                    valueNoise(u * sc * WEAR_FINE_FREQ, v * sc * WEAR_FINE_FREQ) * WEAR_FINE_W
+                val n = valueNoise(u * sc, v * sc, p) * WEAR_COARSE_W +
+                    valueNoise(u * sc * 2f, v * sc * 2f, p * 2) * WEAR_FINE_W
                 ((n - WEAR_LOW) / (WEAR_HIGH - WEAR_LOW)).coerceIn(0f, 1f)
             }
-            MatGeneratorKind.DirtCavity -> (1f - fbm(u * sc, v * sc) * DIRT_GAIN).coerceIn(0f, 1f)
+            MatGeneratorKind.DirtCavity -> (1f - fbm(u * sc, v * sc, p) * DIRT_GAIN).coerceIn(0f, 1f)
             MatGeneratorKind.Stripes -> {
-                val warp = valueNoise(u * sc * STRIPE_WARP_FREQ, v * sc * STRIPE_WARP_FREQ) * STRIPE_WARP_AMP
+                val wp = (p / 2).coerceAtLeast(1)
+                val warp = valueNoise(u * wp.toFloat(), v * wp.toFloat(), wp) * STRIPE_WARP_AMP
                 MASK_BIAS + MASK_BIAS * sin((u * sc + warp) * TWO_PI)
             }
             MatGeneratorKind.Bricks -> bricks(u * sc, v * sc)
@@ -194,28 +197,32 @@ object DittoMatEvaluator {
         }
     }
 
-    private fun fbm(x: Float, y: Float): Float {
+    private fun fbm(x: Float, y: Float, period: Int): Float {
         var sum = 0f
         var amp = 0.5f
         var freq = 1f
+        var p = period
         for (i in 0 until FBM_OCTAVES) {
-            sum += valueNoise(x * freq, y * freq) * amp
-            freq *= FBM_LACUNARITY
+            sum += valueNoise(x * freq, y * freq, p) * amp
+            freq *= 2f
+            p *= 2
             amp *= MASK_BIAS
         }
         return sum.coerceIn(0f, 1f)
     }
 
-    private fun voronoi(x: Float, y: Float): Float {
-        val ix = floor(x)
-        val iy = floor(y)
+    private fun voronoi(x: Float, y: Float, period: Int): Float {
+        val ix = floor(x).toInt()
+        val iy = floor(y).toInt()
         var minDist = 2f
         for (dy in -1..1) {
             for (dx in -1..1) {
                 val cx = ix + dx
                 val cy = iy + dy
-                val px = cx + hash2(cx, cy)
-                val py = cy + hash2(cx + VORONOI_OFF_X, cy + VORONOI_OFF_Y)
+                val wx = wrapMod(cx, period).toFloat()
+                val wy = wrapMod(cy, period).toFloat()
+                val px = cx.toFloat() + hash2(wx, wy)
+                val py = cy.toFloat() + hash2(wx + VORONOI_OFF_X, wy + VORONOI_OFF_Y)
                 val d = hypot((x - px).toDouble(), (y - py).toDouble()).toFloat()
                 if (d < minDist) minDist = d
             }
@@ -233,18 +240,27 @@ object DittoMatEvaluator {
         return if (inX && inY) 1f else 0f
     }
 
-    private fun valueNoise(x: Float, y: Float): Float {
-        val ix = floor(x)
-        val iy = floor(y)
-        val fx = x - ix
-        val fy = y - iy
+    private fun valueNoise(x: Float, y: Float, period: Int): Float {
+        val ix = floor(x).toInt()
+        val iy = floor(y).toInt()
+        val fx = x - ix.toFloat()
+        val fy = y - iy.toFloat()
         val sx = fx * fx * (SMOOTH_A - SMOOTH_B * fx)
         val sy = fy * fy * (SMOOTH_A - SMOOTH_B * fy)
-        val a = hash2(ix, iy)
-        val b = hash2(ix + 1f, iy)
-        val c = hash2(ix, iy + 1f)
-        val d = hash2(ix + 1f, iy + 1f)
+        val x0 = wrapMod(ix, period).toFloat()
+        val x1 = wrapMod(ix + 1, period).toFloat()
+        val y0 = wrapMod(iy, period).toFloat()
+        val y1 = wrapMod(iy + 1, period).toFloat()
+        val a = hash2(x0, y0)
+        val b = hash2(x1, y0)
+        val c = hash2(x0, y1)
+        val d = hash2(x1, y1)
         return (a * (1f - sx) + b * sx) * (1f - sy) + (c * (1f - sx) + d * sx) * sy
+    }
+
+    private fun wrapMod(v: Int, period: Int): Int {
+        val r = v % period
+        return if (r < 0) r + period else r
     }
 
     private fun hash2(x: Float, y: Float): Float {
@@ -322,24 +338,19 @@ object DittoMatEvaluator {
         return (ai shl ALPHA_SHIFT) or (ri shl RED_SHIFT) or (gi shl GREEN_SHIFT) or bi
     }
 
-    const val DEFAULT_PREVIEW_SIZE: Int = 256
+    const val DEFAULT_PREVIEW_SIZE: Int = 512
     private const val ALPHA_SHIFT = 24
     private const val AO_HEIGHT_STRENGTH = 0.35f
     private const val MIN_AO = 0.25f
     private const val EMISSIVE_EPSILON = 0.01f
     private const val WEAR_COARSE_W = 0.7f
     private const val WEAR_FINE_W = 0.3f
-    private const val WEAR_FINE_FREQ = 2.3f
-    private const val STRIPE_WARP_FREQ = 0.35f
     private const val STRIPE_WARP_AMP = 0.6f
     private const val SMOOTH_A = 3f
     private const val SMOOTH_B = 2f
-    private const val CURV_FINE_FREQ = 2.5f
-    private const val AO_MASK_FREQ = 0.8f
     private const val MASK_CONTRAST_GAIN = 4f
     private const val DIRT_GAIN = 1.15f
     private const val FBM_OCTAVES = 4
-    private const val FBM_LACUNARITY = 2.03f
     private const val VORONOI_OFF_X = 17.3f
     private const val VORONOI_OFF_Y = 31.7f
     private const val BRICK_MIN_X = 0.06f

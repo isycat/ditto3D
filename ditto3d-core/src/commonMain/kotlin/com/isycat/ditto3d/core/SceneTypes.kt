@@ -208,6 +208,7 @@ data class ViewportPreferencesState(
     val xraySelection: Boolean = false,
     val orbitStyle: OrbitStyle = OrbitStyle.Turntable,
     val gizmoScale: Float = 1.0f,
+    val brushSelectRadiusPx: Float = 36f,
     val lengthUnit: LengthUnit = LengthUnit.Millimeters,
 )
 
@@ -286,6 +287,14 @@ enum class FillProjectionKind {
     val code: Int get() = ordinal
 }
 
+enum class BrushAlignmentMode {
+    MaterialDefault,
+    BrushAligned,
+    ModelAligned,
+    WorldAligned,
+    Uv,
+}
+
 data class PaintBrushState(
     val tool: PaintToolKind = PaintToolKind.Brush,
     val radius: Float = 0.30f,
@@ -299,7 +308,7 @@ data class PaintBrushState(
     val baseB: Float = 0.94f,
     val metallic: Float = 0.0f,
     val roughness: Float = 0.42f,
-    val height: Float = 0.5f,
+    val height: Float = 0.0f,
     val paintBaseColor: Boolean = true,
     val paintMetallic: Boolean = true,
     val paintRoughness: Boolean = true,
@@ -309,6 +318,7 @@ data class PaintBrushState(
     val customSymmetry: SymmetrySettings = SymmetrySettings(),
     val materialPresetName: String? = null,
     val materialTiling: Float = 1.0f,
+    val alignmentMode: BrushAlignmentMode = BrushAlignmentMode.MaterialDefault,
     val maskPaintWhite: Boolean = true,
     val particleKind: ParticleBrushKind = ParticleBrushKind.RainDrips,
 ) {
@@ -350,12 +360,13 @@ enum class UvToolKind {
 enum class UvBackdropMode {
     Checker,
     Texture,
+    Stretch,
     None,
 }
 
 data class UvPreferencesState(
     val activeTool: UvToolKind = UvToolKind.Select,
-    val backdrop: UvBackdropMode = UvBackdropMode.Checker,
+    val backdrop: UvBackdropMode = UvBackdropMode.Texture,
     val angleLimitDeg: Float = 55f,
     val islandMargin: Float = 0.02f,
     val relaxIterations: Int = 6,

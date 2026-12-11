@@ -24,6 +24,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
+import com.isycat.ditto3d.core.BrushAlignmentMode
 import com.isycat.ditto3d.core.FillProjectionKind
 import com.isycat.ditto3d.core.PaintBrushState
 import com.isycat.ditto3d.core.PaintToolKind
@@ -76,6 +77,7 @@ internal fun PaintStudioSections(doc: Ditto3dDocument) {
 private fun PaintLayersSection(doc: Ditto3dDocument) {
     var newChannelName by remember { mutableStateOf("") }
     var maskMenuOpen by remember { mutableStateOf(false) }
+    var filterMenuOpen by remember { mutableStateOf(false) }
     var exportMenuOpen by remember { mutableStateOf(false) }
     val selectedLayer = doc.materialLayers.firstOrNull { it.id == doc.activePaintLayerId }
 
@@ -104,9 +106,41 @@ private fun PaintLayersSection(doc: Ditto3dDocument) {
                             MenuItem.SEPARATOR,
                             MenuItem(Ditto3dStrings.paintAddCurvatureMask()) { doc.paint.addSmartMask(selectedLayer.id, "curvature") },
                             MenuItem(Ditto3dStrings.paintAddAoMask()) { doc.paint.addSmartMask(selectedLayer.id, "ao") },
+                            MenuItem(Ditto3dStrings.paintMaskNoise()) { Ditto3dRound3Actions.addNoiseMask(doc, selectedLayer.id) },
                             MenuItem.SEPARATOR,
                             MenuItem(Ditto3dStrings.paintMaskInvert()) { doc.paint.invertLayerMask(selectedLayer.id) },
                             MenuItem(Ditto3dStrings.paintMaskClear()) { doc.paint.clearLayerMask(selectedLayer.id) },
+                        ),
+                    )
+                }
+            }
+            Box {
+                IconButton(
+                    Icons.Smooth,
+                    Ditto3dStrings.paintLayerFilters(),
+                    size = 24.dp,
+                    selected = filterMenuOpen,
+                    enabled = selectedLayer != null,
+                ) { filterMenuOpen = true }
+                if (filterMenuOpen && selectedLayer != null) {
+                    ActionBarPopupMenu(
+                        onDismiss = { filterMenuOpen = false },
+                        items = listOf(
+                            MenuItem(Ditto3dStrings.paintFilterLevels()) {
+                                Ditto3dRound3Actions.applyLayerFilter(doc, selectedLayer.id, 0)
+                            },
+                            MenuItem(Ditto3dStrings.paintFilterHsl()) { Ditto3dRound3Actions.applyLayerFilter(doc, selectedLayer.id, 1) },
+                            MenuItem(Ditto3dStrings.paintFilterBlur()) { Ditto3dRound3Actions.applyLayerFilter(doc, selectedLayer.id, 2) },
+                            MenuItem(Ditto3dStrings.paintFilterSharpen()) {
+                                Ditto3dRound3Actions.applyLayerFilter(doc, selectedLayer.id, 3)
+                            },
+                            MenuItem(Ditto3dStrings.paintFilterInvert()) {
+                                Ditto3dRound3Actions.applyLayerFilter(doc, selectedLayer.id, 4)
+                            },
+                            MenuItem.SEPARATOR,
+                            MenuItem(Ditto3dStrings.paintFilterClear()) {
+                                Ditto3dRound3Actions.applyLayerFilter(doc, selectedLayer.id, -1)
+                            },
                         ),
                     )
                 }
@@ -285,7 +319,7 @@ private fun FillLayerPropertiesSection(doc: Ditto3dDocument, layerId: Int) {
                 }, Modifier.weight(1f))
             }
             FieldRow(Ditto3dStrings.channelHeight()) {
-                DpiMatchedSlider(cfg.height, 0.0..1.0, { v ->
+                DpiMatchedSlider(cfg.height, -1.0..1.0, { v ->
                     doc.paint.updateFillLayer(layerId) { it.copy(height = v) }
                 }, Modifier.weight(1f))
             }
@@ -441,6 +475,15 @@ private fun PaintBrushSection(doc: Ditto3dDocument) {
                     doc.paint.updateBrush { it.copy(materialTiling = v) }
                 }, Modifier.weight(1f))
             }
+            FieldRow(Ditto3dStrings.paintAlignment()) {
+                DittoDropdown(
+                    selected = brush.alignmentMode,
+                    options = BrushAlignmentMode.entries,
+                    label = ::brushAlignmentLabel,
+                    onSelect = { mode -> doc.paint.updateBrush { it.copy(alignmentMode = mode) } },
+                    modifier = Modifier.weight(1f),
+                )
+            }
         }
         HsvColorFieldRow(
             label = Ditto3dStrings.channelBaseColor(),
@@ -458,7 +501,7 @@ private fun PaintBrushSection(doc: Ditto3dDocument) {
             DpiMatchedSlider(brush.metallic, 0.0..1.0, { v -> doc.paint.updateBrush { it.copy(metallic = v) } }, Modifier.weight(1f))
         }
         FieldRow(Ditto3dStrings.channelHeight()) {
-            DpiMatchedSlider(brush.height, 0.0..1.0, { v -> doc.paint.updateBrush { it.copy(height = v) } }, Modifier.weight(1f))
+            DpiMatchedSlider(brush.height, -1.0..1.0, { v -> doc.paint.updateBrush { it.copy(height = v) } }, Modifier.weight(1f))
         }
         Column(Modifier.fillMaxWidth().padding(vertical = 2.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Label(Ditto3dStrings.paintChannels(), style = LocalType.current.small, color = LocalColors.current.textSecondary)
@@ -548,4 +591,12 @@ private fun ChannelToggleRow(brush: PaintBrushState, onUpdate: (PaintBrushState)
             },
         ),
     )
+}
+
+private fun brushAlignmentLabel(mode: BrushAlignmentMode): String = when (mode) {
+    BrushAlignmentMode.MaterialDefault -> Ditto3dStrings.paintAlignDefault()
+    BrushAlignmentMode.BrushAligned -> Ditto3dStrings.paintAlignBrush()
+    BrushAlignmentMode.ModelAligned -> Ditto3dStrings.paintAlignModel()
+    BrushAlignmentMode.WorldAligned -> Ditto3dStrings.paintAlignWorld()
+    BrushAlignmentMode.Uv -> Ditto3dStrings.paintAlignUv()
 }

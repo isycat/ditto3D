@@ -4,6 +4,15 @@ plugins {
     alias(libs.plugins.isycat.fluent)
 }
 
+val hostOs = System.getProperty("os.name").lowercase()
+val hostArch = System.getProperty("os.arch").lowercase()
+val skikoRuntime = when {
+    "win" in hostOs -> libs.skiko.windows
+    "mac" in hostOs && ("aarch64" in hostArch || "arm64" in hostArch) -> libs.skiko.macos.arm64
+    "mac" in hostOs -> libs.skiko.macos.x64
+    else -> libs.skiko.linux
+}
+
 kotlin {
     jvmToolchain(libs.versions.jdk.get().toInt())
     jvm()
@@ -28,7 +37,7 @@ kotlin {
         }
         jvmTest.dependencies {
             implementation(kotlin("test"))
-            implementation(libs.skiko.windows)
+            implementation(skikoRuntime)
         }
     }
 }

@@ -1,5 +1,6 @@
 package com.isycat.ditto3d.editor
 
+import com.isycat.ditto3d.core.BrushAlignmentMode
 import com.isycat.ditto3d.core.PaintToolKind
 import com.isycat.ditto3d.core.SymmetrySettings
 import com.isycat.ditto3d.core.Vec3
@@ -19,6 +20,9 @@ import com.isycat.ditto3d.kernel.paintMask3dDab
 import com.isycat.ditto3d.kernel.paintParticleBrush
 import com.isycat.ditto3d.kernel.polygonFill3d
 import com.isycat.ditto3d.kernel.samplePbrAtWorld
+import com.isycat.ditto3d.kernel.setBrushAlignment
+import com.isycat.dittomat.DittoMatRegistry
+import com.isycat.dittomat.MatAlignment
 import kotlinx.coroutines.launch
 import java.nio.file.Files
 import java.nio.file.Path
@@ -77,6 +81,16 @@ internal fun Ditto3dPaintController.dispatchPaintToolSync(stack: DittoSceneMater
         PaintToolKind.PolygonFill -> stack.polygonFill3d(spec.meshId, spec.triIndex, spec.dab)
         PaintToolKind.Brush, PaintToolKind.Eraser, PaintToolKind.Eyedropper -> {
             val matMaps = brush.materialPresetName?.let(::resolveNativeMaterialMaps)
+            val alignCode = when (brush.alignmentMode) {
+                BrushAlignmentMode.MaterialDefault ->
+                    brush.materialPresetName?.let { DittoMatRegistry.findByName(it).alignment.code }
+                        ?: MatAlignment.ModelAligned.code
+                BrushAlignmentMode.BrushAligned -> MatAlignment.BrushAligned.code
+                BrushAlignmentMode.ModelAligned -> MatAlignment.ModelAligned.code
+                BrushAlignmentMode.WorldAligned -> MatAlignment.WorldAligned.code
+                BrushAlignmentMode.Uv -> MatAlignment.Uv.code
+            }
+            stack.setBrushAlignment(alignCode)
             stack.paint3dMaterialDab(
                 spec.meshId,
                 MaterialDab3dParams(

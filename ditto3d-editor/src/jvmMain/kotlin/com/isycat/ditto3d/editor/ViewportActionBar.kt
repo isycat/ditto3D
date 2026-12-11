@@ -34,7 +34,6 @@ import com.isycat.ditto3d.i18n.Ditto3dStrings
 import com.isycat.ditto3d.kernel.BrushKind
 import com.isycat.ditto3d.viewport.ActionBarPopupMenu
 import com.isycat.ditto3d.viewport.holdOrSecondaryOpens
-import com.isycat.ditto3d.viewport.tapOpens
 import toolkit.ui.IconButton
 import toolkit.ui.Icons
 import toolkit.ui.LocalColors
@@ -48,7 +47,6 @@ private val TOOL_ICON_SIZE = 18.dp
 private val DIVIDER_HEIGHT = 24.dp
 private val HOLD_MARK_SIZE = 6.dp
 private val HOLD_MARK_INSET = 2.dp
-private val HOLD_MARK_REACH = 14.dp
 private val HOLD_CORNER_SHAPE = GenericShape { size, _ ->
     moveTo(size.width, 0f)
     lineTo(size.width, size.height)
@@ -137,17 +135,10 @@ internal fun HoldMenuBarButton(
             Box(
                 modifier = Modifier
                     .align(Alignment.BottomEnd)
-                    .size(HOLD_MARK_REACH)
-                    .tapOpens { open = true },
-            ) {
-                Box(
-                    modifier = Modifier
-                        .align(Alignment.BottomEnd)
-                        .padding(HOLD_MARK_INSET)
-                        .size(HOLD_MARK_SIZE)
-                        .background(colors.textMuted.copy(alpha = 0.72f), HOLD_CORNER_SHAPE),
-                )
-            }
+                    .padding(HOLD_MARK_INSET)
+                    .size(HOLD_MARK_SIZE)
+                    .background(colors.textMuted.copy(alpha = 0.72f), HOLD_CORNER_SHAPE),
+            )
         }
         if (open) {
             ActionBarPopupMenu(onDismiss = { open = false }, items = items())
@@ -265,6 +256,10 @@ private fun MeshEditActionButtons(doc: Ditto3dDocument) {
                 MenuItem(Ditto3dStrings.actionInset(), shortcut = "I") { doc.actions.insetActive() },
                 MenuItem(Ditto3dStrings.actionBevel(), shortcut = "Ctrl+B") { doc.actions.bevelActive() },
                 MenuItem(Ditto3dStrings.actionSmoothSubdivide()) { doc.actions.smoothSubdivideActive() },
+                MenuItem.SEPARATOR,
+                MenuItem(Ditto3dStrings.actionTrisToQuads(), shortcut = "Alt+J") {
+                    Ditto3dBlenderDispatcher.runTopologyAction(doc, "tris-to-quads")
+                },
             )
         },
     )

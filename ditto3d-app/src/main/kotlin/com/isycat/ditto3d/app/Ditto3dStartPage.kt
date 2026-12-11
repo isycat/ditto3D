@@ -241,7 +241,7 @@ private fun openNewMaterial(documents: HostDocuments) {
 private fun openSculptSample(documents: HostDocuments) {
     val doc = Ditto3dDocument.createEmpty(documents.documentContext, titleOverride = Ditto3dStrings.startSampleSculpt())
     documents.show(doc)
-    doc.actions.loadInitialPrimitive("icosphere")
+    doc.actions.loadInitialPrimitive("quadsphere")
     doc.studio.setToolMode(ModelToolMode.Sculpt)
 }
 

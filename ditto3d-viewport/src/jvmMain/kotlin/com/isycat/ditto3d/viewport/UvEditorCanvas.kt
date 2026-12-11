@@ -4,6 +4,7 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.offset
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -29,6 +30,7 @@ import com.isycat.ditto3d.core.UvToolKind
 import com.isycat.ditto3d.kernel.EditOverlayView
 import com.isycat.ditto3d.kernel.UvOverlayView
 import toolkit.ui.LocalColors
+import toolkit.ui.MenuItem
 import java.lang.foreign.ValueLayout
 import kotlin.math.PI
 import kotlin.math.max
@@ -90,6 +92,15 @@ private val UV_SELECTED_EDGE_COLOR = Color(0xFFF6C56B)
 private val UV_SEAM_EDGE_COLOR = Color(0xFFEA5455)
 private val UV_MARQUEE_FILL = Color(0x30BCB1F1)
 private val UV_MARQUEE_BORDER = Color(0xFFBCB1F1)
+private val UV_STRETCH_LOW_COLOR = Color(0xFF3B82F6)
+private val UV_STRETCH_MID_COLOR = Color(0xFF22C55E)
+private val UV_STRETCH_HIGH_COLOR = Color(0xFFEF4444)
+private const val UV_STRETCH_EPS = 1e-5f
+private const val UV_STRETCH_RATIO_MIN = 0.25f
+private const val UV_STRETCH_RATIO_MAX = 3.0f
+private const val UV_STRETCH_DIV = 1.5f
+private const val UV_STRETCH_LOW_T = 0.35f
+private const val UV_STRETCH_MID_T = 0.70f
 
 private const val DEFAULT_TILE_FRACTION = 0.72f
 private const val MIN_ZOOM_PX = 80f
@@ -118,6 +129,8 @@ fun UvEditorCanvas(
     interactions: UvCanvasInteractions,
     modifier: Modifier = Modifier,
     leftClearance: Dp = 0.dp,
+    textureRevision: Long = backdropTexture?.revision ?: 0L,
+    contextMenuItems: (() -> List<MenuItem>)? = null,
 ) {
     val colors = LocalColors.current
     val leftClearancePx = with(LocalDensity.current) { leftClearance.toPx() }
@@ -130,8 +143,9 @@ fun UvEditorCanvas(
     var marqueeStart by remember { mutableStateOf<Offset?>(null) }
     var marqueeEnd by remember { mutableStateOf<Offset?>(null) }
     var transformUndoSent by remember { mutableStateOf(false) }
+    var contextMenuPos by remember { mutableStateOf<Offset?>(null) }
 
-    val backdropBitmap: ImageBitmap? = remember(backdropTexture, backdropTexture?.revision) {
+    val backdropBitmap: ImageBitmap? = remember(backdropTexture, textureRevision) {
         backdropTexture?.let { it.pixels.toViewportImageBitmap(it.width, it.height) }
     }
 
@@ -163,6 +177,7 @@ fun UvEditorCanvas(
             }
             .viewportPointerSteps(
                 onPrimaryPress = { info ->
+                    contextMenuPos = null
                     if (activeTool == UvToolKind.Select) {
                         marqueeStart = Offset(info.x, info.y)
                         marqueeEnd = Offset(info.x, info.y)
@@ -171,10 +186,16 @@ fun UvEditorCanvas(
                     }
                 },
                 onPrimaryClick = { x, y, shift ->
+                    contextMenuPos = null
                     marqueeStart = null
                     marqueeEnd = null
                     val uv = screenToUv(x, y)
                     interactions.onClickSelect(uv.x, uv.y, shift)
+                },
+                onSecondaryClick = { x, y ->
+                    if (contextMenuItems != null) {
+                        contextMenuPos = Offset(x, y)
+                    }
                 },
                 onPrimaryRelease = { x, y, wasDrag, shift ->
                     if (activeTool == UvToolKind.Select) {
@@ -262,7 +283,7 @@ fun UvEditorCanvas(
             }
 
             if (snapshot != null && snapshot.edgeCount > 0) {
-                drawUvEdges(snapshot, ox, oy, sc)
+                drawUvEdges(snapshot, ox, oy, sc, stretchOverlay = backdropMode == UvBackdropMode.Stretch)
             }
 
             val mStart = marqueeStart
@@ -276,6 +297,12 @@ fun UvEditorCanvas(
                     drawRect(UV_MARQUEE_FILL, Offset(left, top), Size(w, h))
                     drawRect(UV_MARQUEE_BORDER, Offset(left, top), Size(w, h), style = Stroke(width = 1.2f))
                 }
+            }
+        }
+        val menuAt = contextMenuPos
+        if (menuAt != null && contextMenuItems != null) {
+            Box(Modifier.offset { IntOffset(menuAt.x.roundToInt(), menuAt.y.roundToInt()) }) {
+                ActionBarPopupMenu(onDismiss = { contextMenuPos = null }, items = contextMenuItems(), preferAbove = false)
             }
         }
     }
@@ -292,7 +319,10 @@ private fun DrawScope.drawUvTileBackdrop(tx: Float, ty: Float, sc: Float, mode: 
                 dstSize = IntSize(sc.roundToInt().coerceAtLeast(1), sc.roundToInt().coerceAtLeast(1)),
                 filterQuality = FilterQuality.Medium,
             )
+        } else {
+            drawUvChecker(tx, ty, sc)
         }
+        UvBackdropMode.Stretch -> Unit
         UvBackdropMode.None -> Unit
     }
 }
@@ -318,21 +348,27 @@ private fun DrawScope.drawUvTileGrid(tx: Float, ty: Float, sc: Float, borderColo
     drawRect(borderColor, Offset(tx, ty), Size(sc, sc), style = Stroke(width = 1.2f))
 }
 
-private fun DrawScope.drawUvEdges(snapshot: UvOverlaySnapshot, ox: Float, oy: Float, sc: Float) {
+private fun DrawScope.drawUvEdges(snapshot: UvOverlaySnapshot, ox: Float, oy: Float, sc: Float, stretchOverlay: Boolean) {
     val pairs = snapshot.edgePairs
     val flags = snapshot.edgeFlags
     val count = snapshot.edgeCount
+    val avgLen = if (stretchOverlay && count > 0) computeMeanUvEdgeLength(pairs, count) else 1f
 
-    // Pass 1: regular edges, Pass 2: seams & selected islands on top for crisp readability.
+    // Pass 1: regular edges (or RizomUV-style stretch heatmap), Pass 2: seams & selected islands on top.
     for (e in 0 until count) {
         val f = flags[e].toInt()
         if ((f and (EditOverlayView.EDGE_SELECTED_BIT or EditOverlayView.EDGE_SEAM_BIT)) != 0) continue
         val o = e * UV_EDGE_FLOATS
+        val u0 = pairs[o]
+        val v0 = pairs[o + EDGE_IDX_V0]
+        val u1 = pairs[o + EDGE_IDX_U1]
+        val v1 = pairs[o + EDGE_IDX_V1]
+        val col = if (stretchOverlay) stretchEdgeColor(u1 - u0, v1 - v0, avgLen) else UV_EDGE_COLOR
         drawLine(
-            color = UV_EDGE_COLOR,
-            start = Offset(ox + pairs[o] * sc, oy + (1f - pairs[o + EDGE_IDX_V0]) * sc),
-            end = Offset(ox + pairs[o + EDGE_IDX_U1] * sc, oy + (1f - pairs[o + EDGE_IDX_V1]) * sc),
-            strokeWidth = 1f,
+            color = col,
+            start = Offset(ox + u0 * sc, oy + (1f - v0) * sc),
+            end = Offset(ox + u1 * sc, oy + (1f - v1) * sc),
+            strokeWidth = if (stretchOverlay) 1.5f else 1f,
         )
     }
     for (e in 0 until count) {
@@ -347,5 +383,27 @@ private fun DrawScope.drawUvEdges(snapshot: UvOverlaySnapshot, ox: Float, oy: Fl
             end = Offset(ox + pairs[o + EDGE_IDX_U1] * sc, oy + (1f - pairs[o + EDGE_IDX_V1]) * sc),
             strokeWidth = if (isSel) 1.8f else 1.5f,
         )
+    }
+}
+
+private fun computeMeanUvEdgeLength(pairs: FloatArray, count: Int): Float {
+    var sum = 0.0
+    for (e in 0 until count) {
+        val o = e * UV_EDGE_FLOATS
+        val du = (pairs[o + EDGE_IDX_U1] - pairs[o]).toDouble()
+        val dv = (pairs[o + EDGE_IDX_V1] - pairs[o + EDGE_IDX_V0]).toDouble()
+        sum += kotlin.math.hypot(du, dv)
+    }
+    return (sum / count.coerceAtLeast(1)).toFloat().coerceAtLeast(UV_STRETCH_EPS)
+}
+
+private fun stretchEdgeColor(du: Float, dv: Float, meanLen: Float): Color {
+    val len = kotlin.math.hypot(du.toDouble(), dv.toDouble()).toFloat()
+    val ratio = (len / meanLen).coerceIn(UV_STRETCH_RATIO_MIN, UV_STRETCH_RATIO_MAX)
+    val t = (kotlin.math.abs(ratio - 1f) / UV_STRETCH_DIV).coerceIn(0f, 1f)
+    return when {
+        t < UV_STRETCH_LOW_T -> UV_STRETCH_LOW_COLOR
+        t < UV_STRETCH_MID_T -> UV_STRETCH_MID_COLOR
+        else -> UV_STRETCH_HIGH_COLOR
     }
 }

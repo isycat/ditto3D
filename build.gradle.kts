@@ -2,9 +2,13 @@ import ditto.gradle.PlatformCodeCheck
 import io.gitlab.arturbosch.detekt.Detekt
 import io.gitlab.arturbosch.detekt.extensions.DetektExtension
 import org.gradle.api.tasks.testing.logging.TestExceptionFormat
+import org.jetbrains.kotlin.gradle.ExperimentalWasmDsl
+import org.jetbrains.kotlin.gradle.targets.wasm.d8.D8EnvSpec
+import org.jetbrains.kotlin.gradle.targets.wasm.d8.D8Plugin
 import org.jlleitschuh.gradle.ktlint.KtlintExtension
 
 plugins {
+    base
     alias(libs.plugins.kotlin.multiplatform) apply false
     alias(libs.plugins.kotlin.jvm) apply false
     alias(libs.plugins.kotlin.compose) apply false
@@ -104,10 +108,21 @@ subprojects {
     lint {
         dependsOn(tasks.named("ktlintCheck"), tasks.named("detekt"))
     }
+
+    @OptIn(ExperimentalWasmDsl::class)
+    plugins.withType<D8Plugin> {
+        the<D8EnvSpec>().installationDirectory.set(rootProject.layout.buildDirectory.dir("tools/d8"))
+    }
 }
 
-tasks.register("check") {
+val wasmCheck by tasks.registering {
     group = "verification"
-    description = "Runs unit tests, platform-code check, ktlint, and detekt across every module."
-    dependsOn(unitTests, lint)
+    description = "Compiles WebAssembly targets across multiplatform modules."
+    dependsOn(":ditto3d-core:compileKotlinWasmJs")
+}
+
+tasks.named("check") {
+    group = "verification"
+    description = "Runs unit tests, platform-code check, WebAssembly compilation, ktlint, and detekt across every module."
+    dependsOn(unitTests, lint, wasmCheck)
 }

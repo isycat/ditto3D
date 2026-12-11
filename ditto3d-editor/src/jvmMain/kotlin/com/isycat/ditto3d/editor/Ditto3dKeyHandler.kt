@@ -13,6 +13,7 @@ import com.isycat.ditto3d.core.GizmoMode
 import com.isycat.ditto3d.core.MacroMode
 import com.isycat.ditto3d.core.ModelToolMode
 import com.isycat.ditto3d.core.PaintToolKind
+import com.isycat.ditto3d.core.SelectToolKind
 import com.isycat.ditto3d.core.UvToolKind
 import com.isycat.ditto3d.viewport.PbrChannelSolo
 import toolkit.ui.TextFocus
@@ -49,6 +50,8 @@ private const val MIN_SCULPT_RADIUS = 0.05f
 private const val MAX_SCULPT_RADIUS = 3.0f
 private const val MIN_PAINT_RADIUS = 0.03f
 private const val MAX_PAINT_RADIUS = 2.5f
+private const val MIN_BRUSH_SELECT_PX = 8f
+private const val MAX_BRUSH_SELECT_PX = 200f
 
 private val AXIS_KEYS: Map<Key, Char> = mapOf(Key.X to 'X', Key.Y to 'Y', Key.Z to 'Z')
 
@@ -119,7 +122,14 @@ private fun handleShiftShortcut(doc: Ditto3dDocument, key: Key): Boolean = when 
 private fun handlePlainShortcut(doc: Ditto3dDocument, key: Key): Boolean = when {
     handleUvShortcut(doc, key) -> true
     handleBrushRadiusShortcut(doc, key) -> true
+    handleEditConnectKey(doc, key) -> true
     else -> handleModelPlainShortcut(doc, key)
+}
+
+private fun handleEditConnectKey(doc: Ditto3dDocument, key: Key): Boolean {
+    if (key != Key.J || doc.state.macroMode != MacroMode.Model || doc.state.toolMode != ModelToolMode.MeshEdit) return false
+    Ditto3dRound3Actions.connectVertices(doc)
+    return true
 }
 
 private fun handleUvShortcut(doc: Ditto3dDocument, key: Key): Boolean {
@@ -145,7 +155,13 @@ private fun handleBrushRadiusShortcut(doc: Ditto3dDocument, key: Key): Boolean {
         ModelToolMode.Paint -> true.also {
             doc.paint.updateBrush { it.copy(radius = (it.radius * factor).coerceIn(MIN_PAINT_RADIUS, MAX_PAINT_RADIUS)) }
         }
-        ModelToolMode.MeshEdit -> false
+        ModelToolMode.MeshEdit -> if (doc.state.selectTool == SelectToolKind.Circle) {
+            val next = (doc.state.viewportPrefs.brushSelectRadiusPx * factor).coerceIn(MIN_BRUSH_SELECT_PX, MAX_BRUSH_SELECT_PX)
+            doc.state = doc.state.copy(viewportPrefs = doc.state.viewportPrefs.copy(brushSelectRadiusPx = next))
+            true
+        } else {
+            false
+        }
     }
 }
 

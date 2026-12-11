@@ -8,6 +8,7 @@ import toolkit.ui.model.Edit
 internal fun Ditto3dDocument.attachMeshTexture(meshId: Long, tex: PbrTextureSet) {
     val list = listOf(tex)
     texturesByMesh = texturesByMesh + (meshId to list)
+    textureRevision++
     val cur = directMeshInputs
     if (cur.isNotEmpty()) {
         directMeshInputs = cur.map { input ->

@@ -11,6 +11,12 @@ val lwjglNatives = when {
     "mac" in hostOs -> "natives-macos"
     else -> "natives-linux"
 }
+val skikoRuntime = when {
+    "win" in hostOs -> libs.skiko.windows
+    "mac" in hostOs && ("aarch64" in hostArch || "arm64" in hostArch) -> libs.skiko.macos.arm64
+    "mac" in hostOs -> libs.skiko.macos.x64
+    else -> libs.skiko.linux
+}
 
 kotlin {
     jvmToolchain(libs.versions.jdk.get().toInt())
@@ -35,7 +41,7 @@ kotlin {
         }
         jvmTest.dependencies {
             implementation(kotlin("test"))
-            implementation(libs.skiko.windows)
+            implementation(skikoRuntime)
         }
     }
 }

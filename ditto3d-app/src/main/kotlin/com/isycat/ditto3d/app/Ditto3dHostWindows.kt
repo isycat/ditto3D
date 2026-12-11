@@ -17,6 +17,8 @@ import androidx.compose.ui.window.WindowPosition
 import androidx.compose.ui.window.WindowState
 import androidx.compose.ui.window.rememberWindowState
 import com.isycat.ditto3d.viewport.Ditto3dTheme
+import com.isycat.ditto3d.viewport.LocalMotion
+import com.isycat.ditto3d.viewport.Motion
 import com.isycat.editormodule.extension.EditorDocument
 import com.isycat.editormodule.frame.DetachedPanel
 import com.isycat.editormodule.frame.HOST_SHORTCUTS
@@ -32,7 +34,6 @@ import com.isycat.editormodule.host.hostSearchables
 import com.isycat.editormodule.host.hostTitle
 import toolkit.appshell.FileTypesOffer
 import toolkit.appshell.PreferencesPage
-import toolkit.appshell.PreferencesWindow
 import toolkit.appshell.SavePrompt
 import toolkit.text.loc
 import toolkit.ui.CustomTitleBar
@@ -72,6 +73,7 @@ fun Ditto3dHostWindows(
     windowState: WindowState,
     icon: Painter? = null,
     fileTypes: FileTypesOffer? = null,
+    motion: Motion? = null,
     main: @Composable AppWindowScope.() -> Unit = {},
 ) {
     var searching by remember { mutableStateOf(false) }
@@ -102,10 +104,11 @@ fun Ditto3dHostWindows(
                 search = search,
                 searching = searching,
                 fileTypes = fileTypes,
+                motion = motion,
                 onSearched = { searching = false },
             )
             if (state.preferencesOpen) {
-                val themedPages = remember(state, program) {
+                val pages = remember(state, program) {
                     hostPreferencesPages(state, program).map { page ->
                         PreferencesPage(
                             title = page.title,
@@ -117,8 +120,8 @@ fun Ditto3dHostWindows(
                         }
                     }
                 }
-                PreferencesWindow(
-                    pages = themedPages,
+                Ditto3dPreferencesWindow(
+                    pages = pages,
                     icon = icon,
                     focusable = !OffScreen.running,
                     onClose = { state.preferencesOpen = false },
@@ -142,7 +145,7 @@ fun Ditto3dHostWindows(
                 title = panel.title.loc,
                 icon = panelIcon,
             ) {
-                CompositionLocalProvider(LocalCommandFailures provides state.log.failures) {
+                CompositionLocalProvider(LocalCommandFailures provides state.log.failures, LocalMotion provides motion) {
                     Ditto3dTheme {
                         panel.panel.Content(state.panelPlace, androidx.compose.ui.Modifier)
                     }
@@ -174,6 +177,7 @@ fun Ditto3dHostWindows(
                     search = search,
                     searching = searching,
                     fileTypes = null,
+                    motion = motion,
                     onSearched = { searching = false },
                 )
             }
@@ -190,6 +194,7 @@ private fun AppWindowScope.Ditto3dHostFrame(
     search: () -> Unit,
     searching: Boolean,
     fileTypes: FileTypesOffer?,
+    motion: Motion?,
     onSearched: () -> Unit,
 ) {
     val frame = window
@@ -239,7 +244,7 @@ private fun AppWindowScope.Ditto3dHostFrame(
         onDispose { frame.removeWindowListener(opener) }
     }
 
-    CompositionLocalProvider(LocalCommandFailures provides state.log.failures) {
+    CompositionLocalProvider(LocalCommandFailures provides state.log.failures, LocalMotion provides motion) {
         EditorTheme {
             Ditto3dTheme {
                 TitleBar(Theme.colors.header)

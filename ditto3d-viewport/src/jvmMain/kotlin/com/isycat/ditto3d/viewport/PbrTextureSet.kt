@@ -15,14 +15,18 @@ enum class PbrChannelSolo {
     Emissive,
 }
 
-class Texture2D(val width: Int, val height: Int, val pixels: IntArray, var revision: Long = 0L) {
+class Texture2D(val width: Int, val height: Int, val pixels: IntArray, initialRevision: Long = 0L) {
+    @Volatile
+    var revision: Long = initialRevision
+        private set
+
     private var dirtyX0: Int = 0
     private var dirtyY0: Int = 0
     private var dirtyX1: Int = width
     private var dirtyY1: Int = height
     private var hasPartialDirty: Boolean = false
 
-    fun bumpRevision() {
+    fun bumpRevision(): Unit = synchronized(this) {
         hasPartialDirty = false
         dirtyX0 = 0
         dirtyY0 = 0
@@ -31,7 +35,7 @@ class Texture2D(val width: Int, val height: Int, val pixels: IntArray, var revis
         revision++
     }
 
-    fun markDirtyRect(x: Int, y: Int, w: Int, h: Int) {
+    fun markDirtyRect(x: Int, y: Int, w: Int, h: Int): Unit = synchronized(this) {
         val x0 = x.coerceIn(0, width)
         val y0 = y.coerceIn(0, height)
         val x1 = (x + w).coerceIn(x0, width)
@@ -52,7 +56,7 @@ class Texture2D(val width: Int, val height: Int, val pixels: IntArray, var revis
         revision++
     }
 
-    fun consumeDirtyRect(): IntArray? {
+    fun consumeDirtyRect(): IntArray? = synchronized(this) {
         if (!hasPartialDirty) return null
         hasPartialDirty = false
         val dw = dirtyX1 - dirtyX0
@@ -63,6 +67,20 @@ class Texture2D(val width: Int, val height: Int, val pixels: IntArray, var revis
         } else {
             null
         }
+    }
+
+    internal fun consumeRevisionAndDirty(): Pair<Long, IntArray?> = synchronized(this) {
+        val rev = revision
+        val rect = if (!hasPartialDirty) {
+            null
+        } else {
+            hasPartialDirty = false
+            val dw = dirtyX1 - dirtyX0
+            val dh = dirtyY1 - dirtyY0
+            val isSubRect = dw < width || dh < height
+            if (dw > 0 && dh > 0 && isSubRect) intArrayOf(dirtyX0, dirtyY0, dw, dh) else null
+        }
+        rev to rect
     }
 
     fun sampleArgb(u: Float, v: Float): Int {

@@ -103,7 +103,7 @@ private class OptionsBuilder {
     private fun consumeFlag(arg: String): Boolean = when (arg) {
         "--smoke" -> true.also { smoke = true }
         "--new-scene" -> true.also { newScene = true }
-        "--open-mat" -> true.also { openMaterial = true }
+        "--open-mat", "--open-material" -> true.also { openMaterial = true }
         "--sculpt-demo" -> true.also { sculptDemo = true }
         "--off-screen" -> true.also {
             offScreen = true
@@ -112,25 +112,52 @@ private class OptionsBuilder {
         else -> false
     }
 
-    private fun consumeValueOption(args: Array<String>, index: Int, arg: String): Int = when (arg) {
-        "--mode" -> 2.also { mode = requireArg(args, index + 1, "--mode requires a mode name") }
-        "--quit-after" -> 2.also {
-            val value = requireArg(args, index + 1, "--quit-after requires seconds")
+    private fun consumeValueOption(args: Array<String>, index: Int, arg: String): Int {
+        val eqIdx = arg.indexOf('=')
+        if (eqIdx > 0 && arg.startsWith("--")) {
+            val key = arg.substring(0, eqIdx)
+            val value = arg.substring(eqIdx + 1)
+            if (applyKeyValue(key, value)) return 1
+        }
+        return when (arg) {
+            "--mode" -> 2.also { mode = requireArg(args, index + 1, "--mode requires a mode name") }
+            "--quit-after" -> 2.also {
+                val value = requireArg(args, index + 1, "--quit-after requires seconds")
+                quitAfterSeconds = value.toDouble()
+                forward += arg
+                forward += value
+            }
+            "--write-splash" -> 2.also { writeSplashDir = Path.of(requireArg(args, index + 1, "--write-splash requires a directory")) }
+            "--open" -> 2.also {
+                val value = requireArg(args, index + 1, "--open requires a file path")
+                openFile = Path.of(value)
+                forward += value
+            }
+            "--capture" -> 2.also { captureFile = Path.of(requireArg(args, index + 1, "--capture requires an output PNG path")) }
+            "--ui-capture" -> 2.also { uiCaptureFile = Path.of(requireArg(args, index + 1, "--ui-capture requires an output PNG path")) }
+            "--width" -> 2.also { width = requireArg(args, index + 1, "--width requires an integer").toInt() }
+            "--height" -> 2.also { height = requireArg(args, index + 1, "--height requires an integer").toInt() }
+            else -> 1.also { consumePositional(arg) }
+        }
+    }
+
+    private fun applyKeyValue(key: String, value: String): Boolean = when (key) {
+        "--mode" -> true.also { mode = value }
+        "--quit-after" -> true.also {
             quitAfterSeconds = value.toDouble()
-            forward += arg
+            forward += key
             forward += value
         }
-        "--write-splash" -> 2.also { writeSplashDir = Path.of(requireArg(args, index + 1, "--write-splash requires a directory")) }
-        "--open" -> 2.also {
-            val value = requireArg(args, index + 1, "--open requires a file path")
+        "--write-splash" -> true.also { writeSplashDir = Path.of(value) }
+        "--open" -> true.also {
             openFile = Path.of(value)
             forward += value
         }
-        "--capture" -> 2.also { captureFile = Path.of(requireArg(args, index + 1, "--capture requires an output PNG path")) }
-        "--ui-capture" -> 2.also { uiCaptureFile = Path.of(requireArg(args, index + 1, "--ui-capture requires an output PNG path")) }
-        "--width" -> 2.also { width = requireArg(args, index + 1, "--width requires an integer").toInt() }
-        "--height" -> 2.also { height = requireArg(args, index + 1, "--height requires an integer").toInt() }
-        else -> 1.also { consumePositional(arg) }
+        "--capture" -> true.also { captureFile = Path.of(value) }
+        "--ui-capture" -> true.also { uiCaptureFile = Path.of(value) }
+        "--width" -> true.also { width = value.toInt() }
+        "--height" -> true.also { height = value.toInt() }
+        else -> false
     }
 
     private fun consumePositional(arg: String) {
@@ -405,7 +432,7 @@ object HeadlessCli {
                     is Ditto3dDocument ->
                         front.hasRenderedFrame &&
                             (front.state.macroMode != MacroMode.Uv || front.uvBitmap != null)
-                    is DittoMatDocument -> front.previewBitmap != null
+                    is DittoMatDocument -> front.hasRenderedFrame
                     else -> false
                 }
                 if (ready) break

@@ -57,6 +57,7 @@ internal object Ditto3dBlenderMenus {
             MenuItem("Smooth Vertices") { doc.actions.applyModifier("smooth") },
             MenuItem("Laplacian Smooth") { Ditto3dBlenderDispatcher.runTopologyAction(doc, "laplacian-smooth") },
             MenuItem("Rip Vertices", shortcut = "V") { Ditto3dRound2Actions.runEditOp(doc, "rip") },
+            MenuItem("Connect Vertices", shortcut = "J") { Ditto3dRound3Actions.connectVertices(doc) },
             MenuItem("Dissolve Vertices", shortcut = "Ctrl+X") { doc.actions.dissolveActive() },
         ),
     )
@@ -124,6 +125,9 @@ internal object Ditto3dBlenderMenus {
         children = listOf(
             MenuItem("Split Selection", shortcut = "Y") { Ditto3dBlenderDispatcher.runTopologyAction(doc, "split") },
             MenuItem("Bisect Plane") { Ditto3dRound2Actions.runEditOp(doc, "bisect") },
+            MenuItem("Boolean Cut") { Ditto3dRound3Actions.booleanWithOther(doc, op = 1) },
+            MenuItem("Boolean Union") { Ditto3dRound3Actions.booleanWithOther(doc, op = 0) },
+            MenuItem("Boolean Intersect") { Ditto3dRound3Actions.booleanWithOther(doc, op = 2) },
             MenuItem("Symmetrize (X)") { Ditto3dBlenderDispatcher.runTopologyAction(doc, "symmetrize") },
             MenuItem("Snap to Symmetry (X)") { Ditto3dBlenderDispatcher.runTopologyAction(doc, "snap-sym") },
             MenuItem("Convex Hull") { Ditto3dBlenderDispatcher.runTopologyAction(doc, "convex-hull") },

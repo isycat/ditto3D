@@ -51,7 +51,6 @@ internal class Ditto3dPaintController(internal val doc: Ditto3dDocument) {
     private val reusableTextures = HashMap<Long, PbrTextureSet>()
     private val packBuffers = HashMap<Long, PackStagingBuffers>()
     private val cachedMaterialMaps = HashMap<String, NativePbrMapBuffers>()
-    private val uvTopologyKey = HashMap<Long, Pair<Long, Int>>()
     private val mapArena: Arena = Arena.ofAuto()
     internal val fillConfigs = mutableStateMapOf<Int, FillLayerConfig>()
     internal val customChannels = mutableStateListOf<String>()
@@ -61,22 +60,14 @@ internal class Ditto3dPaintController(internal val doc: Ditto3dDocument) {
     fun fillConfigFor(layerId: Int): FillLayerConfig = fillConfigs[layerId] ?: FillLayerConfig()
 
     fun ensureStackSync(scene: DittoScene, meshId: Long): DittoSceneMaterialStack {
-        // Re-unwrap automatically when UV0 is missing OR after Dyntopo/Edit topology changes
-        // so sculpted triangles never inherit stale/zero UVs and painting stays 1:1 aligned.
-        val srvBefore = scene.surface.syncSurfaceRenderView(meshId)
-        val topoKey = srvBefore.generations.topology to srvBefore.triCount
-        val prevKey = uvTopologyKey[meshId]
-        val needsUnwrap = scene.surface.syncUvOverlay(meshId).edgeCount == 0 ||
-            (prevKey != null && prevKey != topoKey)
-        if (needsUnwrap) {
+        // Auto-unwrap only when UV0 is completely missing; Dyntopo preserves exact Corner UV0 so
+        // sculpting never wipes an existing paintjob.
+        if (scene.surface.syncUvOverlay(meshId).edgeCount == 0) {
             scene.uv.smartProject(meshId, angleLimitRad = SMART_ANGLE_RAD, margin = SMART_MARGIN)
             val srvAfter = scene.surface.syncSurfaceRenderView(meshId)
-            uvTopologyKey[meshId] = srvAfter.generations.topology to srvAfter.triCount
             doc.directMeshInputs = doc.directMeshInputs.map { input ->
                 if (input.id == meshId) input.copy(surfaceView = srvAfter) else input
             }
-        } else if (prevKey == null) {
-            uvTopologyKey[meshId] = topoKey
         }
         return stacks.getOrPut(meshId) {
             val stack = scene.studio.createMaterialStack(PAINT_TEX_SIZE, PAINT_TEX_SIZE)

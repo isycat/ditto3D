@@ -31,5 +31,5 @@ class Ditto3dDocumentType : FileDocumentType {
     }
 
     override fun new(context: DocumentContext): EditorDocument =
-        Ditto3dDocument.createEmpty(context).also { it.loadInitialPrimitive("icosphere") }
+        Ditto3dDocument.createEmpty(context).also { it.loadInitialPrimitive("quadsphere") }
 }

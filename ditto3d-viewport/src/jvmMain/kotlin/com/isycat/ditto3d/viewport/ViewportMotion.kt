@@ -58,14 +58,16 @@ fun FlyEachFrame(
     onFlightEnd: () -> Unit = {},
 ) {
     val activeMotion = motion ?: return
-    val focused = LocalWindowInfo.current.isWindowFocused
-    LaunchedEffect(activeMotion, focused) {
-        if (!focused) return@LaunchedEffect
+    val windowFocused = LocalWindowInfo.current.isWindowFocused
+    LaunchedEffect(activeMotion, windowFocused) {
         snapshotFlow { activeMotion.input.moving }.collectLatest { moving ->
             if (!moving) {
                 onFlightEnd()
                 return@collectLatest
             }
+            val appActive = windowFocused ||
+                java.awt.KeyboardFocusManager.getCurrentKeyboardFocusManager().activeWindow != null
+            if (!appActive) return@collectLatest
             val pivot = findPivot()
             var last = withFrameNanos { it }
             while (true) {

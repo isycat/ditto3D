@@ -28,8 +28,10 @@ import org.lwjgl.opengl.GL11.GL_DEPTH_BUFFER_BIT
 import org.lwjgl.opengl.GL11.GL_DEPTH_TEST
 import org.lwjgl.opengl.GL11.GL_FLOAT
 import org.lwjgl.opengl.GL11.GL_LINEAR
+import org.lwjgl.opengl.GL11.GL_NEAREST
 import org.lwjgl.opengl.GL11.GL_ONE_MINUS_SRC_ALPHA
 import org.lwjgl.opengl.GL11.GL_POLYGON_OFFSET_FILL
+import org.lwjgl.opengl.GL11.GL_RED
 import org.lwjgl.opengl.GL11.GL_REPEAT
 import org.lwjgl.opengl.GL11.GL_RGBA8
 import org.lwjgl.opengl.GL11.GL_SHORT
@@ -45,6 +47,7 @@ import org.lwjgl.opengl.GL11.GL_UNSIGNED_INT
 import org.lwjgl.opengl.GL11.glBindTexture
 import org.lwjgl.opengl.GL11.glBlendFunc
 import org.lwjgl.opengl.GL11.glClear
+import org.lwjgl.opengl.GL11.glClearColor
 import org.lwjgl.opengl.GL11.glDeleteTextures
 import org.lwjgl.opengl.GL11.glDepthMask
 import org.lwjgl.opengl.GL11.glDisable
@@ -52,12 +55,14 @@ import org.lwjgl.opengl.GL11.glDrawArrays
 import org.lwjgl.opengl.GL11.glDrawElements
 import org.lwjgl.opengl.GL11.glEnable
 import org.lwjgl.opengl.GL11.glGenTextures
+import org.lwjgl.opengl.GL11.glGetInteger
 import org.lwjgl.opengl.GL11.glPolygonOffset
 import org.lwjgl.opengl.GL11.glTexImage2D
 import org.lwjgl.opengl.GL11.glTexParameteri
 import org.lwjgl.opengl.GL11.glTexSubImage2D
 import org.lwjgl.opengl.GL11.glViewport
 import org.lwjgl.opengl.GL12.GL_BGRA
+import org.lwjgl.opengl.GL12.GL_CLAMP_TO_EDGE
 import org.lwjgl.opengl.GL13.GL_TEXTURE0
 import org.lwjgl.opengl.GL13.GL_TEXTURE1
 import org.lwjgl.opengl.GL13.GL_TEXTURE2
@@ -86,7 +91,9 @@ import org.lwjgl.opengl.GL30.GL_COLOR_ATTACHMENT0
 import org.lwjgl.opengl.GL30.GL_DEPTH24_STENCIL8
 import org.lwjgl.opengl.GL30.GL_DEPTH_STENCIL_ATTACHMENT
 import org.lwjgl.opengl.GL30.GL_FRAMEBUFFER
+import org.lwjgl.opengl.GL30.GL_FRAMEBUFFER_BINDING
 import org.lwjgl.opengl.GL30.GL_FRAMEBUFFER_COMPLETE
+import org.lwjgl.opengl.GL30.GL_R8
 import org.lwjgl.opengl.GL30.GL_RENDERBUFFER
 import org.lwjgl.opengl.GL30.glBindFramebuffer
 import org.lwjgl.opengl.GL30.glBindRenderbuffer
@@ -96,6 +103,7 @@ import org.lwjgl.opengl.GL30.glDeleteFramebuffers
 import org.lwjgl.opengl.GL30.glDeleteRenderbuffers
 import org.lwjgl.opengl.GL30.glDeleteVertexArrays
 import org.lwjgl.opengl.GL30.glFramebufferRenderbuffer
+import org.lwjgl.opengl.GL30.glFramebufferTexture2D
 import org.lwjgl.opengl.GL30.glGenFramebuffers
 import org.lwjgl.opengl.GL30.glGenRenderbuffers
 import org.lwjgl.opengl.GL30.glGenVertexArrays
@@ -125,6 +133,7 @@ data class ViewportRenderRequest(
     val inSubEdit: Boolean = false,
     val gizmoOrigin: Vec3? = null,
     val channelSolo: PbrChannelSolo = PbrChannelSolo.Lit,
+    val showMaterialBumps: Boolean = true,
     val sculptCursor: SculptCursorState? = null,
     val symmetryOverlay: SymmetryPlaneOverlay? = null,
 )
@@ -146,14 +155,22 @@ class GpuViewportRenderer : AutoCloseable {
     private var depthRbo: Int = 0
     private var fbWidth: Int = 0
     private var fbHeight: Int = 0
+    private var outlineFbo: Int = 0
+    private var outlineMaskTex: Int = 0
+    private var outlineWidth: Int = 0
+    private var outlineHeight: Int = 0
     private val pboReadback = AsyncPboReadback()
 
     private var backdropProg: Int = 0
     private var meshProg: Int = 0
     private var gridProg: Int = 0
+    private var outlineMaskProg: Int = 0
+    private var outlineCompProg: Int = 0
     private var backdropUniforms: BackdropUniforms? = null
     private var meshUniforms: MeshUniforms? = null
     private var gridUniforms: GridUniforms? = null
+    private var outlineMaskViewProj: Int = -1
+    private var outlineCompUniforms: OutlineCompUniforms? = null
     private var emptyVao: Int = 0
     private val overlays = GpuOverlayRenderer()
 
@@ -186,18 +203,22 @@ class GpuViewportRenderer : AutoCloseable {
     private class MeshUniforms(program: Int) {
         val viewProj: Int = glGetUniformLocation(program, "uViewProj")
         val cameraViewDir: Int = glGetUniformLocation(program, "uCameraViewDir")
-        val accentColor: Int = glGetUniformLocation(program, "uAccentColor")
         val shadingMode: Int = glGetUniformLocation(program, "uShadingMode")
         val channelSolo: Int = glGetUniformLocation(program, "uChannelSolo")
         val baseColorTex: Int = glGetUniformLocation(program, "uBaseColorTex")
         val aormTex: Int = glGetUniformLocation(program, "uAormTex")
         val emissiveTex: Int = glGetUniformLocation(program, "uEmissiveTex")
         val normalTex: Int = glGetUniformLocation(program, "uNormalTex")
-        val selected: Int = glGetUniformLocation(program, "uSelected")
         val hasBaseColor: Int = glGetUniformLocation(program, "uHasBaseColor")
         val hasAorm: Int = glGetUniformLocation(program, "uHasAorm")
         val hasEmissive: Int = glGetUniformLocation(program, "uHasEmissive")
         val hasNormal: Int = glGetUniformLocation(program, "uHasNormal")
+    }
+
+    private class OutlineCompUniforms(program: Int) {
+        val maskTex: Int = glGetUniformLocation(program, "uMaskTex")
+        val texelSize: Int = glGetUniformLocation(program, "uTexelSize")
+        val outlineColor: Int = glGetUniformLocation(program, "uOutlineColor")
     }
 
     private class GridUniforms(program: Int) {
@@ -282,6 +303,9 @@ class GpuViewportRenderer : AutoCloseable {
         drawBackdrop()
         drawMeshes(req, viewProj, syncLock)
         if (req.showGrid) drawGroundGrid(req.camera, w, h, viewProj)
+        if (!req.inSubEdit && req.shading != ShadingMode.Wireframe) {
+            drawSelectedOutlines(req, w, h, viewProj, syncLock)
+        }
         overlays.draw(req, viewProj, syncLock)
     }
 
@@ -302,9 +326,13 @@ class GpuViewportRenderer : AutoCloseable {
         backdropProg = GpuViewportShaders.compileProgram(GpuViewportShaders.BACKDROP_VERT, GpuViewportShaders.BACKDROP_FRAG)
         meshProg = GpuViewportShaders.compileProgram(GpuViewportShaders.MESH_VERT, GpuViewportShaders.MESH_FRAG)
         gridProg = GpuViewportShaders.compileProgram(GpuViewportShaders.GRID_VERT, GpuViewportShaders.GRID_FRAG)
+        outlineMaskProg = GpuViewportShaders.compileProgram(GpuViewportShaders.OUTLINE_MASK_VERT, GpuViewportShaders.OUTLINE_MASK_FRAG)
+        outlineCompProg = GpuViewportShaders.compileProgram(GpuViewportShaders.BACKDROP_VERT, GpuViewportShaders.OUTLINE_COMP_FRAG)
         backdropUniforms = BackdropUniforms(backdropProg)
         meshUniforms = MeshUniforms(meshProg)
         gridUniforms = GridUniforms(gridProg)
+        outlineMaskViewProj = glGetUniformLocation(outlineMaskProg, "uViewProj")
+        outlineCompUniforms = OutlineCompUniforms(outlineCompProg)
         emptyVao = glGenVertexArrays()
         overlays.init()
     }
@@ -387,9 +415,7 @@ class GpuViewportRenderer : AutoCloseable {
         glUseProgram(meshProg)
         glUniformMatrix4fv(u.viewProj, false, viewProj)
         val facing = req.camera.facing()
-        val accent = Ditto3dTheme.colors.accent
         glUniform3f(u.cameraViewDir, facing.x, facing.y, facing.z)
-        glUniform3f(u.accentColor, accent.red, accent.green, accent.blue)
         glUniform1i(u.shadingMode, req.shading.ordinal)
         glUniform1i(u.channelSolo, req.channelSolo.ordinal)
         glUniform1i(u.baseColorTex, 0)
@@ -401,11 +427,10 @@ class GpuViewportRenderer : AutoCloseable {
             val view = mesh.surfaceView
             if (view.vertexCount <= 0 || view.triCount <= 0) continue
             val entry = syncMeshBuffers(mesh.id, view, syncLock)
-            glUniform1i(u.selected, if (mesh.selected) 1 else 0)
             glBindVertexArray(entry.vao)
             for (run in entry.meta.runs) {
                 val tex = mesh.textureForSlot(run.slot)
-                bindSlotTextures(tex, u.hasBaseColor, u.hasAorm, u.hasEmissive, u.hasNormal)
+                bindSlotTextures(tex, req.showMaterialBumps, u)
                 glDrawElements(GL_TRIANGLES, run.indexCount, GL_UNSIGNED_INT, run.byteOffset)
             }
         }
@@ -414,28 +439,90 @@ class GpuViewportRenderer : AutoCloseable {
         glDepthMask(true)
     }
 
-    private fun bindSlotTextures(tex: PbrTextureSet, locBc: Int, locAorm: Int, locEm: Int, locNorm: Int) {
+    private fun ensureOutlineFramebuffer(w: Int, h: Int) {
+        if (outlineWidth == w && outlineHeight == h && outlineFbo != 0) return
+        if (outlineFbo != 0) {
+            glDeleteFramebuffers(outlineFbo)
+            glDeleteTextures(outlineMaskTex)
+        }
+        outlineFbo = glGenFramebuffers()
+        outlineMaskTex = glGenTextures()
+        glBindTexture(GL_TEXTURE_2D, outlineMaskTex)
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE)
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE)
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST)
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST)
+        glTexImage2D(GL_TEXTURE_2D, 0, GL_R8, w, h, 0, GL_RED, GL_UNSIGNED_BYTE, 0L)
+        glBindFramebuffer(GL_FRAMEBUFFER, outlineFbo)
+        glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, outlineMaskTex, 0)
+        check(glCheckFramebufferStatus(GL_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE) { "Incomplete outline FBO" }
+        outlineWidth = w
+        outlineHeight = h
+    }
+
+    private fun drawSelectedOutlines(req: ViewportRenderRequest, w: Int, h: Int, viewProj: FloatArray, syncLock: ReentrantLock?) {
+        val selected = req.meshes.filter { it.selected && it.surfaceView.vertexCount > 0 && it.surfaceView.triCount > 0 }
+        if (selected.isEmpty()) return
+        val comp = outlineCompUniforms ?: return
+        val prevFbo = glGetInteger(GL_FRAMEBUFFER_BINDING)
+        ensureOutlineFramebuffer(w, h)
+        glBindFramebuffer(GL_FRAMEBUFFER, outlineFbo)
+        glViewport(0, 0, w, h)
+        glDisable(GL_DEPTH_TEST)
+        glDepthMask(false)
+        glDisable(GL_BLEND)
+        glClearColor(0f, 0f, 0f, 0f)
+        glClear(GL_COLOR_BUFFER_BIT)
+        glUseProgram(outlineMaskProg)
+        glUniformMatrix4fv(outlineMaskViewProj, false, viewProj)
+        for (mesh in selected) {
+            val entry = syncMeshBuffers(mesh.id, mesh.surfaceView, syncLock)
+            glBindVertexArray(entry.vao)
+            for (run in entry.meta.runs) {
+                glDrawElements(GL_TRIANGLES, run.indexCount, GL_UNSIGNED_INT, run.byteOffset)
+            }
+        }
+
+        glBindFramebuffer(GL_FRAMEBUFFER, prevFbo)
+        glViewport(0, 0, w, h)
+        glEnable(GL_BLEND)
+        glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA)
+        glUseProgram(outlineCompProg)
+        glActiveTexture(GL_TEXTURE0)
+        glBindTexture(GL_TEXTURE_2D, outlineMaskTex)
+        val accent = Ditto3dTheme.colors.accent
+        glUniform1i(comp.maskTex, 0)
+        glUniform2f(comp.texelSize, 1f / w.toFloat(), 1f / h.toFloat())
+        glUniform3f(comp.outlineColor, accent.red, accent.green, accent.blue)
+        glBindVertexArray(emptyVao)
+        glDrawArrays(GL_TRIANGLES, 0, FULLSCREEN_TRI_VERTS)
+        glBindVertexArray(0)
+        glDisable(GL_BLEND)
+        glDepthMask(true)
+    }
+
+    private fun bindSlotTextures(tex: PbrTextureSet, showBumps: Boolean, u: MeshUniforms) {
         // Activate each texture unit BEFORE uploadTexture so glBindTexture inside uploadTexture
         // never overwrites the previously bound unit (e.g. binding AORM onto GL_TEXTURE0 BaseColor).
         glActiveTexture(GL_TEXTURE0)
         val bcId = tex.baseColor?.let(::uploadTexture) ?: 0
         glBindTexture(GL_TEXTURE_2D, bcId)
-        glUniform1i(locBc, if (bcId != 0) 1 else 0)
+        glUniform1i(u.hasBaseColor, if (bcId != 0) 1 else 0)
 
         glActiveTexture(GL_TEXTURE1)
         val aormId = tex.aorm?.let(::uploadTexture) ?: 0
         glBindTexture(GL_TEXTURE_2D, aormId)
-        glUniform1i(locAorm, if (aormId != 0) 1 else 0)
+        glUniform1i(u.hasAorm, if (aormId != 0) 1 else 0)
 
         glActiveTexture(GL_TEXTURE2)
         val emId = tex.emissive?.let(::uploadTexture) ?: 0
         glBindTexture(GL_TEXTURE_2D, emId)
-        glUniform1i(locEm, if (emId != 0) 1 else 0)
+        glUniform1i(u.hasEmissive, if (emId != 0) 1 else 0)
 
         glActiveTexture(GL_TEXTURE3)
-        val normId = tex.normal?.let(::uploadTexture) ?: 0
+        val normId = if (showBumps) tex.normal?.let(::uploadTexture) ?: 0 else 0
         glBindTexture(GL_TEXTURE_2D, normId)
-        glUniform1i(locNorm, if (normId != 0) 1 else 0)
+        glUniform1i(u.hasNormal, if (normId != 0) 1 else 0)
     }
 
     private fun ensureUploadBuffer(capacityInts: Int): IntBuffer {
@@ -471,7 +558,7 @@ class GpuViewportRenderer : AutoCloseable {
         if (existing != null && existing.width == tex.width && existing.height == tex.height) {
             if (existing.uploadedRevision == tex.revision) return existing.glId
             glBindTexture(GL_TEXTURE_2D, existing.glId)
-            val dirty = tex.consumeDirtyRect()
+            val (rev, dirty) = tex.consumeRevisionAndDirty()
             if (dirty != null) {
                 val dx = dirty[0]
                 val dy = dirty[1]
@@ -483,10 +570,10 @@ class GpuViewportRenderer : AutoCloseable {
                 val buf = stagedUploadBuffer(tex.pixels)
                 glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, tex.width, tex.height, GL_BGRA, GL_UNSIGNED_BYTE, buf)
             }
-            existing.uploadedRevision = tex.revision
+            existing.uploadedRevision = rev
             return existing.glId
         }
-        tex.consumeDirtyRect()
+        val (rev, _) = tex.consumeRevisionAndDirty()
         val id = existing?.glId ?: glGenTextures()
         glBindTexture(GL_TEXTURE_2D, id)
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_REPEAT)
@@ -495,7 +582,7 @@ class GpuViewportRenderer : AutoCloseable {
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR)
         val buf = stagedUploadBuffer(tex.pixels)
         glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, tex.width, tex.height, 0, GL_BGRA, GL_UNSIGNED_BYTE, buf)
-        textureCache[tex] = GpuTexEntry(id, tex.revision, tex.width, tex.height)
+        textureCache[tex] = GpuTexEntry(id, rev, tex.width, tex.height)
         return id
     }
 
@@ -704,11 +791,21 @@ class GpuViewportRenderer : AutoCloseable {
             colorRbo = 0
             depthRbo = 0
         }
+        if (outlineFbo != 0) {
+            glDeleteFramebuffers(outlineFbo)
+            if (outlineMaskTex != 0) glDeleteTextures(outlineMaskTex)
+            outlineFbo = 0
+            outlineMaskTex = 0
+            outlineWidth = 0
+            outlineHeight = 0
+        }
         glDeleteVertexArrays(emptyVao)
         overlays.release()
         glDeleteProgram(backdropProg)
         glDeleteProgram(meshProg)
         glDeleteProgram(gridProg)
+        glDeleteProgram(outlineMaskProg)
+        glDeleteProgram(outlineCompProg)
     }
 
     private companion object {
@@ -736,8 +833,8 @@ class GpuViewportRenderer : AutoCloseable {
         const val GRID_LINES_HALF = 40f
         const val GRID_LEVEL_MIN = 0.02
         const val GRID_GRAZING_EPS = 1e-6f
-        const val POLY_OFFSET_FACTOR = 1.0f
-        const val POLY_OFFSET_UNITS = 1.0f
+        const val POLY_OFFSET_FACTOR = 2.0f
+        const val POLY_OFFSET_UNITS = 2.0f
         const val NORMAL_TEX_UNIT = 3
         const val WIRE_KEY_SEED = 17L
         const val WIRE_KEY_PRIME = 31L

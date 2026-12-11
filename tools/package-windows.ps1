@@ -31,7 +31,9 @@ $options = @(
     ForEach-Object { $_ -replace '\$APPDIR', '$HOME\app' }
 )
 
-$launchLines = @($options) + @('-cp', '$HOME\app\*', "main=$main")
+$mainJar = ($cfg | Where-Object { $_ -like 'app.mainjar=*' } | Select-Object -First 1) -replace '^app\.mainjar=', '' -replace '\$APPDIR[\\/]', ''
+$classpath = if ($mainJar) { "`$HOME\app\$mainJar;`$HOME\app\*" } else { '$HOME\app\*' }
+$launchLines = @($options) + @('-cp', $classpath, "main=$main")
 
 $outDir = Split-Path -Parent (Resolve-Path -LiteralPath (Split-Path -Parent $Out) -ErrorAction SilentlyContinue)
 if (-not $outDir) {

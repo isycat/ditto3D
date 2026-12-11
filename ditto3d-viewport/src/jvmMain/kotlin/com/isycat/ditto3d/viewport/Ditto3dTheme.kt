@@ -1,8 +1,12 @@
 package com.isycat.ditto3d.viewport
 
+import androidx.compose.foundation.LocalScrollbarStyle
+import androidx.compose.foundation.ScrollbarStyle
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.unit.dp
 import toolkit.ui.EditorColors
 import toolkit.ui.LocalColors
 
@@ -43,5 +47,16 @@ object Ditto3dTheme {
 
 @Composable
 fun Ditto3dTheme(content: @Composable () -> Unit) {
-    CompositionLocalProvider(LocalColors provides Ditto3dTheme.colors, content = content)
+    CompositionLocalProvider(
+        LocalColors provides Ditto3dTheme.colors,
+        LocalScrollbarStyle provides ScrollbarStyle(
+            minimalHeight = 24.dp,
+            thickness = 6.dp,
+            shape = RoundedCornerShape(3.dp),
+            hoverDurationMillis = 150,
+            unhoverColor = Ditto3dTheme.colors.borderStrong,
+            hoverColor = Ditto3dTheme.colors.textMuted,
+        ),
+        content = content,
+    )
 }

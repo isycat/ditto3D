@@ -264,7 +264,9 @@ internal fun SharedViewportArea(doc: Ditto3dDocument, showHandles: Boolean, show
         else -> LeftDragMode.Orbit
     }
     val active = doc.state.activeObject()
-    val statsHud = if (active != null) {
+    val statsHud = if (doc.state.macroMode == MacroMode.Uv) {
+        ""
+    } else if (active != null) {
         "${NumberFormatter.count(active.vertexCount)} v · " +
             "${NumberFormatter.count(active.triangleCount)} t"
     } else if (doc.state.stats.objectCount > 0) {
@@ -280,6 +282,7 @@ internal fun SharedViewportArea(doc: Ditto3dDocument, showHandles: Boolean, show
             directViewport = doc.directViewport,
             camera = doc.camera,
             leftDragMode = leftDragMode,
+            brushSelectRadiusPx = prefs.brushSelectRadiusPx,
             headsUpText = doc.liveHeadsUp,
             headsUpNote = doc.liveHeadsUpNote,
             announcement = doc.announcement,
@@ -433,6 +436,9 @@ private fun meshEditContextMenu(doc: Ditto3dDocument): List<MenuItem> {
                 label = Ditto3dStrings.actionMenuAdd(),
                 children = listOf(
                     MenuItem(Ditto3dDocument.stripMnemonic(Ditto3dStrings.actionAddCube())) { doc.actions.addPrimitive("cube") },
+                    MenuItem(Ditto3dDocument.stripMnemonic(Ditto3dStrings.actionAddQuadSphere())) {
+                        doc.actions.addPrimitive("quadsphere")
+                    },
                     MenuItem(Ditto3dDocument.stripMnemonic(Ditto3dStrings.actionAddSphere())) { doc.actions.addPrimitive("sphere") },
                     MenuItem(Ditto3dDocument.stripMnemonic(Ditto3dStrings.actionAddCylinder())) { doc.actions.addPrimitive("cylinder") },
                     MenuItem(Ditto3dDocument.stripMnemonic(Ditto3dStrings.actionAddTorus())) { doc.actions.addPrimitive("torus") },
