@@ -29,11 +29,41 @@ class MotionInput {
     @Volatile
     private var latest: SixAxis = SixAxis.STILL
 
-    fun motion(): SixAxis = latest
+    @Volatile
+    private var lastMovingNanos: Long = 0L
 
-    fun report(motion: SixAxis) {
+    @Volatile
+    private var lastReportNanos: Long = 0L
+
+    fun motion(nowNanos: Long = System.nanoTime()): SixAxis {
+        val current = latest
+        if (!current.still && lastReportNanos != 0L && nowNanos - lastReportNanos > STALE_MOTION_NANOS) {
+            return SixAxis.STILL
+        }
+        return current
+    }
+
+    fun clearIfStale(nowNanos: Long = System.nanoTime()): Boolean {
+        if (!moving) return false
+        if (lastReportNanos != 0L && nowNanos - lastReportNanos > STALE_MOTION_NANOS) {
+            latest = SixAxis.STILL
+            moving = false
+            return true
+        }
+        return false
+    }
+
+    // True while the cap is pushed or within a brief tail window so trailing 3DxWare synthetic
+    // wheel notches (which 3DxWare emits on zoom/pitch for apps without a profile) are ignored.
+    val recentlyFlying: Boolean
+        get() = (moving && !motion().still) ||
+            (lastMovingNanos != 0L && System.nanoTime() - lastMovingNanos < WHEEL_SUPPRESS_NANOS)
+
+    fun report(motion: SixAxis, nowNanos: Long = System.nanoTime()) {
         latest = motion
+        lastReportNanos = nowNanos
         val pushed = !motion.still
+        if (pushed) lastMovingNanos = nowNanos
         if (pushed != moving) moving = pushed
     }
 
@@ -68,8 +98,12 @@ fun FlyEachFrame(motion: Motion?, findPivot: () -> Vec3, onFly: (motion: SixAxis
             var last = withFrameNanos { it }
             while (true) {
                 val now = withFrameNanos { it }
-                val seconds = ((now - last) / NANOS_PER_SECOND).coerceAtMost(LONGEST_STEP)
-                currentFly(activeMotion.input.motion(), seconds, pivot, activeMotion.flight)
+                if (activeMotion.input.clearIfStale()) break
+                val sample = activeMotion.input.motion()
+                if (!sample.still) {
+                    val seconds = ((now - last) / NANOS_PER_SECOND).coerceIn(0.0, LONGEST_STEP)
+                    currentFly(sample, seconds, pivot, activeMotion.flight)
+                }
                 last = now
             }
         }
@@ -77,4 +111,6 @@ fun FlyEachFrame(motion: Motion?, findPivot: () -> Vec3, onFly: (motion: SixAxis
 }
 
 private const val NANOS_PER_SECOND = 1e9
-private const val LONGEST_STEP = 0.1
+private const val LONGEST_STEP = 0.033
+private const val STALE_MOTION_NANOS = 200_000_000L
+private const val WHEEL_SUPPRESS_NANOS = 180_000_000L

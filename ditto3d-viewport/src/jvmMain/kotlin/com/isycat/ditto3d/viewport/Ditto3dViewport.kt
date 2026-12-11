@@ -69,11 +69,11 @@ private class OverlaySetters(
 
 private class StepEnv(
     val cameraProvider: () -> OrbitCamera,
+    val isFlying: () -> Boolean,
     val sizePx: Pair<Int, Int>,
     val leftDragMode: LeftDragMode,
     val interactions: ViewportInteractions,
     val session: ViewportDragSession,
-    val overlays: OverlaySetters,
 )
 
 /**
@@ -131,23 +131,26 @@ fun Ditto3dViewport(
         val invH = 1f / heightPx.toFloat()
 
         val latestCamera by rememberUpdatedState(camera)
-        val env = remember(widthPx, heightPx, leftDragMode, brushSelectRadiusPx, interactions) {
+        val overlays = remember(brushSelectRadiusPx) {
+            OverlaySetters(
+                brushSelectRadiusPx = brushSelectRadiusPx,
+                setMarquee = { marquee = it },
+                setCircle = { circleOverlay = it },
+                bumpLasso = { lassoRevision++ },
+            )
+        }
+        val env = remember(widthPx, heightPx, leftDragMode, interactions, motion) {
             StepEnv(
                 cameraProvider = { latestCamera },
+                isFlying = { motion?.input?.recentlyFlying == true },
                 sizePx = widthPx to heightPx,
                 leftDragMode = leftDragMode,
                 interactions = interactions,
                 session = dragSession,
-                overlays = OverlaySetters(
-                    brushSelectRadiusPx = brushSelectRadiusPx,
-                    setMarquee = { marquee = it },
-                    setCircle = { circleOverlay = it },
-                    bumpLasso = { lassoRevision++ },
-                ),
             )
         }
-        val stepHandler = remember(env) {
-            { step: PointerFrameStep -> handleViewportStep(step, env) }
+        val stepHandler = remember(env, overlays) {
+            { step: PointerFrameStep -> handleViewportStep(step, env, overlays) }
         }
 
         Box(
@@ -284,22 +287,24 @@ fun Ditto3dViewport(
     }
 }
 
-private fun handleViewportStep(step: PointerFrameStep, env: StepEnv) {
+private fun handleViewportStep(step: PointerFrameStep, env: StepEnv, overlays: OverlaySetters) {
     val (widthPx, heightPx) = env.sizePx
     val invW = 1f / widthPx.toFloat()
     val invH = 1f / heightPx.toFloat()
     val interactions = env.interactions
     val session = env.session
-    if (step.wheelDeltaY != 0f) {
+    // 3DxWare turns a SpaceMouse cap pushed/tilted in an app without a 3DxWare profile into
+    // synthetic mouse wheel notches too: ignore wheel zoom while SpaceMouse flight is active.
+    if (step.wheelDeltaY != 0f && !env.isFlying()) {
         val zoomFactor = if (step.wheelDeltaY > 0f) ZOOM_OUT_FACTOR else ZOOM_IN_FACTOR
         val zoomAt = interactions.onZoomAt
         if (zoomAt != null) zoomAt(zoomFactor, step.x * invW, step.y * invH) else interactions.onZoom(zoomFactor)
     }
     if (step.buttons == 0) {
         if (env.leftDragMode == LeftDragMode.CircleSelect) {
-            env.overlays.setCircle(CircleOverlay(step.x, step.y, env.overlays.brushSelectRadiusPx))
+            overlays.setCircle(CircleOverlay(step.x, step.y, overlays.brushSelectRadiusPx))
         } else {
-            env.overlays.setCircle(null)
+            overlays.setCircle(null)
         }
         interactions.onHover(step.x * invW, step.y * invH)
         return
@@ -312,10 +317,10 @@ private fun handleViewportStep(step: PointerFrameStep, env: StepEnv) {
             else -> Unit
         }
     }
-    dispatchActiveDrag(step, env, invW, invH)
+    dispatchActiveDrag(step, env, overlays, invW, invH)
 }
 
-private fun dispatchActiveDrag(step: PointerFrameStep, env: StepEnv, invW: Float, invH: Float) {
+private fun dispatchActiveDrag(step: PointerFrameStep, env: StepEnv, overlays: OverlaySetters, invW: Float, invH: Float) {
     val (widthPx, heightPx) = env.sizePx
     val interactions = env.interactions
     val session = env.session
@@ -349,7 +354,7 @@ private fun dispatchActiveDrag(step: PointerFrameStep, env: StepEnv, invW: Float
                 isEraser = step.isEraser,
             ),
         )
-        ActiveDragKind.MARQUEE -> env.overlays.setMarquee(
+        ActiveDragKind.MARQUEE -> overlays.setMarquee(
             MarqueeBox(
                 startX = session.startX.coerceIn(0f, widthPx.toFloat()),
                 startY = session.startY.coerceIn(0f, heightPx.toFloat()),
@@ -358,17 +363,16 @@ private fun dispatchActiveDrag(step: PointerFrameStep, env: StepEnv, invW: Float
             ),
         )
         ActiveDragKind.CIRCLE_SELECT -> {
-            val radiusPx = env.overlays.brushSelectRadiusPx
-            env.overlays.setCircle(CircleOverlay(step.x, step.y, radiusPx))
+            val radiusPx = overlays.brushSelectRadiusPx
+            overlays.setCircle(CircleOverlay(step.x, step.y, radiusPx))
             interactions.onCircleSelect(step.x * invW, step.y * invH, (radiusPx * 2f) * invH, true, step.control)
         }
-        ActiveDragKind.LASSO_SELECT -> appendLassoPoint(step, env, widthPx.toFloat(), heightPx.toFloat())
+        ActiveDragKind.LASSO_SELECT -> appendLassoPoint(step, session, overlays, widthPx.toFloat(), heightPx.toFloat())
         ActiveDragKind.NONE -> Unit
     }
 }
 
-private fun appendLassoPoint(step: PointerFrameStep, env: StepEnv, maxW: Float, maxH: Float) {
-    val session = env.session
+private fun appendLassoPoint(step: PointerFrameStep, session: ViewportDragSession, overlays: OverlaySetters, maxW: Float, maxH: Float) {
     val pt = Offset(step.x.coerceIn(0f, maxW), step.y.coerceIn(0f, maxH))
     if (session.lassoPoints.isEmpty()) {
         session.lassoPoints.add(Offset(session.startX.coerceIn(0f, maxW), session.startY.coerceIn(0f, maxH)))
@@ -376,7 +380,7 @@ private fun appendLassoPoint(step: PointerFrameStep, env: StepEnv, maxW: Float, 
     val last = session.lassoPoints.lastOrNull()
     if (last == null || (pt - last).getDistance() >= LASSO_MIN_STEP_PX) {
         session.lassoPoints.add(pt)
-        env.overlays.bumpLasso()
+        overlays.bumpLasso()
     }
 }
 

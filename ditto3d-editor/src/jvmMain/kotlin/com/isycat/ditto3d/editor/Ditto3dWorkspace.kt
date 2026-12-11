@@ -43,6 +43,7 @@ import com.isycat.ditto3d.viewport.DittoFloatingTopPill
 import com.isycat.ditto3d.viewport.FLOATING_PANEL_GAP
 import com.isycat.ditto3d.viewport.FlatModeTab
 import com.isycat.ditto3d.viewport.FloatingPanelSide
+import com.isycat.ditto3d.viewport.HintedScrollColumn
 import com.isycat.ditto3d.viewport.LeftDragMode
 import com.isycat.ditto3d.viewport.PbrChannelSolo
 import com.isycat.ditto3d.viewport.ViewMenuActions
@@ -58,7 +59,6 @@ import toolkit.ui.Label
 import toolkit.ui.LocalColors
 import toolkit.ui.MenuItem
 import toolkit.ui.Metrics
-import toolkit.ui.ScrollColumn
 import toolkit.ui.Separator
 
 private val HEADS_UP_BELOW_PILL = 54.dp
@@ -126,48 +126,39 @@ internal fun Ditto3dWorkspace(doc: Ditto3dDocument, modifier: Modifier = Modifie
     }
 }
 
-private fun buildWorkspacePanels(doc: Ditto3dDocument): List<DockablePanelSpec> = buildList {
-    add(
-        DockablePanelSpec(
-            key = PANEL_KEY_HIERARCHY,
-            title = Ditto3dStrings.panelHierarchy(),
-        ) {
-            LeftSceneBody(doc, Modifier.weight(1f).fillMaxWidth())
-        },
-    )
-    val inPaint = doc.state.macroMode == MacroMode.Model && doc.state.toolMode == ModelToolMode.Paint
-    if (inPaint) {
-        add(
-            DockablePanelSpec(
-                key = PANEL_KEY_PAINT_BRUSH,
-                title = Ditto3dStrings.paintSectionBrush(),
-            ) {
-                InspectorScrollContainer(Modifier.weight(1f).fillMaxWidth()) {
-                    PaintBrushPanelSections(doc)
-                }
+private fun buildWorkspacePanels(doc: Ditto3dDocument): List<DockablePanelSpec> = listOf(
+    DockablePanelSpec(
+        key = PANEL_KEY_HIERARCHY,
+        title = Ditto3dStrings.panelHierarchy(),
+    ) { LeftSceneBody(doc, Modifier.weight(1f).fillMaxWidth()) },
+) + modeSpecificPanels(doc)
+
+private fun modeSpecificPanels(doc: Ditto3dDocument): List<DockablePanelSpec> {
+    if (doc.state.macroMode in setOf(MacroMode.Uv, MacroMode.Rig)) {
+        return listOf(inspectorPanelSpec(doc, PANEL_KEY_INSPECTOR, Ditto3dStrings.panelInspector()))
+    }
+    if (doc.state.macroMode != MacroMode.Model) return emptyList()
+    return when (doc.state.toolMode) {
+        ModelToolMode.Paint -> listOf(
+            DockablePanelSpec(PANEL_KEY_PAINT_BRUSH, Ditto3dStrings.paintSectionBrush()) {
+                InspectorScrollContainer(Modifier.weight(1f).fillMaxWidth()) { PaintBrushPanelSections(doc) }
+            },
+            DockablePanelSpec(PANEL_KEY_PAINT_LAYERS, Ditto3dStrings.paintSectionLayers()) {
+                InspectorScrollContainer(Modifier.weight(1f).fillMaxWidth()) { PaintLayersPanelSections(doc) }
             },
         )
-        add(
-            DockablePanelSpec(
-                key = PANEL_KEY_PAINT_LAYERS,
-                title = Ditto3dStrings.paintSectionLayers(),
-            ) {
-                InspectorScrollContainer(Modifier.weight(1f).fillMaxWidth()) {
-                    PaintLayersPanelSections(doc)
-                }
+        ModelToolMode.MeshEdit -> listOf(
+            inspectorPanelSpec(doc, PANEL_KEY_INSPECTOR, Ditto3dStrings.panelInspector()),
+            DockablePanelSpec(PANEL_KEY_TOOL, Ditto3dStrings.toolModeEdit()) {
+                InspectorScrollContainer(Modifier.weight(1f).fillMaxWidth()) { MeshEditToolSections(doc) }
             },
         )
-    } else if (doc.state.macroMode in setOf(MacroMode.Model, MacroMode.Uv, MacroMode.Rig)) {
-        add(
-            DockablePanelSpec(
-                key = PANEL_KEY_INSPECTOR,
-                title = Ditto3dStrings.panelInspector(),
-            ) {
-                InspectorContent(doc, Modifier.weight(1f).fillMaxWidth())
-            },
-        )
+        ModelToolMode.Sculpt -> listOf(inspectorPanelSpec(doc, PANEL_KEY_TOOL, Ditto3dStrings.toolModeSculpt()))
     }
 }
+
+private fun inspectorPanelSpec(doc: Ditto3dDocument, key: String, title: String): DockablePanelSpec =
+    DockablePanelSpec(key, title) { InspectorContent(doc, Modifier.weight(1f).fillMaxWidth()) }
 
 @Composable
 private fun LeftSceneBody(doc: Ditto3dDocument, modifier: Modifier) {
@@ -189,7 +180,7 @@ private fun SkeletonBonesPanel(doc: Ditto3dDocument, modifier: Modifier) {
         if (doc.skeletonBones.isEmpty()) {
             EmptyMessage(Ditto3dStrings.timelineEmpty(), Modifier.fillMaxSize().padding(16.dp))
         } else {
-            ScrollColumn(Modifier.weight(1f).fillMaxWidth(), Modifier.padding(horizontal = 10.dp, vertical = 6.dp)) {
+            HintedScrollColumn(Modifier.weight(1f).fillMaxWidth(), Modifier.padding(horizontal = 10.dp, vertical = 6.dp)) {
                 for (bone in doc.skeletonBones) {
                     Row(Modifier.fillMaxWidth().height(Metrics.rowHeight), verticalAlignment = Alignment.CenterVertically) {
                         Icon(Icons.Animation, size = 13.dp, tint = colors.accent)

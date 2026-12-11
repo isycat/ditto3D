@@ -30,6 +30,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.isycat.ditto3d.i18n.Ditto3dStrings
 import com.isycat.ditto3d.viewport.DittoDropdown
+import com.isycat.ditto3d.viewport.HintedScrollColumn
 import com.isycat.ditto3d.viewport.PbrChannelSolo
 import toolkit.ui.Button
 import toolkit.ui.FieldRow
@@ -38,7 +39,6 @@ import toolkit.ui.Icons
 import toolkit.ui.Label
 import toolkit.ui.LocalColors
 import toolkit.ui.LocalType
-import toolkit.ui.ScrollColumn
 import toolkit.ui.rememberHover
 
 private val NODE_CARD_RADIUS = 6.dp
@@ -55,7 +55,7 @@ internal fun NodesWorkspacePane(doc: Ditto3dDocument, leftClearance: Dp, modifie
     val colors = LocalColors.current
     val hasActive = doc.state.activeObject() != null
 
-    ScrollColumn(
+    HintedScrollColumn(
         modifier = modifier
             .fillMaxHeight()
             .background(colors.window)

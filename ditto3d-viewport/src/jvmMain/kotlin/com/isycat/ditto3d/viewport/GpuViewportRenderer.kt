@@ -63,6 +63,7 @@ import org.lwjgl.opengl.GL11.glTexSubImage2D
 import org.lwjgl.opengl.GL11.glViewport
 import org.lwjgl.opengl.GL12.GL_BGRA
 import org.lwjgl.opengl.GL12.GL_CLAMP_TO_EDGE
+import org.lwjgl.opengl.GL13.GL_MULTISAMPLE
 import org.lwjgl.opengl.GL13.GL_TEXTURE0
 import org.lwjgl.opengl.GL13.GL_TEXTURE1
 import org.lwjgl.opengl.GL13.GL_TEXTURE2
@@ -90,14 +91,18 @@ import org.lwjgl.opengl.GL20.glVertexAttribPointer
 import org.lwjgl.opengl.GL30.GL_COLOR_ATTACHMENT0
 import org.lwjgl.opengl.GL30.GL_DEPTH24_STENCIL8
 import org.lwjgl.opengl.GL30.GL_DEPTH_STENCIL_ATTACHMENT
+import org.lwjgl.opengl.GL30.GL_DRAW_FRAMEBUFFER
 import org.lwjgl.opengl.GL30.GL_FRAMEBUFFER
 import org.lwjgl.opengl.GL30.GL_FRAMEBUFFER_BINDING
 import org.lwjgl.opengl.GL30.GL_FRAMEBUFFER_COMPLETE
+import org.lwjgl.opengl.GL30.GL_MAX_SAMPLES
 import org.lwjgl.opengl.GL30.GL_R8
+import org.lwjgl.opengl.GL30.GL_READ_FRAMEBUFFER
 import org.lwjgl.opengl.GL30.GL_RENDERBUFFER
 import org.lwjgl.opengl.GL30.glBindFramebuffer
 import org.lwjgl.opengl.GL30.glBindRenderbuffer
 import org.lwjgl.opengl.GL30.glBindVertexArray
+import org.lwjgl.opengl.GL30.glBlitFramebuffer
 import org.lwjgl.opengl.GL30.glCheckFramebufferStatus
 import org.lwjgl.opengl.GL30.glDeleteFramebuffers
 import org.lwjgl.opengl.GL30.glDeleteRenderbuffers
@@ -108,6 +113,7 @@ import org.lwjgl.opengl.GL30.glGenFramebuffers
 import org.lwjgl.opengl.GL30.glGenRenderbuffers
 import org.lwjgl.opengl.GL30.glGenVertexArrays
 import org.lwjgl.opengl.GL30.glRenderbufferStorage
+import org.lwjgl.opengl.GL30.glRenderbufferStorageMultisample
 import org.lwjgl.system.MemoryUtil
 import java.lang.foreign.ValueLayout
 import java.nio.IntBuffer
@@ -153,6 +159,10 @@ class GpuViewportRenderer : AutoCloseable {
     private var fbo: Int = 0
     private var colorRbo: Int = 0
     private var depthRbo: Int = 0
+    private var msaaFbo: Int = 0
+    private var msaaColorRbo: Int = 0
+    private var msaaDepthRbo: Int = 0
+    private var msaaSamples: Int = 0
     private var fbWidth: Int = 0
     private var fbHeight: Int = 0
     private var outlineFbo: Int = 0
@@ -277,11 +287,19 @@ class GpuViewportRenderer : AutoCloseable {
     private fun renderIntoFbo(req: ViewportRenderRequest, w: Int, h: Int, syncLock: ReentrantLock?) {
         glfwMakeContextCurrent(windowHandle)
         ensureFramebuffer(w, h)
-        glBindFramebuffer(GL_FRAMEBUFFER, fbo)
+        val drawFbo = if (msaaFbo != 0) msaaFbo else fbo
+        glBindFramebuffer(GL_FRAMEBUFFER, drawFbo)
+        if (msaaFbo != 0) glEnable(GL_MULTISAMPLE)
         glViewport(0, 0, w, h)
         glDepthMask(true)
         glClear(GL_COLOR_BUFFER_BIT or GL_DEPTH_BUFFER_BIT)
         renderScenePass(req, w, h, syncLock)
+        if (msaaFbo != 0) {
+            glBindFramebuffer(GL_READ_FRAMEBUFFER, msaaFbo)
+            glBindFramebuffer(GL_DRAW_FRAMEBUFFER, fbo)
+            glBlitFramebuffer(0, 0, w, h, 0, 0, w, h, GL_COLOR_BUFFER_BIT, GL_NEAREST)
+            glBindFramebuffer(GL_FRAMEBUFFER, fbo)
+        }
     }
 
     private fun renderCpuFallback(req: ViewportRenderRequest, w: Int, h: Int): ImageBitmap {
@@ -365,11 +383,7 @@ class GpuViewportRenderer : AutoCloseable {
 
     private fun ensureFramebuffer(w: Int, h: Int) {
         if (fbWidth == w && fbHeight == h && fbo != 0) return
-        if (fbo != 0) {
-            glDeleteFramebuffers(fbo)
-            glDeleteRenderbuffers(colorRbo)
-            glDeleteRenderbuffers(depthRbo)
-        }
+        deleteMainFramebuffers()
         fbo = glGenFramebuffers()
         colorRbo = glGenRenderbuffers()
         depthRbo = glGenRenderbuffers()
@@ -381,9 +395,51 @@ class GpuViewportRenderer : AutoCloseable {
         glRenderbufferStorage(GL_RENDERBUFFER, GL_DEPTH24_STENCIL8, w, h)
         glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_STENCIL_ATTACHMENT, GL_RENDERBUFFER, depthRbo)
         check(glCheckFramebufferStatus(GL_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE) { "Incomplete GL framebuffer" }
+
+        val samples = glGetInteger(GL_MAX_SAMPLES).coerceIn(0, TARGET_MSAA_SAMPLES)
+        msaaSamples = if (samples >= 2) samples else 0
+        if (msaaSamples >= 2) {
+            msaaFbo = glGenFramebuffers()
+            msaaColorRbo = glGenRenderbuffers()
+            msaaDepthRbo = glGenRenderbuffers()
+            glBindFramebuffer(GL_FRAMEBUFFER, msaaFbo)
+            glBindRenderbuffer(GL_RENDERBUFFER, msaaColorRbo)
+            glRenderbufferStorageMultisample(GL_RENDERBUFFER, msaaSamples, GL_RGBA8, w, h)
+            glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_RENDERBUFFER, msaaColorRbo)
+            glBindRenderbuffer(GL_RENDERBUFFER, msaaDepthRbo)
+            glRenderbufferStorageMultisample(GL_RENDERBUFFER, msaaSamples, GL_DEPTH24_STENCIL8, w, h)
+            glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_STENCIL_ATTACHMENT, GL_RENDERBUFFER, msaaDepthRbo)
+            if (glCheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE) {
+                deleteMsaaFramebuffer()
+            }
+        }
         fbWidth = w
         fbHeight = h
         pboReadback.ensureSize(w, h)
+    }
+
+    private fun deleteMsaaFramebuffer() {
+        if (msaaFbo != 0) {
+            glDeleteFramebuffers(msaaFbo)
+            if (msaaColorRbo != 0) glDeleteRenderbuffers(msaaColorRbo)
+            if (msaaDepthRbo != 0) glDeleteRenderbuffers(msaaDepthRbo)
+            msaaFbo = 0
+            msaaColorRbo = 0
+            msaaDepthRbo = 0
+            msaaSamples = 0
+        }
+    }
+
+    private fun deleteMainFramebuffers() {
+        deleteMsaaFramebuffer()
+        if (fbo != 0) {
+            glDeleteFramebuffers(fbo)
+            if (colorRbo != 0) glDeleteRenderbuffers(colorRbo)
+            if (depthRbo != 0) glDeleteRenderbuffers(depthRbo)
+            fbo = 0
+            colorRbo = 0
+            depthRbo = 0
+        }
     }
 
     private fun drawBackdrop() {
@@ -788,14 +844,7 @@ class GpuViewportRenderer : AutoCloseable {
         for (tex in textureCache.values) glDeleteTextures(tex.glId)
         textureCache.clear()
         pboReadback.release(bridge)
-        if (fbo != 0) {
-            glDeleteFramebuffers(fbo)
-            if (colorRbo != 0) glDeleteRenderbuffers(colorRbo)
-            if (depthRbo != 0) glDeleteRenderbuffers(depthRbo)
-            fbo = 0
-            colorRbo = 0
-            depthRbo = 0
-        }
+        deleteMainFramebuffers()
         if (outlineFbo != 0) {
             glDeleteFramebuffers(outlineFbo)
             if (outlineMaskTex != 0) glDeleteTextures(outlineMaskTex)
@@ -816,6 +865,7 @@ class GpuViewportRenderer : AutoCloseable {
     private companion object {
         const val GL_MAJOR = 3
         const val GL_MINOR = 3
+        const val TARGET_MSAA_SAMPLES = 4
         const val INIT_WIN_SIZE = 16
         const val FULLSCREEN_TRI_VERTS = 3
         const val BYTES_PER_PIXEL = 4

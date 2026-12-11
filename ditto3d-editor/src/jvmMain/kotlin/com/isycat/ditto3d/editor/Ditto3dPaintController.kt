@@ -55,7 +55,7 @@ internal class Ditto3dPaintController(internal val doc: Ditto3dDocument) {
     private val packBuffers = HashMap<Long, PackStagingBuffers>()
     internal val cachedMaterialMaps = HashMap<String, NativePbrMapBuffers>()
     private val mapArena: Arena = Arena.ofAuto()
-    internal val fillConfigs = mutableStateMapOf<Int, FillLayerConfig>()
+    internal val fillConfigs = mutableStateMapOf<Pair<Long, Int>, FillLayerConfig>()
     internal val customChannels = mutableStateListOf<String>()
     private val liveMutationInFlight = AtomicBoolean(false)
     private val pendingLiveMutation = AtomicReference<Pair<Long, (DittoSceneMaterialStack) -> Unit>?>(null)
@@ -77,7 +77,7 @@ internal class Ditto3dPaintController(internal val doc: Ditto3dDocument) {
         return stacks.getOrPut(meshId) {
             val stack = scene.studio.createMaterialStack(PAINT_TEX_SIZE, PAINT_TEX_SIZE)
             val fillId = stack.addFillLayer(DEFAULT_BASE_R, DEFAULT_BASE_G, DEFAULT_BASE_B, metallic = 0f, roughness = DEFAULT_ROUGH)
-            fillConfigs[fillId] = FillLayerConfig(
+            fillConfigs[meshId to fillId] = FillLayerConfig(
                 baseR = DEFAULT_BASE_R,
                 baseG = DEFAULT_BASE_G,
                 baseB = DEFAULT_BASE_B,
@@ -183,12 +183,17 @@ internal class Ditto3dPaintController(internal val doc: Ditto3dDocument) {
     }
 
     fun syncActiveMeshLayers() {
-        val meshId = doc.state.activeObjectId ?: return
+        val meshId = doc.state.activeObjectId ?: run {
+            doc.materialLayers = emptyList()
+            doc.activePaintLayerId = null
+            return
+        }
         doc.context.scope.launch {
             val (layers, tex) = doc.actor.runOnKernel { scene ->
                 val stack = ensureStackSync(scene, meshId)
                 mapLayers(stack) to packStackTextures(meshId, stack)
             }
+            if (doc.state.activeObjectId != meshId) return@launch
             doc.materialLayers = layers
             if (doc.texturesByMesh[meshId].isNullOrEmpty()) {
                 doc.attachMeshTexture(meshId, tex)
@@ -284,6 +289,7 @@ internal class Ditto3dPaintController(internal val doc: Ditto3dDocument) {
             visible = info.visible,
             opacity = info.opacity,
             blendMode = info.blendMode,
+            channelMask = info.channelMask,
         )
     }
 
@@ -362,9 +368,10 @@ internal fun Ditto3dPaintController.loadPresetIntoBrush(material: DittoMatData) 
 }
 
 internal fun Ditto3dPaintController.updateFillLayer(layerId: Int, transform: (FillLayerConfig) -> FillLayerConfig) {
+    val meshId = doc.state.activeObjectId ?: return
     val prev = fillConfigFor(layerId)
     val next = transform(prev)
-    fillConfigs[layerId] = next
+    fillConfigs[meshId to layerId] = next
     val projChanged = prev.projection != next.projection || prev.tiling != next.tiling
     val presetChanged = prev.materialPresetName != next.materialPresetName
     scheduleLiveStackMutation { stack ->
@@ -396,10 +403,11 @@ internal fun Ditto3dPaintController.updateFillLayer(layerId: Int, transform: (Fi
 }
 
 internal fun Ditto3dPaintController.addFillLayer() {
+    val meshId = doc.state.activeObjectId ?: return
     val brush = doc.state.paintBrush
     mutateActiveStack("Add Fill Layer") { stack ->
         val id = stack.addFillLayer(brush.baseR, brush.baseG, brush.baseB, brush.metallic, brush.roughness)
-        fillConfigs[id] = FillLayerConfig(
+        fillConfigs[meshId to id] = FillLayerConfig(
             materialPresetName = brush.materialPresetName,
             baseR = brush.baseR,
             baseG = brush.baseG,
@@ -426,7 +434,13 @@ internal fun Ditto3dPaintController.toggleLayerVisible(layerId: Int) {
     val nextVis = !cur.visible
     doc.materialLayers = doc.materialLayers.map { if (it.id == layerId) it.copy(visible = nextVis) else it }
     mutateActiveStack("") { stack ->
-        stack.setLayerProps(layerId, visible = nextVis, opacity = cur.opacity, blendMode = cur.blendMode)
+        stack.setLayerProps(
+            layerId = layerId,
+            visible = nextVis,
+            opacity = cur.opacity,
+            blendMode = cur.blendMode,
+            channelMask = cur.channelMask,
+        )
     }
 }
 
@@ -436,7 +450,30 @@ internal fun Ditto3dPaintController.updateLayerProps(layerId: Int, opacity: Floa
         if (it.id == layerId) it.copy(opacity = opacity, blendMode = blendMode) else it
     }
     scheduleLiveStackMutation { stack ->
-        stack.setLayerProps(layerId, visible = cur.visible, opacity = opacity, blendMode = blendMode)
+        stack.setLayerProps(
+            layerId = layerId,
+            visible = cur.visible,
+            opacity = opacity,
+            blendMode = blendMode,
+            channelMask = cur.channelMask,
+        )
+    }
+}
+
+internal fun Ditto3dPaintController.toggleLayerChannel(layerId: Int, channelBit: Int) {
+    val cur = doc.materialLayers.firstOrNull { it.id == layerId } ?: return
+    val nextMask = cur.channelMask xor channelBit
+    doc.materialLayers = doc.materialLayers.map {
+        if (it.id == layerId) it.copy(channelMask = nextMask) else it
+    }
+    mutateActiveStack("") { stack ->
+        stack.setLayerProps(
+            layerId = layerId,
+            visible = cur.visible,
+            opacity = cur.opacity,
+            blendMode = cur.blendMode,
+            channelMask = nextMask,
+        )
     }
 }
 
@@ -449,7 +486,7 @@ internal fun Ditto3dPaintController.addSmartMask(layerId: Int, kind: String) {
 }
 
 internal fun Ditto3dPaintController.removeLayer(layerId: Int) {
-    fillConfigs.remove(layerId)
+    doc.state.activeObjectId?.let { meshId -> fillConfigs.remove(meshId to layerId) }
     mutateActiveStack("Remove Layer") { stack ->
         stack.removeLayer(layerId)
         val remaining = stack.listLayers()

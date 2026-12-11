@@ -1,6 +1,7 @@
 package com.isycat.ditto3d.app
 
 import com.isycat.ditto3d.core.MotionLayout
+import com.isycat.ditto3d.core.SixAxis
 import com.isycat.ditto3d.core.parseMotionDescriptor
 import com.isycat.ditto3d.viewport.MotionInput
 import org.hid4java.HidDevice
@@ -11,9 +12,9 @@ import kotlin.concurrent.thread
 
 /**
  * Six-axis SpaceMouse HID reader ported directly from dittoCAD's `HidMotion.kt`.
- * Runs on a daemon thread, automatically connects/reconnects 3Dconnexion and standard HID
- * multi-axis controllers, parses the device's own HID report descriptor (falling back to
- * [MotionLayout.THREE_D_CONNEXION]), and overwrites [MotionInput]'s latest deflection.
+ * Runs on a high-priority daemon thread so heavy CPU load never starves HID reads or drops
+ * release-to-zero reports, drains queued HID backlog to the newest packet, and resets to
+ * [SixAxis.STILL] on idle timeout so the camera never drifts under load.
  */
 internal object HidMotion {
     @Volatile
@@ -25,7 +26,7 @@ internal object HidMotion {
 
     fun started(): MotionInput = MotionInput().also { input ->
         stopping = false
-        thread(isDaemon = true, name = "ditto3d-spacemouse") {
+        thread(isDaemon = true, name = "ditto3d-spacemouse", priority = Thread.MAX_PRIORITY) {
             runCatching { readLoop(input) }.onFailure { err ->
                 System.err.println("ditto3d SpaceMouse HID reader stopped: ${err.message}")
             }
@@ -59,20 +60,44 @@ internal object HidMotion {
         input.connected(device.product?.takeIf { it.isNotBlank() } ?: device.manufacturer ?: DEFAULT_DEVICE)
         val report = ByteArray(REPORT_BYTES)
         try {
-            while (!stopping) {
-                val read = device.read(report, READ_TIMEOUT_MILLIS)
-                if (read < 0) break
-                if (read > 0) input.report(layout.decode(report.copyOf(read), input.motion()))
-            }
+            pollReports(device, layout, report, input)
         } finally {
             runCatching { device.close() }
             input.connected(null)
         }
     }
 
+    private fun pollReports(device: HidDevice, layout: MotionLayout, report: ByteArray, input: MotionInput) {
+        while (!stopping) {
+            val read = device.read(report, READ_TIMEOUT_MILLIS)
+            if (read < 0) return
+            if (read == 0) {
+                // A held SpaceMouse streams at 62.5–125 Hz; silence means the cap is at rest and a
+                // trailing zero packet was dropped under load, so force STILL immediately to prevent drift.
+                if (input.moving) input.report(SixAxis.STILL)
+                continue
+            }
+            val latest = drainBacklog(device, layout, report, layout.decode(report.copyOf(read), input.motion()))
+            input.report(latest)
+        }
+    }
+
+    private fun drainBacklog(device: HidDevice, layout: MotionLayout, report: ByteArray, initial: SixAxis): SixAxis {
+        var latest = initial
+        var drained = 0
+        while (drained < MAX_BACKLOG_DRAIN && !stopping) {
+            val more = device.read(report, 0)
+            if (more <= 0) break
+            latest = layout.decode(report.copyOf(more), latest)
+            drained++
+        }
+        return latest
+    }
+
     private const val USAGE_MASK = 0xFFFF
     private const val RESCAN_MILLIS = 2000L
-    private const val READ_TIMEOUT_MILLIS = 500
+    private const val READ_TIMEOUT_MILLIS = 120
+    private const val MAX_BACKLOG_DRAIN = 32
     private const val DESCRIPTOR_BYTES = 4096
     private const val REPORT_BYTES = 64
     private const val DEFAULT_DEVICE = "3D mouse"

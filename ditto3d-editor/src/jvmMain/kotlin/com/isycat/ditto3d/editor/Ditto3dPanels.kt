@@ -37,6 +37,7 @@ import com.isycat.ditto3d.viewport.ActionBarPopupMenu
 import com.isycat.ditto3d.viewport.DittoDropdown
 import com.isycat.ditto3d.viewport.DittoNumberField
 import com.isycat.ditto3d.viewport.DittoSliderField
+import com.isycat.ditto3d.viewport.HintedScrollColumn
 import com.isycat.ditto3d.viewport.onSecondaryClick
 import toolkit.ui.Checkbox
 import toolkit.ui.EmptyMessage
@@ -50,7 +51,6 @@ import toolkit.ui.LocalColors
 import toolkit.ui.LocalLabelColumn
 import toolkit.ui.MenuItem
 import toolkit.ui.Metrics
-import toolkit.ui.ScrollColumn
 import toolkit.ui.SearchField
 import toolkit.ui.Section
 import toolkit.ui.TextInput
@@ -84,7 +84,7 @@ internal fun SceneHierarchyContent(doc: Ditto3dDocument, modifier: Modifier = Mo
         if (visibleIds.isEmpty()) {
             EmptyMessage(Ditto3dStrings.hierarchyEmpty(), Modifier.fillMaxSize().padding(16.dp))
         } else {
-            ScrollColumn(Modifier.weight(1f).fillMaxWidth(), Modifier.padding(vertical = 4.dp)) {
+            HintedScrollColumn(Modifier.weight(1f).fillMaxWidth(), Modifier.padding(vertical = 4.dp)) {
                 for (id in visibleIds) {
                     val obj = doc.state.objectById(id) ?: continue
                     HierarchyObjectRow(
@@ -247,7 +247,7 @@ internal fun InspectorContent(doc: Ditto3dDocument, modifier: Modifier = Modifie
     val labelColumn = remember(labelWidth) { LabelColumn(labelWidth, 96.0..180.0) { labelWidth = it } }
 
     CompositionLocalProvider(LocalLabelColumn provides labelColumn) {
-        ScrollColumn(modifier, Modifier.padding(top = 0.dp, bottom = 8.dp)) {
+        HintedScrollColumn(modifier, Modifier.padding(top = 0.dp, bottom = 8.dp)) {
             when (doc.state.macroMode) {
                 MacroMode.Uv -> UvInspectorSections(doc)
                 MacroMode.Rig -> RigInspectorSections(doc)
@@ -440,6 +440,10 @@ private fun MeshEditInspectorSections(doc: Ditto3dDocument) {
         }
         if (colors.text.alpha < 0f) Spacer(Modifier.height(0.dp))
     }
+}
+
+@Composable
+internal fun MeshEditToolSections(doc: Ditto3dDocument) {
     if (doc.state.selectTool == SelectToolKind.Circle) {
         InspectorSection(title = Ditto3dStrings.selectModeCircle(), icon = Icons.Orbit) {
             FieldRow(Ditto3dStrings.selectBrushRadius()) {

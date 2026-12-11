@@ -51,6 +51,7 @@ data class NativeMaterialLayerInfo(
     val opacity: Float,
     val blendMode: Int,
     val name: String,
+    val channelMask: Int = 0x7F,
 )
 
 data class DecodedRgba8Image(val width: Int, val height: Int, val argbPixels: IntArray)

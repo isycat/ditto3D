@@ -151,12 +151,16 @@ internal object GpuViewportShaders {
             vec3 geomN = faceLen > 1e-8 ? faceN / faceLen : vec3(0.0, 1.0, 0.0);
             vec3 n = length(vVertNormal) > 0.2 ? normalize(vVertNormal) : geomN;
             vec3 viewDir = uCameraOrtho != 0 ? normalize(uCameraViewDir) : normalize(uCameraPos - vWorldPos);
-            // clip.y is negated in MESH_VERT (odd reflection), so CCW front-facing triangles have
-            // gl_FrontFacing == false and true back-faces have gl_FrontFacing == true.
-            if (gl_FrontFacing) {
+            // clip.y is negated in MESH_VERT (odd reflection), so true back-faces have gl_FrontFacing == true.
+            // Only flip n for genuine back-faces pointing away from the camera (e.g. undersides of open sheets),
+            // NEVER grazing silhouette back-face slivers of closed meshes (where dot(n, viewDir) ~ 0) or they
+            // would flip into the key light and create bright 1px dots along dark silhouettes!
+            float rawNdotV = dot(n, viewDir);
+            if (gl_FrontFacing && rawNdotV < -0.25) {
                 n = -n;
+                rawNdotV = -rawNdotV;
             }
-            float ndotv = max(0.0, dot(n, viewDir));
+            float ndotv = max(0.0, rawNdotV);
 
             vec3 base = vColor;
             if (base.r > 0.98 && base.g > 0.98 && base.b > 0.98) {
@@ -185,8 +189,10 @@ internal object GpuViewportShaders {
                 }
                 if (uHasNormal != 0) {
                     vec3 mapN = texture(uNormalTex, uv).rgb * 2.0 - 1.0;
-                    n = perturbNormal(n, vWorldPos, uv, mapN);
-                    ndotv = max(0.0, dot(n, viewDir));
+                    if (dot(mapN.xy, mapN.xy) > 1e-4) {
+                        n = perturbNormal(n, vWorldPos, uv, mapN);
+                        ndotv = max(0.0, dot(n, viewDir));
+                    }
                 }
             }
 

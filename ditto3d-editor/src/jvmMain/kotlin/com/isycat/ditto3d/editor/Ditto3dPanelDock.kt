@@ -25,35 +25,41 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.layout.onGloballyPositioned
-import androidx.compose.ui.layout.positionInRoot
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.zIndex
 import com.isycat.ditto3d.viewport.DittoFloatingPanel
 import com.isycat.ditto3d.viewport.FLOATING_PANEL_GAP
 import com.isycat.ditto3d.viewport.FloatingPanelSide
+import com.isycat.ditto3d.viewport.HintedScrollColumn
 import com.isycat.ditto3d.viewport.PanelDockState
 import com.isycat.ditto3d.viewport.PanelDragPreview
 import com.isycat.ditto3d.viewport.PanelPlacement
 import toolkit.ui.LabelColumn
 import toolkit.ui.LocalColors
 import toolkit.ui.LocalLabelColumn
-import toolkit.ui.ScrollColumn
 import kotlin.math.roundToInt
 
 internal const val PANEL_KEY_HIERARCHY = "hierarchy"
 internal const val PANEL_KEY_INSPECTOR = "inspector"
+internal const val PANEL_KEY_TOOL = "tool"
 internal const val PANEL_KEY_PAINT_BRUSH = "paint-brush"
 internal const val PANEL_KEY_PAINT_LAYERS = "paint-layers"
 
 private val DEFAULT_LEFT_WIDTH = 224.dp
-private val DEFAULT_BRUSH_WIDTH = 286.dp
 private val DEFAULT_RIGHT_WIDTH = 316.dp
 private val MAX_FLOAT_HEIGHT = 560.dp
 private val DROP_ZONE_WIDTH = 220.dp
 private val DROP_ZONE_RADIUS = 12.dp
+private const val DOCK_Z = 1f
+private const val FLOAT_Z = 2f
+private const val DROP_ZONE_Z = 5f
+private const val DRAG_Z = 10f
+private const val DRAG_SHADOW_PX = 18f
+private const val DRAG_ALPHA = 0.94f
 
 internal data class DockablePanelSpec(val key: String, val title: String, val content: @Composable ColumnScope.() -> Unit)
 
@@ -61,8 +67,9 @@ internal fun createDefaultPanelDock(): PanelDockState = PanelDockState(
     mapOf(
         PANEL_KEY_HIERARCHY to PanelPlacement(FloatingPanelSide.Left, DEFAULT_LEFT_WIDTH, bottom = false),
         PANEL_KEY_INSPECTOR to PanelPlacement(FloatingPanelSide.Right, DEFAULT_RIGHT_WIDTH, bottom = false),
-        PANEL_KEY_PAINT_BRUSH to PanelPlacement(FloatingPanelSide.Left, DEFAULT_BRUSH_WIDTH, bottom = true),
-        PANEL_KEY_PAINT_LAYERS to PanelPlacement(FloatingPanelSide.Right, DEFAULT_RIGHT_WIDTH, bottom = false),
+        PANEL_KEY_TOOL to PanelPlacement(FloatingPanelSide.Right, DEFAULT_RIGHT_WIDTH, bottom = true),
+        PANEL_KEY_PAINT_BRUSH to PanelPlacement(FloatingPanelSide.Right, DEFAULT_RIGHT_WIDTH, bottom = false),
+        PANEL_KEY_PAINT_LAYERS to PanelPlacement(FloatingPanelSide.Right, DEFAULT_RIGHT_WIDTH, bottom = true),
     ),
 )
 
@@ -87,32 +94,37 @@ internal fun BoxScope.PanelDockOverlay(dock: PanelDockState, panels: List<Dockab
     }.sortedBy { if (dock.placement(it.key).bottom) 1 else 0 }
 
     val floatingPanels = panels.filter { dock.placement(it.key).floatingAt != null }
+    val draggedKey = dock.dragPreview?.panelKey
 
     if (leftPanels.isNotEmpty()) {
+        val leftZ = if (leftPanels.any { it.key == draggedKey }) DRAG_Z else DOCK_Z
         DockedSideColumn(
             dock = dock,
             panels = leftPanels,
             rootSize = rootSize,
-            modifier = Modifier.align(Alignment.TopStart).fillMaxHeight().padding(FLOATING_PANEL_GAP),
+            modifier = Modifier.align(Alignment.TopStart).zIndex(leftZ).fillMaxHeight().padding(FLOATING_PANEL_GAP),
         )
     }
     if (rightPanels.isNotEmpty()) {
+        val rightZ = if (rightPanels.any { it.key == draggedKey }) DRAG_Z else DOCK_Z
         DockedSideColumn(
             dock = dock,
             panels = rightPanels,
             rootSize = rootSize,
-            modifier = Modifier.align(Alignment.TopEnd).fillMaxHeight().padding(FLOATING_PANEL_GAP),
+            modifier = Modifier.align(Alignment.TopEnd).zIndex(rightZ).fillMaxHeight().padding(FLOATING_PANEL_GAP),
         )
     }
     for (spec in floatingPanels) {
         val p = dock.placement(spec.key)
         val pos = p.floatingAt ?: Offset.Zero
+        val panelZ = if (spec.key == draggedKey) DRAG_Z else FLOAT_Z
         DraggableDockPanel(
             dock = dock,
             spec = spec,
             placement = p,
             rootSize = rootSize,
             modifier = Modifier
+                .zIndex(panelZ)
                 .offset { IntOffset(pos.x.roundToInt(), pos.y.roundToInt()) }
                 .then(if (p.collapsed) Modifier else Modifier.heightIn(max = MAX_FLOAT_HEIGHT)),
         )
@@ -124,9 +136,10 @@ internal fun BoxScope.PanelDockOverlay(dock: PanelDockState, panels: List<Dockab
 
 @Composable
 private fun DockedSideColumn(dock: PanelDockState, panels: List<DockablePanelSpec>, rootSize: IntSize, modifier: Modifier) {
+    val unifiedWidth = panels.maxOf { dock.placement(it.key).width }
     Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(FLOATING_PANEL_GAP)) {
         for (spec in panels) {
-            val p = dock.placement(spec.key)
+            val p = dock.placement(spec.key).copy(width = unifiedWidth)
             val panelMod = if (p.collapsed) Modifier else Modifier.weight(1f)
             DraggableDockPanel(dock = dock, spec = spec, placement = p, rootSize = rootSize, modifier = panelMod)
         }
@@ -141,9 +154,19 @@ private fun DraggableDockPanel(
     rootSize: IntSize,
     modifier: Modifier,
 ) {
-    var rootOrigin by remember { mutableStateOf(Offset.Zero) }
-    var dragPointer by remember { mutableStateOf(Offset.Zero) }
     var grabOffset by remember { mutableStateOf(Offset.Zero) }
+    val activeDrag = dock.dragPreview?.takeIf { it.panelKey == spec.key }
+    val dragTransformMod = if (activeDrag != null) {
+        val delta = activeDrag.dragDelta
+        Modifier.zIndex(DRAG_Z).graphicsLayer {
+            translationX = delta.x
+            translationY = delta.y
+            shadowElevation = DRAG_SHADOW_PX
+            alpha = DRAG_ALPHA
+        }
+    } else {
+        Modifier
+    }
 
     DittoFloatingPanel(
         title = spec.title,
@@ -152,19 +175,17 @@ private fun DraggableDockPanel(
         collapsed = placement.collapsed,
         onToggleCollapsed = { dock.toggleCollapsed(spec.key) },
         onResizeWidth = { dock.resizeWidth(spec.key, it) },
-        onHeaderDragStart = { localGrab ->
+        onHeaderDragStart = { startRoot, localGrab ->
             grabOffset = localGrab
-            dragPointer = rootOrigin + localGrab
-            dock.beginDrag(spec.key, dragPointer, rootSize.width.toFloat(), rootSize.height.toFloat())
+            dock.beginDrag(spec.key, startRoot, rootSize.width.toFloat(), rootSize.height.toFloat())
         },
-        onHeaderDragDelta = { dx, dy ->
-            dragPointer = Offset(dragPointer.x + dx, dragPointer.y + dy)
-            dock.updateDrag(spec.key, dragPointer, rootSize.width.toFloat(), rootSize.height.toFloat())
+        onHeaderDragMove = { pointerInRoot ->
+            dock.updateDrag(spec.key, pointerInRoot, rootSize.width.toFloat(), rootSize.height.toFloat())
         },
-        onHeaderDragEnd = {
-            dock.endDrag(spec.key, dragPointer, rootSize.width.toFloat(), rootSize.height.toFloat(), grabOffset)
+        onHeaderDragEnd = { pointerInRoot ->
+            dock.endDrag(spec.key, pointerInRoot, rootSize.width.toFloat(), rootSize.height.toFloat(), grabOffset)
         },
-        modifier = modifier.onGloballyPositioned { coords -> rootOrigin = coords.positionInRoot() },
+        modifier = modifier.then(dragTransformMod),
         content = spec.content,
     )
 }
@@ -184,6 +205,7 @@ private fun BoxScope.DockDropZoneOverlay(preview: PanelDragPreview, rootSize: In
     Box(
         modifier = Modifier
             .align(align)
+            .zIndex(DROP_ZONE_Z)
             .padding(FLOATING_PANEL_GAP)
             .width(DROP_ZONE_WIDTH)
             .height(with(androidx.compose.ui.platform.LocalDensity.current) { halfH.toDp() })
@@ -197,6 +219,6 @@ internal fun InspectorScrollContainer(modifier: Modifier = Modifier, content: @C
     var labelWidth by remember { mutableStateOf(112.dp) }
     val labelColumn = remember(labelWidth) { LabelColumn(labelWidth, 96.0..180.0) { labelWidth = it } }
     CompositionLocalProvider(LocalLabelColumn provides labelColumn) {
-        ScrollColumn(modifier, Modifier.padding(top = 0.dp, bottom = 8.dp), content = content)
+        HintedScrollColumn(modifier, Modifier.padding(top = 0.dp, bottom = 8.dp), content = content)
     }
 }

@@ -11,7 +11,10 @@ import com.isycat.ditto3d.viewport.Texture2D
 import java.lang.foreign.MemorySegment
 import java.lang.foreign.ValueLayout
 
-internal fun Ditto3dPaintController.fillConfigFor(layerId: Int): FillLayerConfig = fillConfigs[layerId] ?: FillLayerConfig()
+internal fun Ditto3dPaintController.fillConfigFor(layerId: Int): FillLayerConfig {
+    val meshId = doc.state.activeObjectId ?: return FillLayerConfig()
+    return fillConfigs[meshId to layerId] ?: FillLayerConfig()
+}
 
 internal fun Ditto3dPaintController.invalidateMaterialCache(presetName: String) {
     cachedMaterialMaps.remove(presetName)

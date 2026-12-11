@@ -32,6 +32,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.input.pointer.PointerIcon
 import androidx.compose.ui.input.pointer.pointerHoverIcon
+import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -59,7 +61,15 @@ data class PanelPlacement(
 )
 
 /** Live drag preview state while the user drags a panel header to re-dock or float it. */
-data class PanelDragPreview(val panelKey: String, val pointerInRoot: Offset, val dockSide: FloatingPanelSide?, val dockBottom: Boolean)
+data class PanelDragPreview(
+    val panelKey: String,
+    val startPointerInRoot: Offset,
+    val pointerInRoot: Offset,
+    val dockSide: FloatingPanelSide?,
+    val dockBottom: Boolean,
+) {
+    val dragDelta: Offset get() = pointerInRoot - startPointerInRoot
+}
 
 /**
  * Stateful dock manager for draggable / dockable floating panels matching `dittoCAD`'s `PanelPlaces`.
@@ -78,19 +88,31 @@ class PanelDockState(private val defaults: Map<String, PanelPlacement>) {
 
     fun resizeWidth(key: String, width: Dp) {
         val cur = placement(key)
-        map[key] = cur.copy(width = width)
+        if (cur.floatingAt == null) {
+            // Keep all panels docked in the same side column aligned to one crisp unified width.
+            for (k in map.keys.toList()) {
+                val p = map[k] ?: continue
+                if (p.floatingAt == null && p.side == cur.side) {
+                    map[k] = p.copy(width = width)
+                }
+            }
+        } else {
+            map[key] = cur.copy(width = width)
+        }
     }
 
     fun beginDrag(key: String, pointerInRoot: Offset, containerW: Float, containerH: Float) {
-        dragPreview = computePreview(key, pointerInRoot, containerW, containerH)
+        dragPreview = computePreview(key, pointerInRoot, pointerInRoot, containerW, containerH)
     }
 
     fun updateDrag(key: String, pointerInRoot: Offset, containerW: Float, containerH: Float) {
-        dragPreview = computePreview(key, pointerInRoot, containerW, containerH)
+        val start = dragPreview?.takeIf { it.panelKey == key }?.startPointerInRoot ?: pointerInRoot
+        dragPreview = computePreview(key, start, pointerInRoot, containerW, containerH)
     }
 
     fun endDrag(key: String, pointerInRoot: Offset, containerW: Float, containerH: Float, grabOffset: Offset) {
-        val preview = computePreview(key, pointerInRoot, containerW, containerH)
+        val start = dragPreview?.takeIf { it.panelKey == key }?.startPointerInRoot ?: pointerInRoot
+        val preview = computePreview(key, start, pointerInRoot, containerW, containerH)
         dragPreview = null
         val cur = placement(key)
         map[key] = if (preview.dockSide != null) {
@@ -108,7 +130,7 @@ class PanelDockState(private val defaults: Map<String, PanelPlacement>) {
         map.putAll(defaults)
     }
 
-    private fun computePreview(key: String, pt: Offset, containerW: Float, containerH: Float): PanelDragPreview {
+    private fun computePreview(key: String, startPt: Offset, pt: Offset, containerW: Float, containerH: Float): PanelDragPreview {
         val edgeZone = (containerW * DOCK_EDGE_FRACTION).coerceIn(MIN_DOCK_ZONE_PX, MAX_DOCK_ZONE_PX)
         val dockSide = when {
             pt.x <= edgeZone -> FloatingPanelSide.Left
@@ -116,7 +138,13 @@ class PanelDockState(private val defaults: Map<String, PanelPlacement>) {
             else -> null
         }
         val dockBottom = pt.y > containerH * HALF_HEIGHT
-        return PanelDragPreview(panelKey = key, pointerInRoot = pt, dockSide = dockSide, dockBottom = dockBottom)
+        return PanelDragPreview(
+            panelKey = key,
+            startPointerInRoot = startPt,
+            pointerInRoot = pt,
+            dockSide = dockSide,
+            dockBottom = dockBottom,
+        )
     }
 
     private companion object {
@@ -147,9 +175,9 @@ fun DittoFloatingPanel(
     modifier: Modifier = Modifier,
     minWidth: Dp = 196.dp,
     maxWidth: Dp = 440.dp,
-    onHeaderDragStart: ((localGrab: Offset) -> Unit)? = null,
-    onHeaderDragDelta: ((dx: Float, dy: Float) -> Unit)? = null,
-    onHeaderDragEnd: (() -> Unit)? = null,
+    onHeaderDragStart: ((startRoot: Offset, localGrab: Offset) -> Unit)? = null,
+    onHeaderDragMove: ((pointerInRoot: Offset) -> Unit)? = null,
+    onHeaderDragEnd: ((pointerInRoot: Offset) -> Unit)? = null,
     headerActions: @Composable RowScope.() -> Unit = {},
     content: @Composable ColumnScope.() -> Unit,
 ) {
@@ -166,8 +194,10 @@ fun DittoFloatingPanel(
     val surfaceBg = colors.panel.copy(alpha = PANEL_ALPHA)
     val borderCol = colors.borderStrong.copy(alpha = PANEL_BORDER_ALPHA)
 
-    var pressPos by remember { mutableStateOf(Offset.Zero) }
-    var lastPos by remember { mutableStateOf(Offset.Zero) }
+    var headerCoords by remember { mutableStateOf<LayoutCoordinates?>(null) }
+    var pressLocal by remember { mutableStateOf(Offset.Zero) }
+    var pressRoot by remember { mutableStateOf(Offset.Zero) }
+    var lastRoot by remember { mutableStateOf(Offset.Zero) }
     var draggingHeader by remember { mutableStateOf(false) }
 
     Box(
@@ -182,32 +212,37 @@ fun DittoFloatingPanel(
                 modifier = Modifier
                     .fillMaxWidth()
                     .heightIn(min = PANEL_HEADER_HEIGHT)
+                    .onGloballyPositioned { headerCoords = it }
                     .background(glow)
                     .hoverable(titleHover.source)
                     .pointerHoverIcon(PointerIcon.Hand)
                     .canvasPointerDrag(
                         onPress = { s ->
-                            pressPos = Offset(s.x, s.y)
-                            lastPos = pressPos
+                            val local = Offset(s.x, s.y)
+                            val root = headerCoords?.localToRoot(local) ?: local
+                            pressLocal = local
+                            pressRoot = root
+                            lastRoot = root
                             draggingHeader = false
                         },
                         onDrag = { s ->
-                            val cur = Offset(s.x, s.y)
+                            val local = Offset(s.x, s.y)
+                            val root = headerCoords?.localToRoot(local) ?: local
                             if (!draggingHeader && onHeaderDragStart != null &&
-                                hypot(cur.x - pressPos.x, cur.y - pressPos.y) > HEADER_DRAG_SLOP_PX
+                                hypot(root.x - pressRoot.x, root.y - pressRoot.y) > HEADER_DRAG_SLOP_PX
                             ) {
                                 draggingHeader = true
-                                onHeaderDragStart(pressPos)
+                                onHeaderDragStart(pressRoot, pressLocal)
                             }
                             if (draggingHeader) {
-                                onHeaderDragDelta?.invoke(cur.x - lastPos.x, cur.y - lastPos.y)
+                                onHeaderDragMove?.invoke(root)
                             }
-                            lastPos = cur
+                            lastRoot = root
                         },
                         onRelease = {
                             if (draggingHeader) {
                                 draggingHeader = false
-                                onHeaderDragEnd?.invoke()
+                                onHeaderDragEnd?.invoke(lastRoot)
                             } else {
                                 onToggleCollapsed()
                             }

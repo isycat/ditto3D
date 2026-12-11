@@ -183,8 +183,8 @@ data class PenTabletPreferences(
 
 /** Mouse + modifier trigger for Photoshop / Affinity / Substance-style on-canvas brush resizing. */
 enum class BrushGestureTrigger {
+    CtrlAltDrag,
     CtrlRightDrag,
-    CtrlAltLeftDrag,
     AltRightDrag,
     ShiftRightDrag,
 }
@@ -203,18 +203,18 @@ enum class BrushGestureAxis {
  */
 data class BrushGesturePreferences(
     val enabled: Boolean = true,
-    val trigger: BrushGestureTrigger = BrushGestureTrigger.CtrlRightDrag,
+    val trigger: BrushGestureTrigger = BrushGestureTrigger.CtrlAltDrag,
     val horizontalAxis: BrushGestureAxis = BrushGestureAxis.Radius,
     val verticalAxis: BrushGestureAxis = BrushGestureAxis.Strength,
     val sensitivity: Float = 1f,
 ) {
     fun matches(primary: Boolean, secondary: Boolean, ctrl: Boolean, alt: Boolean, shift: Boolean): Boolean {
         if (!enabled) return false
-        val expectedButton = if (trigger == BrushGestureTrigger.CtrlAltLeftDrag) primary else secondary
+        val expectedButton = if (trigger == BrushGestureTrigger.CtrlAltDrag) (primary || secondary) else secondary
         val mods = (if (ctrl) MOD_CTRL else 0) or (if (alt) MOD_ALT else 0) or (if (shift) MOD_SHIFT else 0)
         val expectedMods = when (trigger) {
+            BrushGestureTrigger.CtrlAltDrag -> MOD_CTRL or MOD_ALT
             BrushGestureTrigger.CtrlRightDrag -> MOD_CTRL
-            BrushGestureTrigger.CtrlAltLeftDrag -> MOD_CTRL or MOD_ALT
             BrushGestureTrigger.AltRightDrag -> MOD_ALT
             BrushGestureTrigger.ShiftRightDrag -> MOD_SHIFT
         }

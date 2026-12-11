@@ -84,6 +84,7 @@ data class MaterialLayerItem(
     val visible: Boolean = true,
     val opacity: Float = 1f,
     val blendMode: Int = 0,
+    val channelMask: Int = 0x7F,
 )
 
 data class SkeletonBoneItem(val id: Int, val name: String, val parentId: Int)
@@ -147,8 +148,6 @@ class Ditto3dDocument(
 
     var sculptLayers: List<SculptLayerItem> by mutableStateOf(emptyList())
         internal set
-
-    internal val layerChannelMasks = mutableStateMapOf<Int, Int>()
 
     var liveHeadsUp: String by mutableStateOf("")
         internal set
@@ -552,6 +551,9 @@ class Ditto3dDocumentActions internal constructor(internal val doc: Ditto3dDocum
     fun selectObject(id: Long, additive: Boolean = false) {
         val next = if (additive) doc.state.selectedIds + id else setOf(id)
         doc.state = doc.state.withSelection(next, activeId = id)
+        if (doc.state.toolMode == ModelToolMode.Paint) {
+            doc.paint.syncActiveMeshLayers()
+        }
         doc.requestRender()
         doc.studio.refreshUvPreview()
     }

@@ -42,6 +42,7 @@ import com.isycat.ditto3d.viewport.DittoPillDropdown
 import com.isycat.ditto3d.viewport.DittoPillSegmented
 import com.isycat.ditto3d.viewport.DittoSettingRow
 import com.isycat.ditto3d.viewport.DittoSwitch
+import com.isycat.ditto3d.viewport.HintedScrollColumn
 import com.isycat.ditto3d.viewport.canvasPointerDrag
 import toolkit.appshell.PreferencesPage
 import toolkit.ui.Icons
@@ -49,7 +50,6 @@ import toolkit.ui.Label
 import toolkit.ui.LocalColors
 import toolkit.ui.LocalType
 import toolkit.ui.PreferencesPageHeader
-import toolkit.ui.ScrollColumn
 import toolkit.ui.Separator
 import kotlin.math.hypot
 import kotlin.math.roundToInt
@@ -99,7 +99,7 @@ private fun PenTabletSettingsContent(modifier: Modifier) {
         ) {
             Label(Ditto3dStrings.prefBrushTitle(), style = LocalType.current.heading, color = LocalColors.current.text)
         }
-        ScrollColumn(Modifier.weight(1f).fillMaxWidth(), Modifier.padding(end = 6.dp)) {
+        HintedScrollColumn(Modifier.weight(1f).fillMaxWidth(), Modifier.padding(end = 6.dp)) {
             Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
                 MouseBrushGestureSection(gesture, updateGesture)
                 Separator()
@@ -161,8 +161,8 @@ private fun MouseBrushGestureSection(
 }
 
 private fun brushTriggerLabel(trigger: BrushGestureTrigger): String = when (trigger) {
+    BrushGestureTrigger.CtrlAltDrag -> "Ctrl + Alt + Drag"
     BrushGestureTrigger.CtrlRightDrag -> "Ctrl + Right-Drag"
-    BrushGestureTrigger.CtrlAltLeftDrag -> "Ctrl + Alt + Left-Drag"
     BrushGestureTrigger.AltRightDrag -> "Alt + Right-Drag"
     BrushGestureTrigger.ShiftRightDrag -> "Shift + Right-Drag"
 }

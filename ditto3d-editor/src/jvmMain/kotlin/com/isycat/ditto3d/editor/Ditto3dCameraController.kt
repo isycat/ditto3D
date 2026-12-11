@@ -96,7 +96,11 @@ internal class Ditto3dCameraController(private val doc: Ditto3dDocument) {
 
     fun zoomAtCursor(factor: Float, normX: Float, normY: Float) {
         val aspect = doc.viewportAspect()
-        val under = lastHoverHit ?: groundAlongY0(doc.camera.screenRay(normX, normY, aspect))
+        val cam = doc.camera
+        val ground = groundAlongY0(cam.screenRay(normX, normY, aspect))?.takeIf {
+            (it - cam.eye).length() <= cam.distance * MAX_GROUND_ZOOM_MULT
+        }
+        val under = lastHoverHit ?: ground
         doc.view.updateCamera { it.zoomToward(factor, normX, normY, aspect, under) }
     }
 
@@ -159,5 +163,6 @@ internal class Ditto3dCameraController(private val doc: Ditto3dDocument) {
         const val HALF = 0.5f
         const val MIN_DEPTH = 0.05f
         const val GRAZING_EPS = 1e-5f
+        const val MAX_GROUND_ZOOM_MULT = 4.0f
     }
 }

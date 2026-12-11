@@ -50,6 +50,7 @@ import com.isycat.ditto3d.kernel.redoPaint
 import com.isycat.ditto3d.kernel.registerCustomChannel
 import com.isycat.ditto3d.kernel.undoPaint
 import com.isycat.ditto3d.viewport.Ditto3dTheme
+import com.isycat.ditto3d.viewport.HintedScrollColumn
 import com.isycat.ditto3d.viewport.toViewportImageBitmap
 import com.isycat.dittomat.DittoMatData
 import com.isycat.dittomat.DittoMatRegistry
@@ -64,7 +65,6 @@ import toolkit.ui.Icons
 import toolkit.ui.Label
 import toolkit.ui.LocalColors
 import toolkit.ui.LocalType
-import toolkit.ui.ScrollColumn
 import toolkit.ui.SearchField
 import toolkit.ui.model.Edit
 import toolkit.ui.rememberHover
@@ -253,7 +253,7 @@ private fun MaterialShelfPopup(
                     modifier = Modifier.fillMaxWidth(),
                 )
 
-                ScrollColumn(Modifier.weight(1f, fill = false).fillMaxWidth()) {
+                HintedScrollColumn(Modifier.weight(1f, fill = false).fillMaxWidth()) {
                     val cards: List<DittoMatData?> = buildList {
                         if (query.isBlank() || Ditto3dStrings.paintUniformColor().contains(query, ignoreCase = true)) {
                             add(null)

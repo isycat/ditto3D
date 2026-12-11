@@ -97,6 +97,7 @@ fun DittoSceneMaterialStack.listLayers(): List<NativeMaterialLayerInfo> = Arena.
             opacity = outOp.get(ValueLayout.JAVA_FLOAT, 0L),
             blendMode = outBlend.get(ValueLayout.JAVA_INT, 0L),
             name = name,
+            channelMask = outCh.get(ValueLayout.JAVA_INT, 0L),
         )
     }
 }

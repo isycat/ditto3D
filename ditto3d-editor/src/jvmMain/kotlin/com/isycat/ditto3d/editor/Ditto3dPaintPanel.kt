@@ -2,7 +2,6 @@ package com.isycat.ditto3d.editor
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.hoverable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -16,14 +15,24 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.PointerIcon
+import androidx.compose.ui.input.pointer.pointerHoverIcon
+import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.zIndex
 import com.isycat.ditto3d.core.BrushAlignmentMode
 import com.isycat.ditto3d.core.FillProjectionKind
 import com.isycat.ditto3d.core.PaintBrushState
@@ -39,6 +48,8 @@ import com.isycat.ditto3d.viewport.DittoDropdown
 import com.isycat.ditto3d.viewport.FlatSegmentItem
 import com.isycat.ditto3d.viewport.FlatSegmentedRail
 import com.isycat.ditto3d.viewport.HsvColorFieldRow
+import com.isycat.ditto3d.viewport.canvasPointerDrag
+import com.isycat.ditto3d.viewport.onSecondaryClick
 import com.isycat.dittomat.DittoMatRegistry
 import toolkit.ui.Checkbox
 import toolkit.ui.FieldRow
@@ -51,8 +62,19 @@ import toolkit.ui.MenuItem
 import toolkit.ui.Metrics
 import toolkit.ui.TextInput
 import toolkit.ui.rememberHover
+import kotlin.math.abs
+import kotlin.math.roundToInt
 
 private val BLEND_MODE_NAMES = listOf("Normal", "Multiply", "Screen", "Overlay", "Add")
+private const val FILTER_CLEAR = -1
+private const val FILTER_LEVELS = 0
+private const val FILTER_HSL = 1
+private const val FILTER_BLUR = 2
+private const val FILTER_SHARPEN = 3
+private const val FILTER_INVERT = 4
+private const val LAYER_DRAG_SLOP_PX = 6f
+private const val LAYER_DRAG_Z = 4f
+private const val LAYER_DRAG_ALPHA = 0.88f
 
 /**
  * Substance Painter-grade Paint Mode Inspector:
@@ -91,7 +113,10 @@ private fun PaintLayersSection(doc: Ditto3dDocument) {
     var exportMenuOpen by remember { mutableStateOf(false) }
     val selectedLayer = doc.materialLayers.firstOrNull { it.id == doc.activePaintLayerId }
 
-    InspectorSection(title = Ditto3dStrings.paintSectionLayers(), icon = Icons.Layers) {
+    Column(
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 4.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
         Row(
             modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp),
             horizontalArrangement = Arrangement.spacedBy(4.dp),
@@ -137,19 +162,23 @@ private fun PaintLayersSection(doc: Ditto3dDocument) {
                         onDismiss = { filterMenuOpen = false },
                         items = listOf(
                             MenuItem(Ditto3dStrings.paintFilterLevels()) {
-                                Ditto3dRound3Actions.applyLayerFilter(doc, selectedLayer.id, 0)
+                                Ditto3dRound3Actions.applyLayerFilter(doc, selectedLayer.id, FILTER_LEVELS)
                             },
-                            MenuItem(Ditto3dStrings.paintFilterHsl()) { Ditto3dRound3Actions.applyLayerFilter(doc, selectedLayer.id, 1) },
-                            MenuItem(Ditto3dStrings.paintFilterBlur()) { Ditto3dRound3Actions.applyLayerFilter(doc, selectedLayer.id, 2) },
+                            MenuItem(Ditto3dStrings.paintFilterHsl()) {
+                                Ditto3dRound3Actions.applyLayerFilter(doc, selectedLayer.id, FILTER_HSL)
+                            },
+                            MenuItem(Ditto3dStrings.paintFilterBlur()) {
+                                Ditto3dRound3Actions.applyLayerFilter(doc, selectedLayer.id, FILTER_BLUR)
+                            },
                             MenuItem(Ditto3dStrings.paintFilterSharpen()) {
-                                Ditto3dRound3Actions.applyLayerFilter(doc, selectedLayer.id, 3)
+                                Ditto3dRound3Actions.applyLayerFilter(doc, selectedLayer.id, FILTER_SHARPEN)
                             },
                             MenuItem(Ditto3dStrings.paintFilterInvert()) {
-                                Ditto3dRound3Actions.applyLayerFilter(doc, selectedLayer.id, 4)
+                                Ditto3dRound3Actions.applyLayerFilter(doc, selectedLayer.id, FILTER_INVERT)
                             },
                             MenuItem.SEPARATOR,
                             MenuItem(Ditto3dStrings.paintFilterClear()) {
-                                Ditto3dRound3Actions.applyLayerFilter(doc, selectedLayer.id, -1)
+                                Ditto3dRound3Actions.applyLayerFilter(doc, selectedLayer.id, FILTER_CLEAR)
                             },
                         ),
                     )
@@ -173,29 +202,8 @@ private fun PaintLayersSection(doc: Ditto3dDocument) {
                     )
                 }
             }
-            Spacer(Modifier.weight(1f))
-            IconButton(
-                Icons.Trash,
-                Ditto3dDocument.stripMnemonic(Ditto3dStrings.actionDelete()),
-                size = 24.dp,
-                enabled = selectedLayer != null,
-            ) {
-                selectedLayer?.let { doc.paint.removeLayer(it.id) }
-            }
         }
-        Column(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            val layers = doc.materialLayers
-            for (revIdx in layers.indices.reversed()) {
-                val layer = layers[revIdx]
-                PaintLayerRow(
-                    doc = doc,
-                    layer = layer,
-                    stackIndex = revIdx,
-                    canMoveUp = revIdx < layers.lastIndex,
-                    canMoveDown = revIdx > 0,
-                )
-            }
-        }
+        PaintLayerList(doc = doc, layers = doc.materialLayers)
         if (selectedLayer != null) {
             FieldRow(Ditto3dStrings.paintBlendMode()) {
                 DittoDropdown(
@@ -214,7 +222,7 @@ private fun PaintLayersSection(doc: Ditto3dDocument) {
                     modifier = Modifier.weight(1f),
                 )
             }
-            LayerChannelToggleRow(doc, selectedLayer.id)
+            LayerChannelToggleRow(doc, selectedLayer)
         }
         Spacer(Modifier.height(4.dp))
         FieldRow(Ditto3dStrings.paintCustomChannels()) {
@@ -338,45 +346,212 @@ private fun FillLayerPropertiesSection(doc: Ditto3dDocument, layerId: Int) {
 }
 
 @Composable
-private fun PaintLayerRow(doc: Ditto3dDocument, layer: MaterialLayerItem, stackIndex: Int, canMoveUp: Boolean, canMoveDown: Boolean) {
+private fun PaintLayerList(doc: Ditto3dDocument, layers: List<MaterialLayerItem>) {
+    val colors = LocalColors.current
+    val density = LocalDensity.current
+    val rowPitchPx = with(density) { (Metrics.rowHeight + 4.dp).toPx() }
+    var dragFromVisual by remember { mutableIntStateOf(-1) }
+    var dragTargetVisual by remember { mutableIntStateOf(-1) }
+    var dragOffsetY by remember { mutableFloatStateOf(0f) }
+
+    Column(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        val count = layers.size
+        for (visualIdx in 0 until count) {
+            val stackIdx = count - 1 - visualIdx
+            val layer = layers[stackIdx]
+            val isDragging = dragFromVisual == visualIdx
+            val showInsertAbove = dragFromVisual >= 0 && dragTargetVisual == visualIdx && dragFromVisual > visualIdx
+            val showInsertBelow = dragFromVisual >= 0 && dragTargetVisual == visualIdx && dragFromVisual < visualIdx
+            if (showInsertAbove) {
+                Box(Modifier.fillMaxWidth().height(2.dp).background(colors.accent, RoundedCornerShape(1.dp)))
+            }
+            PaintLayerRow(
+                doc = doc,
+                layer = layer,
+                stackIndex = stackIdx,
+                canMoveUp = stackIdx < layers.lastIndex,
+                canMoveDown = stackIdx > 0,
+                isDragging = isDragging,
+                dragTranslationY = if (isDragging) dragOffsetY else 0f,
+                onDragStart = {
+                    dragFromVisual = visualIdx
+                    dragTargetVisual = visualIdx
+                    dragOffsetY = 0f
+                },
+                onDragOffsetY = { totalDy ->
+                    dragOffsetY = totalDy
+                    val stepShift = (totalDy / rowPitchPx).roundToInt()
+                    dragTargetVisual = (visualIdx + stepShift).coerceIn(0, (count - 1).coerceAtLeast(0))
+                },
+                onDragEnd = {
+                    val fromV = dragFromVisual
+                    val toV = dragTargetVisual
+                    dragFromVisual = -1
+                    dragTargetVisual = -1
+                    dragOffsetY = 0f
+                    if (fromV >= 0 && toV >= 0 && fromV != toV) {
+                        val fromStack = count - 1 - fromV
+                        val toStack = count - 1 - toV
+                        doc.paint.moveLayer(fromStack, toStack)
+                    }
+                },
+            )
+            if (showInsertBelow) {
+                Box(Modifier.fillMaxWidth().height(2.dp).background(colors.accent, RoundedCornerShape(1.dp)))
+            }
+        }
+    }
+}
+
+@Composable
+private fun PaintLayerRow(
+    doc: Ditto3dDocument,
+    layer: MaterialLayerItem,
+    stackIndex: Int,
+    canMoveUp: Boolean,
+    canMoveDown: Boolean,
+    isDragging: Boolean,
+    dragTranslationY: Float,
+    onDragStart: () -> Unit,
+    onDragOffsetY: (Float) -> Unit,
+    onDragEnd: () -> Unit,
+) {
     val colors = LocalColors.current
     val hover = rememberHover()
+    var contextMenuOpen by remember { mutableStateOf(false) }
+    var rowCoords by remember { mutableStateOf<LayoutCoordinates?>(null) }
+    var pressRootY by remember { mutableFloatStateOf(0f) }
+    var moved by remember { mutableStateOf(false) }
     val selected = doc.activePaintLayerId == layer.id
     val bg = when {
         selected -> colors.selection
         hover.hovered -> colors.hover
         else -> Color.Transparent
     }
-    Row(
+    Box(
         modifier = Modifier
             .fillMaxWidth()
-            .height(Metrics.rowHeight + 2.dp)
-            .clip(RoundedCornerShape(4.dp))
-            .background(bg)
-            .hoverable(hover.source)
-            .clickable(hover.source, indication = null) { doc.activePaintLayerId = layer.id }
-            .padding(horizontal = 6.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
+            .zIndex(if (isDragging) LAYER_DRAG_Z else 0f)
+            .graphicsLayer {
+                translationY = dragTranslationY
+                alpha = if (isDragging) LAYER_DRAG_ALPHA else 1f
+            },
     ) {
-        IconButton(
-            icon = if (layer.visible) Icons.Eye else Icons.EyeOff,
-            tooltip = null,
-            tint = if (layer.visible) colors.textSecondary else colors.textDisabled,
-            size = 20.dp,
-            iconSize = 12.dp,
-            onClick = { doc.paint.toggleLayerVisible(layer.id) },
-        )
-        PaintLayerSwatch(doc, layer)
-        Label(layer.name, color = if (layer.visible) colors.text else colors.textMuted, modifier = Modifier.weight(1f))
-        Label(layer.kind, style = LocalType.current.small, color = colors.textMuted)
-        IconButton(Icons.Up, null, size = 18.dp, iconSize = 11.dp, enabled = canMoveUp) {
-            doc.paint.moveLayer(stackIndex, stackIndex + 1)
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(Metrics.rowHeight + 2.dp)
+                .onGloballyPositioned { rowCoords = it }
+                .clip(RoundedCornerShape(4.dp))
+                .background(bg)
+                .hoverable(hover.source)
+                .pointerHoverIcon(PointerIcon.Hand)
+                .onSecondaryClick {
+                    doc.activePaintLayerId = layer.id
+                    contextMenuOpen = true
+                }
+                .canvasPointerDrag(
+                    onPress = { s ->
+                        val rootY = rowCoords?.localToRoot(Offset(s.x, s.y))?.y ?: s.y
+                        pressRootY = rootY
+                        moved = false
+                    },
+                    onDrag = { s ->
+                        val rootY = rowCoords?.localToRoot(Offset(s.x, s.y))?.y ?: s.y
+                        val totalDy = rootY - pressRootY
+                        if (!moved && abs(totalDy) > LAYER_DRAG_SLOP_PX) {
+                            moved = true
+                            doc.activePaintLayerId = layer.id
+                            onDragStart()
+                        }
+                        if (moved) {
+                            onDragOffsetY(totalDy)
+                        }
+                    },
+                    onRelease = {
+                        if (moved) {
+                            moved = false
+                            onDragEnd()
+                        } else {
+                            doc.activePaintLayerId = layer.id
+                        }
+                    },
+                )
+                .padding(horizontal = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            IconButton(
+                icon = if (layer.visible) Icons.Eye else Icons.EyeOff,
+                tooltip = null,
+                tint = if (layer.visible) colors.textSecondary else colors.textDisabled,
+                size = 20.dp,
+                iconSize = 12.dp,
+                onClick = { doc.paint.toggleLayerVisible(layer.id) },
+            )
+            PaintLayerSwatch(doc, layer)
+            Label(layer.name, color = if (layer.visible) colors.text else colors.textMuted, modifier = Modifier.weight(1f))
+            Label(layer.kind, style = LocalType.current.small, color = colors.textMuted)
         }
-        IconButton(Icons.ChevronDown, null, size = 18.dp, iconSize = 11.dp, enabled = canMoveDown) {
-            doc.paint.moveLayer(stackIndex, stackIndex - 1)
+        if (contextMenuOpen) {
+            ActionBarPopupMenu(
+                onDismiss = { contextMenuOpen = false },
+                preferAbove = false,
+                alignEnd = true,
+                items = paintLayerContextMenuItems(doc, layer, stackIndex, canMoveUp, canMoveDown),
+            )
         }
     }
+}
+
+private fun paintLayerContextMenuItems(
+    doc: Ditto3dDocument,
+    layer: MaterialLayerItem,
+    stackIndex: Int,
+    canMoveUp: Boolean,
+    canMoveDown: Boolean,
+): List<MenuItem> = buildList {
+    add(
+        MenuItem(if (layer.visible) Ditto3dStrings.actionHide() else Ditto3dStrings.actionShow()) {
+            doc.paint.toggleLayerVisible(layer.id)
+        },
+    )
+    add(MenuItem(Ditto3dStrings.paintLayerDuplicate()) { doc.paint.duplicateActiveLayer(layer.id) })
+    add(
+        MenuItem(
+            label = Ditto3dStrings.paintToolMask(),
+            children = listOf(
+                MenuItem(Ditto3dStrings.paintMaskWhite()) { doc.paint.addMaskFill(layer.id, white = true) },
+                MenuItem(Ditto3dStrings.paintMaskBlack()) { doc.paint.addMaskFill(layer.id, white = false) },
+                MenuItem.SEPARATOR,
+                MenuItem(Ditto3dStrings.paintAddCurvatureMask()) { doc.paint.addSmartMask(layer.id, "curvature") },
+                MenuItem(Ditto3dStrings.paintAddAoMask()) { doc.paint.addSmartMask(layer.id, "ao") },
+                MenuItem(Ditto3dStrings.paintMaskNoise()) { Ditto3dRound3Actions.addNoiseMask(doc, layer.id) },
+                MenuItem.SEPARATOR,
+                MenuItem(Ditto3dStrings.paintMaskInvert()) { doc.paint.invertLayerMask(layer.id) },
+                MenuItem(Ditto3dStrings.paintMaskClear()) { doc.paint.clearLayerMask(layer.id) },
+            ),
+        ),
+    )
+    add(
+        MenuItem(
+            label = Ditto3dStrings.paintLayerFilters(),
+            children = listOf(
+                MenuItem(Ditto3dStrings.paintFilterLevels()) { Ditto3dRound3Actions.applyLayerFilter(doc, layer.id, FILTER_LEVELS) },
+                MenuItem(Ditto3dStrings.paintFilterHsl()) { Ditto3dRound3Actions.applyLayerFilter(doc, layer.id, FILTER_HSL) },
+                MenuItem(Ditto3dStrings.paintFilterBlur()) { Ditto3dRound3Actions.applyLayerFilter(doc, layer.id, FILTER_BLUR) },
+                MenuItem(Ditto3dStrings.paintFilterSharpen()) { Ditto3dRound3Actions.applyLayerFilter(doc, layer.id, FILTER_SHARPEN) },
+                MenuItem(Ditto3dStrings.paintFilterInvert()) { Ditto3dRound3Actions.applyLayerFilter(doc, layer.id, FILTER_INVERT) },
+                MenuItem.SEPARATOR,
+                MenuItem(Ditto3dStrings.paintFilterClear()) { Ditto3dRound3Actions.applyLayerFilter(doc, layer.id, FILTER_CLEAR) },
+            ),
+        ),
+    )
+    if (canMoveUp || canMoveDown) add(MenuItem.SEPARATOR)
+    if (canMoveUp) add(MenuItem("Move Up") { doc.paint.moveLayer(stackIndex, stackIndex + 1) })
+    if (canMoveDown) add(MenuItem("Move Down") { doc.paint.moveLayer(stackIndex, stackIndex - 1) })
+    add(MenuItem.SEPARATOR)
+    add(MenuItem(Ditto3dDocument.stripMnemonic(Ditto3dStrings.actionDelete())) { doc.paint.removeLayer(layer.id) })
 }
 
 @Composable
@@ -402,7 +577,10 @@ private fun PaintLayerSwatch(doc: Ditto3dDocument, layer: MaterialLayerItem) {
 private fun PaintBrushSection(doc: Ditto3dDocument) {
     val brush = doc.state.paintBrush
 
-    InspectorSection(title = Ditto3dStrings.paintSectionBrush(), icon = Icons.Paint) {
+    Column(
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 4.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
         if (brush.tool == PaintToolKind.MaskPaint) {
             FieldRow(Ditto3dStrings.paintToolMask()) {
                 FlatSegmentedRail(Modifier.weight(1f)) {
@@ -539,44 +717,28 @@ private fun PaintSymmetrySection(doc: Ditto3dDocument) {
     )
 }
 
-private const val ALL_PBR_CHANNELS_MASK = 0x1F
-private const val BIT_BASE = 1
-private const val BIT_METALLIC = 2
-private const val BIT_ROUGHNESS = 4
-private const val BIT_HEIGHT = 8
-private const val BIT_EMISSIVE = 16
-private const val CH_BASE = 0
-private const val CH_METALLIC = 1
-private const val CH_ROUGHNESS = 2
-private const val CH_HEIGHT = 3
-private const val CH_EMISSIVE = 5
+private const val BIT_BASE = 1 shl 0
+private const val BIT_METALLIC = 1 shl 1
+private const val BIT_ROUGHNESS = 1 shl 2
+private const val BIT_HEIGHT = 1 shl 3
+private const val BIT_EMISSIVE = 1 shl 6
 
 @Composable
-private fun LayerChannelToggleRow(doc: Ditto3dDocument, layerId: Int) {
+private fun LayerChannelToggleRow(doc: Ditto3dDocument, layer: MaterialLayerItem) {
     val colors = LocalColors.current
-    val mask = doc.layerChannelMasks[layerId] ?: ALL_PBR_CHANNELS_MASK
-    fun toggle(bit: Int, channelId: Int) {
-        val nextOn = (mask and bit) == 0
-        doc.layerChannelMasks[layerId] = if (nextOn) mask or bit else mask and bit.inv()
-        Ditto3dRound2Actions.setPaintLayerChannel(doc, layerId, channelId, nextOn)
+    val mask = layer.channelMask
+    fun toggle(bit: Int) {
+        doc.paint.toggleLayerChannel(layer.id, bit)
     }
     Column(Modifier.fillMaxWidth().padding(vertical = 2.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Label(Ditto3dStrings.paintLayerChannels(), style = LocalType.current.small, color = colors.textSecondary)
         ChannelToggleChips(
             items = listOf(
-                ChannelChipItem(Ditto3dStrings.channelBaseColor(), (mask and BIT_BASE) != 0, colors.accent) { toggle(BIT_BASE, CH_BASE) },
-                ChannelChipItem(Ditto3dStrings.channelRoughness(), (mask and BIT_ROUGHNESS) != 0, colors.axisY) {
-                    toggle(BIT_ROUGHNESS, CH_ROUGHNESS)
-                },
-                ChannelChipItem(Ditto3dStrings.channelMetallic(), (mask and BIT_METALLIC) != 0, colors.axisZ) {
-                    toggle(BIT_METALLIC, CH_METALLIC)
-                },
-                ChannelChipItem(Ditto3dStrings.channelHeight(), (mask and BIT_HEIGHT) != 0, colors.warning) {
-                    toggle(BIT_HEIGHT, CH_HEIGHT)
-                },
-                ChannelChipItem(Ditto3dStrings.channelEmissive(), (mask and BIT_EMISSIVE) != 0, colors.axisX) {
-                    toggle(BIT_EMISSIVE, CH_EMISSIVE)
-                },
+                ChannelChipItem(Ditto3dStrings.channelBaseColor(), (mask and BIT_BASE) != 0, colors.accent) { toggle(BIT_BASE) },
+                ChannelChipItem(Ditto3dStrings.channelRoughness(), (mask and BIT_ROUGHNESS) != 0, colors.axisY) { toggle(BIT_ROUGHNESS) },
+                ChannelChipItem(Ditto3dStrings.channelMetallic(), (mask and BIT_METALLIC) != 0, colors.axisZ) { toggle(BIT_METALLIC) },
+                ChannelChipItem(Ditto3dStrings.channelHeight(), (mask and BIT_HEIGHT) != 0, colors.warning) { toggle(BIT_HEIGHT) },
+                ChannelChipItem(Ditto3dStrings.channelEmissive(), (mask and BIT_EMISSIVE) != 0, colors.axisX) { toggle(BIT_EMISSIVE) },
             ),
         )
     }

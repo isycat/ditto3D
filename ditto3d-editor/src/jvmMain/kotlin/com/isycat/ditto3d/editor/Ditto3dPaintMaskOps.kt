@@ -133,11 +133,12 @@ private fun Ditto3dPaintController.paintParticleSync(stack: DittoSceneMaterialSt
 }
 
 internal fun Ditto3dPaintController.duplicateActiveLayer(layerId: Int) {
-    val srcFill = fillConfigs[layerId]
+    val meshId = doc.state.activeObjectId ?: return
+    val srcFill = fillConfigs[meshId to layerId]
     mutateActiveStack(Ditto3dStrings.paintLayerDuplicate()) { stack ->
         val newId = stack.duplicateLayer(layerId)
         if (newId > 0) {
-            if (srcFill != null) fillConfigs[newId] = srcFill
+            if (srcFill != null) fillConfigs[meshId to newId] = srcFill
             doc.activePaintLayerId = newId
         }
     }

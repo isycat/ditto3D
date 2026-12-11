@@ -79,7 +79,9 @@ internal object Ditto3dBrushGesture {
         BrushGestureAxis.Radius -> cur.copy(radius = (cur.radius * exp(deltaPx * RADIUS_EXP_PER_PX)).coerceIn(MIN_SCULPT_R, MAX_SCULPT_R))
         BrushGestureAxis.Strength, BrushGestureAxis.Flow ->
             cur.copy(strength = (cur.strength + deltaPx * LINEAR_PER_PX).coerceIn(MIN_STRENGTH, 1f))
-        BrushGestureAxis.Spacing -> cur
+        BrushGestureAxis.Spacing -> cur.copy(
+            strokeSpacing = (cur.strokeSpacing + deltaPx * SPACING_PER_PX).coerceIn(MIN_SPACING, MAX_SPACING),
+        )
         BrushGestureAxis.None -> cur
     }
 

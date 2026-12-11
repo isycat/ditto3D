@@ -120,7 +120,10 @@ fun Ditto3dStudioActions.openActiveMaterialInEditor() {
     bridge.openMaterialEditor(current) { updated, tex ->
         doc.paint.invalidateMaterialCache(updated.name)
         doc.state = doc.state.copy(activeMaterialName = updated.name)
-        val matchingFill = doc.paint.fillConfigs.entries.firstOrNull { it.value.materialPresetName == updated.name }?.key
+        val matchingFill = doc.paint.fillConfigs.entries
+            .firstOrNull { it.key.first == targetId && it.value.materialPresetName == updated.name }
+            ?.key
+            ?.second
         if (matchingFill != null) {
             doc.paint.updateFillLayer(matchingFill) { it }
         } else if (targetId != null) {
