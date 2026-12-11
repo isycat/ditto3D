@@ -24,6 +24,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.PointerIcon
 import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.layout.onSizeChanged
@@ -196,22 +197,24 @@ fun DittoSliderField(
                         pressX = sample.x
                         movedDuringPress = false
                         dragging = true
-                        val next = range.start + (sample.x / widthPx).coerceIn(0f, 1f) * span
-                        onChange(roundToDecimals(next, decimals).coerceIn(range.start, range.endInclusive))
                     }
                 },
                 onDrag = { sample ->
                     if (dragging) {
-                        if (abs(sample.x - pressX) > CLICK_SLOP_PX) movedDuringPress = true
-                        val next = range.start + (sample.x / widthPx).coerceIn(0f, 1f) * span
-                        onChange(roundToDecimals(next, decimals).coerceIn(range.start, range.endInclusive))
+                        if (!movedDuringPress && abs(sample.x - pressX) > CLICK_SLOP_PX) {
+                            movedDuringPress = true
+                        }
+                        if (movedDuringPress) {
+                            val next = range.start + (sample.x / widthPx).coerceIn(0f, 1f) * span
+                            onChange(roundToDecimals(next, decimals).coerceIn(range.start, range.endInclusive))
+                        }
                     }
                 },
                 onRelease = {
                     if (dragging) {
                         dragging = false
                         if (!movedDuringPress) {
-                            onFinished()
+                            editing = true
                         } else {
                             onFinished()
                         }
@@ -265,4 +268,102 @@ private fun formatSliderNumber(value: Float, decimals: Int, suffix: String): Str
         "%.${decimals}f".format(java.util.Locale.US, clean)
     }
     return if (suffix.isEmpty()) num else "$num$suffix"
+}
+
+private const val SCRUB_PX_PER_STEP = 6f
+
+/**
+ * DPI-accurate unbounded numeric scrub field matching [DittoSliderField]'s exact geometry (`24.dp` tall,
+ * `5.dp` radius, optional X/Y/Z axis bottom bar): drag horizontally to scrub cleanly at any display scale,
+ * or click to type an exact value (`Enter` commits, `Esc` cancels).
+ */
+@Composable
+fun DittoNumberField(
+    value: Float,
+    onChange: (Float) -> Unit,
+    modifier: Modifier = Modifier,
+    step: Float = 0.05f,
+    decimals: Int = FLOAT_DECIMALS_DEFAULT,
+    accent: Color? = null,
+) {
+    val colors = LocalColors.current
+    val type = LocalType.current
+    val hover = rememberHover()
+    val shape = RoundedCornerShape(CONTROL_RADIUS)
+    var dragging by remember { mutableStateOf(false) }
+    var editing by remember { mutableStateOf(false) }
+    var pressX by remember { mutableFloatStateOf(0f) }
+    var startValue by remember { mutableFloatStateOf(value) }
+    var moved by remember { mutableStateOf(false) }
+
+    if (editing) {
+        TextInput(
+            value = formatSliderNumber(value, decimals, ""),
+            onCommit = { raw ->
+                editing = false
+                raw.trim().toFloatOrNull()?.let { onChange(roundToDecimals(it, decimals)) }
+            },
+            selectOnFocus = true,
+            onEscape = { editing = false },
+            modifier = modifier.fillMaxWidth().height(CONTROL_HEIGHT),
+        )
+        return
+    }
+
+    val accentBar = (accent ?: colors.accent).copy(alpha = if (dragging || hover.hovered) 0.95f else 0.65f)
+    val borderColor = when {
+        dragging -> accent ?: colors.accent
+        hover.hovered -> colors.borderStrong
+        else -> colors.border
+    }
+    val resizeCursor = remember { PointerIcon(Cursor(Cursor.E_RESIZE_CURSOR)) }
+
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            .height(CONTROL_HEIGHT)
+            .clip(shape)
+            .background(colors.field)
+            .drawBehind {
+                if (accent != null) {
+                    val barH = ACCENT_BAR_HEIGHT.toPx()
+                    drawRect(color = accentBar, topLeft = Offset(0f, size.height - barH), size = Size(size.width, barH))
+                }
+            }
+            .border(1.dp, borderColor, shape)
+            .hoverable(hover.source)
+            .pointerHoverIcon(resizeCursor)
+            .canvasPointerDrag(
+                onPress = { s ->
+                    if (s.secondary) {
+                        editing = true
+                    } else {
+                        pressX = s.x
+                        startValue = value
+                        moved = false
+                        dragging = true
+                    }
+                },
+                onDrag = { s ->
+                    if (dragging) {
+                        val dx = s.x - pressX
+                        if (!moved && abs(dx) > CLICK_SLOP_PX) moved = true
+                        if (moved) {
+                            val next = startValue + (dx / SCRUB_PX_PER_STEP) * step
+                            onChange(roundToDecimals(next, decimals))
+                        }
+                    }
+                },
+                onRelease = {
+                    if (dragging) {
+                        dragging = false
+                        if (!moved) editing = true
+                    }
+                },
+            )
+            .padding(horizontal = 6.dp),
+        contentAlignment = Alignment.CenterEnd,
+    ) {
+        Label(formatSliderNumber(value, decimals, ""), style = type.mono, color = colors.text, maxLines = 1)
+    }
 }

@@ -7,6 +7,7 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -27,11 +28,13 @@ import com.isycat.ditto3d.core.EditContext
 import com.isycat.ditto3d.core.GizmoMode
 import com.isycat.ditto3d.core.ModelToolMode
 import com.isycat.ditto3d.core.PaintToolKind
+import com.isycat.ditto3d.core.ParticleBrushKind
 import com.isycat.ditto3d.core.SelectToolKind
 import com.isycat.ditto3d.i18n.Ditto3dStrings
 import com.isycat.ditto3d.kernel.BrushKind
 import com.isycat.ditto3d.viewport.ActionBarPopupMenu
 import com.isycat.ditto3d.viewport.holdOrSecondaryOpens
+import com.isycat.ditto3d.viewport.tapOpens
 import toolkit.ui.IconButton
 import toolkit.ui.Icons
 import toolkit.ui.LocalColors
@@ -61,10 +64,9 @@ private const val FLOATING_ALPHA = 0.86f
  * - Single source of truth for active tool/brush selection (never duplicated in Inspector)
  */
 @Composable
-internal fun ViewportActionBar(doc: Ditto3dDocument, modifier: Modifier = Modifier) {
+internal fun FloatingActionBarRow(modifier: Modifier = Modifier, content: @Composable RowScope.() -> Unit) {
     val colors = LocalColors.current
     val shape = RoundedCornerShape(BAR_CORNER)
-
     Row(
         modifier = modifier
             .height(BAR_HEIGHT)
@@ -74,7 +76,13 @@ internal fun ViewportActionBar(doc: Ditto3dDocument, modifier: Modifier = Modifi
             .padding(horizontal = 5.dp),
         horizontalArrangement = Arrangement.spacedBy(2.dp),
         verticalAlignment = Alignment.CenterVertically,
-    ) {
+        content = content,
+    )
+}
+
+@Composable
+internal fun ViewportActionBar(doc: Ditto3dDocument, modifier: Modifier = Modifier) {
+    FloatingActionBarRow(modifier = modifier) {
         when (doc.state.toolMode) {
             ModelToolMode.MeshEdit -> MeshEditActionButtons(doc)
             ModelToolMode.Sculpt -> SculptActionButtons(doc)
@@ -84,7 +92,7 @@ internal fun ViewportActionBar(doc: Ditto3dDocument, modifier: Modifier = Modifi
 }
 
 @Composable
-private fun BarIcon(icon: ImageVector, tooltip: String, selected: Boolean = false, enabled: Boolean = true, onClick: () -> Unit) {
+internal fun BarIcon(icon: ImageVector, tooltip: String, selected: Boolean = false, enabled: Boolean = true, onClick: () -> Unit) {
     IconButton(
         icon = icon,
         tooltip = tooltip,
@@ -97,10 +105,10 @@ private fun BarIcon(icon: ImageVector, tooltip: String, selected: Boolean = fals
 }
 
 @Composable
-private fun BarMenuButton(icon: ImageVector = Icons.Plus, tooltip: String, items: () -> List<MenuItem>) {
+internal fun BarMenuButton(icon: ImageVector = Icons.Plus, tooltip: String, enabled: Boolean = true, items: () -> List<MenuItem>) {
     var open by remember { mutableStateOf(false) }
     Box {
-        BarIcon(icon = icon, tooltip = tooltip, selected = open) { open = true }
+        BarIcon(icon = icon, tooltip = tooltip, selected = open, enabled = enabled) { open = true }
         if (open) {
             ActionBarPopupMenu(onDismiss = { open = false }, items = items())
         }
@@ -108,33 +116,38 @@ private fun BarMenuButton(icon: ImageVector = Icons.Plus, tooltip: String, items
 }
 
 @Composable
-private fun BarDivider() {
+internal fun BarDivider() {
     Separator(Modifier.padding(horizontal = 4.dp).height(DIVIDER_HEIGHT), vertical = true)
 }
 
 @Composable
-private fun HoldMenuBarButton(icon: ImageVector, tooltip: String, selected: Boolean, onClick: () -> Unit, items: () -> List<MenuItem>) {
+internal fun HoldMenuBarButton(
+    icon: ImageVector,
+    tooltip: String,
+    selected: Boolean,
+    enabled: Boolean = true,
+    onClick: () -> Unit,
+    items: () -> List<MenuItem>,
+) {
     val colors = LocalColors.current
     var open by remember { mutableStateOf(false) }
-    Box(Modifier.holdOrSecondaryOpens { open = true }) {
-        BarIcon(icon = icon, tooltip = tooltip, selected = selected || open, onClick = onClick)
-        Box(
-            modifier = Modifier
-                .align(Alignment.BottomEnd)
-                .size(HOLD_MARK_REACH)
-                .clickable(
-                    interactionSource = remember { MutableInteractionSource() },
-                    indication = null,
-                    onClick = { open = true },
-                ),
-        ) {
+    Box(if (enabled) Modifier.holdOrSecondaryOpens { open = true } else Modifier) {
+        BarIcon(icon = icon, tooltip = tooltip, selected = selected || open, enabled = enabled, onClick = onClick)
+        if (enabled) {
             Box(
                 modifier = Modifier
                     .align(Alignment.BottomEnd)
-                    .padding(HOLD_MARK_INSET)
-                    .size(HOLD_MARK_SIZE)
-                    .background(colors.textMuted.copy(alpha = 0.75f), HOLD_CORNER_SHAPE),
-            )
+                    .size(HOLD_MARK_REACH)
+                    .tapOpens { open = true },
+            ) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.BottomEnd)
+                        .padding(HOLD_MARK_INSET)
+                        .size(HOLD_MARK_SIZE)
+                        .background(colors.textMuted.copy(alpha = 0.72f), HOLD_CORNER_SHAPE),
+                )
+            }
         }
         if (open) {
             ActionBarPopupMenu(onDismiss = { open = false }, items = items())
@@ -301,7 +314,8 @@ private fun extraSculptBrushItems(doc: Ditto3dDocument): List<MenuItem> = listOf
 
 @Composable
 private fun PaintActionButtons(doc: Ditto3dDocument) {
-    val tool = doc.state.paintBrush.tool
+    val brush = doc.state.paintBrush
+    val tool = brush.tool
     BarIcon(Icons.Paint, Ditto3dStrings.paintToolBrush(), selected = tool == PaintToolKind.Brush) {
         doc.paint.updateBrush { it.copy(tool = PaintToolKind.Brush) }
     }
@@ -310,5 +324,43 @@ private fun PaintActionButtons(doc: Ditto3dDocument) {
     }
     BarIcon(Ditto3dActionIcons.polyFill, Ditto3dStrings.paintToolPolyFill(), selected = tool == PaintToolKind.PolygonFill) {
         doc.paint.updateBrush { it.copy(tool = PaintToolKind.PolygonFill) }
+    }
+    HoldMenuBarButton(
+        icon = Ditto3dActionIcons.brushMask,
+        tooltip = Ditto3dStrings.paintToolMask(),
+        selected = tool == PaintToolKind.MaskPaint,
+        onClick = { doc.paint.updateBrush { it.copy(tool = PaintToolKind.MaskPaint) } },
+        items = {
+            listOf(
+                MenuItem(Ditto3dStrings.paintMaskPaintWhite(), checked = brush.maskPaintWhite) {
+                    doc.paint.updateBrush { it.copy(tool = PaintToolKind.MaskPaint, maskPaintWhite = true) }
+                },
+                MenuItem(Ditto3dStrings.paintMaskPaintBlack(), checked = !brush.maskPaintWhite) {
+                    doc.paint.updateBrush { it.copy(tool = PaintToolKind.MaskPaint, maskPaintWhite = false) }
+                },
+            )
+        },
+    )
+    HoldMenuBarButton(
+        icon = Icons.Spline,
+        tooltip = Ditto3dStrings.paintToolParticle(),
+        selected = tool == PaintToolKind.Particle,
+        onClick = { doc.paint.updateBrush { it.copy(tool = PaintToolKind.Particle) } },
+        items = {
+            listOf(
+                ParticleBrushKind.RainDrips to Ditto3dStrings.particleRain(),
+                ParticleBrushKind.Leaks to Ditto3dStrings.particleLeaks(),
+                ParticleBrushKind.Dust to Ditto3dStrings.particleDust(),
+                ParticleBrushKind.Fracture to Ditto3dStrings.particleFracture(),
+            ).map { (kind, label) ->
+                MenuItem(label, checked = brush.particleKind == kind) {
+                    doc.paint.updateBrush { it.copy(tool = PaintToolKind.Particle, particleKind = kind) }
+                }
+            }
+        },
+    )
+    BarDivider()
+    BarIcon(Icons.Search, Ditto3dStrings.paintToolEyedropper(), selected = tool == PaintToolKind.Eyedropper) {
+        doc.paint.updateBrush { it.copy(tool = PaintToolKind.Eyedropper) }
     }
 }

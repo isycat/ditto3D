@@ -5,24 +5,31 @@ import androidx.compose.runtime.mutableStateMapOf
 import com.isycat.ditto3d.core.FillLayerConfig
 import com.isycat.ditto3d.core.PaintToolKind
 import com.isycat.ditto3d.core.Vec3
+import com.isycat.ditto3d.i18n.Ditto3dStrings
 import com.isycat.ditto3d.kernel.DirtyPbrPackTargets
 import com.isycat.ditto3d.kernel.DittoScene
 import com.isycat.ditto3d.kernel.DittoSceneMaterialStack
 import com.isycat.ditto3d.kernel.FalloffCurve
 import com.isycat.ditto3d.kernel.FillValuesParams
+import com.isycat.ditto3d.kernel.MaskDab3dParams
 import com.isycat.ditto3d.kernel.MaterialDab3dParams
 import com.isycat.ditto3d.kernel.NativePbrMapBuffers
 import com.isycat.ditto3d.kernel.PaintDab3dParams
+import com.isycat.ditto3d.kernel.ParticleDab3dParams
 import com.isycat.ditto3d.kernel.addAoMask
 import com.isycat.ditto3d.kernel.addCurvatureMask
 import com.isycat.ditto3d.kernel.listLayers
 import com.isycat.ditto3d.kernel.moveLayer
 import com.isycat.ditto3d.kernel.packDirtyPbr
 import com.isycat.ditto3d.kernel.paint3dMaterialDab
+import com.isycat.ditto3d.kernel.paintMask3dDab
+import com.isycat.ditto3d.kernel.paintParticleBrush
 import com.isycat.ditto3d.kernel.polygonFill3d
 import com.isycat.ditto3d.kernel.removeLayer
+import com.isycat.ditto3d.kernel.samplePbrAtWorld
 import com.isycat.ditto3d.kernel.setFillPbrMaps
 import com.isycat.ditto3d.kernel.setFillValues
+import com.isycat.ditto3d.kernel.setLayerProjection
 import com.isycat.ditto3d.kernel.setLayerProps
 import com.isycat.ditto3d.viewport.PbrTextureSet
 import com.isycat.ditto3d.viewport.Texture2D
@@ -128,24 +135,11 @@ internal class Ditto3dPaintController(internal val doc: Ditto3dDocument) {
             eraser = useEraser,
             recordUndo = recordUndo,
         )
-        if (brush.tool == PaintToolKind.PolygonFill) {
-            stack.polygonFill3d(meshId, triIndex, dabParams)
-        } else {
-            val matMaps = brush.materialPresetName?.let(::resolveNativeMaterialMaps)
-            stack.paint3dMaterialDab(
-                meshId,
-                MaterialDab3dParams(
-                    dab = dabParams,
-                    symOriginX = sym.origin.x,
-                    symOriginY = sym.origin.y,
-                    symOriginZ = sym.origin.z,
-                    radialCount = sym.radialCount,
-                    radialAxis = sym.radialAxis,
-                    tiling = brush.materialTiling,
-                    maps = matMaps,
-                ),
-            )
+        if (brush.tool == PaintToolKind.Eyedropper) {
+            pickSurfaceMaterialSync(stack, meshId, hitPos)
+            return packStackTextures(meshId, stack)
         }
+        dispatchPaintToolSync(stack, PaintDispatchSpec(meshId, triIndex, hitPos, dabParams, sym, useEraser))
         stack.evaluateDirty()
         return packStackTextures(meshId, stack)
     }
@@ -338,6 +332,7 @@ internal fun Ditto3dPaintController.updateFillLayer(layerId: Int, transform: (Fi
     fillConfigs[layerId] = next
     mutateActiveStack("") { stack ->
         val preset = next.materialPresetName
+        stack.setLayerProjection(layerId, next.projection.code, tiling = next.tiling)
         if (preset != null) {
             stack.setFillPbrMaps(layerId, resolveNativeMaterialMaps(preset))
         } else {

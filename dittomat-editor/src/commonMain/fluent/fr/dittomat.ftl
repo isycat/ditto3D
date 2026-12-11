@@ -50,3 +50,6 @@ mat-custom-placeholder = Sous-surface, Vernis, ID...
 mat-add-adjustment = Réglage
 mat-duplicate-layer = Dupliquer le calque
 mat-delete-layer = Supprimer le calque
+mat-delete-custom = Supprimer le canal
+mat-move-layer-up = Monter le calque
+mat-move-layer-down = Descendre le calque

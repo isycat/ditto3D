@@ -32,6 +32,7 @@ import com.isycat.ditto3d.i18n.Ditto3dStrings
 import com.isycat.ditto3d.kernel.BrushKind
 import com.isycat.ditto3d.kernel.FalloffCurve
 import com.isycat.ditto3d.viewport.DittoDropdown
+import com.isycat.ditto3d.viewport.DittoNumberField
 import com.isycat.ditto3d.viewport.DittoSliderField
 import com.isycat.ditto3d.viewport.onSecondaryClick
 import toolkit.ui.AddMenu
@@ -47,7 +48,6 @@ import toolkit.ui.LocalColors
 import toolkit.ui.LocalLabelColumn
 import toolkit.ui.MenuItem
 import toolkit.ui.Metrics
-import toolkit.ui.NumberField
 import toolkit.ui.PopupMenu
 import toolkit.ui.ScrollColumn
 import toolkit.ui.SearchField
@@ -225,10 +225,10 @@ internal fun InspectorContent(doc: Ditto3dDocument, modifier: Modifier = Modifie
 
     CompositionLocalProvider(LocalLabelColumn provides labelColumn) {
         ScrollColumn(modifier, Modifier.padding(top = 0.dp, bottom = 8.dp)) {
-            if (doc.state.macroMode == MacroMode.Uv) {
-                UvInspectorSections(doc)
-            } else {
-                when (doc.state.toolMode) {
+            when (doc.state.macroMode) {
+                MacroMode.Uv -> UvInspectorSections(doc)
+                MacroMode.Rig -> RigInspectorSections(doc)
+                else -> when (doc.state.toolMode) {
                     ModelToolMode.MeshEdit -> MeshEditInspectorSections(doc)
                     ModelToolMode.Sculpt -> SculptBrushSection(doc)
                     ModelToolMode.Paint -> PaintStudioSections(doc)
@@ -410,16 +410,17 @@ private fun XyzNumberRow(
     modifier: Modifier = Modifier,
 ) {
     val colors = LocalColors.current
+    val stepF = step.toFloat()
     Row(modifier, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-        NumberField(value = x.toDouble(), onChange = {
-            onChange(it.toFloat(), y, z)
-        }, step = step, decimals = 2, accent = colors.axisX, modifier = Modifier.weight(1f))
-        NumberField(value = y.toDouble(), onChange = {
-            onChange(x, it.toFloat(), z)
-        }, step = step, decimals = 2, accent = colors.axisY, modifier = Modifier.weight(1f))
-        NumberField(value = z.toDouble(), onChange = {
-            onChange(x, y, it.toFloat())
-        }, step = step, decimals = 2, accent = colors.axisZ, modifier = Modifier.weight(1f))
+        DittoNumberField(value = x, onChange = {
+            onChange(it, y, z)
+        }, step = stepF, decimals = 2, accent = colors.axisX, modifier = Modifier.weight(1f))
+        DittoNumberField(value = y, onChange = {
+            onChange(x, it, z)
+        }, step = stepF, decimals = 2, accent = colors.axisY, modifier = Modifier.weight(1f))
+        DittoNumberField(value = z, onChange = {
+            onChange(x, y, it)
+        }, step = stepF, decimals = 2, accent = colors.axisZ, modifier = Modifier.weight(1f))
     }
 }
 

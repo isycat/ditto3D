@@ -83,6 +83,7 @@ internal fun DittoMatWorkspace(doc: DittoMatDocument, modifier: Modifier = Modif
     Box(modifier.fillMaxSize().background(colors.window)) {
         Ditto3dViewport(
             frameBitmap = doc.previewBitmap,
+            directViewport = doc.directViewport,
             camera = doc.camera,
             headsUpText = doc.statusText,
             viewportStats = stats,
@@ -200,27 +201,36 @@ private fun MaterialLayerBody(doc: DittoMatDocument, modifier: Modifier) {
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(3.dp),
         ) {
-            IconButton(Icons.Plus, DittoMatStrings.matAddFill(), size = 22.dp) { doc.addLayer(MatLayerKind.Fill) }
-            IconButton(Icons.Paint, DittoMatStrings.matAddPaint(), size = 22.dp) { doc.addLayer(MatLayerKind.Paint) }
-            IconButton(Icons.Spline, DittoMatStrings.matAddGenerator(), size = 22.dp) { doc.addLayer(MatLayerKind.Generator) }
-            IconButton(Icons.Filter, DittoMatStrings.matAddAdjustment(), size = 22.dp) { doc.addLayer(MatLayerKind.Adjustment) }
-            IconButton(Icons.Layers, DittoMatStrings.matAddSmartGroup(), size = 22.dp) { doc.addLayer(MatLayerKind.SmartGroup) }
+            IconButton(Icons.Plus, DittoMatStrings.matAddFill(), size = 24.dp) { doc.addLayer(MatLayerKind.Fill) }
+            IconButton(Icons.Paint, DittoMatStrings.matAddPaint(), size = 24.dp) { doc.addLayer(MatLayerKind.Paint) }
+            IconButton(Icons.Spline, DittoMatStrings.matAddGenerator(), size = 24.dp) { doc.addLayer(MatLayerKind.Generator) }
+            IconButton(Icons.Filter, DittoMatStrings.matAddAdjustment(), size = 24.dp) { doc.addLayer(MatLayerKind.Adjustment) }
+            IconButton(Icons.Layers, DittoMatStrings.matAddSmartGroup(), size = 24.dp) { doc.addLayer(MatLayerKind.SmartGroup) }
             Spacer(Modifier.weight(1f))
-            IconButton(Icons.Duplicate, DittoMatStrings.matDuplicateLayer(), size = 22.dp, enabled = hasSelected) {
+            IconButton(Icons.Duplicate, DittoMatStrings.matDuplicateLayer(), size = 24.dp, enabled = hasSelected) {
                 doc.duplicateSelectedLayer()
             }
-            IconButton(Icons.Trash, DittoMatStrings.matDeleteLayer(), size = 22.dp, enabled = hasSelected) {
+            IconButton(Icons.Trash, DittoMatStrings.matDeleteLayer(), size = 24.dp, enabled = hasSelected) {
                 doc.removeSelectedLayer()
             }
         }
         if (doc.data.layers.isEmpty()) {
             EmptyMessage(DittoMatStrings.matLayerEmpty(), Modifier.fillMaxSize().padding(16.dp))
         } else {
-            ScrollColumn(Modifier.weight(1f).fillMaxWidth(), Modifier.padding(vertical = 4.dp)) {
-                for (layer in doc.data.layers.reversed()) {
-                    MaterialLayerRow(doc, layer, depth = 0)
+            ScrollColumn(Modifier.weight(1f).fillMaxWidth(), Modifier.padding(horizontal = 6.dp, vertical = 4.dp)) {
+                val topLayers = doc.data.layers
+                for (revIdx in topLayers.indices.reversed()) {
+                    val layer = topLayers[revIdx]
+                    MaterialLayerRow(
+                        doc = doc,
+                        layer = layer,
+                        depth = 0,
+                        stackIndex = revIdx,
+                        canMoveUp = revIdx < topLayers.lastIndex,
+                        canMoveDown = revIdx > 0,
+                    )
                     for (child in layer.children.reversed()) {
-                        MaterialLayerRow(doc, child, depth = 1)
+                        MaterialLayerRow(doc = doc, layer = child, depth = 1)
                     }
                 }
             }
@@ -229,7 +239,14 @@ private fun MaterialLayerBody(doc: DittoMatDocument, modifier: Modifier) {
 }
 
 @Composable
-private fun MaterialLayerRow(doc: DittoMatDocument, layer: MatLayer, depth: Int) {
+private fun MaterialLayerRow(
+    doc: DittoMatDocument,
+    layer: MatLayer,
+    depth: Int,
+    stackIndex: Int = -1,
+    canMoveUp: Boolean = false,
+    canMoveDown: Boolean = false,
+) {
     val colors = LocalColors.current
     val hover = rememberHover()
     val selected = doc.selectedLayerId == layer.id
@@ -241,31 +258,40 @@ private fun MaterialLayerRow(doc: DittoMatDocument, layer: MatLayer, depth: Int)
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .height(Metrics.rowHeight + 4.dp)
+            .height(Metrics.rowHeight + 2.dp)
+            .clip(RoundedCornerShape(4.dp))
             .background(bg)
             .hoverable(hover.source)
             .clickable(hover.source, indication = null) { doc.selectedLayerId = layer.id }
-            .padding(start = (10 + depth * 16).dp, end = 6.dp),
+            .padding(start = (6 + depth * 14).dp, end = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(7.dp),
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
     ) {
+        IconButton(
+            icon = if (layer.visible) Icons.Eye else Icons.EyeOff,
+            tooltip = null,
+            tint = if (layer.visible) colors.textSecondary else colors.textDisabled,
+            size = 20.dp,
+            iconSize = 12.dp,
+            onClick = { doc.toggleLayerVisible(layer.id) },
+        )
         Box(
             Modifier
                 .size(14.dp)
                 .clip(RoundedCornerShape(3.dp))
                 .background(Color(layer.baseR, layer.baseG, layer.baseB))
-                .border(1.dp, colors.borderStrong, RoundedCornerShape(3.dp)),
+                .border(1.dp, if (layer.kind == MatLayerKind.Paint) colors.accent else colors.border, RoundedCornerShape(3.dp)),
         )
         Label(layer.name, color = if (layer.visible) colors.text else colors.textMuted, modifier = Modifier.weight(1f))
-        Label(layer.blendMode.name.take(4), style = LocalType.current.small, color = colors.textMuted)
-        IconButton(
-            icon = if (layer.visible) Icons.Eye else Icons.EyeOff,
-            tooltip = null,
-            tint = if (layer.visible) colors.textSecondary else colors.textDisabled,
-            size = 22.dp,
-            iconSize = 13.dp,
-            onClick = { doc.toggleLayerVisible(layer.id) },
-        )
+        Label(layer.kind.name, style = LocalType.current.small, color = colors.textMuted)
+        if (depth == 0 && stackIndex >= 0) {
+            IconButton(Icons.Up, DittoMatStrings.matMoveLayerUp(), size = 18.dp, iconSize = 11.dp, enabled = canMoveUp) {
+                doc.moveTopLayer(stackIndex, stackIndex + 1)
+            }
+            IconButton(Icons.ChevronDown, DittoMatStrings.matMoveLayerDown(), size = 18.dp, iconSize = 11.dp, enabled = canMoveDown) {
+                doc.moveTopLayer(stackIndex, stackIndex - 1)
+            }
+        }
     }
 }
 
@@ -415,24 +441,34 @@ private fun CustomChannelsSection(doc: DittoMatDocument, layer: MatLayer) {
         for (ch in doc.data.customChannels) {
             val curVal = layer.customValues[ch.name] ?: ch.defaultValue
             val soloed = doc.customSoloChannel == ch.name
-            FieldRow(ch.name) {
-                Row(
-                    Modifier.weight(1f),
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    ChannelSliderField(curVal, 0.0..1.0, modifier = Modifier.weight(1f)) { v ->
-                        doc.updateSelectedLayer { it.copy(customValues = it.customValues + (ch.name to v)) }
-                    }
-                    IconButton(
-                        icon = Icons.Eye,
-                        tooltip = ch.name,
-                        selected = soloed,
-                        size = 20.dp,
-                        iconSize = 12.dp,
-                        onClick = { doc.setCustomSolo(if (soloed) null else ch.name) },
-                    )
+            Row(
+                Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                TextInput(
+                    value = ch.name,
+                    onCommit = { next -> doc.renameCustomChannel(ch.name, next) },
+                    modifier = Modifier.weight(0.85f),
+                )
+                ChannelSliderField(curVal, 0.0..1.0, modifier = Modifier.weight(1f)) { v ->
+                    doc.updateSelectedLayer { it.copy(customValues = it.customValues + (ch.name to v)) }
                 }
+                IconButton(
+                    icon = Icons.Eye,
+                    tooltip = ch.name,
+                    selected = soloed,
+                    size = 20.dp,
+                    iconSize = 12.dp,
+                    onClick = { doc.setCustomSolo(if (soloed) null else ch.name) },
+                )
+                IconButton(
+                    icon = Icons.Trash,
+                    tooltip = DittoMatStrings.matDeleteCustom(),
+                    size = 20.dp,
+                    iconSize = 12.dp,
+                    onClick = { doc.removeCustomChannel(ch.name) },
+                )
             }
         }
         Row(

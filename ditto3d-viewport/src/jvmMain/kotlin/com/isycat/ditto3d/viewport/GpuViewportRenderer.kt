@@ -221,36 +221,58 @@ class GpuViewportRenderer : AutoCloseable {
         val w = max(req.width, 1)
         val h = max(req.height, 1)
         if (!ensureGlReady()) {
-            val pixels = cpuFallback.render(
-                targetWidth = w,
-                targetHeight = h,
-                camera = req.camera,
-                meshes = req.meshes,
-                shading = req.shading,
-                showGrid = req.showGrid,
-                showWireframeOverlay = req.showWireframeOverlay,
-                gizmoOrigin = req.gizmoOrigin,
-                channelSolo = req.channelSolo,
-                sculptCursor = req.sculptCursor,
-            )
-            return pixels.toViewportImageBitmap(w, h)
+            return renderCpuFallback(req, w, h)
         }
+        renderIntoFbo(req, w, h, syncLock)
+        return pboReadback.read(w, h, async = asyncPbo)
+    }
+
+    fun renderToBridge(
+        req: ViewportRenderRequest,
+        bridge: DirectViewportBridge,
+        syncLock: ReentrantLock? = null,
+        asyncPbo: Boolean = true,
+    ) {
+        val w = max(req.width, 1)
+        val h = max(req.height, 1)
+        if (!ensureGlReady()) {
+            bridge.publishFrame(renderCpuFallback(req, w, h))
+            return
+        }
+        renderIntoFbo(req, w, h, syncLock)
+        pboReadback.readToBridge(w, h, async = asyncPbo, bridge = bridge)
+    }
+
+    internal fun flushPendingToBridge(bridge: DirectViewportBridge) {
+        if (glState != GlState.READY) return
+        glfwMakeContextCurrent(windowHandle)
+        pboReadback.flushPendingToBridge(bridge)
+    }
+
+    private fun renderIntoFbo(req: ViewportRenderRequest, w: Int, h: Int, syncLock: ReentrantLock?) {
         glfwMakeContextCurrent(windowHandle)
         ensureFramebuffer(w, h)
         glBindFramebuffer(GL_FRAMEBUFFER, fbo)
         glViewport(0, 0, w, h)
         glDepthMask(true)
         glClear(GL_COLOR_BUFFER_BIT or GL_DEPTH_BUFFER_BIT)
-
         renderScenePass(req, w, h, syncLock)
-
-        return pboReadback.read(w, h, async = asyncPbo)
     }
 
-    internal fun flushPendingAsyncFrame(): ImageBitmap? {
-        if (glState != GlState.READY) return null
-        glfwMakeContextCurrent(windowHandle)
-        return pboReadback.flushPending()
+    private fun renderCpuFallback(req: ViewportRenderRequest, w: Int, h: Int): ImageBitmap {
+        val pixels = cpuFallback.render(
+            targetWidth = w,
+            targetHeight = h,
+            camera = req.camera,
+            meshes = req.meshes,
+            shading = req.shading,
+            showGrid = req.showGrid,
+            showWireframeOverlay = req.showWireframeOverlay,
+            gizmoOrigin = req.gizmoOrigin,
+            channelSolo = req.channelSolo,
+            sculptCursor = req.sculptCursor,
+        )
+        return pixels.toViewportImageBitmap(w, h)
     }
 
     internal fun renderScenePass(req: ViewportRenderRequest, w: Int, h: Int, syncLock: ReentrantLock?) {
@@ -630,10 +652,12 @@ class GpuViewportRenderer : AutoCloseable {
         glState = GlState.UNAVAILABLE
     }
 
-    override fun close() {
+    override fun close() = close(bridge = null)
+
+    fun close(bridge: DirectViewportBridge?) {
         if (glState != GlState.READY) return
         if (windowHandle != 0L) glfwMakeContextCurrent(windowHandle)
-        releaseGlObjects()
+        releaseGlObjects(bridge)
         if (windowHandle != 0L) {
             glfwDestroyWindow(windowHandle)
             windowHandle = 0L
@@ -641,7 +665,7 @@ class GpuViewportRenderer : AutoCloseable {
         glState = GlState.UNAVAILABLE
     }
 
-    private fun releaseGlObjects() {
+    private fun releaseGlObjects(bridge: DirectViewportBridge? = null) {
         for (entry in meshCache.values) {
             glDeleteVertexArrays(entry.vao)
             glDeleteBuffers(entry.vbo)
@@ -650,7 +674,7 @@ class GpuViewportRenderer : AutoCloseable {
         meshCache.clear()
         for (tex in textureCache.values) glDeleteTextures(tex.glId)
         textureCache.clear()
-        pboReadback.release()
+        pboReadback.release(bridge)
         if (fbo != 0) {
             glDeleteFramebuffers(fbo)
             if (colorRbo != 0) glDeleteRenderbuffers(colorRbo)

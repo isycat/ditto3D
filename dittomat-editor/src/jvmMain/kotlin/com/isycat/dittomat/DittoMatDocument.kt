@@ -13,6 +13,7 @@ import com.isycat.ditto3d.core.OrbitCamera
 import com.isycat.ditto3d.core.ShadingMode
 import com.isycat.ditto3d.core.lookFrom
 import com.isycat.ditto3d.core.spinQuarter
+import com.isycat.ditto3d.viewport.DirectViewportBridge
 import com.isycat.ditto3d.viewport.Ditto3dTheme
 import com.isycat.ditto3d.viewport.GpuViewportThread
 import com.isycat.ditto3d.viewport.PbrChannelSolo
@@ -44,9 +45,8 @@ class DittoMatDocument(
     private val onLiveChanged: (DittoMatData, PbrTextureSet) -> Unit = { _, _ -> },
 ) : EditorDocument {
     private val actor = JvmSceneActor()
-    private val gpuThread = GpuViewportThread(actor.nativeLock) { frame ->
-        context.scope.launch { previewBitmap = frame }
-    }
+    internal val directViewport: DirectViewportBridge = DirectViewportBridge()
+    private val gpuThread = GpuViewportThread(actor.nativeLock, directViewport)
     private var previewMeshId: Long = 0L
     private var previewWidth: Int = DEFAULT_PREVIEW_W
     private var previewHeight: Int = DEFAULT_PREVIEW_H

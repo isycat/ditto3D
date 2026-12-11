@@ -12,7 +12,9 @@ import com.isycat.ditto3d.core.EditContext
 import com.isycat.ditto3d.core.GizmoMode
 import com.isycat.ditto3d.core.MacroMode
 import com.isycat.ditto3d.core.ModelToolMode
+import com.isycat.ditto3d.core.PaintToolKind
 import com.isycat.ditto3d.core.UvToolKind
+import com.isycat.ditto3d.viewport.PbrChannelSolo
 import toolkit.ui.TextFocus
 
 private val NUMERIC_KEY_CHARS: Map<Key, Char> = mapOf(
@@ -67,24 +69,44 @@ internal fun handleDitto3dKeyEvent(doc: Ditto3dDocument, ev: KeyEvent): Boolean 
     }
 }
 
-private fun handleCtrlShortcut(doc: Ditto3dDocument, key: Key, shift: Boolean): Boolean = when (key) {
-    Key.C -> true.also { doc.actions.copyActive() }
-    Key.V -> true.also { doc.actions.pasteClipboard() }
-    Key.A -> true.also { doc.actions.selectAllInContext() }
-    Key.I -> true.also { doc.actions.invertSelection() }
-    Key.X -> true.also { doc.actions.dissolveActive() }
-    Key.B -> true.also { doc.actions.bevelActive() }
-    Key.Two -> true.also { if (shift) doc.actions.smoothSubdivideActive() else doc.actions.subdivideActive() }
+private fun handleCtrlShortcut(doc: Ditto3dDocument, key: Key, shift: Boolean): Boolean = if (shift) {
+    handleCtrlShiftShortcut(doc, key)
+} else {
+    when (key) {
+        Key.C -> true.also { doc.actions.copyActive() }
+        Key.V -> true.also { doc.actions.pasteClipboard() }
+        Key.A -> true.also { doc.actions.selectAllInContext() }
+        Key.I -> true.also {
+            if (doc.state.toolMode == ModelToolMode.Sculpt) doc.actions.sculptMaskOp("invert") else doc.actions.invertSelection()
+        }
+        Key.X -> true.also { doc.actions.dissolveActive() }
+        Key.B -> true.also { doc.actions.bevelActive() }
+        Key.R -> true.also { doc.actions.applyModifier("voxel") }
+        Key.T -> true.also { Ditto3dBlenderDispatcher.runTopologyAction(doc, "triangulate") }
+        Key.Two -> true.also { doc.actions.subdivideActive() }
+        else -> false
+    }
+}
+
+private fun handleCtrlShiftShortcut(doc: Ditto3dDocument, key: Key): Boolean = when (key) {
+    Key.B -> true.also { Ditto3dBlenderDispatcher.runTopologyAction(doc, "bevel-verts") }
+    Key.N -> true.also { Ditto3dBlenderDispatcher.runNormalAction(doc, "inside") }
+    Key.S -> true.also { doc.actions.subdivideActive() }
+    Key.Two -> true.also { doc.actions.smoothSubdivideActive() }
     else -> false
 }
 
 private fun handleAltShortcut(doc: Ditto3dDocument, key: Key): Boolean = when (key) {
     Key.Z -> true.also { doc.view.toggleXRay() }
+    Key.J -> true.also { Ditto3dBlenderDispatcher.runTopologyAction(doc, "tris-to-quads") }
+    Key.S -> true.also { Ditto3dBlenderDispatcher.runTopologyAction(doc, "shrink-fatten") }
+    Key.M -> true.also { doc.actions.sculptMaskOp("clear") }
     else -> false
 }
 
 private fun handleShiftShortcut(doc: Ditto3dDocument, key: Key): Boolean = when (key) {
     Key.Z -> true.also { doc.view.toggleWireframeOverlay() }
+    Key.N -> true.also { Ditto3dBlenderDispatcher.runNormalAction(doc, "outside") }
     else -> false
 }
 
@@ -137,10 +159,38 @@ private fun handleModelPlainShortcut(doc: Ditto3dDocument, key: Key): Boolean {
         Key.Three -> ({ doc.view.setEditContext(EditContext.Edge) })
         Key.Four -> ({ doc.view.setEditContext(EditContext.Face) })
         Key.F -> doc.view::frameSelection
+        Key.M -> ({ handleMergeOrLitKey(doc) })
+        Key.Y -> ({ Ditto3dBlenderDispatcher.runTopologyAction(doc, "split") })
+        Key.C -> if (doc.state.toolMode == ModelToolMode.Paint) ({ cyclePaintChannelSolo(doc) }) else null
+        Key.X -> if (doc.state.toolMode == ModelToolMode.Paint) ({ togglePaintEraserOrMask(doc) }) else null
         else -> null
     }
     action?.invoke()
     return action != null
+}
+
+private fun handleMergeOrLitKey(doc: Ditto3dDocument) {
+    if (doc.state.toolMode == ModelToolMode.Paint) {
+        doc.view.setChannelSolo(PbrChannelSolo.Lit)
+    } else {
+        Ditto3dBlenderDispatcher.runTopologyAction(doc, "merge-center")
+    }
+}
+
+private fun cyclePaintChannelSolo(doc: Ditto3dDocument) {
+    val entries = PbrChannelSolo.entries
+    val next = entries[(entries.indexOf(doc.channelSolo) + 1) % entries.size]
+    doc.view.setChannelSolo(next)
+}
+
+private fun togglePaintEraserOrMask(doc: Ditto3dDocument) {
+    val b = doc.state.paintBrush
+    if (b.tool == PaintToolKind.MaskPaint) {
+        doc.paint.updateBrush { it.copy(maskPaintWhite = !it.maskPaintWhite) }
+    } else {
+        val nextTool = if (b.tool == PaintToolKind.Eraser) PaintToolKind.Brush else PaintToolKind.Eraser
+        doc.paint.updateBrush { it.copy(tool = nextTool) }
+    }
 }
 
 private fun handleNumericTransformKey(doc: Ditto3dDocument, key: Key): Boolean {

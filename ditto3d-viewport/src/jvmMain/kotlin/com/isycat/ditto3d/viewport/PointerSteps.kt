@@ -387,3 +387,23 @@ private suspend fun androidx.compose.ui.input.pointer.AwaitPointerEventScope.awa
     if (consume) ev.changes.forEach { it.consume() }
     return true
 }
+
+/**
+ * Non-focusable single-tap gateway for action-bar hold-menu corner triangles, avoiding Compose
+ * `clickable`'s hover/focus box artifacts while keeping all pointer input inside `PointerSteps.kt`.
+ */
+fun Modifier.tapOpens(onOpen: () -> Unit): Modifier = composed {
+    val currentOpen by rememberUpdatedState(onOpen)
+    pointerInput(Unit) {
+        awaitPointerEventScope {
+            while (true) {
+                val press = awaitPointerEvent(PointerEventPass.Initial)
+                if (press.type == PointerEventType.Press && press.buttons.isPrimaryPressed) {
+                    press.changes.forEach { it.consume() }
+                    awaitReleaseOrExit(consume = true)
+                    currentOpen()
+                }
+            }
+        }
+    }
+}

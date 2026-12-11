@@ -82,6 +82,7 @@ internal class Ditto3dInteractionController(internal val doc: Ditto3dDocument) {
 
     fun onHover(normX: Float, normY: Float) {
         if (doc.state.macroMode != MacroMode.Model) return
+        if (sculptMeshId != null || strokeClaimed) return
         val toolMode = doc.state.toolMode
         val showRing = toolMode == ModelToolMode.Sculpt || toolMode == ModelToolMode.Paint
         val radius = if (toolMode == ModelToolMode.Paint) doc.state.paintBrush.radius else doc.state.brushPrefs.radius
@@ -328,23 +329,19 @@ internal class Ditto3dInteractionController(internal val doc: Ditto3dDocument) {
     }
 
     private suspend fun stepPaintDrag(activeId: Long, ray: Ray3, step: PendingStrokeStep) {
-        val hit = doc.actor.runOnKernel { scene ->
-            scene.views.raycastScene(
-                RayQuery(ray.origin.x, ray.origin.y, ray.origin.z, ray.direction.x, ray.direction.y, ray.direction.z),
-            )
-        } ?: return
-        if (hit.meshId != activeId) return
-        val hitPos = Vec3(hit.hit.posX, hit.hit.posY, hit.hit.posZ)
         val pen = Ditto3dPreferencesPages.penPrefs
         val brush = doc.state.paintBrush
         val effectiveRadius = brush.radius * pen.radiusMultiplier(step.pressure, step.isStylus)
-        if ((hitPos - lastDabPos).length() < max(effectiveRadius * brush.spacing, MIN_STEP_DIST)) return
-        lastDabPos = hitPos
-        val rawNorm = Vec3(hit.hit.normX, hit.hit.normY, hit.hit.normZ).normalized()
-        if (rawNorm.length() > NORM_EPS) strokeNormal = rawNorm
-        doc.sculptCursor = SculptCursorState(hitPos, strokeNormal, effectiveRadius, stroking = true)
-        val tex = doc.actor.runOnKernel { scene ->
-            doc.paint.paintAtSync(
+        val minDist = max(effectiveRadius * brush.spacing, MIN_STEP_DIST)
+        val prevDab = lastDabPos
+        val result = doc.actor.runOnKernel { scene ->
+            val hit = scene.views.raycastScene(
+                RayQuery(ray.origin.x, ray.origin.y, ray.origin.z, ray.direction.x, ray.direction.y, ray.direction.z),
+            ) ?: return@runOnKernel null
+            if (hit.meshId != activeId) return@runOnKernel null
+            val hitPos = Vec3(hit.hit.posX, hit.hit.posY, hit.hit.posZ)
+            if ((hitPos - prevDab).length() < minDist) return@runOnKernel null
+            val tex = doc.paint.paintAtSync(
                 scene = scene,
                 meshId = activeId,
                 hitPos = hitPos,
@@ -354,7 +351,13 @@ internal class Ditto3dInteractionController(internal val doc: Ditto3dDocument) {
                 isStylus = step.isStylus,
                 isEraser = step.isEraser,
             )
-        }
+            val rawNorm = Vec3(hit.hit.normX, hit.hit.normY, hit.hit.normZ).normalized()
+            Triple(hitPos, rawNorm, tex)
+        } ?: return
+        val (hitPos, rawNorm, tex) = result
+        lastDabPos = hitPos
+        if (rawNorm.length() > NORM_EPS) strokeNormal = rawNorm
+        doc.sculptCursor = SculptCursorState(hitPos, strokeNormal, effectiveRadius, stroking = true)
         doc.attachMeshTexture(activeId, tex)
     }
 
@@ -367,48 +370,71 @@ internal class Ditto3dInteractionController(internal val doc: Ditto3dDocument) {
             else -> doc.activeBrush
         }
         val grabLike = isGrabLikeBrush(brush)
-        val targetPos = resolveSculptTarget(activeId, ray, grabLike) ?: return
+        val grabTarget = if (grabLike) {
+            ViewportHandles.intersectPlane(ray.origin, ray.direction, strokeStartPos, doc.camera.facing()) ?: return
+        } else {
+            null
+        }
         val effectiveRadius = prefs.radius * pen.radiusMultiplier(step.pressure, step.isStylus)
         val effectiveStrength = (prefs.strength * pen.strengthMultiplier(step.pressure, step.isStylus)).coerceIn(MIN_BRUSH_STRENGTH, 1f)
-        val minStep = if (grabLike) GRAB_MIN_STEP else max(effectiveRadius * pen.strokeSpacing, MIN_STEP_DIST)
-        if ((targetPos - lastDabPos).length() < minStep) return
-        lastDabPos = targetPos
+        val minStep = if (grabLike) GRAB_MIN_STEP else max(effectiveRadius * prefs.strokeSpacing, MIN_STEP_DIST)
         val symMask = prefs.effectiveSymmetry(doc.state.sceneSymmetry).axisMask
         val params = buildSculptParams(brush, prefs, step.ctrl, effectiveRadius, effectiveStrength, symMask)
-        doc.sculptCursor = SculptCursorState(targetPos, strokeNormal, effectiveRadius, stroking = true, inverted = step.ctrl)
-        val srv = doc.actor.runOnKernel { scene ->
-            val dabPt = DabPoint(targetPos.x, targetPos.y, targetPos.z, strokeNormal.x, strokeNormal.y, strokeNormal.z)
+        val prevDab = lastDabPos
+        val prevDyn = lastDyntopoPos
+        val curNorm = strokeNormal
+        val result = doc.actor.runOnKernel { scene ->
+            val (targetPos, nextNorm) = resolveSculptTargetSync(scene, activeId, ray, grabTarget, curNorm)
+                ?: return@runOnKernel null
+            if ((targetPos - prevDab).length() < minStep) return@runOnKernel null
+            val dabPt = DabPoint(targetPos.x, targetPos.y, targetPos.z, nextNorm.x, nextNorm.y, nextNorm.z)
+            var nextDyn = prevDyn
             if (prefs.dyntopoEnabled && !grabLike) {
                 val dynStep = max(effectiveRadius * DYNTOPO_STEP_RATIO, prefs.dyntopoDetailSize)
-                if ((targetPos - lastDyntopoPos).length() >= dynStep) {
-                    lastDyntopoPos = targetPos
+                if ((targetPos - prevDyn).length() >= dynStep) {
+                    nextDyn = targetPos
                     refineSculptRegion(scene, activeId, dabPt, effectiveRadius, prefs.dyntopoDetailSize)
                 }
             }
             scene.sculpt.strokeTo(activeId, dabPt, params, spacingRatio = prefs.strokeSpacing)
-            scene.surface.syncSurfaceRenderView(activeId)
-        }
+            SculptStepOutput(targetPos, nextNorm, nextDyn, scene.surface.syncSurfaceRenderView(activeId))
+        } ?: return
+        lastDabPos = result.pos
+        lastDyntopoPos = result.dyntopoPos
+        strokeNormal = result.normal
+        doc.sculptCursor = SculptCursorState(result.pos, result.normal, effectiveRadius, stroking = true, inverted = step.ctrl)
         doc.directMeshInputs = doc.directMeshInputs.map { input ->
-            if (input.id == activeId) input.copy(surfaceView = srv) else input
+            if (input.id == activeId) input.copy(surfaceView = result.surfaceView) else input
         }
         doc.requestFastRender()
     }
 
-    private suspend fun resolveSculptTarget(activeId: Long, ray: Ray3, grabLike: Boolean): Vec3? {
-        if (grabLike) {
-            return ViewportHandles.intersectPlane(ray.origin, ray.direction, strokeStartPos, doc.camera.facing())
-        }
-        val hit = doc.actor.runOnKernel { scene ->
-            scene.views.raycastScene(
-                RayQuery(ray.origin.x, ray.origin.y, ray.origin.z, ray.direction.x, ray.direction.y, ray.direction.z),
-            )
-        }
+    private class SculptStepOutput(
+        val pos: Vec3,
+        val normal: Vec3,
+        val dyntopoPos: Vec3,
+        val surfaceView: com.isycat.ditto3d.kernel.SurfaceRenderView,
+    )
+
+    private fun resolveSculptTargetSync(
+        scene: DittoScene,
+        activeId: Long,
+        ray: Ray3,
+        grabTarget: Vec3?,
+        prevNorm: Vec3,
+    ): Pair<Vec3, Vec3>? {
+        if (grabTarget != null) return grabTarget to prevNorm
+        val hit = scene.views.raycastScene(
+            RayQuery(ray.origin.x, ray.origin.y, ray.origin.z, ray.direction.x, ray.direction.y, ray.direction.z),
+        )
         if (hit == null || hit.meshId != activeId) return null
         val rawNorm = Vec3(hit.hit.normX, hit.hit.normY, hit.hit.normZ).normalized()
-        if (rawNorm.length() > NORM_EPS) {
-            strokeNormal = (strokeNormal * NORM_SMOOTH_OLD + rawNorm * NORM_SMOOTH_NEW).normalized()
+        val nextNorm = if (rawNorm.length() > NORM_EPS) {
+            (prevNorm * NORM_SMOOTH_OLD + rawNorm * NORM_SMOOTH_NEW).normalized()
+        } else {
+            prevNorm
         }
-        return Vec3(hit.hit.posX, hit.hit.posY, hit.hit.posZ)
+        return Vec3(hit.hit.posX, hit.hit.posY, hit.hit.posZ) to nextNorm
     }
 
     private fun finishBrushStroke() {

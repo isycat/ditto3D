@@ -243,6 +243,30 @@ enum class PaintToolKind {
     Brush,
     Eraser,
     PolygonFill,
+    MaskPaint,
+    Eyedropper,
+    Particle,
+}
+
+enum class ParticleBrushKind {
+    RainDrips,
+    Leaks,
+    Dust,
+    Fracture,
+    ;
+
+    val code: Int get() = ordinal
+}
+
+enum class FillProjectionKind {
+    Uv,
+    Triplanar,
+    Planar,
+    Cylindrical,
+    Spherical,
+    ;
+
+    val code: Int get() = ordinal
 }
 
 data class PaintBrushState(
@@ -268,6 +292,8 @@ data class PaintBrushState(
     val customSymmetry: SymmetrySettings = SymmetrySettings(),
     val materialPresetName: String? = null,
     val materialTiling: Float = 1.0f,
+    val maskPaintWhite: Boolean = true,
+    val particleKind: ParticleBrushKind = ParticleBrushKind.RainDrips,
 ) {
     val channelMask: Int
         get() = (if (paintBaseColor) 1 else 0) or
@@ -291,6 +317,7 @@ data class FillLayerConfig(
     val roughness: Float = 0.48f,
     val height: Float = 0f,
     val tiling: Float = 1.0f,
+    val projection: FillProjectionKind = FillProjectionKind.Uv,
 )
 
 enum class UvToolKind {

@@ -50,3 +50,6 @@ mat-custom-placeholder = Subsurface, Coat, ID...
 mat-add-adjustment = Adjustment
 mat-duplicate-layer = Duplicate Layer
 mat-delete-layer = Delete Layer
+mat-delete-custom = Delete Channel
+mat-move-layer-up = Move Layer Up
+mat-move-layer-down = Move Layer Down

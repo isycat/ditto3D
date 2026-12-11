@@ -97,9 +97,7 @@ class Ditto3dDocument(
 ) : EditorDocument {
     internal val actor = JvmSceneActor()
     internal val directViewport: DirectViewportBridge = DirectViewportBridge()
-    internal val gpuThread = GpuViewportThread(actor.nativeLock) { frame ->
-        context.scope.launch { directViewport.publishFrame(frame) }
-    }
+    internal val gpuThread = GpuViewportThread(actor.nativeLock, directViewport)
     internal var texturesByMesh: Map<Long, List<PbrTextureSet>> = emptyMap()
     internal var materialStack: DittoSceneMaterialStack? = null
     internal var rig: DittoSceneRig? = null
@@ -910,7 +908,7 @@ class Ditto3dStudioActions internal constructor(internal val doc: Ditto3dDocumen
             "mark-seam" -> Ditto3dStrings.uvMarkSeam()
             "clear-seam" -> Ditto3dStrings.uvClearSeam()
             "unwrap" -> Ditto3dStrings.uvUnwrap()
-            "lscm" -> "Unwrap (LSCM)"
+            "lscm" -> Ditto3dStrings.uvUnwrapLscm()
             "smart" -> Ditto3dStrings.uvSmartProject()
             "box" -> Ditto3dStrings.uvProjectBox()
             "cylinder" -> Ditto3dStrings.uvProjectCyl()

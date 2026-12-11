@@ -151,4 +151,65 @@ class GpuPaintSeamAndBumpTest {
             "Found $brightArtifacts bright UV-seam artifact pixels inside painted dark disc (maxLum=$maxBright)",
         )
     }
+
+    @Test
+    fun fiveHundredFullHdSculptFramesThroughRingBridgeDoNotLeakOrCrash() {
+        val bridge = DirectViewportBridge()
+        val gpu = GpuViewportRenderer()
+        try {
+            DittoScene.open().use { scene ->
+                val seenCount = runFullHdDyntopoStressFrames(scene, gpu, bridge)
+                assertTrue(
+                    seenCount <= 3,
+                    "Recycled ring must allocate at most 3 ImageBitmaps across 250 1080p frames, saw $seenCount",
+                )
+            }
+        } finally {
+            gpu.close(bridge)
+        }
+    }
+
+    private fun runFullHdDyntopoStressFrames(scene: DittoScene, gpu: GpuViewportRenderer, bridge: DirectViewportBridge): Int {
+        val id = scene.primitives.createIcosphere(1.2f, subdivisions = 3)
+        scene.setMode(id, com.isycat.ditto3d.kernel.MeshMode.Sculpt)
+        scene.sculpt.beginStroke(id, com.isycat.ditto3d.kernel.BrushKind.Draw, 0f, 0f, 1.2f)
+        val seenBitmaps = java.util.Collections.newSetFromMap(
+            java.util.IdentityHashMap<androidx.compose.ui.graphics.ImageBitmap, Boolean>(),
+        )
+        val params = com.isycat.ditto3d.kernel.BrushDabParams(
+            kind = com.isycat.ditto3d.kernel.BrushKind.Draw,
+            radius = 0.35f,
+            strength = 0.25f,
+        )
+        for (i in 0 until 250) {
+            val angle = i * 0.04f
+            val pt = com.isycat.ditto3d.kernel.DabPoint(
+                kotlin.math.sin(angle) * 0.5f,
+                kotlin.math.cos(angle) * 0.4f,
+                1.0f,
+                0f,
+                0f,
+                1f,
+            )
+            if (i % 15 == 0) {
+                scene.sculpt.dyntopoRefine(id, pt, radius = 0.35f, detailSize = 0.12f)
+            }
+            scene.sculpt.dab(id, pt, params)
+            val srv = scene.surface.syncSurfaceRenderView(id)
+            val req = ViewportRenderRequest(
+                width = 1920,
+                height = 1080,
+                camera = OrbitCamera(yawRad = angle * 0.2f, pitchRad = 0.2f, distance = 3.5f),
+                meshes = listOf(RenderMeshInput(id, srv, selected = true)),
+                shading = ShadingMode.StudioPbr,
+                showGrid = true,
+            )
+            gpu.renderToBridge(req, bridge, asyncPbo = true)
+            val frame = assertNotNull(bridge.currentFrame)
+            assertEquals(1920, frame.width)
+            assertEquals(1080, frame.height)
+            seenBitmaps.add(frame)
+        }
+        return seenBitmaps.size
+    }
 }

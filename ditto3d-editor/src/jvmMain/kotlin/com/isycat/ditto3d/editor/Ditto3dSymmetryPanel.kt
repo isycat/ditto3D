@@ -11,14 +11,16 @@ import com.isycat.ditto3d.core.SymmetryLinkMode
 import com.isycat.ditto3d.core.SymmetrySettings
 import com.isycat.ditto3d.core.Vec3
 import com.isycat.ditto3d.i18n.Ditto3dStrings
+import com.isycat.ditto3d.viewport.ChannelChipItem
+import com.isycat.ditto3d.viewport.ChannelToggleChips
 import com.isycat.ditto3d.viewport.DittoDropdown
+import com.isycat.ditto3d.viewport.DittoNumberField
 import com.isycat.ditto3d.viewport.DittoSliderField
 import toolkit.ui.Button
 import toolkit.ui.Checkbox
 import toolkit.ui.FieldRow
 import toolkit.ui.Icons
 import toolkit.ui.LocalColors
-import toolkit.ui.NumberField
 
 private val RADIAL_AXES = listOf("X", "Y", "Z")
 private const val MIN_RADIAL = 1.0
@@ -65,20 +67,23 @@ internal fun SymmetryInspectorSection(
         }
         if (editable) {
             FieldRow(Ditto3dStrings.symmetryAxes()) {
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Button("X", primary = activeSettings.mirrorX) {
-                        onUpdateSettings { it.copy(mirrorX = !it.mirrorX) }
-                        doc.requestFastRender()
-                    }
-                    Button("Y", primary = activeSettings.mirrorY) {
-                        onUpdateSettings { it.copy(mirrorY = !it.mirrorY) }
-                        doc.requestFastRender()
-                    }
-                    Button("Z", primary = activeSettings.mirrorZ) {
-                        onUpdateSettings { it.copy(mirrorZ = !it.mirrorZ) }
-                        doc.requestFastRender()
-                    }
-                }
+                ChannelToggleChips(
+                    items = listOf(
+                        ChannelChipItem("X", activeSettings.mirrorX, colors.axisX) {
+                            onUpdateSettings { it.copy(mirrorX = !it.mirrorX) }
+                            doc.requestFastRender()
+                        },
+                        ChannelChipItem("Y", activeSettings.mirrorY, colors.axisY) {
+                            onUpdateSettings { it.copy(mirrorY = !it.mirrorY) }
+                            doc.requestFastRender()
+                        },
+                        ChannelChipItem("Z", activeSettings.mirrorZ, colors.axisZ) {
+                            onUpdateSettings { it.copy(mirrorZ = !it.mirrorZ) }
+                            doc.requestFastRender()
+                        },
+                    ),
+                    modifier = Modifier.weight(1f),
+                )
             }
             FieldRow(Ditto3dStrings.symmetryRadial()) {
                 Row(
@@ -115,33 +120,33 @@ internal fun SymmetryInspectorSection(
                     horizontalArrangement = Arrangement.spacedBy(4.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    NumberField(
-                        value = activeSettings.origin.x.toDouble(),
+                    DittoNumberField(
+                        value = activeSettings.origin.x,
                         onChange = { v ->
-                            onUpdateSettings { it.copy(origin = Vec3(v.toFloat(), it.origin.y, it.origin.z)) }
+                            onUpdateSettings { it.copy(origin = Vec3(v, it.origin.y, it.origin.z)) }
                             doc.requestFastRender()
                         },
-                        step = ORIGIN_STEP,
+                        step = ORIGIN_STEP.toFloat(),
                         accent = colors.axisX,
                         modifier = Modifier.weight(1f),
                     )
-                    NumberField(
-                        value = activeSettings.origin.y.toDouble(),
+                    DittoNumberField(
+                        value = activeSettings.origin.y,
                         onChange = { v ->
-                            onUpdateSettings { it.copy(origin = Vec3(it.origin.x, v.toFloat(), it.origin.z)) }
+                            onUpdateSettings { it.copy(origin = Vec3(it.origin.x, v, it.origin.z)) }
                             doc.requestFastRender()
                         },
-                        step = ORIGIN_STEP,
+                        step = ORIGIN_STEP.toFloat(),
                         accent = colors.axisY,
                         modifier = Modifier.weight(1f),
                     )
-                    NumberField(
-                        value = activeSettings.origin.z.toDouble(),
+                    DittoNumberField(
+                        value = activeSettings.origin.z,
                         onChange = { v ->
-                            onUpdateSettings { it.copy(origin = Vec3(it.origin.x, it.origin.y, v.toFloat())) }
+                            onUpdateSettings { it.copy(origin = Vec3(it.origin.x, it.origin.y, v)) }
                             doc.requestFastRender()
                         },
-                        step = ORIGIN_STEP,
+                        step = ORIGIN_STEP.toFloat(),
                         accent = colors.axisZ,
                         modifier = Modifier.weight(1f),
                     )

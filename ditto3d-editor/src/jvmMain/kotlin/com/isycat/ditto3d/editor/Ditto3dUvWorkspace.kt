@@ -1,26 +1,15 @@
 package com.isycat.ditto3d.editor
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.unit.Dp
-import androidx.compose.ui.unit.dp
 import com.isycat.ditto3d.core.UvBackdropMode
 import com.isycat.ditto3d.core.UvPreferencesState
 import com.isycat.ditto3d.core.UvToolKind
@@ -29,7 +18,6 @@ import com.isycat.ditto3d.kernel.SelectionOp
 import com.isycat.ditto3d.kernel.selectBox
 import com.isycat.ditto3d.kernel.selectIslandAt
 import com.isycat.ditto3d.kernel.transformSelected
-import com.isycat.ditto3d.viewport.ActionBarPopupMenu
 import com.isycat.ditto3d.viewport.DittoDropdown
 import com.isycat.ditto3d.viewport.FLOATING_PANEL_GAP
 import com.isycat.ditto3d.viewport.UvCanvasInteractions
@@ -38,18 +26,10 @@ import com.isycat.ditto3d.viewport.ViewportHudInsets
 import com.isycat.ditto3d.viewport.toSnapshot
 import kotlinx.coroutines.launch
 import toolkit.ui.FieldRow
-import toolkit.ui.IconButton
 import toolkit.ui.Icons
 import toolkit.ui.LocalColors
 import toolkit.ui.MenuItem
 import toolkit.ui.Separator
-
-private val UV_BAR_HEIGHT = 42.dp
-private val UV_BAR_CORNER = 11.dp
-private val UV_TOOL_BUTTON_SIZE = 30.dp
-private val UV_TOOL_ICON_SIZE = 16.dp
-private val UV_DIVIDER_HEIGHT = 20.dp
-private const val UV_BAR_ALPHA = 0.86f
 
 /**
  * Full RizomUV-grade interactive UV workspace:
@@ -88,7 +68,7 @@ internal fun UvWorkspaceContent(doc: Ditto3dDocument, leftClearance: Dp, hudInse
                     },
                     onTransformFinish = { doc.studio.finishUvTransform() },
                 ),
-                modifier = Modifier.fillMaxSize().padding(start = leftClearance, top = 44.dp, bottom = 56.dp),
+                modifier = Modifier.fillMaxSize(),
             )
             UvFloatingActionBar(
                 doc = doc,
@@ -106,104 +86,70 @@ internal fun UvWorkspaceContent(doc: Ditto3dDocument, leftClearance: Dp, hudInse
 
 @Composable
 private fun UvFloatingActionBar(doc: Ditto3dDocument, modifier: Modifier = Modifier) {
-    val colors = LocalColors.current
-    val shape = RoundedCornerShape(UV_BAR_CORNER)
     val prefs = doc.state.uvPrefs
     val hasActive = doc.state.activeObject() != null
-    var projectMenuOpen by remember { mutableStateOf(false) }
 
-    Row(
-        modifier = modifier
-            .height(UV_BAR_HEIGHT)
-            .clip(shape)
-            .background(colors.panelRaised.copy(alpha = UV_BAR_ALPHA))
-            .border(1.dp, colors.borderStrong.copy(alpha = 0.8f), shape)
-            .padding(horizontal = 5.dp),
-        horizontalArrangement = Arrangement.spacedBy(2.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        UvBarBtn(Ditto3dActionIcons.selectTool, Ditto3dStrings.uvToolSelect(), prefs.activeTool == UvToolKind.Select) {
+    FloatingActionBarRow(modifier = modifier) {
+        BarIcon(Ditto3dActionIcons.selectTool, Ditto3dStrings.uvToolSelect(), prefs.activeTool == UvToolKind.Select) {
             doc.studio.updateUvPrefs { it.copy(activeTool = UvToolKind.Select) }
         }
-        UvBarBtn(Icons.Move, Ditto3dStrings.uvToolMove(), prefs.activeTool == UvToolKind.Move) {
+        BarIcon(Icons.Move, Ditto3dStrings.uvToolMove(), prefs.activeTool == UvToolKind.Move) {
             doc.studio.updateUvPrefs { it.copy(activeTool = UvToolKind.Move) }
         }
-        UvBarBtn(Icons.Rotate, Ditto3dStrings.uvToolRotate(), prefs.activeTool == UvToolKind.Rotate) {
+        BarIcon(Icons.Rotate, Ditto3dStrings.uvToolRotate(), prefs.activeTool == UvToolKind.Rotate) {
             doc.studio.updateUvPrefs { it.copy(activeTool = UvToolKind.Rotate) }
         }
-        UvBarBtn(Icons.Scale, Ditto3dStrings.uvToolScale(), prefs.activeTool == UvToolKind.Scale) {
+        BarIcon(Icons.Scale, Ditto3dStrings.uvToolScale(), prefs.activeTool == UvToolKind.Scale) {
             doc.studio.updateUvPrefs { it.copy(activeTool = UvToolKind.Scale) }
         }
-        UvBarDivider()
-        UvBarBtn(Ditto3dActionIcons.domainEdge, Ditto3dStrings.uvMarkSeam(), enabled = hasActive) {
+        BarDivider()
+        BarIcon(Ditto3dActionIcons.domainEdge, Ditto3dStrings.uvMarkSeam(), enabled = hasActive) {
             doc.studio.runUvAction("mark-seam")
         }
-        UvBarBtn(Ditto3dActionIcons.dissolve, Ditto3dStrings.uvClearSeam(), enabled = hasActive) {
+        BarIcon(Ditto3dActionIcons.dissolve, Ditto3dStrings.uvClearSeam(), enabled = hasActive) {
             doc.studio.runUvAction("clear-seam")
         }
-        UvBarBtn(Icons.Spline, Ditto3dStrings.uvAutoSeams(), enabled = hasActive) {
+        BarIcon(Icons.Spline, Ditto3dStrings.uvAutoSeams(), enabled = hasActive) {
             doc.studio.runUvAction("seams")
         }
-        UvBarDivider()
-        UvBarBtn(Icons.Grid, Ditto3dStrings.uvUnwrap(), enabled = hasActive) {
-            doc.studio.runUvAction("unwrap")
-        }
-        UvBarBtn(Icons.BoxCollider, Ditto3dStrings.uvSmartProject(), enabled = hasActive) {
+        BarDivider()
+        HoldMenuBarButton(
+            icon = Icons.Grid,
+            tooltip = Ditto3dStrings.uvUnwrap(),
+            selected = false,
+            enabled = hasActive,
+            onClick = { doc.studio.runUvAction("unwrap") },
+            items = {
+                listOf(
+                    MenuItem(Ditto3dStrings.uvUnwrap()) { doc.studio.runUvAction("unwrap") },
+                    MenuItem(Ditto3dStrings.uvUnwrapLscm()) { doc.studio.runUvAction("lscm") },
+                    MenuItem(Ditto3dStrings.uvSmartProject()) { doc.studio.runUvAction("smart") },
+                    MenuItem.SEPARATOR,
+                    MenuItem(Ditto3dStrings.uvProjectBox()) { doc.studio.runUvAction("box") },
+                    MenuItem(Ditto3dStrings.uvProjectCyl()) { doc.studio.runUvAction("cylinder") },
+                    MenuItem(Ditto3dStrings.uvProjectSph()) { doc.studio.runUvAction("sphere") },
+                    MenuItem.SEPARATOR,
+                    MenuItem(Ditto3dStrings.uvReset()) { doc.studio.runUvAction("reset") },
+                )
+            },
+        )
+        BarIcon(Icons.BoxCollider, Ditto3dStrings.uvSmartProject(), enabled = hasActive) {
             doc.studio.runUvAction("smart")
         }
-        Box {
-            UvBarBtn(Icons.Sphere, Ditto3dStrings.uvProjectBox(), selected = projectMenuOpen, enabled = hasActive) {
-                projectMenuOpen = true
-            }
-            if (projectMenuOpen) {
-                ActionBarPopupMenu(
-                    onDismiss = { projectMenuOpen = false },
-                    items = listOf(
-                        MenuItem(Ditto3dStrings.uvUnwrap()) { doc.studio.runUvAction("unwrap") },
-                        MenuItem("Unwrap (LSCM)") { doc.studio.runUvAction("lscm") },
-                        MenuItem(Ditto3dStrings.uvSmartProject()) { doc.studio.runUvAction("smart") },
-                        MenuItem.SEPARATOR,
-                        MenuItem(Ditto3dStrings.uvProjectBox()) { doc.studio.runUvAction("box") },
-                        MenuItem(Ditto3dStrings.uvProjectCyl()) { doc.studio.runUvAction("cylinder") },
-                        MenuItem(Ditto3dStrings.uvProjectSph()) { doc.studio.runUvAction("sphere") },
-                        MenuItem.SEPARATOR,
-                        MenuItem(Ditto3dStrings.uvReset()) { doc.studio.runUvAction("reset") },
-                    ),
-                )
-            }
-        }
-        UvBarDivider()
-        UvBarBtn(Icons.Orbit, Ditto3dStrings.uvOrient(), enabled = hasActive) {
+        BarDivider()
+        BarIcon(Icons.Orbit, Ditto3dStrings.uvOrient(), enabled = hasActive) {
             doc.studio.runUvAction("orient")
         }
-        UvBarBtn(Ditto3dActionIcons.subdivide, Ditto3dStrings.uvEqualize(), enabled = hasActive) {
+        BarIcon(Ditto3dActionIcons.subdivide, Ditto3dStrings.uvEqualize(), enabled = hasActive) {
             doc.studio.runUvAction("avg-scale")
         }
-        UvBarBtn(Icons.Layers, Ditto3dStrings.uvPackUdim(), enabled = hasActive) {
+        BarIcon(Icons.Layers, Ditto3dStrings.uvPackUdim(), enabled = hasActive) {
             doc.studio.runUvAction("pack")
         }
-        UvBarBtn(Icons.Smooth, Ditto3dStrings.uvRelax(), enabled = hasActive) {
+        BarIcon(Icons.Smooth, Ditto3dStrings.uvRelax(), enabled = hasActive) {
             doc.studio.runUvAction("relax")
         }
     }
-}
-
-@Composable
-private fun UvBarBtn(icon: ImageVector, tooltip: String, selected: Boolean = false, enabled: Boolean = true, onClick: () -> Unit) {
-    IconButton(
-        icon = icon,
-        tooltip = tooltip,
-        selected = selected,
-        enabled = enabled,
-        size = UV_TOOL_BUTTON_SIZE,
-        iconSize = UV_TOOL_ICON_SIZE,
-        onClick = onClick,
-    )
-}
-
-@Composable
-private fun UvBarDivider() {
-    Separator(Modifier.padding(horizontal = 4.dp).height(UV_DIVIDER_HEIGHT), vertical = true)
 }
 
 /**
@@ -317,7 +263,7 @@ internal fun Ditto3dStudioActions.transformSelectedUvs(step: UvTransformStep) {
 
 internal fun Ditto3dStudioActions.finishUvTransform() {
     val id = doc.state.activeObjectId ?: return
-    doc.actions.recordKernelUndo("Transform UVs", id)
+    doc.actions.recordKernelUndo(Ditto3dStrings.uvTransform(), id)
     refreshUvPreview()
     doc.requestRender()
 }
