@@ -30,23 +30,29 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
+import com.isycat.ditto3d.core.BrushGestureAxis
+import com.isycat.ditto3d.core.BrushGesturePreferences
+import com.isycat.ditto3d.core.BrushGestureTrigger
 import com.isycat.ditto3d.core.PenTabletPreferences
 import com.isycat.ditto3d.core.PressureCurve
 import com.isycat.ditto3d.core.PressureCurvePreset
 import com.isycat.ditto3d.i18n.Ditto3dStrings
-import com.isycat.ditto3d.viewport.FlatSegmentItem
-import com.isycat.ditto3d.viewport.FlatSegmentedRail
+import com.isycat.ditto3d.viewport.DittoCapsuleSlider
+import com.isycat.ditto3d.viewport.DittoPillDropdown
+import com.isycat.ditto3d.viewport.DittoPillSegmented
+import com.isycat.ditto3d.viewport.DittoSettingRow
+import com.isycat.ditto3d.viewport.DittoSwitch
 import com.isycat.ditto3d.viewport.canvasPointerDrag
 import toolkit.appshell.PreferencesPage
-import toolkit.ui.Checkbox
 import toolkit.ui.Icons
 import toolkit.ui.Label
 import toolkit.ui.LocalColors
 import toolkit.ui.LocalType
-import toolkit.ui.PreferenceRow
 import toolkit.ui.PreferencesPageHeader
 import toolkit.ui.ScrollColumn
+import toolkit.ui.Separator
 import kotlin.math.hypot
+import kotlin.math.roundToInt
 
 private const val CURVE_SAMPLES = 48
 private const val CURVE_GRID_STEPS = 4
@@ -63,8 +69,8 @@ private const val PERCENT_SCALE = 100
  * - Live stylus pressure test pad showing live pressure & evaluated brush multipliers
  */
 internal fun createPenTabletPreferencesPage(): PreferencesPage = PreferencesPage(
-    title = Ditto3dStrings.prefPenTitle(),
-    icon = Icons.Pen,
+    title = Ditto3dStrings.prefBrushTitle(),
+    icon = Icons.Paint,
     description = Ditto3dStrings.prefPenDesc(),
     id = "ditto3d.pen",
 ) { modifier ->
@@ -74,21 +80,31 @@ internal fun createPenTabletPreferencesPage(): PreferencesPage = PreferencesPage
 @Composable
 private fun PenTabletSettingsContent(modifier: Modifier) {
     val prefs = Ditto3dPreferencesPages.penPrefs
+    val gesture = Ditto3dPreferencesPages.brushGesturePrefs
     val update: ((PenTabletPreferences) -> PenTabletPreferences) -> Unit = { fn ->
         Ditto3dPreferencesPages.penPrefs = fn(Ditto3dPreferencesPages.penPrefs)
     }
+    val updateGesture: ((BrushGesturePreferences) -> BrushGesturePreferences) -> Unit = { fn ->
+        Ditto3dPreferencesPages.brushGesturePrefs = fn(Ditto3dPreferencesPages.brushGesturePrefs)
+    }
 
-    Column(modifier = modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+    Column(modifier = modifier.fillMaxSize().padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         PreferencesPageHeader(
-            resetTip = Ditto3dStrings.prefPenTitle(),
-            enabled = prefs != PenTabletPreferences(),
-            onReset = { Ditto3dPreferencesPages.penPrefs = PenTabletPreferences() },
+            resetTip = Ditto3dStrings.prefBrushTitle(),
+            enabled = prefs != PenTabletPreferences() || gesture != BrushGesturePreferences(),
+            onReset = {
+                Ditto3dPreferencesPages.penPrefs = PenTabletPreferences()
+                Ditto3dPreferencesPages.brushGesturePrefs = BrushGesturePreferences()
+            },
         ) {
-            Label(Ditto3dStrings.prefPenTitle(), style = LocalType.current.heading, color = LocalColors.current.text)
+            Label(Ditto3dStrings.prefBrushTitle(), style = LocalType.current.heading, color = LocalColors.current.text)
         }
         ScrollColumn(Modifier.weight(1f).fillMaxWidth(), Modifier.padding(end = 6.dp)) {
-            Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
+            Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                MouseBrushGestureSection(gesture, updateGesture)
+                Separator()
                 PenMappingControls(prefs, update)
+                Separator()
                 PenCurveSection(prefs, update)
                 LivePenTestPad(prefs)
             }
@@ -97,80 +113,119 @@ private fun PenTabletSettingsContent(modifier: Modifier) {
 }
 
 @Composable
+private fun MouseBrushGestureSection(
+    gesture: BrushGesturePreferences,
+    update: ((BrushGesturePreferences) -> BrushGesturePreferences) -> Unit,
+) {
+    Label("Mouse Brush Gesture", style = LocalType.current.heading, color = LocalColors.current.accent)
+    DittoSettingRow(
+        label = "On-canvas brush drag",
+        description = "Drag directly over the viewport in Sculpt or Paint mode to resize and tune the brush.",
+    ) {
+        DittoSwitch(checked = gesture.enabled, onCheckedChange = { on -> update { it.copy(enabled = on) } })
+    }
+    if (gesture.enabled) {
+        DittoSettingRow(label = "Gesture trigger") {
+            DittoPillDropdown(
+                selected = gesture.trigger,
+                options = BrushGestureTrigger.entries,
+                label = ::brushTriggerLabel,
+                onSelect = { t -> update { it.copy(trigger = t) } },
+            )
+        }
+        DittoSettingRow(label = "Horizontal drag") {
+            DittoPillDropdown(
+                selected = gesture.horizontalAxis,
+                options = BrushGestureAxis.entries,
+                label = ::brushAxisLabel,
+                onSelect = { a -> update { it.copy(horizontalAxis = a) } },
+            )
+        }
+        DittoSettingRow(label = "Vertical drag") {
+            DittoPillDropdown(
+                selected = gesture.verticalAxis,
+                options = BrushGestureAxis.entries,
+                label = ::brushAxisLabel,
+                onSelect = { a -> update { it.copy(verticalAxis = a) } },
+            )
+        }
+        DittoSettingRow(label = "Sensitivity") {
+            DittoCapsuleSlider(
+                value = gesture.sensitivity,
+                range = 0.25f..3.0f,
+                onChange = { v -> update { it.copy(sensitivity = v) } },
+                formatValue = { v -> "${"%.2f".format(java.util.Locale.US, v)}x" },
+            )
+        }
+    }
+}
+
+private fun brushTriggerLabel(trigger: BrushGestureTrigger): String = when (trigger) {
+    BrushGestureTrigger.CtrlRightDrag -> "Ctrl + Right-Drag"
+    BrushGestureTrigger.CtrlAltLeftDrag -> "Ctrl + Alt + Left-Drag"
+    BrushGestureTrigger.AltRightDrag -> "Alt + Right-Drag"
+    BrushGestureTrigger.ShiftRightDrag -> "Shift + Right-Drag"
+}
+
+private fun brushAxisLabel(axis: BrushGestureAxis): String = when (axis) {
+    BrushGestureAxis.Radius -> Ditto3dStrings.brushRadius()
+    BrushGestureAxis.Strength -> Ditto3dStrings.brushStrength()
+    BrushGestureAxis.Flow -> Ditto3dStrings.brushFlow()
+    BrushGestureAxis.Spacing -> Ditto3dStrings.brushSpacing()
+    BrushGestureAxis.None -> "None"
+}
+
+@Composable
 private fun PenMappingControls(prefs: PenTabletPreferences, update: ((PenTabletPreferences) -> PenTabletPreferences) -> Unit) {
-    val defaults = PenTabletPreferences()
-    PreferenceRow(
-        label = Ditto3dStrings.prefPenEnable(),
-        tooltip = Ditto3dStrings.prefPenDesc(),
-        changed = prefs.enabled != defaults.enabled,
-        defaultName = "on",
-        onReset = { update { it.copy(enabled = defaults.enabled) } },
-    ) {
-        Checkbox(prefs.enabled, onChange = { on -> update { it.copy(enabled = on) } })
-        Spacer(Modifier.weight(1f))
+    Label(Ditto3dStrings.prefPenTitle(), style = LocalType.current.heading, color = LocalColors.current.accent)
+    DittoSettingRow(label = Ditto3dStrings.prefPenEnable(), description = Ditto3dStrings.prefPenDesc()) {
+        DittoSwitch(prefs.enabled, onCheckedChange = { on -> update { it.copy(enabled = on) } })
     }
-    PreferenceRow(
-        label = Ditto3dStrings.prefPressureRadius(),
-        tooltip = Ditto3dStrings.prefPenRadiusTip(),
-        changed = prefs.pressureAffectsRadius != defaults.pressureAffectsRadius || prefs.radiusMinRatio != defaults.radiusMinRatio,
-        defaultName = "on",
-        onReset = { update { it.copy(pressureAffectsRadius = defaults.pressureAffectsRadius, radiusMinRatio = defaults.radiusMinRatio) } },
-    ) {
-        Checkbox(prefs.pressureAffectsRadius, onChange = { on -> update { it.copy(pressureAffectsRadius = on) } })
-        DpiMatchedSlider(prefs.radiusMinRatio, 0.0..1.0, { v -> update { it.copy(radiusMinRatio = v) } }, Modifier.weight(1f))
+    DittoSettingRow(label = Ditto3dStrings.prefPressureRadius(), description = Ditto3dStrings.prefPenRadiusTip()) {
+        DittoCapsuleSlider(
+            value = prefs.radiusMinRatio,
+            range = 0f..1f,
+            onChange = { v -> update { it.copy(radiusMinRatio = v) } },
+            formatValue = { v -> "${(v * PERCENT_SCALE).roundToInt()}%" },
+        )
+        DittoSwitch(prefs.pressureAffectsRadius, onCheckedChange = { on -> update { it.copy(pressureAffectsRadius = on) } })
     }
-    PreferenceRow(
-        label = Ditto3dStrings.prefPressureStrength(),
-        tooltip = Ditto3dStrings.prefPenStrengthTip(),
-        changed = prefs.pressureAffectsStrength != defaults.pressureAffectsStrength ||
-            prefs.strengthMinRatio != defaults.strengthMinRatio,
-        defaultName = "on",
-        onReset = {
-            update { it.copy(pressureAffectsStrength = defaults.pressureAffectsStrength, strengthMinRatio = defaults.strengthMinRatio) }
-        },
-    ) {
-        Checkbox(prefs.pressureAffectsStrength, onChange = { on -> update { it.copy(pressureAffectsStrength = on) } })
-        DpiMatchedSlider(prefs.strengthMinRatio, 0.0..1.0, { v -> update { it.copy(strengthMinRatio = v) } }, Modifier.weight(1f))
+    DittoSettingRow(label = Ditto3dStrings.prefPressureStrength(), description = Ditto3dStrings.prefPenStrengthTip()) {
+        DittoCapsuleSlider(
+            value = prefs.strengthMinRatio,
+            range = 0f..1f,
+            onChange = { v -> update { it.copy(strengthMinRatio = v) } },
+            formatValue = { v -> "${(v * PERCENT_SCALE).roundToInt()}%" },
+        )
+        DittoSwitch(prefs.pressureAffectsStrength, onCheckedChange = { on -> update { it.copy(pressureAffectsStrength = on) } })
     }
-    PreferenceRow(
-        label = Ditto3dStrings.prefPressureOpacity(),
-        tooltip = Ditto3dStrings.prefPenOpacityTip(),
-        changed = prefs.pressureAffectsOpacity != defaults.pressureAffectsOpacity || prefs.opacityMinRatio != defaults.opacityMinRatio,
-        defaultName = "on",
-        onReset = {
-            update { it.copy(pressureAffectsOpacity = defaults.pressureAffectsOpacity, opacityMinRatio = defaults.opacityMinRatio) }
-        },
-    ) {
-        Checkbox(prefs.pressureAffectsOpacity, onChange = { on -> update { it.copy(pressureAffectsOpacity = on) } })
-        DpiMatchedSlider(prefs.opacityMinRatio, 0.0..1.0, { v -> update { it.copy(opacityMinRatio = v) } }, Modifier.weight(1f))
+    DittoSettingRow(label = Ditto3dStrings.prefPressureOpacity(), description = Ditto3dStrings.prefPenOpacityTip()) {
+        DittoCapsuleSlider(
+            value = prefs.opacityMinRatio,
+            range = 0f..1f,
+            onChange = { v -> update { it.copy(opacityMinRatio = v) } },
+            formatValue = { v -> "${(v * PERCENT_SCALE).roundToInt()}%" },
+        )
+        DittoSwitch(prefs.pressureAffectsOpacity, onCheckedChange = { on -> update { it.copy(pressureAffectsOpacity = on) } })
     }
-    PreferenceRow(
-        label = Ditto3dStrings.prefPenAutoEraser(),
-        tooltip = Ditto3dStrings.prefPenDesc(),
-        changed = prefs.autoSwitchEraser != defaults.autoSwitchEraser,
-        defaultName = "on",
-        onReset = { update { it.copy(autoSwitchEraser = defaults.autoSwitchEraser) } },
-    ) {
-        Checkbox(prefs.autoSwitchEraser, onChange = { on -> update { it.copy(autoSwitchEraser = on) } })
-        Spacer(Modifier.weight(1f))
+    DittoSettingRow(label = Ditto3dStrings.prefPenAutoEraser()) {
+        DittoSwitch(prefs.autoSwitchEraser, onCheckedChange = { on -> update { it.copy(autoSwitchEraser = on) } })
     }
-    PreferenceRow(
-        label = Ditto3dStrings.prefPenSmoothing(),
-        tooltip = Ditto3dStrings.prefPenDesc(),
-        changed = prefs.strokeSmoothing != defaults.strokeSmoothing,
-        defaultName = "0.20",
-        onReset = { update { it.copy(strokeSmoothing = defaults.strokeSmoothing) } },
-    ) {
-        DpiMatchedSlider(prefs.strokeSmoothing, 0.0..0.9, { v -> update { it.copy(strokeSmoothing = v) } }, Modifier.weight(1f))
+    DittoSettingRow(label = Ditto3dStrings.prefPenSmoothing()) {
+        DittoCapsuleSlider(
+            value = prefs.strokeSmoothing,
+            range = 0f..0.9f,
+            onChange = { v -> update { it.copy(strokeSmoothing = v) } },
+            formatValue = { v -> "${(v * PERCENT_SCALE).roundToInt()}%" },
+        )
     }
-    PreferenceRow(
-        label = Ditto3dStrings.prefPenSpacing(),
-        tooltip = Ditto3dStrings.prefPenDesc(),
-        changed = prefs.strokeSpacing != defaults.strokeSpacing,
-        defaultName = "0.16",
-        onReset = { update { it.copy(strokeSpacing = defaults.strokeSpacing) } },
-    ) {
-        DpiMatchedSlider(prefs.strokeSpacing, 0.04..0.5, { v -> update { it.copy(strokeSpacing = v) } }, Modifier.weight(1f))
+    DittoSettingRow(label = Ditto3dStrings.prefPenSpacing()) {
+        DittoCapsuleSlider(
+            value = prefs.strokeSpacing,
+            range = 0.04f..0.5f,
+            onChange = { v -> update { it.copy(strokeSpacing = v) } },
+            formatValue = { v -> "${(v * PERCENT_SCALE).roundToInt()}%" },
+        )
     }
 }
 
@@ -185,24 +240,32 @@ private fun PenCurveSection(prefs: PenTabletPreferences, update: ((PenTabletPref
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         Label(Ditto3dStrings.prefPenCurveTitle(), style = LocalType.current.heading, color = LocalColors.current.text)
         Spacer(Modifier.weight(1f))
-        FlatSegmentedRail {
-            FlatSegmentItem(Ditto3dStrings.brushRadius(), !editingStrength) { editingStrength = false }
-            FlatSegmentItem(Ditto3dStrings.brushStrength(), editingStrength) { editingStrength = true }
-        }
+        DittoPillSegmented(
+            selected = editingStrength,
+            options = listOf(false, true),
+            label = { if (it) Ditto3dStrings.brushStrength() else Ditto3dStrings.brushRadius() },
+            onSelect = { editingStrength = it },
+        )
     }
-    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-        FlatSegmentedRail {
-            val presets = listOf(
-                PressureCurvePreset.Linear to Ditto3dStrings.prefCurveLinear(),
-                PressureCurvePreset.Soft to Ditto3dStrings.prefCurveSoft(),
-                PressureCurvePreset.Firm to Ditto3dStrings.prefCurveFirm(),
-                PressureCurvePreset.SCurve to Ditto3dStrings.prefCurveSCurve(),
-            )
-            for ((preset, label) in presets) {
-                FlatSegmentItem(label, activeCurve.preset == preset) { setCurve(PressureCurve.preset(preset)) }
+    val presets = listOf(
+        PressureCurvePreset.Linear,
+        PressureCurvePreset.Soft,
+        PressureCurvePreset.Firm,
+        PressureCurvePreset.SCurve,
+    )
+    DittoPillSegmented(
+        selected = activeCurve.preset,
+        options = presets,
+        label = { preset ->
+            when (preset) {
+                PressureCurvePreset.Linear, PressureCurvePreset.Custom -> Ditto3dStrings.prefCurveLinear()
+                PressureCurvePreset.Soft -> Ditto3dStrings.prefCurveSoft()
+                PressureCurvePreset.Firm -> Ditto3dStrings.prefCurveFirm()
+                PressureCurvePreset.SCurve -> Ditto3dStrings.prefCurveSCurve()
             }
-        }
-    }
+        },
+        onSelect = { setCurve(PressureCurve.preset(it)) },
+    )
     PressureCurveCanvas(curve = activeCurve, onChange = setCurve)
 }
 

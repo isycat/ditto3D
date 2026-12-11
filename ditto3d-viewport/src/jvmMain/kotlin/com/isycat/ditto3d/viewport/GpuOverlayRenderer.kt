@@ -95,7 +95,7 @@ internal class GpuOverlayRenderer {
             drawCachedSelectedFaces(req.meshes, viewProj, syncLock)
         }
         if (drawWire) {
-            drawCachedWireframe(req.meshes, ctx)
+            drawCachedWireframe(req.meshes, ctx, onSolidMesh = req.shading != ShadingMode.Wireframe)
         }
         if (inSubEdit) {
             if (req.editContext == EditContext.Vertex) {
@@ -132,8 +132,8 @@ internal class GpuOverlayRenderer {
         glBindVertexArray(0)
     }
 
-    private fun drawCachedWireframe(meshes: List<RenderMeshInput>, ctx: OverlayPassCtx) {
-        var key = CACHE_KEY_SEED
+    private fun drawCachedWireframe(meshes: List<RenderMeshInput>, ctx: OverlayPassCtx, onSolidMesh: Boolean) {
+        var key = CACHE_KEY_SEED * CACHE_KEY_PRIME + if (onSolidMesh) 1L else 0L
         for (m in meshes) {
             val g = m.surfaceView.generations
             key = key * CACHE_KEY_PRIME + m.id
@@ -166,7 +166,7 @@ internal class GpuOverlayRenderer {
         if (key != wireCacheKey) {
             ctx.syncLock?.lock()
             val verts = try {
-                GpuOverlayBatch.buildWireframe(meshes)
+                GpuOverlayBatch.buildWireframe(meshes, onSolidMesh = onSolidMesh)
             } finally {
                 ctx.syncLock?.unlock()
             }

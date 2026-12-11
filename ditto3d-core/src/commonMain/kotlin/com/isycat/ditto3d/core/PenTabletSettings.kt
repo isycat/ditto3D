@@ -180,3 +180,50 @@ data class PenTabletPreferences(
         private const val DEFAULT_SPACING = 0.16f
     }
 }
+
+/** Mouse + modifier trigger for Photoshop / Affinity / Substance-style on-canvas brush resizing. */
+enum class BrushGestureTrigger {
+    CtrlRightDrag,
+    CtrlAltLeftDrag,
+    AltRightDrag,
+    ShiftRightDrag,
+}
+
+/** Brush parameter driven by horizontal or vertical drag during an interactive mouse brush gesture. */
+enum class BrushGestureAxis {
+    Radius,
+    Strength,
+    Flow,
+    Spacing,
+    None,
+}
+
+/**
+ * Customizable on-canvas mouse brush gesture preferences (shared by Sculpt and Paint modes).
+ */
+data class BrushGesturePreferences(
+    val enabled: Boolean = true,
+    val trigger: BrushGestureTrigger = BrushGestureTrigger.CtrlRightDrag,
+    val horizontalAxis: BrushGestureAxis = BrushGestureAxis.Radius,
+    val verticalAxis: BrushGestureAxis = BrushGestureAxis.Strength,
+    val sensitivity: Float = 1f,
+) {
+    fun matches(primary: Boolean, secondary: Boolean, ctrl: Boolean, alt: Boolean, shift: Boolean): Boolean {
+        if (!enabled) return false
+        val expectedButton = if (trigger == BrushGestureTrigger.CtrlAltLeftDrag) primary else secondary
+        val mods = (if (ctrl) MOD_CTRL else 0) or (if (alt) MOD_ALT else 0) or (if (shift) MOD_SHIFT else 0)
+        val expectedMods = when (trigger) {
+            BrushGestureTrigger.CtrlRightDrag -> MOD_CTRL
+            BrushGestureTrigger.CtrlAltLeftDrag -> MOD_CTRL or MOD_ALT
+            BrushGestureTrigger.AltRightDrag -> MOD_ALT
+            BrushGestureTrigger.ShiftRightDrag -> MOD_SHIFT
+        }
+        return expectedButton && mods == expectedMods
+    }
+
+    private companion object {
+        const val MOD_CTRL = 1
+        const val MOD_ALT = 2
+        const val MOD_SHIFT = 4
+    }
+}

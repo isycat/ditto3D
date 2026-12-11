@@ -121,9 +121,23 @@ private fun handleShiftShortcut(doc: Ditto3dDocument, key: Key): Boolean = when 
 
 private fun handlePlainShortcut(doc: Ditto3dDocument, key: Key): Boolean = when {
     handleUvShortcut(doc, key) -> true
+    handlePaintShortcut(doc, key) -> true
     handleBrushRadiusShortcut(doc, key) -> true
     handleEditConnectKey(doc, key) -> true
     else -> handleModelPlainShortcut(doc, key)
+}
+
+private fun handlePaintShortcut(doc: Ditto3dDocument, key: Key): Boolean {
+    if (doc.state.macroMode != MacroMode.Model || doc.state.toolMode != ModelToolMode.Paint) return false
+    return when (key) {
+        Key.B -> true.also { doc.paint.updateBrush { it.copy(tool = PaintToolKind.Brush) } }
+        Key.E -> true.also { doc.paint.updateBrush { it.copy(tool = PaintToolKind.Eraser) } }
+        Key.I -> true.also { doc.paint.updateBrush { it.copy(tool = PaintToolKind.Eyedropper) } }
+        Key.C -> true.also { cyclePaintChannelSolo(doc) }
+        Key.X -> true.also { togglePaintEraserOrMask(doc) }
+        Key.M -> true.also { doc.view.setChannelSolo(PbrChannelSolo.Lit) }
+        else -> false
+    }
 }
 
 private fun handleEditConnectKey(doc: Ditto3dDocument, key: Key): Boolean {

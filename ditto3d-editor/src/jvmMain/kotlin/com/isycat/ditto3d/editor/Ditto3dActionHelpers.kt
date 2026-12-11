@@ -6,13 +6,18 @@ import kotlinx.coroutines.launch
 import toolkit.ui.model.Edit
 
 internal fun Ditto3dDocument.attachMeshTexture(meshId: Long, tex: PbrTextureSet) {
-    val list = listOf(tex)
-    texturesByMesh = texturesByMesh + (meshId to list)
-    textureRevision++
-    val cur = directMeshInputs
-    if (cur.isNotEmpty()) {
-        directMeshInputs = cur.map { input ->
-            if (input.id == meshId) input.copy(materialTextures = list) else input
+    val existing = texturesByMesh[meshId]
+    val alreadyAttached = existing != null && existing.size == 1 && existing[0] === tex &&
+        directMeshInputs.any { it.id == meshId && it.materialTextures.size == 1 && it.materialTextures[0] === tex }
+    if (!alreadyAttached) {
+        val list = listOf(tex)
+        texturesByMesh = texturesByMesh + (meshId to list)
+        textureRevision++
+        val cur = directMeshInputs
+        if (cur.isNotEmpty()) {
+            directMeshInputs = cur.map { input ->
+                if (input.id == meshId) input.copy(materialTextures = list) else input
+            }
         }
     }
     requestFastRender()

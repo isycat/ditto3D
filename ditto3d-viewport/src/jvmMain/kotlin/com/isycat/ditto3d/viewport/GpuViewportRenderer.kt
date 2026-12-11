@@ -203,6 +203,8 @@ class GpuViewportRenderer : AutoCloseable {
     private class MeshUniforms(program: Int) {
         val viewProj: Int = glGetUniformLocation(program, "uViewProj")
         val cameraViewDir: Int = glGetUniformLocation(program, "uCameraViewDir")
+        val cameraPos: Int = glGetUniformLocation(program, "uCameraPos")
+        val cameraOrtho: Int = glGetUniformLocation(program, "uCameraOrtho")
         val shadingMode: Int = glGetUniformLocation(program, "uShadingMode")
         val channelSolo: Int = glGetUniformLocation(program, "uChannelSolo")
         val baseColorTex: Int = glGetUniformLocation(program, "uBaseColorTex")
@@ -415,7 +417,10 @@ class GpuViewportRenderer : AutoCloseable {
         glUseProgram(meshProg)
         glUniformMatrix4fv(u.viewProj, false, viewProj)
         val facing = req.camera.facing()
+        val eye = req.camera.eye
         glUniform3f(u.cameraViewDir, facing.x, facing.y, facing.z)
+        glUniform3f(u.cameraPos, eye.x, eye.y, eye.z)
+        glUniform1i(u.cameraOrtho, if (req.camera.isOrthographic) 1 else 0)
         glUniform1i(u.shadingMode, req.shading.ordinal)
         glUniform1i(u.channelSolo, req.channelSolo.ordinal)
         glUniform1i(u.baseColorTex, 0)

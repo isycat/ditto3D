@@ -1,12 +1,41 @@
 package com.isycat.ditto3d.editor
 
+import com.isycat.ditto3d.core.FillLayerConfig
 import com.isycat.ditto3d.core.PaintBrushState
+import com.isycat.ditto3d.core.Vec3
 import com.isycat.ditto3d.kernel.DittoScene
 import com.isycat.ditto3d.kernel.beginPaintStroke
 import com.isycat.ditto3d.kernel.endPaintStroke
+import com.isycat.ditto3d.viewport.PbrTextureSet
 import com.isycat.ditto3d.viewport.Texture2D
 import java.lang.foreign.MemorySegment
 import java.lang.foreign.ValueLayout
+
+internal fun Ditto3dPaintController.fillConfigFor(layerId: Int): FillLayerConfig = fillConfigs[layerId] ?: FillLayerConfig()
+
+internal fun Ditto3dPaintController.invalidateMaterialCache(presetName: String) {
+    cachedMaterialMaps.remove(presetName)
+}
+
+internal fun Ditto3dPaintController.paintAtSync(
+    scene: DittoScene,
+    meshId: Long,
+    hitPos: Vec3,
+    triIndex: Int,
+    recordUndo: Boolean,
+    pressure: Float = 1f,
+    isStylus: Boolean = false,
+    isEraser: Boolean = false,
+): PbrTextureSet = paintRibbonSync(
+    scene = scene,
+    meshId = meshId,
+    points = listOf(hitPos),
+    triIndex = triIndex,
+    recordUndo = recordUndo,
+    pressure = pressure,
+    isStylus = isStylus,
+    isEraser = isEraser,
+)
 
 internal fun Ditto3dPaintController.updateBrush(transform: (PaintBrushState) -> PaintBrushState) {
     doc.state = doc.state.copy(paintBrush = transform(doc.state.paintBrush))

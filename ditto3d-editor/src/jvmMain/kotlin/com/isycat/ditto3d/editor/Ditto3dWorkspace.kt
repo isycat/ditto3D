@@ -24,6 +24,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.input.key.onKeyEvent
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import com.isycat.ditto3d.core.Ditto3dKeys
 import com.isycat.ditto3d.core.EditContext
@@ -37,13 +39,9 @@ import com.isycat.ditto3d.core.lookFrom
 import com.isycat.ditto3d.core.spinQuarter
 import com.isycat.ditto3d.i18n.Ditto3dStrings
 import com.isycat.ditto3d.viewport.Ditto3dViewport
-import com.isycat.ditto3d.viewport.DittoDropdown
-import com.isycat.ditto3d.viewport.DittoFloatingPanel
 import com.isycat.ditto3d.viewport.DittoFloatingTopPill
 import com.isycat.ditto3d.viewport.FLOATING_PANEL_GAP
 import com.isycat.ditto3d.viewport.FlatModeTab
-import com.isycat.ditto3d.viewport.FlatSegmentItem
-import com.isycat.ditto3d.viewport.FlatSegmentedRail
 import com.isycat.ditto3d.viewport.FloatingPanelSide
 import com.isycat.ditto3d.viewport.LeftDragMode
 import com.isycat.ditto3d.viewport.PbrChannelSolo
@@ -63,16 +61,14 @@ import toolkit.ui.Metrics
 import toolkit.ui.ScrollColumn
 import toolkit.ui.Separator
 
-private val DEFAULT_LEFT_WIDTH = 224.dp
-private val DEFAULT_RIGHT_WIDTH = 316.dp
 private val HEADS_UP_BELOW_PILL = 54.dp
 
 /**
  * Primary workspace inside [Ditto3dDocument] matching `dittoCAD`'s visual architecture:
  * - Full-bleed 3D viewport filling 100% of the canvas under the native title bar
- * - Translucent rounded [DittoFloatingPanel]s for Scene Hierarchy (left) and Inspector (right)
- * - Floating top-center [DittoFloatingTopPill] for Macro Mode + Tool Mode switching
- * - Icon-only floating ActionBar at bottom-center, ViewCube + ViewMenu inset clear of panels
+ * - Draggable, dockable, floatable translucent panels (Hierarchy, Inspector, and split Brush + Layers in Paint mode)
+ * - Static top-center 6-tab mode pill (`Edit | Sculpt | Paint | UV | Rig | Nodes`) that never shifts width
+ * - Icon-only floating ActionBar at bottom-center, ViewCube + ViewMenu inset clear of docked panels
  */
 @Composable
 internal fun Ditto3dWorkspace(doc: Ditto3dDocument, modifier: Modifier = Modifier) {
@@ -80,14 +76,12 @@ internal fun Ditto3dWorkspace(doc: Ditto3dDocument, modifier: Modifier = Modifie
     val focusRequester = remember { FocusRequester() }
     LaunchedEffect(Unit) { runCatching { focusRequester.requestFocus() } }
 
-    var leftWidth by remember { mutableStateOf(DEFAULT_LEFT_WIDTH) }
-    var leftCollapsed by remember { mutableStateOf(false) }
-    var rightWidth by remember { mutableStateOf(DEFAULT_RIGHT_WIDTH) }
-    var rightCollapsed by remember { mutableStateOf(false) }
+    val dock = remember { createDefaultPanelDock() }
+    var rootSize by remember { mutableStateOf(IntSize(960, 600)) }
 
-    val showInspector = doc.state.macroMode in setOf(MacroMode.Model, MacroMode.Uv, MacroMode.Rig)
-    val leftInset = if (leftCollapsed) FLOATING_PANEL_GAP else leftWidth + FLOATING_PANEL_GAP * 2
-    val rightInset = if (!showInspector || rightCollapsed) FLOATING_PANEL_GAP else rightWidth + FLOATING_PANEL_GAP * 2
+    val activePanels = buildWorkspacePanels(doc)
+    val leftInset = dockedEdgeInset(dock, activePanels, FloatingPanelSide.Left)
+    val rightInset = dockedEdgeInset(dock, activePanels, FloatingPanelSide.Right)
     val hudInsets = ViewportHudInsets(
         headsUpTop = HEADS_UP_BELOW_PILL,
         topEnd = rightInset,
@@ -99,14 +93,21 @@ internal fun Ditto3dWorkspace(doc: Ditto3dDocument, modifier: Modifier = Modifie
         modifier = modifier
             .fillMaxSize()
             .background(colors.window)
+            .onSizeChanged { rootSize = it }
             .focusRequester(focusRequester)
             .focusable()
             .onKeyEvent { ev -> handleDitto3dKeyEvent(doc, ev) },
     ) {
         when (doc.state.macroMode) {
-            MacroMode.Model -> SharedViewportArea(doc, showHandles = true, showActionBar = true, hudInsets = hudInsets)
+            MacroMode.Model -> SharedViewportArea(
+                doc,
+                showHandles = true,
+                showActionBar = true,
+                hudInsets = hudInsets,
+                onResetLayout = dock::resetAll,
+            )
             MacroMode.Rig -> Box(Modifier.fillMaxSize()) {
-                SharedViewportArea(doc, showHandles = false, showActionBar = false, hudInsets = hudInsets)
+                SharedViewportArea(doc, showHandles = false, showActionBar = false, hudInsets = hudInsets, onResetLayout = dock::resetAll)
                 RigFloatingActionBar(
                     doc = doc,
                     modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = FLOATING_PANEL_GAP),
@@ -121,37 +122,50 @@ internal fun Ditto3dWorkspace(doc: Ditto3dDocument, modifier: Modifier = Modifie
             modifier = Modifier.align(Alignment.TopCenter).padding(top = FLOATING_PANEL_GAP),
         )
 
-        DittoFloatingPanel(
+        PanelDockOverlay(dock = dock, panels = activePanels, rootSize = rootSize)
+    }
+}
+
+private fun buildWorkspacePanels(doc: Ditto3dDocument): List<DockablePanelSpec> = buildList {
+    add(
+        DockablePanelSpec(
+            key = PANEL_KEY_HIERARCHY,
             title = Ditto3dStrings.panelHierarchy(),
-            side = FloatingPanelSide.Left,
-            width = leftWidth,
-            collapsed = leftCollapsed,
-            onToggleCollapsed = { leftCollapsed = !leftCollapsed },
-            onResizeWidth = { leftWidth = it },
-            modifier = Modifier
-                .align(Alignment.TopStart)
-                .padding(FLOATING_PANEL_GAP)
-                .then(if (leftCollapsed) Modifier else Modifier.fillMaxHeight()),
         ) {
             LeftSceneBody(doc, Modifier.weight(1f).fillMaxWidth())
-        }
-
-        if (showInspector) {
-            DittoFloatingPanel(
+        },
+    )
+    val inPaint = doc.state.macroMode == MacroMode.Model && doc.state.toolMode == ModelToolMode.Paint
+    if (inPaint) {
+        add(
+            DockablePanelSpec(
+                key = PANEL_KEY_PAINT_BRUSH,
+                title = Ditto3dStrings.paintSectionBrush(),
+            ) {
+                InspectorScrollContainer(Modifier.weight(1f).fillMaxWidth()) {
+                    PaintBrushPanelSections(doc)
+                }
+            },
+        )
+        add(
+            DockablePanelSpec(
+                key = PANEL_KEY_PAINT_LAYERS,
+                title = Ditto3dStrings.paintSectionLayers(),
+            ) {
+                InspectorScrollContainer(Modifier.weight(1f).fillMaxWidth()) {
+                    PaintLayersPanelSections(doc)
+                }
+            },
+        )
+    } else if (doc.state.macroMode in setOf(MacroMode.Model, MacroMode.Uv, MacroMode.Rig)) {
+        add(
+            DockablePanelSpec(
+                key = PANEL_KEY_INSPECTOR,
                 title = Ditto3dStrings.panelInspector(),
-                side = FloatingPanelSide.Right,
-                width = rightWidth,
-                collapsed = rightCollapsed,
-                onToggleCollapsed = { rightCollapsed = !rightCollapsed },
-                onResizeWidth = { rightWidth = it },
-                modifier = Modifier
-                    .align(Alignment.TopEnd)
-                    .padding(FLOATING_PANEL_GAP)
-                    .then(if (rightCollapsed) Modifier else Modifier.fillMaxHeight()),
             ) {
                 InspectorContent(doc, Modifier.weight(1f).fillMaxWidth())
-            }
-        }
+            },
+        )
     }
 }
 
@@ -188,49 +202,41 @@ private fun SkeletonBonesPanel(doc: Ditto3dDocument, modifier: Modifier) {
     }
 }
 
+// Static 6-tab workspace switcher: never dynamically changes width or pops extra controls in/out.
 @Composable
 private fun FloatingModePill(doc: Ditto3dDocument, modifier: Modifier = Modifier) {
-    val colors = LocalColors.current
+    val inModel = doc.state.macroMode == MacroMode.Model
     DittoFloatingTopPill(modifier = modifier) {
-        FlatModeTab(Ditto3dStrings.macroModel(), doc.state.macroMode == MacroMode.Model, { doc.studio.setMacroMode(MacroMode.Model) })
-        FlatModeTab(Ditto3dStrings.macroUv(), doc.state.macroMode == MacroMode.Uv, { doc.studio.setMacroMode(MacroMode.Uv) })
-        FlatModeTab(Ditto3dStrings.macroNodes(), doc.state.macroMode == MacroMode.Nodes, { doc.studio.setMacroMode(MacroMode.Nodes) })
-        FlatModeTab(Ditto3dStrings.macroRig(), doc.state.macroMode == MacroMode.Rig, { doc.studio.setMacroMode(MacroMode.Rig) })
-
-        if (doc.state.macroMode == MacroMode.Model) {
-            Spacer(Modifier.width(4.dp))
-            Separator(Modifier.height(16.dp), vertical = true)
-            Spacer(Modifier.width(6.dp))
-        }
-
-        if (doc.state.macroMode == MacroMode.Model) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(4.dp),
-            ) {
-                FlatSegmentedRail {
-                    FlatSegmentItem(Ditto3dStrings.toolModeEdit(), doc.state.toolMode == ModelToolMode.MeshEdit) {
-                        doc.studio.setToolMode(ModelToolMode.MeshEdit)
-                    }
-                    FlatSegmentItem(Ditto3dStrings.toolModeSculpt(), doc.state.toolMode == ModelToolMode.Sculpt) {
-                        doc.studio.setToolMode(ModelToolMode.Sculpt)
-                    }
-                    FlatSegmentItem(Ditto3dStrings.toolModePaint(), doc.state.toolMode == ModelToolMode.Paint) {
-                        doc.studio.setToolMode(ModelToolMode.Paint)
-                    }
-                }
-                if (doc.state.toolMode == ModelToolMode.Paint) {
-                    Separator(Modifier.height(16.dp), vertical = true)
-                    DittoDropdown(
-                        selected = doc.channelSolo,
-                        options = PbrChannelSolo.entries,
-                        label = ::pbrChannelSoloLabel,
-                        onSelect = doc.view::setChannelSolo,
-                        modifier = Modifier.width(108.dp),
-                    )
-                }
-            }
-        }
+        FlatModeTab(
+            label = Ditto3dStrings.toolModeEdit(),
+            selected = inModel && doc.state.toolMode == ModelToolMode.MeshEdit,
+            onClick = { doc.studio.setToolMode(ModelToolMode.MeshEdit) },
+        )
+        FlatModeTab(
+            label = Ditto3dStrings.toolModeSculpt(),
+            selected = inModel && doc.state.toolMode == ModelToolMode.Sculpt,
+            onClick = { doc.studio.setToolMode(ModelToolMode.Sculpt) },
+        )
+        FlatModeTab(
+            label = Ditto3dStrings.toolModePaint(),
+            selected = inModel && doc.state.toolMode == ModelToolMode.Paint,
+            onClick = { doc.studio.setToolMode(ModelToolMode.Paint) },
+        )
+        FlatModeTab(
+            label = Ditto3dStrings.macroUv(),
+            selected = doc.state.macroMode == MacroMode.Uv,
+            onClick = { doc.studio.setMacroMode(MacroMode.Uv) },
+        )
+        FlatModeTab(
+            label = Ditto3dStrings.macroRig(),
+            selected = doc.state.macroMode == MacroMode.Rig,
+            onClick = { doc.studio.setMacroMode(MacroMode.Rig) },
+        )
+        FlatModeTab(
+            label = Ditto3dStrings.macroNodes(),
+            selected = doc.state.macroMode == MacroMode.Nodes,
+            onClick = { doc.studio.setMacroMode(MacroMode.Nodes) },
+        )
     }
 }
 
@@ -250,7 +256,13 @@ private fun NodesSplitContent(doc: Ditto3dDocument, leftClearance: androidx.comp
 }
 
 @Composable
-internal fun SharedViewportArea(doc: Ditto3dDocument, showHandles: Boolean, showActionBar: Boolean, hudInsets: ViewportHudInsets) {
+internal fun SharedViewportArea(
+    doc: Ditto3dDocument,
+    showHandles: Boolean,
+    showActionBar: Boolean,
+    hudInsets: ViewportHudInsets,
+    onResetLayout: (() -> Unit)? = null,
+) {
     val prefs = doc.state.viewportPrefs
     val leftDragMode = when {
         doc.state.macroMode == MacroMode.Uv -> LeftDragMode.BoxSelect
@@ -296,6 +308,7 @@ internal fun SharedViewportArea(doc: Ditto3dDocument, showHandles: Boolean, show
                 orthoWhenFaceOn = prefs.orthoWhenFaceOn,
                 orbitAbout = prefs.orbitAbout,
                 shading = prefs.shading,
+                channelSolo = doc.channelSolo,
                 showGrid = prefs.showGrid,
                 showWireframeOverlay = prefs.showWireframeOverlay,
                 labels = buildViewMenuLabels(doc),
@@ -303,8 +316,10 @@ internal fun SharedViewportArea(doc: Ditto3dDocument, showHandles: Boolean, show
                 onToggleOrthoWhenFaceOn = doc.view::toggleOrthoWhenFaceOn,
                 onSetOrbitAbout = doc.view::setOrbitAbout,
                 onSetShading = doc.view::updateShading,
+                onSetChannelSolo = doc.view::setChannelSolo,
                 onToggleGrid = doc.view::toggleGrid,
                 onToggleWireframeOverlay = doc.view::toggleWireframeOverlay,
+                onResetLayout = onResetLayout,
                 onResetView = doc.view::frameSelection,
             ),
             contextMenuItems = { viewportContextMenu(doc) },
@@ -344,6 +359,11 @@ internal fun SharedViewportArea(doc: Ditto3dDocument, showHandles: Boolean, show
                 onHover = doc.interaction::onHover,
                 onHoverExit = doc.interaction::onHoverExit,
                 onSecondaryClick = doc.interaction::onSecondaryClick,
+                matchesBrushGesture = { p, s, c, a, sh ->
+                    Ditto3dBrushGesture.matches(doc, BrushGestureInput(p, s, c, a, sh))
+                },
+                onBrushAdjust = { dx, dy -> Ditto3dBrushGesture.applyDrag(doc, dx, dy) },
+                onBrushAdjustEnd = { Ditto3dBrushGesture.endDrag(doc) },
             ),
             modifier = Modifier.fillMaxSize(),
         )
@@ -371,6 +391,7 @@ private fun buildViewMenuLabels(doc: Ditto3dDocument): ViewMenuLabels = ViewMenu
     shadingXRay = Ditto3dStrings.shadingXray(),
     grid = Ditto3dStrings.viewGrid(),
     wireframeOverlay = Ditto3dStrings.viewWireframeOverlay(),
+    channelLabels = PbrChannelSolo.entries.associateWith(::pbrChannelSoloLabel),
     resetView = Ditto3dStrings.viewReset(),
     resetShortcut = doc.shortcutHint(Ditto3dKeys.frameSelection),
 )

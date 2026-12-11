@@ -2,7 +2,6 @@ package com.isycat.ditto3d.editor
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.getValue
@@ -10,35 +9,43 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import com.isycat.ditto3d.core.BrushGesturePreferences
 import com.isycat.ditto3d.core.BrushPreferencesState
 import com.isycat.ditto3d.core.InterchangePreferencesState
+import com.isycat.ditto3d.core.OrbitAbout
 import com.isycat.ditto3d.core.PenTabletPreferences
+import com.isycat.ditto3d.core.ProjectionMode
+import com.isycat.ditto3d.core.ShadingMode
 import com.isycat.ditto3d.core.ViewportPreferencesState
 import com.isycat.ditto3d.i18n.Ditto3dStrings
+import com.isycat.ditto3d.viewport.DittoPillDropdown
+import com.isycat.ditto3d.viewport.DittoPillSegmented
+import com.isycat.ditto3d.viewport.DittoSettingRow
+import com.isycat.ditto3d.viewport.DittoSwitch
 import toolkit.appshell.PreferencesPage
-import toolkit.ui.Checkbox
 import toolkit.ui.Icons
 import toolkit.ui.Label
 import toolkit.ui.LocalColors
 import toolkit.ui.LocalType
-import toolkit.ui.PreferenceRow
 import toolkit.ui.PreferencesPageHeader
+import toolkit.ui.Separator
 
 /**
- * Host-contributed Preferences pages for ditto3D using `toolkit.ui.Checkbox` and `PreferenceRow`.
+ * Host-contributed Preferences pages for ditto3D styled with Material 3 controls matching `dittoCAD`:
+ * pill switches, pill dropdowns, pill segmented buttons, and capsule sliders (zero duplicate tabs).
  *
  * AI integrations default strictly to OFF and remain opt-in.
  */
 object Ditto3dPreferencesPages {
     var viewportPrefs: ViewportPreferencesState by mutableStateOf(ViewportPreferencesState())
     var brushPrefs: BrushPreferencesState by mutableStateOf(BrushPreferencesState())
+    var brushGesturePrefs: BrushGesturePreferences by mutableStateOf(BrushGesturePreferences())
     var penPrefs: PenTabletPreferences by mutableStateOf(PenTabletPreferences())
     var interchangePrefs: InterchangePreferencesState by mutableStateOf(InterchangePreferencesState())
 
     fun all(): List<PreferencesPage> = listOf(
         viewportPage(),
         createPenTabletPreferencesPage(),
-        brushPage(),
         interchangePage(),
     )
 
@@ -48,9 +55,14 @@ object Ditto3dPreferencesPages {
         description = Ditto3dStrings.prefViewportDesc(),
         id = "ditto3d.viewport",
     ) { modifier ->
+        ViewportPreferencesContent(modifier)
+    }
+
+    @androidx.compose.runtime.Composable
+    private fun ViewportPreferencesContent(modifier: Modifier) {
         Column(
-            modifier = modifier.fillMaxSize().padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
+            modifier = modifier.fillMaxSize().padding(18.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             PreferencesPageHeader(
                 resetTip = Ditto3dStrings.prefViewportTitle(),
@@ -59,71 +71,51 @@ object Ditto3dPreferencesPages {
             ) {
                 Label(Ditto3dStrings.prefViewportTitle(), style = LocalType.current.heading, color = LocalColors.current.text)
             }
-            PreferenceRow(
-                label = Ditto3dStrings.inspectorFieldGrid(),
-                tooltip = Ditto3dStrings.prefViewportDesc(),
-                changed = viewportPrefs.showGrid != ViewportPreferencesState().showGrid,
-                defaultName = "on",
-                onReset = { viewportPrefs = viewportPrefs.copy(showGrid = true) },
+            DittoSettingRow(
+                label = Ditto3dStrings.viewPerspective(),
+                description = Ditto3dStrings.prefViewportDesc(),
             ) {
-                Checkbox(viewportPrefs.showGrid, onChange = { on -> viewportPrefs = viewportPrefs.copy(showGrid = on) })
-                Spacer(Modifier.weight(1f))
-            }
-            PreferenceRow(
-                label = Ditto3dStrings.inspectorFieldWireframe(),
-                tooltip = Ditto3dStrings.shadingWireframe(),
-                changed = viewportPrefs.showWireframeOverlay,
-                defaultName = "off",
-                onReset = { viewportPrefs = viewportPrefs.copy(showWireframeOverlay = false) },
-            ) {
-                Checkbox(
-                    viewportPrefs.showWireframeOverlay,
-                    onChange = { on -> viewportPrefs = viewportPrefs.copy(showWireframeOverlay = on) },
+                DittoPillDropdown(
+                    selected = viewportPrefs.projection,
+                    options = ProjectionMode.entries,
+                    label = ::projectionLabel,
+                    onSelect = { mode -> viewportPrefs = viewportPrefs.copy(projection = mode) },
                 )
-                Spacer(Modifier.weight(1f))
             }
-        }
-    }
-
-    fun brushPage(): PreferencesPage = PreferencesPage(
-        title = Ditto3dStrings.prefBrushTitle(),
-        icon = Icons.Paint,
-        description = Ditto3dStrings.prefBrushDesc(),
-        id = "ditto3d.brush",
-    ) { modifier ->
-        Column(
-            modifier = modifier.fillMaxSize().padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-            PreferencesPageHeader(
-                resetTip = Ditto3dStrings.prefBrushTitle(),
-                enabled = brushPrefs != BrushPreferencesState(),
-                onReset = { brushPrefs = BrushPreferencesState() },
-            ) {
-                Label(Ditto3dStrings.prefBrushTitle(), style = LocalType.current.heading, color = LocalColors.current.text)
-            }
-            PreferenceRow(
-                label = Ditto3dStrings.prefPressureRadius(),
-                tooltip = Ditto3dStrings.prefBrushDesc(),
-                changed = !brushPrefs.pressureAffectsRadius,
-                defaultName = "on",
-                onReset = { brushPrefs = brushPrefs.copy(pressureAffectsRadius = true) },
-            ) {
-                Checkbox(
-                    brushPrefs.pressureAffectsRadius,
-                    onChange = { on -> brushPrefs = brushPrefs.copy(pressureAffectsRadius = on) },
+            DittoSettingRow(label = Ditto3dStrings.viewOrthoFaceOn()) {
+                DittoSwitch(
+                    checked = viewportPrefs.orthoWhenFaceOn,
+                    onCheckedChange = { on -> viewportPrefs = viewportPrefs.copy(orthoWhenFaceOn = on) },
                 )
-                Spacer(Modifier.weight(1f))
             }
-            PreferenceRow(
-                label = Ditto3dStrings.brushSymmetryX(),
-                tooltip = Ditto3dStrings.prefBrushDesc(),
-                changed = brushPrefs.symmetryX,
-                defaultName = "off",
-                onReset = { brushPrefs = brushPrefs.copy(symmetryX = false) },
-            ) {
-                Checkbox(brushPrefs.symmetryX, onChange = { on -> brushPrefs = brushPrefs.copy(symmetryX = on) })
-                Spacer(Modifier.weight(1f))
+            DittoSettingRow(label = Ditto3dStrings.viewOrbitAround()) {
+                DittoPillSegmented(
+                    selected = viewportPrefs.orbitAbout,
+                    options = OrbitAbout.entries,
+                    label = ::orbitLabel,
+                    onSelect = { about -> viewportPrefs = viewportPrefs.copy(orbitAbout = about) },
+                )
+            }
+            Separator()
+            DittoSettingRow(label = Ditto3dStrings.shadingStudio()) {
+                DittoPillSegmented(
+                    selected = viewportPrefs.shading,
+                    options = ShadingMode.entries,
+                    label = ::shadingLabel,
+                    onSelect = { mode -> viewportPrefs = viewportPrefs.copy(shading = mode) },
+                )
+            }
+            DittoSettingRow(label = Ditto3dStrings.inspectorFieldGrid()) {
+                DittoSwitch(
+                    checked = viewportPrefs.showGrid,
+                    onCheckedChange = { on -> viewportPrefs = viewportPrefs.copy(showGrid = on) },
+                )
+            }
+            DittoSettingRow(label = Ditto3dStrings.inspectorFieldWireframe()) {
+                DittoSwitch(
+                    checked = viewportPrefs.showWireframeOverlay,
+                    onCheckedChange = { on -> viewportPrefs = viewportPrefs.copy(showWireframeOverlay = on) },
+                )
             }
         }
     }
@@ -135,8 +127,8 @@ object Ditto3dPreferencesPages {
         id = "ditto3d.interchange",
     ) { modifier ->
         Column(
-            modifier = modifier.fillMaxSize().padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
+            modifier = modifier.fillMaxSize().padding(18.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             PreferencesPageHeader(
                 resetTip = Ditto3dStrings.prefInterchangeTitle(),
@@ -145,19 +137,34 @@ object Ditto3dPreferencesPages {
             ) {
                 Label(Ditto3dStrings.prefInterchangeTitle(), style = LocalType.current.heading, color = LocalColors.current.text)
             }
-            PreferenceRow(
+            DittoSettingRow(
                 label = Ditto3dStrings.prefAiOptIn(),
-                tooltip = Ditto3dStrings.prefAiOptInDesc(),
-                changed = interchangePrefs.aiFeaturesEnabled,
-                defaultName = "off",
-                onReset = { interchangePrefs = interchangePrefs.copy(aiFeaturesEnabled = false) },
+                description = Ditto3dStrings.prefAiOptInDesc(),
             ) {
-                Checkbox(
-                    interchangePrefs.aiFeaturesEnabled,
-                    onChange = { on -> interchangePrefs = interchangePrefs.copy(aiFeaturesEnabled = on) },
+                DittoSwitch(
+                    checked = interchangePrefs.aiFeaturesEnabled,
+                    onCheckedChange = { on -> interchangePrefs = interchangePrefs.copy(aiFeaturesEnabled = on) },
                 )
-                Spacer(Modifier.weight(1f))
             }
         }
+    }
+
+    private fun projectionLabel(mode: ProjectionMode): String = when (mode) {
+        ProjectionMode.Orthographic -> Ditto3dStrings.viewOrthographic()
+        ProjectionMode.Perspective -> Ditto3dStrings.viewPerspective()
+        ProjectionMode.PerspectiveWithOrthoFaces -> Ditto3dStrings.viewPerspOrthoFaces()
+    }
+
+    private fun orbitLabel(about: OrbitAbout): String = when (about) {
+        OrbitAbout.Selection -> Ditto3dStrings.viewOrbitSelection()
+        OrbitAbout.Cursor -> Ditto3dStrings.viewOrbitCursor()
+        OrbitAbout.View -> Ditto3dStrings.viewOrbitView()
+    }
+
+    private fun shadingLabel(mode: ShadingMode): String = when (mode) {
+        ShadingMode.StudioPbr -> Ditto3dStrings.shadingStudio()
+        ShadingMode.MatCap -> Ditto3dStrings.shadingMatcap()
+        ShadingMode.Wireframe -> Ditto3dStrings.shadingWireframe()
+        ShadingMode.XRay -> Ditto3dStrings.shadingXray()
     }
 }

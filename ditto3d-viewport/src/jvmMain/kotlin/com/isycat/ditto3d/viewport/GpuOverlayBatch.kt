@@ -67,8 +67,11 @@ internal object GpuOverlayBatch {
     private const val CURSOR_INNER_ALPHA = 0.55f
     private const val CURSOR_STROKE_ALPHA = 0.92f
     private const val FACE_SEL_ALPHA = 0.36f
-    private const val WIRE_ALPHA = 0.68f
-    private const val WIRE_UNSEL_ALPHA = 0.38f
+    private const val WIRE_DARK_SCALE = 0.5f
+    private const val WIRE_SHADED_ALPHA = 0.78f
+    private const val WIRE_SHADED_UNSEL_ALPHA = 0.48f
+    private const val WIRE_VOID_ALPHA = 0.86f
+    private const val WIRE_UNSEL_ALPHA = 0.45f
     private const val SYM_PLANE_ALPHA = 0.55f
     private const val MAX_IDLE_VERTEX_MARKERS = 16384
     private const val WORD_SHIFT = 6
@@ -102,13 +105,23 @@ internal object GpuOverlayBatch {
     private fun warningRgba(alpha: Float = 1f): Rgba = Ditto3dTheme.colors.warning.let { Rgba(it.red, it.green, it.blue, alpha) }
     private fun errorRgba(alpha: Float = 1f): Rgba = Ditto3dTheme.colors.error.let { Rgba(it.red, it.green, it.blue, alpha) }
     private fun wireDefaultRgba(): Rgba = Ditto3dTheme.colors.textMuted.let { Rgba(it.red, it.green, it.blue, WIRE_UNSEL_ALPHA) }
+    private fun wireDarkRgba(alpha: Float): Rgba = Ditto3dTheme.colors.window.let {
+        Rgba(it.red * WIRE_DARK_SCALE, it.green * WIRE_DARK_SCALE, it.blue * WIRE_DARK_SCALE, alpha)
+    }
 
-    fun buildWireframe(meshes: List<RenderMeshInput>): FloatArray {
+    private fun wireEdgeColors(onSolidMesh: Boolean): Pair<Rgba, Rgba> = if (onSolidMesh) {
+        wireDarkRgba(WIRE_SHADED_ALPHA) to wireDarkRgba(WIRE_SHADED_UNSEL_ALPHA)
+    } else {
+        accentRgba(WIRE_VOID_ALPHA) to wireDefaultRgba()
+    }
+
+    fun buildWireframe(meshes: List<RenderMeshInput>, onSolidMesh: Boolean = true): FloatArray {
         val totalEdges = meshes.sumOf { it.overlayView?.edges?.edgeCount ?: 0 }
         if (totalEdges == 0) return FloatArray(0)
         val out = FloatBatch(totalEdges * WIRE_VERTEX_FLOATS * 2)
-        val selWire = accentRgba(WIRE_ALPHA)
-        val idleWire = wireDefaultRgba()
+        // High-contrast dark charcoal edges over shaded surfaces (like Blender) so lines never fade
+        // into mid-grey highlights; bright lavender wires when viewing pure Wireframe over dark void.
+        val (selWire, idleWire) = wireEdgeColors(onSolidMesh)
         val pickedEdge = warningRgba(1f)
         for (mesh in meshes) {
             val ov = mesh.overlayView ?: continue

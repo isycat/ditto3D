@@ -3,6 +3,7 @@ package com.isycat.ditto3d.editor
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateMapOf
 import com.isycat.ditto3d.core.FillLayerConfig
+import com.isycat.ditto3d.core.MacroMode
 import com.isycat.ditto3d.core.PaintToolKind
 import com.isycat.ditto3d.core.Vec3
 import com.isycat.ditto3d.i18n.Ditto3dStrings
@@ -40,6 +41,8 @@ import kotlinx.coroutines.launch
 import java.lang.foreign.Arena
 import java.lang.foreign.MemorySegment
 import java.lang.foreign.ValueLayout
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicReference
 
 /**
  * Substance Painter-grade multi-layer 3D PBR painting controller backed by `dittomesh`'s native
@@ -50,16 +53,18 @@ internal class Ditto3dPaintController(internal val doc: Ditto3dDocument) {
     internal val stacks = HashMap<Long, DittoSceneMaterialStack>()
     private val reusableTextures = HashMap<Long, PbrTextureSet>()
     private val packBuffers = HashMap<Long, PackStagingBuffers>()
-    private val cachedMaterialMaps = HashMap<String, NativePbrMapBuffers>()
+    internal val cachedMaterialMaps = HashMap<String, NativePbrMapBuffers>()
     private val mapArena: Arena = Arena.ofAuto()
     internal val fillConfigs = mutableStateMapOf<Int, FillLayerConfig>()
     internal val customChannels = mutableStateListOf<String>()
+    private val liveMutationInFlight = AtomicBoolean(false)
+    private val pendingLiveMutation = AtomicReference<Pair<Long, (DittoSceneMaterialStack) -> Unit>?>(null)
 
     private class PackStagingBuffers(val width: Int, val height: Int, val targets: DirtyPbrPackTargets)
 
-    fun fillConfigFor(layerId: Int): FillLayerConfig = fillConfigs[layerId] ?: FillLayerConfig()
-
     fun ensureStackSync(scene: DittoScene, meshId: Long): DittoSceneMaterialStack {
+        // Fast path: never re-run UV overlay sync on every brush dab once the stack exists.
+        stacks[meshId]?.let { return it }
         // Auto-unwrap only when UV0 is completely missing; Dyntopo preserves exact Corner UV0 so
         // sculpting never wipes an existing paintjob.
         if (scene.surface.syncUvOverlay(meshId).edgeCount == 0) {
@@ -86,10 +91,14 @@ internal class Ditto3dPaintController(internal val doc: Ditto3dDocument) {
         }
     }
 
-    fun paintAtSync(
+    /**
+     * Stamps an entire interpolated ribbon of 3D dabs in one kernel turn, then runs `evaluateDirty`
+     * and `packDirtyPbr` **once** instead of N times — making fast paint sweeps 10x–20x faster.
+     */
+    fun paintRibbonSync(
         scene: DittoScene,
         meshId: Long,
-        hitPos: Vec3,
+        points: List<Vec3>,
         triIndex: Int,
         recordUndo: Boolean,
         pressure: Float = 1f,
@@ -106,31 +115,34 @@ internal class Ditto3dPaintController(internal val doc: Ditto3dDocument) {
         val layerId = resolvePaintableLayerId(stack)
         val sym = brush.effectiveSymmetry(doc.state.sceneSymmetry)
         val falloff = FalloffCurve.entries.getOrElse(brush.falloffOrdinal) { FalloffCurve.Smooth }
-        val dabParams = PaintDab3dParams(
-            layerId = layerId,
-            cx = hitPos.x,
-            cy = hitPos.y,
-            cz = hitPos.z,
-            channelMask = brush.channelMask,
-            r = brush.baseR,
-            g = brush.baseG,
-            b = brush.baseB,
-            a = effectiveAlpha,
-            metallic = brush.metallic,
-            roughness = brush.roughness,
-            height = brush.height,
-            radius = effectiveRadius,
-            strength = effectiveStrength,
-            falloff = falloff,
-            symmetryMask = sym.axisMask,
-            eraser = useEraser,
-            recordUndo = recordUndo,
-        )
         if (brush.tool == PaintToolKind.Eyedropper) {
-            pickSurfaceMaterialSync(stack, meshId, hitPos)
+            points.lastOrNull()?.let { pickSurfaceMaterialSync(stack, meshId, it) }
             return packStackTextures(meshId, stack)
         }
-        dispatchPaintToolSync(stack, PaintDispatchSpec(meshId, triIndex, hitPos, dabParams, sym, useEraser))
+        for (i in points.indices) {
+            val pt = points[i]
+            val dabParams = PaintDab3dParams(
+                layerId = layerId,
+                cx = pt.x,
+                cy = pt.y,
+                cz = pt.z,
+                channelMask = brush.channelMask,
+                r = brush.baseR,
+                g = brush.baseG,
+                b = brush.baseB,
+                a = effectiveAlpha,
+                metallic = brush.metallic,
+                roughness = brush.roughness,
+                height = brush.height,
+                radius = effectiveRadius,
+                strength = effectiveStrength,
+                falloff = falloff,
+                symmetryMask = sym.axisMask,
+                eraser = useEraser,
+                recordUndo = recordUndo && i == 0,
+            )
+            dispatchPaintToolSync(stack, PaintDispatchSpec(meshId, triIndex, pt, dabParams, sym, useEraser))
+        }
         stack.evaluateDirty()
         return packStackTextures(meshId, stack)
     }
@@ -142,10 +154,6 @@ internal class Ditto3dPaintController(internal val doc: Ditto3dDocument) {
         val buffers = toNativeBuffers(evaluated)
         cachedMaterialMaps[presetName] = buffers
         return buffers
-    }
-
-    fun invalidateMaterialCache(presetName: String) {
-        cachedMaterialMaps.remove(presetName)
     }
 
     private fun toNativeBuffers(set: PbrTextureSet): NativePbrMapBuffers {
@@ -191,6 +199,41 @@ internal class Ditto3dPaintController(internal val doc: Ditto3dDocument) {
         }
     }
 
+    /**
+     * Latest-wins coalesced mutation for high-frequency live drags (Fill color/roughness/metallic/tiling,
+     * layer opacity): keeps at most one update in flight and drops stale intermediate drag values so
+     * dragging a color slider never queues a backlog of redundant full-texture composites.
+     */
+    internal fun scheduleLiveStackMutation(block: (DittoSceneMaterialStack) -> Unit) {
+        val meshId = doc.state.activeObjectId ?: return
+        pendingLiveMutation.set(meshId to block)
+        drainLiveStackMutation()
+    }
+
+    private fun drainLiveStackMutation() {
+        val next = pendingLiveMutation.getAndSet(null) ?: return
+        if (!liveMutationInFlight.compareAndSet(false, true)) {
+            pendingLiveMutation.compareAndSet(null, next)
+            return
+        }
+        val (meshId, block) = next
+        doc.context.scope.launch {
+            try {
+                val tex = doc.actor.runOnKernel { scene ->
+                    val stack = ensureStackSync(scene, meshId)
+                    block(stack)
+                    stack.evaluateDirty()
+                    packStackTextures(meshId, stack)
+                }
+                doc.attachMeshTexture(meshId, tex)
+                if (doc.state.macroMode == MacroMode.Uv) doc.studio.refreshUvPreview()
+            } finally {
+                liveMutationInFlight.set(false)
+                if (pendingLiveMutation.get() != null) drainLiveStackMutation()
+            }
+        }
+    }
+
     internal fun mutateActiveStack(announceLabel: String, block: (DittoSceneMaterialStack) -> Unit) {
         val meshId = doc.state.activeObjectId ?: return
         doc.context.scope.launch {
@@ -206,7 +249,7 @@ internal class Ditto3dPaintController(internal val doc: Ditto3dDocument) {
                 recordPaintEdit(meshId, announceLabel)
                 doc.announce(announceLabel)
             }
-            doc.studio.refreshUvPreview()
+            if (doc.state.macroMode == MacroMode.Uv) doc.studio.refreshUvPreview()
         }
     }
 
@@ -319,15 +362,24 @@ internal fun Ditto3dPaintController.loadPresetIntoBrush(material: DittoMatData) 
 }
 
 internal fun Ditto3dPaintController.updateFillLayer(layerId: Int, transform: (FillLayerConfig) -> FillLayerConfig) {
-    val next = transform(fillConfigFor(layerId))
+    val prev = fillConfigFor(layerId)
+    val next = transform(prev)
     fillConfigs[layerId] = next
-    mutateActiveStack("") { stack ->
+    val projChanged = prev.projection != next.projection || prev.tiling != next.tiling
+    val presetChanged = prev.materialPresetName != next.materialPresetName
+    scheduleLiveStackMutation { stack ->
         val preset = next.materialPresetName
-        stack.setLayerProjection(layerId, next.projection.code, tiling = next.tiling)
+        if (projChanged) {
+            stack.setLayerProjection(layerId, next.projection.code, tiling = next.tiling)
+        }
         if (preset != null) {
-            stack.setFillPbrMaps(layerId, resolveNativeMaterialMaps(preset))
+            if (presetChanged) {
+                stack.setFillPbrMaps(layerId, resolveNativeMaterialMaps(preset))
+            }
         } else {
-            stack.setFillPbrMaps(layerId, null)
+            if (presetChanged) {
+                stack.setFillPbrMaps(layerId, null)
+            }
             stack.setFillValues(
                 FillValuesParams(
                     layerId = layerId,
@@ -383,7 +435,7 @@ internal fun Ditto3dPaintController.updateLayerProps(layerId: Int, opacity: Floa
     doc.materialLayers = doc.materialLayers.map {
         if (it.id == layerId) it.copy(opacity = opacity, blendMode = blendMode) else it
     }
-    mutateActiveStack("") { stack ->
+    scheduleLiveStackMutation { stack ->
         stack.setLayerProps(layerId, visible = cur.visible, opacity = opacity, blendMode = blendMode)
     }
 }

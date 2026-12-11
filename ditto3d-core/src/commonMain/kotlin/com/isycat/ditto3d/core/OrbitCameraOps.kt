@@ -12,7 +12,9 @@ fun OrbitCamera.depthOf(point: Vec3): Float = (point - eye).dot(forward())
  * never leaves a ghost target floating in empty space).
  */
 fun OrbitCamera.lookingAt(point: Vec3): OrbitCamera {
-    val d = depthOf(point).coerceIn(OrbitCamera.MIN_DISTANCE, OrbitCamera.MAX_DISTANCE)
+    val depth = depthOf(point)
+    if (isOrthographic || depth <= OrbitCamera.MIN_DISTANCE) return this
+    val d = depth.coerceAtMost(OrbitCamera.MAX_DISTANCE)
     return copy(target = eye + forward() * d, distance = d)
 }
 

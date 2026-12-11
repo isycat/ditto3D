@@ -115,6 +115,8 @@ internal object GpuViewportShaders {
         in vec2 vUv;
 
         uniform vec3 uCameraViewDir;
+        uniform vec3 uCameraPos;
+        uniform int uCameraOrtho;
         uniform int uShadingMode;
         uniform int uChannelSolo;
         uniform int uHasBaseColor;
@@ -148,12 +150,13 @@ internal object GpuViewportShaders {
             float faceLen = length(faceN);
             vec3 geomN = faceLen > 1e-8 ? faceN / faceLen : vec3(0.0, 1.0, 0.0);
             vec3 n = length(vVertNormal) > 0.2 ? normalize(vVertNormal) : geomN;
-            vec3 viewDir = normalize(uCameraViewDir);
-            float ndotv = dot(n, viewDir);
-            if (ndotv < 0.0) {
+            vec3 viewDir = uCameraOrtho != 0 ? normalize(uCameraViewDir) : normalize(uCameraPos - vWorldPos);
+            // clip.y is negated in MESH_VERT (odd reflection), so CCW front-facing triangles have
+            // gl_FrontFacing == false and true back-faces have gl_FrontFacing == true.
+            if (gl_FrontFacing) {
                 n = -n;
-                ndotv = -ndotv;
             }
+            float ndotv = max(0.0, dot(n, viewDir));
 
             vec3 base = vColor;
             if (base.r > 0.98 && base.g > 0.98 && base.b > 0.98) {
@@ -402,7 +405,7 @@ internal object GpuViewportShaders {
             vColor = aColor;
             vec4 clip = uViewProj * vec4(aPos, 1.0);
             clip.y = -clip.y;
-            clip.z -= 0.000015 * clip.w;
+            clip.z -= 0.000045 * clip.w;
             gl_Position = clip;
         }
     """

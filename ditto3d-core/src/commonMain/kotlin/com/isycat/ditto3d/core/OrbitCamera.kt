@@ -77,10 +77,8 @@ data class OrbitCamera(
 
     fun forward(): Vec3 = (target - eye).normalized()
 
-    fun right(): Vec3 {
-        val r = forward().cross(Vec3.UNIT_Y)
-        return if (r.length() > EPSILON) r.normalized() else Vec3.UNIT_X
-    }
+    // Analytical right from yaw alone (matching dittoCAD Camera.kt) so pitching near poles never jitters or flips.
+    fun right(): Vec3 = Vec3(cos(yawRad), 0f, -sin(yawRad))
 
     fun up(): Vec3 = right().cross(forward()).normalized()
 

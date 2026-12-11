@@ -337,7 +337,11 @@ class Ditto3dDocument(
                     )
                 }
             } ?: return@launch
-            directMeshInputs = inputs
+            val latestTexMap = texturesByMesh
+            directMeshInputs = inputs.map { input ->
+                val latest = latestTexMap[input.id]
+                if (!latest.isNullOrEmpty() && input.materialTextures.isEmpty()) input.copy(materialTextures = latest) else input
+            }
             submitGpuFrame(asyncPbo = false)
         }
     }
@@ -405,9 +409,21 @@ class Ditto3dDocument(
             KeyAction(Ditto3dKeys.toolMove) { view.setGizmoMode(GizmoMode.Move) },
             KeyAction(Ditto3dKeys.toolRotate) { view.setGizmoMode(GizmoMode.Rotate) },
             KeyAction(Ditto3dKeys.toolScale) { view.setGizmoMode(GizmoMode.Scale) },
-            KeyAction(Ditto3dKeys.sculptToggle) { studio.setToolMode(ModelToolMode.Sculpt) },
+            KeyAction(Ditto3dKeys.sculptToggle) {
+                if (state.macroMode == MacroMode.Model && state.toolMode == ModelToolMode.Paint) {
+                    paint.updateBrush { it.copy(tool = com.isycat.ditto3d.core.PaintToolKind.Brush) }
+                } else {
+                    studio.setToolMode(ModelToolMode.Sculpt)
+                }
+            },
             KeyAction(Ditto3dKeys.paintToggle) { studio.setToolMode(ModelToolMode.Paint) },
-            KeyAction(Ditto3dKeys.extrude) { actions.extrudeActive() },
+            KeyAction(Ditto3dKeys.extrude) {
+                if (state.macroMode == MacroMode.Model && state.toolMode == ModelToolMode.Paint) {
+                    paint.updateBrush { it.copy(tool = com.isycat.ditto3d.core.PaintToolKind.Eraser) }
+                } else {
+                    actions.extrudeActive()
+                }
+            },
             KeyAction(Ditto3dKeys.inset) { actions.insetActive() },
             KeyAction(Ditto3dKeys.bevel) { actions.bevelActive() },
             KeyAction(Ditto3dKeys.dissolve) { actions.dissolveActive() },

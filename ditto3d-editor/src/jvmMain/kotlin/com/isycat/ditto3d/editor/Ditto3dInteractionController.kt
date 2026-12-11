@@ -98,6 +98,14 @@ internal class Ditto3dInteractionController(internal val doc: Ditto3dDocument) {
             gizmo.updateHover(normX, normY)
             return
         }
+        val allowedIds = editableBrushMeshIds()
+        if (allowedIds.isEmpty()) {
+            if (doc.sculptCursor != null) {
+                doc.sculptCursor = null
+                doc.requestFastRender()
+            }
+            return
+        }
         doc.gizmoLitPart = null
         val ray = doc.camera.screenRay(normX, normY, doc.viewportAspect())
         val ticket = doc.hoverTicket.incrementAndGet()
@@ -106,7 +114,7 @@ internal class Ditto3dInteractionController(internal val doc: Ditto3dDocument) {
                 scene.views.raycastScene(
                     RayQuery(ray.origin.x, ray.origin.y, ray.origin.z, ray.direction.x, ray.direction.y, ray.direction.z),
                 )
-            }
+            }?.takeIf { it.meshId in allowedIds }
             if (doc.hoverTicket.get() != ticket) return@launch
             camera.lastHoverHit = hit?.let { Vec3(it.hit.posX, it.hit.posY, it.hit.posZ) }
             doc.sculptCursor = hit?.let {
@@ -200,11 +208,21 @@ internal class Ditto3dInteractionController(internal val doc: Ditto3dDocument) {
         pickObjectByRay(doc, normX, normY, additive)
     }
 
+    private fun editableBrushMeshIds(): Set<Long> = doc.state.selectedIds.filterTo(HashSet()) { id ->
+        val obj = doc.state.objectById(id)
+        obj != null && obj.visible && !obj.locked
+    }
+
     private fun beginBrushStroke(normX: Float, normY: Float, shift: Boolean, ctrl: Boolean, paintMode: Boolean) {
+        val allowedIds = editableBrushMeshIds()
+        if (allowedIds.isEmpty()) {
+            strokeClaimed = false
+            return
+        }
         val ray = doc.camera.screenRay(normX, normY, doc.viewportAspect())
         val prefs = doc.state.brushPrefs
         val brush = if (shift && !paintMode) BrushKind.Smooth else doc.activeBrush
-        // Synchronously claim the press when hovering over the mesh so rapid drags never race classifyDrag into Orbit.
+        // Synchronously claim the press when hovering over the selected mesh so rapid drags never race classifyDrag into Orbit.
         strokeClaimed = doc.sculptCursor != null
         strokeInFlight.set(true)
         pendingStroke = null
@@ -217,7 +235,7 @@ internal class Ditto3dInteractionController(internal val doc: Ditto3dDocument) {
                     scene.views.raycastScene(
                         RayQuery(ray.origin.x, ray.origin.y, ray.origin.z, ray.direction.x, ray.direction.y, ray.direction.z),
                     )
-                }
+                }?.takeIf { it.meshId in allowedIds }
                 if (hit == null) {
                     strokeClaimed = false
                     return@launch
@@ -354,26 +372,27 @@ internal class Ditto3dInteractionController(internal val doc: Ditto3dDocument) {
             } else {
                 1
             }
-            var tex: com.isycat.ditto3d.viewport.PbrTextureSet? = null
+            val pts = ArrayList<Vec3>(ribbonSteps)
             for (s in 1..ribbonSteps) {
                 val t = s.toFloat() / ribbonSteps.toFloat()
-                val p = Vec3(
-                    prevDab.x + (hitPos.x - prevDab.x) * t,
-                    prevDab.y + (hitPos.y - prevDab.y) * t,
-                    prevDab.z + (hitPos.z - prevDab.z) * t,
-                )
-                tex = doc.paint.paintAtSync(
-                    scene = scene,
-                    meshId = activeId,
-                    hitPos = p,
-                    triIndex = hit.hit.triIndex,
-                    recordUndo = false,
-                    pressure = step.pressure,
-                    isStylus = step.isStylus,
-                    isEraser = step.isEraser,
+                pts.add(
+                    Vec3(
+                        prevDab.x + (hitPos.x - prevDab.x) * t,
+                        prevDab.y + (hitPos.y - prevDab.y) * t,
+                        prevDab.z + (hitPos.z - prevDab.z) * t,
+                    ),
                 )
             }
-            val finalTex = tex ?: return@runOnKernel null
+            val finalTex = doc.paint.paintRibbonSync(
+                scene = scene,
+                meshId = activeId,
+                points = pts,
+                triIndex = hit.hit.triIndex,
+                recordUndo = false,
+                pressure = step.pressure,
+                isStylus = step.isStylus,
+                isEraser = step.isEraser,
+            )
             val rawNorm = Vec3(hit.hit.normX, hit.hit.normY, hit.hit.normZ).normalized()
             Triple(hitPos, rawNorm, finalTex)
         } ?: return

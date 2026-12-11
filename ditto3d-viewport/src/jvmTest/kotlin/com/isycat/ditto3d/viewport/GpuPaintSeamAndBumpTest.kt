@@ -59,7 +59,9 @@ class GpuPaintSeamAndBumpTest {
             scene.studio.createMaterialStack(size, size).use { stack ->
                 paintMultiDabAcrossSeam(SeamTestCtx(scene, stack, sphereId, req, targets, pbr))
                 GpuViewportRenderer().use { gpu ->
-                    assertNoWhiteSeamInsideDarkDisc(gpu.renderToImageBitmap(req))
+                    val baseOnly = gpu.renderToImageBitmap(req.copy(channelSolo = PbrChannelSolo.BaseColor))
+                    assertNoWhiteSeamInsideDarkDisc(baseOnly, maxAllowedLum = 120)
+                    assertNoWhiteSeamInsideDarkDisc(gpu.renderToImageBitmap(req), maxAllowedLum = 175)
                 }
             }
         }
@@ -126,7 +128,7 @@ class GpuPaintSeamAndBumpTest {
         if (isFull) tex.bumpRevision() else tex.markDirtyRect(dx, dy, dw, dh)
     }
 
-    private fun assertNoWhiteSeamInsideDarkDisc(frame: androidx.compose.ui.graphics.ImageBitmap) {
+    private fun assertNoWhiteSeamInsideDarkDisc(frame: androidx.compose.ui.graphics.ImageBitmap, maxAllowedLum: Int) {
         val w = frame.width
         val h = frame.height
         val buf = IntArray(w * h)
@@ -142,13 +144,13 @@ class GpuPaintSeamAndBumpTest {
                 val px = buf[(cy + dy) * w + (cx + dx)]
                 val lum = (((px ushr 16) and 0xFF) + ((px ushr 8) and 0xFF) + (px and 0xFF)) / 3
                 if (lum > maxBright) maxBright = lum
-                if (lum > 145) brightArtifacts++
+                if (lum > maxAllowedLum) brightArtifacts++
             }
         }
         assertEquals(
             0,
             brightArtifacts,
-            "Found $brightArtifacts bright UV-seam artifact pixels inside painted dark disc (maxLum=$maxBright)",
+            "Found $brightArtifacts bright UV-seam artifact pixels inside painted dark disc (maxLum=$maxBright, limit=$maxAllowedLum)",
         )
     }
 

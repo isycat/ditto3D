@@ -67,4 +67,8 @@ data class ViewportInteractions(
     val onHover: (normX: Float, normY: Float) -> Unit = { _, _ -> },
     val onHoverExit: () -> Unit = {},
     val onSecondaryClick: (pxX: Float, pxY: Float) -> Unit = { _, _ -> },
+    val matchesBrushGesture: (primary: Boolean, secondary: Boolean, ctrl: Boolean, alt: Boolean, shift: Boolean) -> Boolean =
+        { _, _, _, _, _ -> false },
+    val onBrushAdjust: (dxPx: Float, dyPx: Float) -> Unit = { _, _ -> },
+    val onBrushAdjustEnd: () -> Unit = {},
 )

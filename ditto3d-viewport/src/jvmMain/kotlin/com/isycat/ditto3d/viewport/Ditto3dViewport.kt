@@ -12,6 +12,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -50,7 +51,7 @@ private data class MarqueeBox(val startX: Float, val startY: Float, val endX: Fl
 
 private data class CircleOverlay(val x: Float, val y: Float, val radiusPx: Float)
 
-private enum class ActiveDragKind { NONE, ORBIT, PAN, PRIMARY_TOOL, MARQUEE, CIRCLE_SELECT, LASSO_SELECT }
+private enum class ActiveDragKind { NONE, ORBIT, PAN, PRIMARY_TOOL, BRUSH_ADJUST, MARQUEE, CIRCLE_SELECT, LASSO_SELECT }
 
 private class ViewportDragSession {
     var kind: ActiveDragKind = ActiveDragKind.NONE
@@ -67,7 +68,7 @@ private class OverlaySetters(
 )
 
 private class StepEnv(
-    val camera: OrbitCamera,
+    val cameraProvider: () -> OrbitCamera,
     val sizePx: Pair<Int, Int>,
     val leftDragMode: LeftDragMode,
     val interactions: ViewportInteractions,
@@ -118,7 +119,6 @@ fun Ditto3dViewport(
             motion = motion,
             findPivot = { interactions.findSpaceMousePivot?.invoke() ?: camera.target },
             onFly = spaceFly,
-            onFlightEnd = interactions.onViewDragEnd,
         )
     }
 
@@ -130,9 +130,10 @@ fun Ditto3dViewport(
         val invW = 1f / widthPx.toFloat()
         val invH = 1f / heightPx.toFloat()
 
-        val env = remember(camera, widthPx, heightPx, leftDragMode, brushSelectRadiusPx, interactions) {
+        val latestCamera by rememberUpdatedState(camera)
+        val env = remember(widthPx, heightPx, leftDragMode, brushSelectRadiusPx, interactions) {
             StepEnv(
-                camera = camera,
+                cameraProvider = { latestCamera },
                 sizePx = widthPx to heightPx,
                 leftDragMode = leftDragMode,
                 interactions = interactions,
@@ -187,6 +188,7 @@ fun Ditto3dViewport(
                         lassoRevision++
                         when (ended) {
                             ActiveDragKind.ORBIT, ActiveDragKind.PAN -> if (wasDrag) interactions.onViewDragEnd()
+                            ActiveDragKind.BRUSH_ADJUST -> interactions.onBrushAdjustEnd()
                             ActiveDragKind.MARQUEE -> if (wasDrag) {
                                 interactions.onBoxSelect(
                                     dragSession.startX * invW,
@@ -327,11 +329,13 @@ private fun dispatchActiveDrag(step: PointerFrameStep, env: StepEnv, invW: Float
             if (panPx != null) {
                 panPx(step.deltaX, step.deltaY, heightPx)
             } else {
-                val worldH = 2f * env.camera.distance * tan(env.camera.fovDegrees * HALF * DEG_TO_RAD)
+                val cam = env.cameraProvider()
+                val worldH = 2f * cam.distance * tan(cam.fovDegrees * HALF * DEG_TO_RAD)
                 val panScale = worldH * invH
                 interactions.onPan(-step.deltaX * panScale, step.deltaY * panScale)
             }
         }
+        ActiveDragKind.BRUSH_ADJUST -> interactions.onBrushAdjust(step.deltaX, step.deltaY)
         ActiveDragKind.PRIMARY_TOOL -> interactions.onPrimaryDrag(
             ViewportDragEvent(
                 normX = step.x * invW,
@@ -384,6 +388,10 @@ private fun classifyDrag(step: PointerFrameStep, leftDragMode: LeftDragMode, int
     val secondary = (step.buttons and PointerSteps.SECONDARY) != 0
     val middle = (step.buttons and PointerSteps.MIDDLE) != 0
     return when {
+        // Customizable Photoshop / Affinity / Substance brush size/strength drag in Sculpt & Paint modes.
+        leftDragMode == LeftDragMode.SculptOrOrbit &&
+            interactions.matchesBrushGesture(primary, secondary, step.control, step.alt, step.shift) ->
+            ActiveDragKind.BRUSH_ADJUST
         // Alt+Left always orbits; Middle always pans (matches dittoCAD).
         step.alt && primary -> ActiveDragKind.ORBIT
         middle -> ActiveDragKind.PAN

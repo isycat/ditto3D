@@ -63,14 +63,24 @@ private val BLEND_MODE_NAMES = listOf("Normal", "Multiply", "Screen", "Overlay",
  * - **Unified Symmetry**: Linked to Scene / Custom / Off with X/Y/Z, Radial, Origin, and Reset
  */
 @Composable
-internal fun PaintStudioSections(doc: Ditto3dDocument) {
+internal fun PaintBrushPanelSections(doc: Ditto3dDocument) {
     PaintBrushSection(doc)
+    PaintSymmetrySection(doc)
+}
+
+@Composable
+internal fun PaintLayersPanelSections(doc: Ditto3dDocument) {
     PaintLayersSection(doc)
     val selectedLayer = doc.materialLayers.firstOrNull { it.id == doc.activePaintLayerId }
     if (selectedLayer != null && selectedLayer.kind == "Fill") {
         FillLayerPropertiesSection(doc, selectedLayer.id)
     }
-    PaintSymmetrySection(doc)
+}
+
+@Composable
+internal fun PaintStudioSections(doc: Ditto3dDocument) {
+    PaintBrushPanelSections(doc)
+    PaintLayersPanelSections(doc)
 }
 
 @Composable

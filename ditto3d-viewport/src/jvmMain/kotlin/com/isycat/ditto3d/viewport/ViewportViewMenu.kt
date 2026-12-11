@@ -30,6 +30,9 @@ data class ViewMenuLabels(
     val shadingXRay: String = "X-Ray",
     val grid: String = "Grid",
     val wireframeOverlay: String = "Wireframe Overlay",
+    val channelTitle: String = "Channel",
+    val channelLabels: Map<PbrChannelSolo, String> = emptyMap(),
+    val resetLayout: String = "Reset Panel Layout",
     val resetView: String = "Reset View",
     val resetShortcut: String? = "F",
 )
@@ -39,6 +42,7 @@ data class ViewMenuActions(
     val orthoWhenFaceOn: Boolean,
     val orbitAbout: OrbitAbout,
     val shading: ShadingMode,
+    val channelSolo: PbrChannelSolo = PbrChannelSolo.Lit,
     val showGrid: Boolean,
     val showWireframeOverlay: Boolean,
     val labels: ViewMenuLabels = ViewMenuLabels(),
@@ -46,8 +50,10 @@ data class ViewMenuActions(
     val onToggleOrthoWhenFaceOn: () -> Unit,
     val onSetOrbitAbout: (OrbitAbout) -> Unit,
     val onSetShading: (ShadingMode) -> Unit,
+    val onSetChannelSolo: ((PbrChannelSolo) -> Unit)? = null,
     val onToggleGrid: () -> Unit,
     val onToggleWireframeOverlay: () -> Unit,
+    val onResetLayout: (() -> Unit)? = null,
     val onResetView: () -> Unit,
 )
 
@@ -138,10 +144,27 @@ fun ViewportViewMenu(actions: ViewMenuActions, modifier: Modifier = Modifier) {
                         actions.onSetShading(ShadingMode.XRay)
                     },
                 )
+                val setChannel = actions.onSetChannelSolo
+                if (setChannel != null) {
+                    add(
+                        MenuItem(
+                            label = l.channelTitle,
+                            children = PbrChannelSolo.entries.map { ch ->
+                                MenuItem(
+                                    label = l.channelLabels[ch] ?: ch.name,
+                                    checked = actions.channelSolo == ch,
+                                ) { setChannel(ch) }
+                            },
+                        ),
+                    )
+                }
                 add(MenuItem.SEPARATOR)
                 add(MenuItem(l.grid, checked = actions.showGrid) { actions.onToggleGrid() })
                 add(MenuItem(l.wireframeOverlay, checked = actions.showWireframeOverlay) { actions.onToggleWireframeOverlay() })
                 add(MenuItem.SEPARATOR)
+                actions.onResetLayout?.let { reset ->
+                    add(MenuItem(l.resetLayout) { reset() })
+                }
                 add(MenuItem(l.resetView, shortcut = l.resetShortcut) { actions.onResetView() })
             }
             ActionBarPopupMenu(onDismiss = { open = false }, items = items, alignEnd = true)

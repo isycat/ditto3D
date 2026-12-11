@@ -68,7 +68,7 @@ internal class AsyncPboReadback {
 
     fun read(w: Int, h: Int, async: Boolean): ImageBitmap {
         ensureSize(w, h)
-        val useAsync = async && primed
+        val useAsync = async && primed && hasPendingAsync
         val writePbo = pboIds[pboIndex]
         val readPbo = if (useAsync) pboIds[1 - pboIndex] else writePbo
         glBindBuffer(GL_PIXEL_PACK_BUFFER, writePbo)
@@ -76,7 +76,7 @@ internal class AsyncPboReadback {
 
         val img = mapSnapshotImage(readPbo, w, h)
         pboIndex = 1 - pboIndex
-        primed = true
+        primed = useAsync
         hasPendingAsync = useAsync
         return img
     }
@@ -84,7 +84,9 @@ internal class AsyncPboReadback {
     fun readToBridge(w: Int, h: Int, async: Boolean, bridge: DirectViewportBridge) {
         ensureSize(w, h)
         ensureRing(w, h, bridge)
-        val useAsync = async && primed
+        // Only pipeline against the alternate PBO when an un-presented async frame is genuinely in flight;
+        // otherwise read writePbo directly so we never flash a stale previous frame before the new frame.
+        val useAsync = async && primed && hasPendingAsync
         val writePbo = pboIds[pboIndex]
         val readPbo = if (useAsync) pboIds[1 - pboIndex] else writePbo
         glBindBuffer(GL_PIXEL_PACK_BUFFER, writePbo)
@@ -92,7 +94,7 @@ internal class AsyncPboReadback {
 
         copyPboIntoFreeRingSlot(readPbo, bridge)
         pboIndex = 1 - pboIndex
-        primed = true
+        primed = useAsync
         hasPendingAsync = useAsync
     }
 
@@ -100,6 +102,7 @@ internal class AsyncPboReadback {
         if (!hasPendingAsync || width <= 0 || height <= 0) return
         if (ringWidth != width || ringHeight != height) return
         hasPendingAsync = false
+        primed = false
         copyPboIntoFreeRingSlot(pboIds[1 - pboIndex], bridge)
     }
 
@@ -227,7 +230,8 @@ class GpuViewportThread(private val syncLock: ReentrantLock, private val bridge:
             while (!closed.get()) {
                 val provider = pending.getAndSet(null) ?: break
                 val req = provider()
-                renderer.renderToBridge(req, bridge, syncLock = syncLock, asyncPbo = asyncPbo)
+                val moreQueued = pending.get() != null
+                renderer.renderToBridge(req, bridge, syncLock = syncLock, asyncPbo = asyncPbo && moreQueued)
             }
             if (!closed.get() && pending.get() == null) {
                 renderer.flushPendingToBridge(bridge)
