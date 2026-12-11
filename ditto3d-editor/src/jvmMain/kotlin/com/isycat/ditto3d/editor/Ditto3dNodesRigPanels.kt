@@ -70,7 +70,11 @@ internal fun NodesWorkspacePane(doc: Ditto3dDocument, leftClearance: Dp, modifie
 
             NodeGroupHeader(Ditto3dStrings.nodesSectionModifiers(), Icons.Tools)
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                NodeOpCard(Ditto3dActionIcons.subdivide, Ditto3dStrings.actionSubdivide(), enabled = hasActive) {
+                NodeOpCard(
+                    Ditto3dActionIcons.subdivide,
+                    Ditto3dDocument.stripMnemonic(Ditto3dStrings.actionSubdivide()),
+                    enabled = hasActive,
+                ) {
                     doc.actions.subdivideActive()
                 }
                 NodeOpCard(Icons.Smooth, Ditto3dStrings.actionSmoothSubdivide(), enabled = hasActive) {
@@ -178,7 +182,7 @@ internal fun RigFloatingActionBar(doc: Ditto3dDocument, modifier: Modifier = Mod
 internal fun RigInspectorSections(doc: Ditto3dDocument) {
     val colors = LocalColors.current
     InspectorSection(title = Ditto3dStrings.rigSectionSkeleton(), icon = Icons.Animation) {
-        FieldRow(Ditto3dStrings.macroRig()) {
+        FieldRow(Ditto3dStrings.rigBoneCount()) {
             Label("${doc.skeletonBones.size}", color = colors.text, modifier = Modifier.weight(1f))
         }
         Spacer(Modifier.height(2.dp))

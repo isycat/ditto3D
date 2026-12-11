@@ -211,6 +211,22 @@ data class ViewportPreferencesState(
     val lengthUnit: LengthUnit = LengthUnit.Millimeters,
 )
 
+enum class SculptAlphaPreset {
+    None,
+    Star,
+    Rivet,
+    Scales,
+    Cracks,
+    Bricks,
+}
+
+data class ProportionalEditState(
+    val enabled: Boolean = false,
+    val radius: Float = 0.65f,
+    val falloffOrdinal: Int = 0,
+    val connectedOnly: Boolean = false,
+)
+
 data class BrushPreferencesState(
     val radius: Float = 0.35f,
     val strength: Float = 0.35f,
@@ -218,6 +234,7 @@ data class BrushPreferencesState(
     val dyntopoDetailSize: Float = 0.08f,
     val voxelRemeshSize: Float = 0.12f,
     val falloffOrdinal: Int = 0,
+    val alphaPreset: SculptAlphaPreset = SculptAlphaPreset.None,
     val pressureAffectsRadius: Boolean = true,
     val pressureAffectsStrength: Boolean = true,
     val lazyMouseSmoothing: Float = 0.2f,
@@ -325,6 +342,9 @@ enum class UvToolKind {
     Move,
     Rotate,
     Scale,
+    SculptGrab,
+    SculptRelax,
+    SculptPinch,
 }
 
 enum class UvBackdropMode {

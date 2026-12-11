@@ -3,6 +3,7 @@ package com.isycat.ditto3d.editor
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
@@ -139,6 +140,11 @@ class Ditto3dDocument(
 
     var skeletonBones: List<SkeletonBoneItem> by mutableStateOf(emptyList())
         internal set
+
+    var sculptLayers: List<SculptLayerItem> by mutableStateOf(emptyList())
+        internal set
+
+    internal val layerChannelMasks = mutableStateMapOf<Int, Int>()
 
     var liveHeadsUp: String by mutableStateOf("")
         internal set

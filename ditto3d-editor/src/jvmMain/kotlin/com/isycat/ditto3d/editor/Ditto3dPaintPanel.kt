@@ -76,6 +76,7 @@ internal fun PaintStudioSections(doc: Ditto3dDocument) {
 private fun PaintLayersSection(doc: Ditto3dDocument) {
     var newChannelName by remember { mutableStateOf("") }
     var maskMenuOpen by remember { mutableStateOf(false) }
+    var exportMenuOpen by remember { mutableStateOf(false) }
     val selectedLayer = doc.materialLayers.firstOrNull { it.id == doc.activePaintLayerId }
 
     InspectorSection(title = Ditto3dStrings.paintSectionLayers(), icon = Icons.Layers) {
@@ -114,7 +115,20 @@ private fun PaintLayersSection(doc: Ditto3dDocument) {
                 selectedLayer?.let { doc.paint.duplicateActiveLayer(it.id) }
             }
             IconButton(Icons.Tools, Ditto3dStrings.materialBakeMaps(), size = 24.dp) { doc.studio.bakeMaterialMaps() }
-            IconButton(Icons.Link, Ditto3dStrings.paintExportMaps(), size = 24.dp) { doc.paint.exportPbrMaps() }
+            Box {
+                IconButton(Icons.Link, Ditto3dStrings.paintExportMaps(), size = 24.dp, selected = exportMenuOpen) {
+                    exportMenuOpen = true
+                }
+                if (exportMenuOpen) {
+                    ActionBarPopupMenu(
+                        onDismiss = { exportMenuOpen = false },
+                        items = listOf(
+                            MenuItem(Ditto3dStrings.paintExportPng()) { doc.paint.exportPbrMaps() },
+                            MenuItem(Ditto3dStrings.paintExportExr()) { Ditto3dRound2Actions.exportPbrExr(doc) },
+                        ),
+                    )
+                }
+            }
             Spacer(Modifier.weight(1f))
             IconButton(
                 Icons.Trash,
@@ -156,6 +170,7 @@ private fun PaintLayersSection(doc: Ditto3dDocument) {
                     modifier = Modifier.weight(1f),
                 )
             }
+            LayerChannelToggleRow(doc, selectedLayer.id)
         }
         Spacer(Modifier.height(4.dp))
         FieldRow(Ditto3dStrings.paintCustomChannels()) {
@@ -469,6 +484,49 @@ private fun PaintSymmetrySection(doc: Ditto3dDocument) {
             }
         },
     )
+}
+
+private const val ALL_PBR_CHANNELS_MASK = 0x1F
+private const val BIT_BASE = 1
+private const val BIT_METALLIC = 2
+private const val BIT_ROUGHNESS = 4
+private const val BIT_HEIGHT = 8
+private const val BIT_EMISSIVE = 16
+private const val CH_BASE = 0
+private const val CH_METALLIC = 1
+private const val CH_ROUGHNESS = 2
+private const val CH_HEIGHT = 3
+private const val CH_EMISSIVE = 5
+
+@Composable
+private fun LayerChannelToggleRow(doc: Ditto3dDocument, layerId: Int) {
+    val colors = LocalColors.current
+    val mask = doc.layerChannelMasks[layerId] ?: ALL_PBR_CHANNELS_MASK
+    fun toggle(bit: Int, channelId: Int) {
+        val nextOn = (mask and bit) == 0
+        doc.layerChannelMasks[layerId] = if (nextOn) mask or bit else mask and bit.inv()
+        Ditto3dRound2Actions.setPaintLayerChannel(doc, layerId, channelId, nextOn)
+    }
+    Column(Modifier.fillMaxWidth().padding(vertical = 2.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Label(Ditto3dStrings.paintLayerChannels(), style = LocalType.current.small, color = colors.textSecondary)
+        ChannelToggleChips(
+            items = listOf(
+                ChannelChipItem(Ditto3dStrings.channelBaseColor(), (mask and BIT_BASE) != 0, colors.accent) { toggle(BIT_BASE, CH_BASE) },
+                ChannelChipItem(Ditto3dStrings.channelRoughness(), (mask and BIT_ROUGHNESS) != 0, colors.axisY) {
+                    toggle(BIT_ROUGHNESS, CH_ROUGHNESS)
+                },
+                ChannelChipItem(Ditto3dStrings.channelMetallic(), (mask and BIT_METALLIC) != 0, colors.axisZ) {
+                    toggle(BIT_METALLIC, CH_METALLIC)
+                },
+                ChannelChipItem(Ditto3dStrings.channelHeight(), (mask and BIT_HEIGHT) != 0, colors.warning) {
+                    toggle(BIT_HEIGHT, CH_HEIGHT)
+                },
+                ChannelChipItem(Ditto3dStrings.channelEmissive(), (mask and BIT_EMISSIVE) != 0, colors.axisX) {
+                    toggle(BIT_EMISSIVE, CH_EMISSIVE)
+                },
+            ),
+        )
+    }
 }
 
 @Composable

@@ -19,8 +19,11 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.dp
 import com.isycat.ditto3d.core.UvBackdropMode
 import com.isycat.ditto3d.core.UvToolKind
 import com.isycat.ditto3d.kernel.EditOverlayView
@@ -73,6 +76,7 @@ data class UvCanvasInteractions(
     val onBoxSelect: (minU: Float, minV: Float, maxU: Float, maxV: Float, additive: Boolean) -> Unit,
     val onTransformStep: (du: Float, dv: Float, rotRad: Float, scaleU: Float, scaleV: Float, recordUndo: Boolean) -> Unit,
     val onTransformFinish: () -> Unit,
+    val onUvSculptDab: (brushKind: Int, u: Float, v: Float, du: Float, dv: Float) -> Unit = { _, _, _, _, _ -> },
 )
 
 private val UV_CANVAS_BG = Color(0xFF111118)
@@ -113,8 +117,10 @@ fun UvEditorCanvas(
     udimTiles: Int,
     interactions: UvCanvasInteractions,
     modifier: Modifier = Modifier,
+    leftClearance: Dp = 0.dp,
 ) {
     val colors = LocalColors.current
+    val leftClearancePx = with(LocalDensity.current) { leftClearance.toPx() }
     var widthPx by remember { mutableFloatStateOf(1f) }
     var heightPx by remember { mutableFloatStateOf(1f) }
     var scalePx by remember { mutableFloatStateOf(0f) }
@@ -129,8 +135,12 @@ fun UvEditorCanvas(
         backdropTexture?.let { it.pixels.toViewportImageBitmap(it.width, it.height) }
     }
 
-    fun effectiveScale(): Float = if (scalePx > 1f) scalePx else (min(widthPx, heightPx) * DEFAULT_TILE_FRACTION).coerceAtLeast(120f)
-    fun originX(sc: Float): Float = (widthPx - sc * udimTiles.coerceAtLeast(1)) * 0.5f + panX
+    fun effectiveScale(): Float {
+        val availW = (widthPx - leftClearancePx).coerceAtLeast(120f)
+        return if (scalePx > 1f) scalePx else (min(availW, heightPx) * DEFAULT_TILE_FRACTION).coerceAtLeast(120f)
+    }
+
+    fun originX(sc: Float): Float = leftClearancePx + ((widthPx - leftClearancePx) - sc * udimTiles.coerceAtLeast(1)) * 0.5f + panX
     fun originY(sc: Float): Float = (heightPx - sc) * 0.5f + panY
 
     fun screenToUv(sx: Float, sy: Float): Offset {
@@ -195,7 +205,8 @@ fun UvEditorCanvas(
                         val uvBefore = screenToUv(step.x, step.y)
                         scalePx = nextScale
                         val tiles = udimTiles.coerceAtLeast(1)
-                        panX = step.x - uvBefore.x * nextScale - (widthPx - nextScale * tiles) * 0.5f
+                        panX = step.x - uvBefore.x * nextScale - leftClearancePx -
+                            ((widthPx - leftClearancePx) - nextScale * tiles) * 0.5f
                         panY = step.y - (1f - uvBefore.y) * nextScale - (heightPx - nextScale) * 0.5f
                     }
                     val panButtons = (step.buttons and (PointerSteps.MIDDLE or PointerSteps.SECONDARY)) != 0
@@ -222,6 +233,16 @@ fun UvEditorCanvas(
                                 transformUndoSent = true
                                 val factor = (1f + (step.deltaX - step.deltaY) * SCALE_FACTOR_PER_PX).coerceIn(0.2f, 5f)
                                 interactions.onTransformStep(0f, 0f, 0f, factor, factor, first)
+                            }
+                            UvToolKind.SculptGrab, UvToolKind.SculptRelax, UvToolKind.SculptPinch -> {
+                                transformUndoSent = true
+                                val uv = screenToUv(step.x, step.y)
+                                val kind = when (activeTool) {
+                                    UvToolKind.SculptRelax -> 1
+                                    UvToolKind.SculptPinch -> 2
+                                    else -> 0
+                                }
+                                interactions.onUvSculptDab(kind, uv.x, uv.y, step.deltaX / sc, -step.deltaY / sc)
                             }
                         }
                     }

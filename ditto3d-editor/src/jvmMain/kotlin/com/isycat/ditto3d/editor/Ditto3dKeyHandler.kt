@@ -81,7 +81,13 @@ private fun handleCtrlShortcut(doc: Ditto3dDocument, key: Key, shift: Boolean): 
         }
         Key.X -> true.also { doc.actions.dissolveActive() }
         Key.B -> true.also { doc.actions.bevelActive() }
-        Key.R -> true.also { doc.actions.applyModifier("voxel") }
+        Key.R -> true.also {
+            if (doc.state.toolMode == ModelToolMode.MeshEdit) {
+                Ditto3dRound2Actions.runEditOp(doc, "loop-cut")
+            } else {
+                doc.actions.applyModifier("voxel")
+            }
+        }
         Key.T -> true.also { Ditto3dBlenderDispatcher.runTopologyAction(doc, "triangulate") }
         Key.Two -> true.also { doc.actions.subdivideActive() }
         else -> false
@@ -160,6 +166,13 @@ private fun handleModelPlainShortcut(doc: Ditto3dDocument, key: Key): Boolean {
         Key.Four -> ({ doc.view.setEditContext(EditContext.Face) })
         Key.F -> doc.view::frameSelection
         Key.M -> ({ handleMergeOrLitKey(doc) })
+        Key.O -> (
+            {
+                val prop = doc.state.proportionalEdit
+                doc.state = doc.state.copy(proportionalEdit = prop.copy(enabled = !prop.enabled))
+            }
+            )
+        Key.V -> ({ Ditto3dRound2Actions.runEditOp(doc, "rip") })
         Key.Y -> ({ Ditto3dBlenderDispatcher.runTopologyAction(doc, "split") })
         Key.C -> if (doc.state.toolMode == ModelToolMode.Paint) ({ cyclePaintChannelSolo(doc) }) else null
         Key.X -> if (doc.state.toolMode == ModelToolMode.Paint) ({ togglePaintEraserOrMask(doc) }) else null

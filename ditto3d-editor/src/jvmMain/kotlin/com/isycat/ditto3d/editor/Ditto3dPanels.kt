@@ -27,6 +27,7 @@ import androidx.compose.ui.unit.dp
 import com.isycat.ditto3d.core.Ditto3dKeys
 import com.isycat.ditto3d.core.MacroMode
 import com.isycat.ditto3d.core.ModelToolMode
+import com.isycat.ditto3d.core.SculptAlphaPreset
 import com.isycat.ditto3d.core.SymmetryLinkMode
 import com.isycat.ditto3d.i18n.Ditto3dStrings
 import com.isycat.ditto3d.kernel.BrushKind
@@ -318,6 +319,15 @@ private fun SculptBrushSection(doc: Ditto3dDocument) {
                 )
             }
         }
+        FieldRow(Ditto3dStrings.sculptAlphaStencil()) {
+            DittoDropdown(
+                selected = prefs.alphaPreset,
+                options = SculptAlphaPreset.entries,
+                label = { it.name },
+                onSelect = { preset -> Ditto3dRound2Actions.applyAlphaPreset(doc, preset) },
+                modifier = Modifier.weight(1f),
+            )
+        }
         FieldRow(Ditto3dStrings.brushVoxelSize()) {
             DpiMatchedSlider(
                 value = prefs.voxelRemeshSize,
@@ -325,6 +335,52 @@ private fun SculptBrushSection(doc: Ditto3dDocument) {
                 onChange = { v -> doc.updateBrushPrefs { it.copy(voxelRemeshSize = v) } },
                 modifier = Modifier.weight(1f),
             )
+        }
+    }
+    InspectorSection(title = Ditto3dStrings.sculptSectionLayers(), icon = Icons.Layers) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            IconButton(Icons.Plus, Ditto3dStrings.sculptLayerAdd(), size = 24.dp) {
+                Ditto3dRound2Actions.addSculptLayer(doc)
+            }
+        }
+        for (layer in doc.sculptLayers) {
+            FieldRow(layer.name) {
+                DpiMatchedSlider(
+                    value = layer.strength,
+                    range = 0.0..2.0,
+                    onChange = { v -> Ditto3dRound2Actions.setSculptLayerStrength(doc, layer.index, v) },
+                    modifier = Modifier.weight(1f),
+                )
+            }
+        }
+    }
+    val prop = doc.state.proportionalEdit
+    InspectorSection(title = Ditto3dStrings.editSectionProportional(), icon = Icons.Smooth) {
+        FieldRow(Ditto3dStrings.editPropEnabled()) {
+            Checkbox(prop.enabled, onChange = { on ->
+                doc.state = doc.state.copy(proportionalEdit = prop.copy(enabled = on))
+            })
+        }
+        if (prop.enabled) {
+            FieldRow(Ditto3dStrings.editPropRadius()) {
+                DpiMatchedSlider(prop.radius, 0.1..4.0, { v ->
+                    doc.state = doc.state.copy(proportionalEdit = prop.copy(radius = v))
+                }, Modifier.weight(1f))
+            }
+            FieldRow(Ditto3dStrings.brushFalloff()) {
+                DittoDropdown(
+                    selected = FalloffCurve.entries.getOrElse(prop.falloffOrdinal) { FalloffCurve.Smooth },
+                    options = FalloffCurve.entries,
+                    label = { it.name },
+                    onSelect = { c -> doc.state = doc.state.copy(proportionalEdit = prop.copy(falloffOrdinal = c.ordinal)) },
+                    modifier = Modifier.weight(1f),
+                )
+            }
+            FieldRow(Ditto3dStrings.editPropConnected()) {
+                Checkbox(prop.connectedOnly, onChange = { on ->
+                    doc.state = doc.state.copy(proportionalEdit = prop.copy(connectedOnly = on))
+                })
+            }
         }
     }
     SymmetryInspectorSection(
@@ -390,6 +446,35 @@ private fun MeshEditInspectorSections(doc: Ditto3dDocument) {
             )
         }
         if (colors.text.alpha < 0f) Spacer(Modifier.height(0.dp))
+    }
+    val prop = doc.state.proportionalEdit
+    InspectorSection(title = Ditto3dStrings.editSectionProportional(), icon = Icons.Smooth) {
+        FieldRow(Ditto3dStrings.editPropEnabled()) {
+            Checkbox(prop.enabled, onChange = { on ->
+                doc.state = doc.state.copy(proportionalEdit = prop.copy(enabled = on))
+            })
+        }
+        if (prop.enabled) {
+            FieldRow(Ditto3dStrings.editPropRadius()) {
+                DpiMatchedSlider(prop.radius, 0.1..4.0, { v ->
+                    doc.state = doc.state.copy(proportionalEdit = prop.copy(radius = v))
+                }, Modifier.weight(1f))
+            }
+            FieldRow(Ditto3dStrings.brushFalloff()) {
+                DittoDropdown(
+                    selected = FalloffCurve.entries.getOrElse(prop.falloffOrdinal) { FalloffCurve.Smooth },
+                    options = FalloffCurve.entries,
+                    label = { it.name },
+                    onSelect = { c -> doc.state = doc.state.copy(proportionalEdit = prop.copy(falloffOrdinal = c.ordinal)) },
+                    modifier = Modifier.weight(1f),
+                )
+            }
+            FieldRow(Ditto3dStrings.editPropConnected()) {
+                Checkbox(prop.connectedOnly, onChange = { on ->
+                    doc.state = doc.state.copy(proportionalEdit = prop.copy(connectedOnly = on))
+                })
+            }
+        }
     }
     SymmetryInspectorSection(
         doc = doc,

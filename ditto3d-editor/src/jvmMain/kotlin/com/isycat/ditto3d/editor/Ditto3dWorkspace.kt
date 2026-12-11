@@ -197,14 +197,14 @@ private fun FloatingModePill(doc: Ditto3dDocument, modifier: Modifier = Modifier
         FlatModeTab(Ditto3dStrings.macroNodes(), doc.state.macroMode == MacroMode.Nodes, { doc.studio.setMacroMode(MacroMode.Nodes) })
         FlatModeTab(Ditto3dStrings.macroRig(), doc.state.macroMode == MacroMode.Rig, { doc.studio.setMacroMode(MacroMode.Rig) })
 
-        if (doc.state.macroMode != MacroMode.Uv) {
+        if (doc.state.macroMode == MacroMode.Model) {
             Spacer(Modifier.width(4.dp))
             Separator(Modifier.height(16.dp), vertical = true)
             Spacer(Modifier.width(6.dp))
         }
 
-        when (doc.state.macroMode) {
-            MacroMode.Model -> Row(
+        if (doc.state.macroMode == MacroMode.Model) {
+            Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(4.dp),
             ) {
@@ -229,27 +229,6 @@ private fun FloatingModePill(doc: Ditto3dDocument, modifier: Modifier = Modifier
                         modifier = Modifier.width(108.dp),
                     )
                 }
-            }
-            MacroMode.Uv -> Unit
-            MacroMode.Nodes -> Row(horizontalArrangement = Arrangement.spacedBy(2.dp), verticalAlignment = Alignment.CenterVertically) {
-                IconButton(Icons.Sphere, Ditto3dStrings.nodeNoiseSphere(), size = 24.dp, iconSize = 14.dp) {
-                    doc.studio.evaluateNodePreset("noise")
-                }
-                IconButton(Icons.Spline, Ditto3dStrings.nodeHelixPipe(), size = 24.dp, iconSize = 14.dp) {
-                    doc.studio.evaluateNodePreset("helix")
-                }
-                IconButton(Icons.BoxCollider, Ditto3dStrings.nodeScatterCubes(), size = 24.dp, iconSize = 14.dp) {
-                    doc.studio.evaluateNodePreset("scatter")
-                }
-            }
-            MacroMode.Rig -> Row(horizontalArrangement = Arrangement.spacedBy(2.dp), verticalAlignment = Alignment.CenterVertically) {
-                IconButton(Icons.Plus, Ditto3dStrings.skelAddBone(), size = 24.dp, iconSize = 14.dp, tint = colors.accent) {
-                    doc.studio.addSkeletonBone()
-                }
-                IconButton(Icons.Link, Ditto3dStrings.skelBindWeights(), size = 24.dp, iconSize = 14.dp) {
-                    doc.studio.bindSkinWeights()
-                }
-                AddMenu(tooltip = Ditto3dStrings.macroRig(), items = { Ditto3dModeMenus.rigMenus(doc) })
             }
         }
     }

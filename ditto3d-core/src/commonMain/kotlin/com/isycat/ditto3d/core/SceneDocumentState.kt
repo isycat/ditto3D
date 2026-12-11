@@ -17,6 +17,7 @@ data class SceneDocumentState(
     val gizmoMode: GizmoMode = GizmoMode.Select,
     val selectTool: SelectToolKind = SelectToolKind.Box,
     val sceneSymmetry: SymmetrySettings = SymmetrySettings(),
+    val proportionalEdit: ProportionalEditState = ProportionalEditState(),
     val activeTool: ActiveToolState = ActiveToolState(),
     val camera: OrbitCamera = OrbitCamera(),
     val viewportPrefs: ViewportPreferencesState = ViewportPreferencesState(),

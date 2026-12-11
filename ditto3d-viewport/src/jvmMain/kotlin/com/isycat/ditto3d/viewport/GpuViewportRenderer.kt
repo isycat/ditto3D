@@ -173,6 +173,8 @@ class GpuViewportRenderer : AutoCloseable {
         var attrGen: Long = -1L,
         var vertCount: Int = 0,
         var triCount: Int = 0,
+        var vboCapacityBytes: Long = 0L,
+        var iboCapacityBytes: Long = 0L,
         var runs: List<MaterialRun> = emptyList(),
     )
 
@@ -512,29 +514,12 @@ class GpuViewportRenderer : AutoCloseable {
         try {
             val entry = existing ?: createMeshEntry(id)
             glBindVertexArray(entry.vao)
-            glBindBuffer(GL_ARRAY_BUFFER, entry.vbo)
-            val vBytes = view.vertexCount.toLong() * DittoMeshNative.MOONSHINE_VERTEX_BYTES
-            val vSlice = view.moonshineVertices.asSlice(0L, vBytes).asByteBuffer()
+            uploadDynamicVbo(entry, view)
             val sameTopology = existing != null &&
                 existing.meta.topoGen == gens.topology &&
                 existing.meta.vertCount == view.vertexCount &&
                 existing.meta.triCount == view.triCount
-            if (sameTopology) {
-                glBufferSubData(GL_ARRAY_BUFFER, 0L, vSlice)
-            } else {
-                glBufferData(GL_ARRAY_BUFFER, vSlice, GL_DYNAMIC_DRAW)
-                glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, entry.ibo)
-                if (view.materialCount <= 1) {
-                    val iBytes = view.triCount.toLong() * TRI_STRIDE_BYTES
-                    val iSlice = view.triIndices.asSlice(0L, iBytes).asByteBuffer()
-                    glBufferData(GL_ELEMENT_ARRAY_BUFFER, iSlice, GL_STATIC_DRAW)
-                    entry.meta.runs = listOf(MaterialRun(slot = 0, byteOffset = 0L, indexCount = view.triCount * VEC3_LEN))
-                } else {
-                    val grouped = buildSortedSlotIndices(view)
-                    glBufferData(GL_ELEMENT_ARRAY_BUFFER, grouped.indices, GL_STATIC_DRAW)
-                    entry.meta.runs = grouped.runs
-                }
-            }
+            if (!sameTopology) uploadDynamicIbo(entry, view)
 
             entry.meta.geomGen = gens.geometry
             entry.meta.topoGen = gens.topology
@@ -545,6 +530,42 @@ class GpuViewportRenderer : AutoCloseable {
             return entry
         } finally {
             syncLock?.unlock()
+        }
+    }
+
+    private fun uploadDynamicVbo(entry: GpuMeshEntry, view: SurfaceRenderView) {
+        glBindBuffer(GL_ARRAY_BUFFER, entry.vbo)
+        val vBytes = view.vertexCount.toLong() * DittoMeshNative.MOONSHINE_VERTEX_BYTES
+        val vSlice = view.moonshineVertices.asSlice(0L, vBytes).asByteBuffer()
+        if (vBytes <= entry.meta.vboCapacityBytes) {
+            glBufferSubData(GL_ARRAY_BUFFER, 0L, vSlice)
+        } else {
+            val nextCap = maxOf(vBytes, entry.meta.vboCapacityBytes * 2L)
+            glBufferData(GL_ARRAY_BUFFER, nextCap, GL_DYNAMIC_DRAW)
+            glBufferSubData(GL_ARRAY_BUFFER, 0L, vSlice)
+            entry.meta.vboCapacityBytes = nextCap
+        }
+    }
+
+    private fun uploadDynamicIbo(entry: GpuMeshEntry, view: SurfaceRenderView) {
+        glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, entry.ibo)
+        if (view.materialCount <= 1) {
+            val iBytes = view.triCount.toLong() * TRI_STRIDE_BYTES
+            val iSlice = view.triIndices.asSlice(0L, iBytes).asByteBuffer()
+            if (iBytes <= entry.meta.iboCapacityBytes) {
+                glBufferSubData(GL_ELEMENT_ARRAY_BUFFER, 0L, iSlice)
+            } else {
+                val nextCap = maxOf(iBytes, entry.meta.iboCapacityBytes * 2L)
+                glBufferData(GL_ELEMENT_ARRAY_BUFFER, nextCap, GL_DYNAMIC_DRAW)
+                glBufferSubData(GL_ELEMENT_ARRAY_BUFFER, 0L, iSlice)
+                entry.meta.iboCapacityBytes = nextCap
+            }
+            entry.meta.runs = listOf(MaterialRun(slot = 0, byteOffset = 0L, indexCount = view.triCount * VEC3_LEN))
+        } else {
+            val grouped = buildSortedSlotIndices(view)
+            glBufferData(GL_ELEMENT_ARRAY_BUFFER, grouped.indices, GL_DYNAMIC_DRAW)
+            entry.meta.iboCapacityBytes = grouped.indices.size.toLong() * INT_BYTES
+            entry.meta.runs = grouped.runs
         }
     }
 

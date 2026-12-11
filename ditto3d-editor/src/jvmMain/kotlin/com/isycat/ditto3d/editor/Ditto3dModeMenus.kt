@@ -19,6 +19,7 @@ internal object Ditto3dModeMenus {
                 MenuItem("Mask by Cavity") { doc.actions.sculptMaskOp("cavity") },
                 MenuItem("Mask by Top Normal") { Ditto3dBlenderDispatcher.runSculptMenuAction(doc, "mask-normal") },
                 MenuItem("Slice Mask") { Ditto3dBlenderDispatcher.runSculptMenuAction(doc, "mask-slice") },
+                MenuItem("Extract Mesh from Mask") { Ditto3dRound2Actions.extractMaskToMesh(doc) },
             ),
         ),
         MenuItem(
@@ -54,6 +55,7 @@ internal object Ditto3dModeMenus {
         children = listOf(
             MenuItem("Unwrap (SLIM)") { doc.studio.runUvAction("unwrap") },
             MenuItem("Unwrap (LSCM)") { Ditto3dBlenderDispatcher.runUvMenuAction(doc, "lscm") },
+            MenuItem("Follow Active Quads") { Ditto3dRound2Actions.runEditOp(doc, "uv-follow-quads") },
             MenuItem("Smart UV Project") { doc.studio.runUvAction("smart") },
             MenuItem("Lightmap Pack") { Ditto3dBlenderDispatcher.runUvMenuAction(doc, "lightmap") },
             MenuItem.SEPARATOR,

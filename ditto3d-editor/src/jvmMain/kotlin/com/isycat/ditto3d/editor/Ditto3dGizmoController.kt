@@ -7,8 +7,11 @@ import com.isycat.ditto3d.core.Ray3
 import com.isycat.ditto3d.core.Vec3
 import com.isycat.ditto3d.core.facing
 import com.isycat.ditto3d.i18n.Ditto3dStrings
+import com.isycat.ditto3d.kernel.FalloffCurve
 import com.isycat.ditto3d.kernel.MeshMode
+import com.isycat.ditto3d.kernel.ProportionalMoveSpec
 import com.isycat.ditto3d.kernel.SelectionDomain
+import com.isycat.ditto3d.kernel.proportionalTranslate
 import com.isycat.ditto3d.viewport.GizmoHitQuery
 import com.isycat.ditto3d.viewport.GizmoPartId
 import com.isycat.ditto3d.viewport.ViewportDragEvent
@@ -36,6 +39,7 @@ internal class Ditto3dGizmoController(private val doc: Ditto3dDocument) {
     private var startAngle: Float = 0f
     private var startDist: Float = 1f
     private var usedTempSelectAll: Boolean = false
+    private var lastAppliedDelta: Vec3 = Vec3.ZERO
 
     val isActive: Boolean get() = dragMeshId != null
 
@@ -79,6 +83,7 @@ internal class Ditto3dGizmoController(private val doc: Ditto3dDocument) {
         startDist = max((planeHit - origin).length(), MIN_PIVOT_DIST)
 
         usedTempSelectAll = doc.state.editContext !in setOf(EditContext.Vertex, EditContext.Edge, EditContext.Face)
+        lastAppliedDelta = Vec3.ZERO
         doc.context.scope.launch {
             doc.actor.runOnKernel { scene ->
                 scene.setMode(obj.id, MeshMode.Edit)
@@ -98,9 +103,33 @@ internal class Ditto3dGizmoController(private val doc: Ditto3dDocument) {
             event.shift -> Ditto3dStrings.headsUpFine()
             else -> null
         }
+        val prop = doc.state.proportionalEdit
+        val useProp = prop.enabled && !usedTempSelectAll && doc.state.gizmoMode == GizmoMode.Move
+        val stepDx = mat[TX_INDEX] - lastAppliedDelta.x
+        val stepDy = mat[TY_INDEX] - lastAppliedDelta.y
+        val stepDz = mat[TZ_INDEX] - lastAppliedDelta.z
+        if (useProp) lastAppliedDelta = Vec3(mat[TX_INDEX], mat[TY_INDEX], mat[TZ_INDEX])
+        val inSubEdit = !usedTempSelectAll
         doc.context.scope.launch {
-            doc.actor.runOnKernel { scene -> scene.edit.updateTransformDrag(id, mat) }
-            doc.requestRender()
+            val (srv, ov, topoRv) = doc.actor.runOnKernel { scene ->
+                if (useProp) {
+                    val falloff = FalloffCurve.entries.getOrElse(prop.falloffOrdinal) { FalloffCurve.Smooth }
+                    scene.edit.proportionalTranslate(
+                        id,
+                        ProportionalMoveSpec(stepDx, stepDy, stepDz, prop.radius, falloff, prop.connectedOnly),
+                    )
+                } else {
+                    scene.edit.updateTransformDrag(id, mat)
+                }
+                val s = scene.surface.syncSurfaceRenderView(id)
+                val o = if (inSubEdit) scene.views.syncEditOverlay(id) else null
+                val r = if (inSubEdit) scene.views.syncRenderView(id) else null
+                Triple(s, o, r)
+            }
+            doc.directMeshInputs = doc.directMeshInputs.map { input ->
+                if (input.id == id) input.copy(surfaceView = srv, overlayView = ov, overlayRenderView = topoRv) else input
+            }
+            doc.requestFastRender()
         }
     }
 
@@ -287,6 +316,10 @@ internal fun identityMat4(): FloatArray = floatArrayOf(
     0f, 0f, 1f, 0f,
     0f, 0f, 0f, 1f,
 )
+
+private const val TX_INDEX = 12
+private const val TY_INDEX = 13
+private const val TZ_INDEX = 14
 
 internal fun translationMat4(dx: Float, dy: Float, dz: Float): FloatArray = floatArrayOf(
     1f, 0f, 0f, 0f,

@@ -15,6 +15,7 @@ import com.isycat.ditto3d.core.UvPreferencesState
 import com.isycat.ditto3d.core.UvToolKind
 import com.isycat.ditto3d.i18n.Ditto3dStrings
 import com.isycat.ditto3d.kernel.SelectionOp
+import com.isycat.ditto3d.kernel.UvSculptDabSpec
 import com.isycat.ditto3d.kernel.selectBox
 import com.isycat.ditto3d.kernel.selectIslandAt
 import com.isycat.ditto3d.kernel.transformSelected
@@ -67,7 +68,11 @@ internal fun UvWorkspaceContent(doc: Ditto3dDocument, leftClearance: Dp, hudInse
                         doc.studio.transformSelectedUvs(UvTransformStep(du, dv, rot, su, sv, recordUndo))
                     },
                     onTransformFinish = { doc.studio.finishUvTransform() },
+                    onUvSculptDab = { kind, u, v, du, dv ->
+                        Ditto3dRound2Actions.runUvSculptDab(doc, UvSculptDabSpec(kind, u, v, du, dv))
+                    },
                 ),
+                leftClearance = leftClearance,
                 modifier = Modifier.fillMaxSize(),
             )
             UvFloatingActionBar(
@@ -102,6 +107,26 @@ private fun UvFloatingActionBar(doc: Ditto3dDocument, modifier: Modifier = Modif
         BarIcon(Icons.Scale, Ditto3dStrings.uvToolScale(), prefs.activeTool == UvToolKind.Scale) {
             doc.studio.updateUvPrefs { it.copy(activeTool = UvToolKind.Scale) }
         }
+        val uvSculptActive = prefs.activeTool in setOf(UvToolKind.SculptGrab, UvToolKind.SculptRelax, UvToolKind.SculptPinch)
+        HoldMenuBarButton(
+            icon = Icons.Pen,
+            tooltip = Ditto3dStrings.uvToolSculptRelax(),
+            selected = uvSculptActive,
+            onClick = { doc.studio.updateUvPrefs { it.copy(activeTool = UvToolKind.SculptRelax) } },
+            items = {
+                listOf(
+                    MenuItem(Ditto3dStrings.uvToolSculptGrab(), checked = prefs.activeTool == UvToolKind.SculptGrab) {
+                        doc.studio.updateUvPrefs { it.copy(activeTool = UvToolKind.SculptGrab) }
+                    },
+                    MenuItem(Ditto3dStrings.uvToolSculptRelax(), checked = prefs.activeTool == UvToolKind.SculptRelax) {
+                        doc.studio.updateUvPrefs { it.copy(activeTool = UvToolKind.SculptRelax) }
+                    },
+                    MenuItem(Ditto3dStrings.uvToolSculptPinch(), checked = prefs.activeTool == UvToolKind.SculptPinch) {
+                        doc.studio.updateUvPrefs { it.copy(activeTool = UvToolKind.SculptPinch) }
+                    },
+                )
+            },
+        )
         BarDivider()
         BarIcon(Ditto3dActionIcons.domainEdge, Ditto3dStrings.uvMarkSeam(), enabled = hasActive) {
             doc.studio.runUvAction("mark-seam")
@@ -123,6 +148,7 @@ private fun UvFloatingActionBar(doc: Ditto3dDocument, modifier: Modifier = Modif
                 listOf(
                     MenuItem(Ditto3dStrings.uvUnwrap()) { doc.studio.runUvAction("unwrap") },
                     MenuItem(Ditto3dStrings.uvUnwrapLscm()) { doc.studio.runUvAction("lscm") },
+                    MenuItem(Ditto3dStrings.uvFollowQuads()) { Ditto3dRound2Actions.runEditOp(doc, "uv-follow-quads") },
                     MenuItem(Ditto3dStrings.uvSmartProject()) { doc.studio.runUvAction("smart") },
                     MenuItem.SEPARATOR,
                     MenuItem(Ditto3dStrings.uvProjectBox()) { doc.studio.runUvAction("box") },
