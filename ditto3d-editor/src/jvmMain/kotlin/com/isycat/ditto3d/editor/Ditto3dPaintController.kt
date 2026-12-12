@@ -7,6 +7,7 @@ import com.isycat.ditto3d.core.FillProjectionKind
 import com.isycat.ditto3d.core.MacroMode
 import com.isycat.ditto3d.core.PaintToolKind
 import com.isycat.ditto3d.core.Vec3
+import com.isycat.ditto3d.core.facing
 import com.isycat.ditto3d.i18n.Ditto3dStrings
 import com.isycat.ditto3d.kernel.DirtyPbrPackTargets
 import com.isycat.ditto3d.kernel.DittoScene
@@ -23,6 +24,8 @@ import com.isycat.ditto3d.kernel.listLayers
 import com.isycat.ditto3d.kernel.moveLayer
 import com.isycat.ditto3d.kernel.removeLayer
 import com.isycat.ditto3d.kernel.setBrushEmissive
+import com.isycat.ditto3d.kernel.setBrushFrontFace
+import com.isycat.ditto3d.kernel.setBrushSymmetryFrame
 import com.isycat.ditto3d.kernel.setFillPbrMaps
 import com.isycat.ditto3d.kernel.setFillValues
 import com.isycat.ditto3d.kernel.setLayerProps
@@ -118,7 +121,7 @@ internal class Ditto3dPaintController(internal val doc: Ditto3dDocument) {
         val effectiveStrength = (brush.strength * brush.flow * pen.strengthMultiplier(pressure, isStylus)).coerceIn(MIN_PAINT_STRENGTH, 1f)
         val effectiveAlpha = pen.opacityMultiplier(pressure, isStylus).coerceIn(MIN_PAINT_STRENGTH, 1f)
         val useEraser = brush.tool == PaintToolKind.Eraser || (isEraser && pen.autoSwitchEraser)
-        val layerId = resolvePaintableLayerId(stack)
+        val layerId = resolveTargetLayerId(stack, brush.tool)
         val sym = brush.effectiveSymmetry(doc.state.sceneSymmetry)
         val falloff = FalloffCurve.entries.getOrElse(brush.falloffOrdinal) { FalloffCurve.Smooth }
         if (brush.tool == PaintToolKind.Eyedropper) {
@@ -127,6 +130,9 @@ internal class Ditto3dPaintController(internal val doc: Ditto3dDocument) {
         }
         val emMul = if (brush.paintEmissive) brush.emissiveStrength else 0f
         stack.setBrushEmissive(brush.emissiveR * emMul, brush.emissiveG * emMul, brush.emissiveB * emMul)
+        val camTowardEye = doc.camera.facing()
+        stack.setBrushFrontFace(brush.frontFacesOnly, camTowardEye.x, camTowardEye.y, camTowardEye.z)
+        stack.setBrushSymmetryFrame(sym.origin.x, sym.origin.y, sym.origin.z, sym.radialCount, sym.radialAxis)
         for (i in points.indices) {
             val pt = points[i]
             val prevPt = if (i > 0) points[i - 1] else pt
@@ -385,25 +391,23 @@ internal fun Ditto3dPaintController.updateFillLayer(layerId: Int, transform: (Fi
             if (presetChanged) {
                 stack.setFillPbrMaps(layerId, resolveNativeMaterialMaps(preset))
             }
-        } else {
-            if (presetChanged) {
-                stack.setFillPbrMaps(layerId, null)
-            }
-            stack.setFillValues(
-                FillValuesParams(
-                    layerId = layerId,
-                    r = next.baseR,
-                    g = next.baseG,
-                    b = next.baseB,
-                    metallic = next.metallic,
-                    roughness = next.roughness,
-                    height = next.height,
-                    emissiveR = next.emissiveR * next.emissiveStrength,
-                    emissiveG = next.emissiveG * next.emissiveStrength,
-                    emissiveB = next.emissiveB * next.emissiveStrength,
-                ),
-            )
+        } else if (presetChanged) {
+            stack.setFillPbrMaps(layerId, null)
         }
+        stack.setFillValues(
+            FillValuesParams(
+                layerId = layerId,
+                r = next.baseR,
+                g = next.baseG,
+                b = next.baseB,
+                metallic = next.metallic,
+                roughness = next.roughness,
+                height = next.height,
+                emissiveR = next.emissiveR * next.emissiveStrength,
+                emissiveG = next.emissiveG * next.emissiveStrength,
+                emissiveB = next.emissiveB * next.emissiveStrength,
+            ),
+        )
     }
 }
 

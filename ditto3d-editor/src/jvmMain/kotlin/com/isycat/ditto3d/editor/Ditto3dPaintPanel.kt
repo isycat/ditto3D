@@ -339,20 +339,20 @@ private fun FillLayerPropertiesSection(doc: Ditto3dDocument, layerId: Int) {
                     doc.paint.updateFillLayer(layerId) { it.copy(height = v) }
                 }, Modifier.weight(1f))
             }
-            HsvColorFieldRow(
-                label = Ditto3dStrings.channelEmissive(),
-                r = cfg.emissiveR,
-                g = cfg.emissiveG,
-                b = cfg.emissiveB,
-                onChange = { r, g, b ->
-                    doc.paint.updateFillLayer(layerId) { it.copy(emissiveR = r, emissiveG = g, emissiveB = b) }
-                },
-            )
-            FieldRow("Glow") {
-                DpiMatchedSlider(cfg.emissiveStrength, 0.0..4.0, { v ->
-                    doc.paint.updateFillLayer(layerId) { it.copy(emissiveStrength = v) }
-                }, Modifier.weight(1f))
-            }
+        }
+        HsvColorFieldRow(
+            label = Ditto3dStrings.channelEmissive(),
+            r = cfg.emissiveR,
+            g = cfg.emissiveG,
+            b = cfg.emissiveB,
+            onChange = { r, g, b ->
+                doc.paint.updateFillLayer(layerId) { it.copy(emissiveR = r, emissiveG = g, emissiveB = b) }
+            },
+        )
+        FieldRow("Glow") {
+            DpiMatchedSlider(cfg.emissiveStrength, 0.0..4.0, { v ->
+                doc.paint.updateFillLayer(layerId) { it.copy(emissiveStrength = v) }
+            }, Modifier.weight(1f))
         }
     }
 }

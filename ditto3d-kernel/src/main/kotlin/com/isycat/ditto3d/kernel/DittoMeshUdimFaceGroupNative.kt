@@ -192,4 +192,29 @@ class DittoMeshUdimFaceGroupNative internal constructor(private val linker: Link
         "dm_mesh_face_group_at_tri",
         FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.JAVA_LONG, ValueLayout.JAVA_INT),
     )
+
+    val dmMatStackSetBrushFrontFace: MethodHandle = downcall(
+        "dm_mat_stack_set_brush_front_face",
+        FunctionDescriptor.of(
+            ValueLayout.JAVA_INT,
+            ValueLayout.ADDRESS,
+            ValueLayout.JAVA_INT,
+            ValueLayout.JAVA_FLOAT,
+            ValueLayout.JAVA_FLOAT,
+            ValueLayout.JAVA_FLOAT,
+        ),
+    )
+
+    val dmMatStackSetBrushSymmetryFrame: MethodHandle = downcall(
+        "dm_mat_stack_set_brush_symmetry_frame",
+        FunctionDescriptor.of(
+            ValueLayout.JAVA_INT,
+            ValueLayout.ADDRESS,
+            ValueLayout.JAVA_FLOAT,
+            ValueLayout.JAVA_FLOAT,
+            ValueLayout.JAVA_FLOAT,
+            ValueLayout.JAVA_INT,
+            ValueLayout.JAVA_INT,
+        ),
+    )
 }

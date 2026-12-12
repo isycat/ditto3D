@@ -13,8 +13,10 @@ import com.isycat.ditto3d.kernel.CircleSelectQuery
 import com.isycat.ditto3d.kernel.DabPoint
 import com.isycat.ditto3d.kernel.DittoScene
 import com.isycat.ditto3d.kernel.FalloffCurve
+import com.isycat.ditto3d.kernel.FillValuesParams
 import com.isycat.ditto3d.kernel.LassoSelectQuery
 import com.isycat.ditto3d.kernel.LayerUvTransformParams
+import com.isycat.ditto3d.kernel.MaskDab3dParams
 import com.isycat.ditto3d.kernel.MaterialDab3dParams
 import com.isycat.ditto3d.kernel.MeshMode
 import com.isycat.ditto3d.kernel.Paint2dUdimDabParams
@@ -51,6 +53,7 @@ import com.isycat.ditto3d.kernel.paint2dUdimDab
 import com.isycat.ditto3d.kernel.paint3dDab
 import com.isycat.ditto3d.kernel.paint3dMaterialDab
 import com.isycat.ditto3d.kernel.paint3dSmudge
+import com.isycat.ditto3d.kernel.paintMask3dDab
 import com.isycat.ditto3d.kernel.polygonFill3d
 import com.isycat.ditto3d.kernel.recordActiveSculptLayer
 import com.isycat.ditto3d.kernel.renameLayer
@@ -62,6 +65,8 @@ import com.isycat.ditto3d.kernel.setActiveFaceGroup
 import com.isycat.ditto3d.kernel.setAnchorName
 import com.isycat.ditto3d.kernel.setBrushAlpha
 import com.isycat.ditto3d.kernel.setBrushEmissive
+import com.isycat.ditto3d.kernel.setBrushFrontFace
+import com.isycat.ditto3d.kernel.setFillValues
 import com.isycat.ditto3d.kernel.setLayerProps
 import com.isycat.ditto3d.kernel.setLayerUvTransform
 import com.isycat.ditto3d.kernel.setSculptLayerMuted
@@ -70,6 +75,8 @@ import com.isycat.ditto3d.kernel.setSeamBlendPx
 import com.isycat.ditto3d.kernel.strokeCount
 import com.isycat.ditto3d.kernel.subdivideCatmullClark
 import com.isycat.ditto3d.kernel.topologyRake
+import java.lang.foreign.ValueLayout
+import kotlin.math.abs
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -269,20 +276,10 @@ class Ditto3dSubstanceZbrushParityTest {
                 assertTrue(stack.polygonFill3d(meshId, seedTri = 0, p = polyDab, fillMode = PolygonFillModeKind.FaceGroup.code) > 0)
                 val dab2d = Paint2dUdimDabParams(pl, 1.5f, 0.5f, 0x1F, 0.2f, 0.4f, 0.9f, 0f, 0.4f, 0.7f, 0.08f, 0.9f)
                 assertTrue(stack.paint2dUdimDab(dab2d) > 0)
-                assertTrue(stack.setBrushEmissive(1f, 0.5f, 0.1f))
                 assertTrue(stack.beginPaintStroke(pl))
-                val dab3d = MaterialDab3dParams(
-                    PaintDab3dParams(pl, cx = 0f, cy = 1f, cz = 0f, radius = 0.6f, strength = 0.9f, channelMask = 0x4F),
-                )
+                val dab3d = MaterialDab3dParams(PaintDab3dParams(pl, cx = 0f, cy = 1f, cz = 0f, radius = 0.6f, strength = 0.9f))
                 assertTrue(stack.paint3dMaterialDab(meshId, dab3d) > 0)
                 assertTrue(stack.endPaintStroke())
-                val emPixels = stack.packChannelRgba8(channelId = 5, srgb = true)
-                assertTrue(
-                    emPixels.indices.step(4).any { i ->
-                        (emPixels[i].toInt() and 0xFF) > 10
-                    },
-                    "Emissive brush dab must paint non-black emissive pixels",
-                )
                 assertEquals(1, stack.strokeCount())
                 assertTrue(stack.reprojectStrokes(ReprojectStrokesParams(meshId, 256, 256, cols, rows)) >= 1)
                 assertEquals(512, stack.width)
@@ -290,6 +287,98 @@ class Ditto3dSubstanceZbrushParityTest {
                 assertTrue(stack.exportUdimTilePng(0, tileU = 0, tileV = 0).size > 64)
                 assertTrue(stack.exportUdimTilePng(0, tileU = 1, tileV = 0).size > 64)
                 assertTrue(stack.displaceMeshFromHeight(meshId, strength = 0.1f, midlevel = 0.5f) > 0)
+            }
+        }
+    }
+
+    @Test
+    fun emissiveFillAndBrushPaintingCompositeWork() {
+        DittoScene.open().use { scene ->
+            val meshId = scene.primitives.createCube(2.0f)
+            scene.uv.smartProject(meshId, angleLimitRad = 0.95f, margin = 0.02f)
+            scene.studio.createMaterialStackUdim(128, 128, 1, 1).use { stack ->
+                val f0 = stack.addFillLayer(0.6f, 0.6f, 0.6f, metallic = 0f, roughness = 0.5f)
+                val emFill = FillValuesParams(
+                    f0,
+                    r = 0.6f,
+                    g = 0.6f,
+                    b = 0.6f,
+                    metallic = 0f,
+                    roughness = 0.5f,
+                    emissiveR = 0.2f,
+                    emissiveG = 0.9f,
+                    emissiveB = 1.0f,
+                )
+                assertTrue(stack.setFillValues(emFill))
+                stack.evaluateDirty()
+                val fillEm = stack.packChannelRgba8(channelId = 5, srgb = true)
+                assertTrue(
+                    fillEm.indices.step(4).any { i -> (fillEm[i + 2].toInt() and 0xFF) > 180 },
+                    "Fill layer emissive must composite immediately without toggling channel mask",
+                )
+                assertTrue(stack.setFillValues(FillValuesParams(f0, r = 0.6f, g = 0.6f, b = 0.6f, metallic = 0f, roughness = 0.5f)))
+                val pl = stack.addPaintLayer()
+                assertTrue(stack.setBrushEmissive(1f, 0.5f, 0.1f))
+                val dab = MaterialDab3dParams(
+                    PaintDab3dParams(pl, cx = 0f, cy = 1f, cz = 0f, radius = 0.6f, strength = 0.9f, channelMask = 0x4F),
+                )
+                assertTrue(stack.paint3dMaterialDab(meshId, dab) > 0)
+                stack.evaluateDirty()
+                val brushEm = stack.packChannelRgba8(channelId = 5, srgb = true)
+                assertTrue(
+                    brushEm.indices.step(4).any { i -> (brushEm[i].toInt() and 0xFF) > 10 },
+                    "Emissive brush dab must paint non-black emissive pixels",
+                )
+            }
+        }
+    }
+
+    @Test
+    fun uvSphereHasUnwrappedSeamUvsAndMaskPaintHonorsFrontFaceAndFullInit() {
+        DittoScene.open().use { scene ->
+            val sphereId = scene.primitives.createUvSphere(radius = 1.0f, segments = 24, rings = 16)
+            val uvOverlay = scene.surface.syncUvOverlay(sphereId)
+            assertTrue(uvOverlay.edgeCount > 0, "UV sphere must have corner UVs")
+            for (e in 0 until uvOverlay.edgeCount) {
+                val u0 = uvOverlay.uvEdgePairs.getAtIndex(ValueLayout.JAVA_FLOAT, e.toLong() * 4L)
+                val u1 = uvOverlay.uvEdgePairs.getAtIndex(ValueLayout.JAVA_FLOAT, e.toLong() * 4L + 2L)
+                val du = abs(u0 - u1)
+                assertTrue(du <= 0.5f, "UV sphere seam edge must not wrap backward across [0..1] (du=$du)")
+            }
+            scene.studio.createMaterialStackUdim(128, 128, 1, 1).use { stack ->
+                stack.addFillLayer(1f, 1f, 1f, metallic = 0f, roughness = 0.5f)
+                val purple = stack.addFillLayer(0.5f, 0.1f, 0.9f, metallic = 0f, roughness = 0.5f)
+                stack.evaluateDirty()
+                assertTrue(stack.setBrushFrontFace(enabled = true, nx = 0f, ny = 0f, nz = 1f))
+                val hits = stack.paintMask3dDab(
+                    sphereId,
+                    MaskDab3dParams(
+                        purple,
+                        cx = 0f,
+                        cy = 0f,
+                        cz = 1f,
+                        targetValue = 1f,
+                        radius = 0.45f,
+                        strength = 1f,
+                        falloff = FalloffCurve.Smooth,
+                        symmetryMask = 0,
+                    ),
+                )
+                assertTrue(hits > 0)
+                stack.evaluateDirty()
+                val basePixels = stack.packChannelRgba8(channelId = 0, srgb = true)
+                val whiteCount = basePixels.indices.step(4).count { i ->
+                    (basePixels[i].toInt() and 0xFF) > 230 &&
+                        (basePixels[i + 1].toInt() and 0xFF) > 230 &&
+                        (basePixels[i + 2].toInt() and 0xFF) > 230
+                }
+                val purpleCount = basePixels.indices.step(4).count { i ->
+                    (basePixels[i + 2].toInt() and 0xFF) > 170 && (basePixels[i + 1].toInt() and 0xFF) < 150
+                }
+                assertTrue(
+                    whiteCount > 2000 && purpleCount > 50,
+                    "Mask init must clear untouched area to white ($whiteCount) and reveal dab ($purpleCount)",
+                )
             }
         }
     }

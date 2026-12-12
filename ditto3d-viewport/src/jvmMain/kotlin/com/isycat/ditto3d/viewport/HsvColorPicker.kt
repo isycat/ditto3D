@@ -249,7 +249,9 @@ private fun BesideColorPopup(r: Float, g: Float, b: Float, onChange: (Float, Flo
             }
             HueBarPicker(hue = keptHue) { nextH ->
                 keptHue = nextH
-                val (nr, ng, nb) = hsvToRgb(nextH, sat, value)
+                val activeS = if (sat < 0.01f) 1f else sat
+                val activeV = if (value < 0.01f) 1f else value
+                val (nr, ng, nb) = hsvToRgb(nextH, activeS, activeV)
                 onChange(nr, ng, nb)
             }
             Row(

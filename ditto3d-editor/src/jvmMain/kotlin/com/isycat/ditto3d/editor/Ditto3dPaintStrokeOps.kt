@@ -2,10 +2,13 @@ package com.isycat.ditto3d.editor
 
 import com.isycat.ditto3d.core.FillLayerConfig
 import com.isycat.ditto3d.core.PaintBrushState
+import com.isycat.ditto3d.core.PaintToolKind
 import com.isycat.ditto3d.core.Vec3
 import com.isycat.ditto3d.kernel.DittoScene
+import com.isycat.ditto3d.kernel.DittoSceneMaterialStack
 import com.isycat.ditto3d.kernel.beginPaintStroke
 import com.isycat.ditto3d.kernel.endPaintStroke
+import com.isycat.ditto3d.kernel.listLayers
 import com.isycat.ditto3d.viewport.PbrTextureSet
 import com.isycat.ditto3d.viewport.Texture2D
 import java.lang.foreign.MemorySegment
@@ -46,8 +49,22 @@ internal fun Ditto3dPaintController.updateBrush(transform: (PaintBrushState) -> 
     doc.requestFastRender()
 }
 
+internal fun Ditto3dPaintController.resolveTargetLayerId(stack: DittoSceneMaterialStack, tool: PaintToolKind): Int {
+    if (tool == PaintToolKind.MaskPaint) {
+        val existing = stack.listLayers()
+        val chosen = doc.activePaintLayerId
+        if (chosen != null && existing.any { it.id == chosen }) return chosen
+        val fallback = existing.lastOrNull()?.id ?: stack.addPaintLayer()
+        doc.activePaintLayerId = fallback
+        return fallback
+    }
+    return resolvePaintableLayerId(stack)
+}
+
 internal fun Ditto3dPaintController.beginPaintStrokeSync(scene: DittoScene, meshId: Long) {
     val stack = ensureStackSync(scene, meshId)
+    val tool = doc.state.paintBrush.tool
+    if (tool == PaintToolKind.MaskPaint) return
     val layerId = resolvePaintableLayerId(stack)
     stack.beginPaintStroke(layerId)
 }
