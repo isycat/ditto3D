@@ -11,7 +11,10 @@ import com.isycat.ditto3d.kernel.BrushDabParams
 import com.isycat.ditto3d.kernel.BrushKind
 import com.isycat.ditto3d.kernel.CircleSelectQuery
 import com.isycat.ditto3d.kernel.DabPoint
+import com.isycat.ditto3d.kernel.DirtyPbrPackTargets
+import com.isycat.ditto3d.kernel.DirtyTilePackArgs
 import com.isycat.ditto3d.kernel.DittoScene
+import com.isycat.ditto3d.kernel.DittoSceneMaterialStack
 import com.isycat.ditto3d.kernel.FalloffCurve
 import com.isycat.ditto3d.kernel.FillValuesParams
 import com.isycat.ditto3d.kernel.LassoSelectQuery
@@ -19,6 +22,7 @@ import com.isycat.ditto3d.kernel.LayerUvTransformParams
 import com.isycat.ditto3d.kernel.MaskDab3dParams
 import com.isycat.ditto3d.kernel.MaterialDab3dParams
 import com.isycat.ditto3d.kernel.MeshMode
+import com.isycat.ditto3d.kernel.PACK_CH_BASE
 import com.isycat.ditto3d.kernel.Paint2dUdimDabParams
 import com.isycat.ditto3d.kernel.PaintDab3dParams
 import com.isycat.ditto3d.kernel.ReprojectStrokesParams
@@ -49,9 +53,11 @@ import com.isycat.ditto3d.kernel.maskByFaceSet
 import com.isycat.ditto3d.kernel.maskByNormal
 import com.isycat.ditto3d.kernel.mergeSculptLayerDown
 import com.isycat.ditto3d.kernel.meshFilter
+import com.isycat.ditto3d.kernel.packDirtyPbrTiles
 import com.isycat.ditto3d.kernel.paint2dUdimDab
 import com.isycat.ditto3d.kernel.paint3dDab
 import com.isycat.ditto3d.kernel.paint3dMaterialDab
+import com.isycat.ditto3d.kernel.paint3dMaterialRibbon
 import com.isycat.ditto3d.kernel.paint3dSmudge
 import com.isycat.ditto3d.kernel.paintMask3dDab
 import com.isycat.ditto3d.kernel.polygonFill3d
@@ -75,6 +81,7 @@ import com.isycat.ditto3d.kernel.setSeamBlendPx
 import com.isycat.ditto3d.kernel.strokeCount
 import com.isycat.ditto3d.kernel.subdivideCatmullClark
 import com.isycat.ditto3d.kernel.topologyRake
+import java.lang.foreign.Arena
 import java.lang.foreign.ValueLayout
 import kotlin.math.abs
 import kotlin.test.Test
@@ -380,6 +387,66 @@ class Ditto3dSubstanceZbrushParityTest {
                     "Mask init must clear untouched area to white ($whiteCount) and reveal dab ($purpleCount)",
                 )
             }
+        }
+    }
+
+    @Test
+    fun tiledRibbonPaintingEmitsSparseRectsAndSelectiveChannelMask() {
+        DittoScene.open().use { scene ->
+            val sphereId = scene.primitives.createUvSphere(radius = 1.0f, segments = 32, rings = 20)
+            scene.studio.createMaterialStackUdim(1024, 1024, 1, 1).use { stack ->
+                stack.addFillLayer(0.8f, 0.8f, 0.8f, metallic = 0f, roughness = 0.5f)
+                val pl = stack.addPaintLayer()
+                stack.evaluateDirty()
+                verifySparseRibbonPacking(sphereId, stack, pl)
+            }
+        }
+    }
+
+    private fun verifySparseRibbonPacking(sphereId: Long, stack: DittoSceneMaterialStack, pl: Int) {
+        Arena.ofConfined().use { arena ->
+            val px = 1024 * 1024
+            val targets = DirtyPbrPackTargets(
+                baseArgbSeg = arena.allocate(ValueLayout.JAVA_INT, px.toLong()),
+                aormArgbSeg = arena.allocate(ValueLayout.JAVA_INT, px.toLong()),
+                normalArgbSeg = arena.allocate(ValueLayout.JAVA_INT, px.toLong()),
+                emissiveArgbSeg = arena.allocate(ValueLayout.JAVA_INT, px.toLong()),
+                rectSeg = arena.allocate(ValueLayout.JAVA_INT, 4L),
+            )
+            val rectsSeg = arena.allocate(ValueLayout.JAVA_INT, 64L * 4L)
+            val chSeg = arena.allocate(ValueLayout.JAVA_INT, 1L)
+            val initPack = stack.packDirtyPbrTiles(DirtyTilePackArgs(targets, rectsSeg, 64, chSeg, px, fullRepack = true))
+            assertEquals(1, initPack.rectCount)
+            val ptsSeg = arena.allocate(ValueLayout.JAVA_FLOAT, 12L * 3L)
+            for (i in 0 until 12) {
+                val y = -0.28f + 0.05f * i
+                val x = 0.90f
+                val z = kotlin.math.sqrt((1f - x * x - y * y).coerceAtLeast(0.01f))
+                ptsSeg.setAtIndex(ValueLayout.JAVA_FLOAT, i.toLong() * 3L, x)
+                ptsSeg.setAtIndex(ValueLayout.JAVA_FLOAT, i.toLong() * 3L + 1L, y)
+                ptsSeg.setAtIndex(ValueLayout.JAVA_FLOAT, i.toLong() * 3L + 2L, z)
+            }
+            val dab = PaintDab3dParams(
+                pl,
+                cx = 0f,
+                cy = 0f,
+                cz = 0f,
+                channelMask = 1,
+                r = 0.9f,
+                g = 0.1f,
+                b = 0.2f,
+                radius = 0.18f,
+                strength = 0.8f,
+                symmetryMask = 1,
+            )
+            assertTrue(stack.paint3dMaterialRibbon(sphereId, ptsSeg, 12, MaterialDab3dParams(dab)) > 0)
+            val packed = stack.packDirtyPbrTiles(DirtyTilePackArgs(targets, rectsSeg, 64, chSeg, px, fullRepack = false))
+            assertTrue(packed.rectCount >= 2, "Symmetry ribbon must emit disjoint tile strips (${packed.rectCount})")
+            assertEquals(PACK_CH_BASE, packed.channelMask, "Color-only stroke must pack ONLY BaseColor")
+            val packedPx = (0 until packed.rectCount).sumOf { i ->
+                packed.rectsXywh[i * 4 + 2] * packed.rectsXywh[i * 4 + 3]
+            }
+            assertTrue(packedPx < px / 4, "Sparse tile packing must touch <25% of 1024x1024 (got $packedPx / $px)")
         }
     }
 }

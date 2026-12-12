@@ -1,6 +1,7 @@
 package com.isycat.ditto3d.app
 
 import androidx.compose.runtime.withFrameNanos
+import com.isycat.ditto3d.viewport.PointerSteps
 import kotlinx.coroutines.channels.Channel
 import java.awt.AWTEvent
 import java.awt.EventQueue
@@ -11,6 +12,7 @@ import java.awt.event.MouseWheelEvent
 import java.util.concurrent.Executors
 import java.util.concurrent.ScheduledExecutorService
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * Global AWT pointer polling-rate regulator adopted directly from `dittoCAD`'s `PointerPace`:
@@ -27,6 +29,7 @@ internal class PointerPace(
     private var heldWheel: MouseWheelEvent? = null
     private val handing = HandOn(frameNanos)
     private val kept = Channel<Unit>(Channel.CONFLATED)
+    private val pumping = AtomicBoolean(false)
     private val timer: ScheduledExecutorService = Executors.newSingleThreadScheduledExecutor { run ->
         Thread(run, "pointer pace").apply { isDaemon = true }
     }
@@ -72,10 +75,15 @@ internal class PointerPace(
     }
 
     suspend fun handOnFrames() {
-        while (true) {
-            kept.receive()
-            withFrameNanos { handing.drawn() }
-            post { handFrame(System.nanoTime()) }
+        if (!pumping.compareAndSet(false, true)) return
+        try {
+            while (true) {
+                kept.receive()
+                withFrameNanos { handing.drawn() }
+                post { handFrame(System.nanoTime()) }
+            }
+        } finally {
+            pumping.set(false)
         }
     }
 
@@ -103,6 +111,7 @@ internal class PointerPace(
             installed?.let { return it }
             return PointerPace(NANOS_PER_SECOND / fastestScreen()).also {
                 Toolkit.getDefaultToolkit().systemEventQueue.push(it)
+                PointerSteps.externalPacerInstalled = true
                 installed = it
             }
         }

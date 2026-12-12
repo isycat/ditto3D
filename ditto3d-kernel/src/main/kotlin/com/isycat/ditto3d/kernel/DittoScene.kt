@@ -228,9 +228,14 @@ class DittoSceneViews internal constructor(private val scene: DittoScene) {
         )
     }
 
-    fun raycastScene(ray: RayQuery): SceneRayHit? = Arena.ofConfined().use { callArena ->
+    private val sceneRayBuf: MemorySegment = scene.scratchArena.allocate(DittoMeshNative.SCENE_RAY_HIT_LAYOUT)
+    private val meshRayBuf: MemorySegment = scene.scratchArena.allocate(DittoMeshNative.RAY_HIT_LAYOUT)
+    private val sceneRayAlloc: SegmentAllocator = SegmentAllocator { _, _ -> sceneRayBuf }
+    private val meshRayAlloc: SegmentAllocator = SegmentAllocator { _, _ -> meshRayBuf }
+
+    fun raycastScene(ray: RayQuery): SceneRayHit? {
         val res = scene.native.dmSceneRaycast.invokeExact(
-            callArena as SegmentAllocator,
+            sceneRayAlloc,
             scene.scenePtr,
             ray.ox,
             ray.oy,
@@ -242,21 +247,41 @@ class DittoSceneViews internal constructor(private val scene: DittoScene) {
         ) as MemorySegment
         val hitFlag = res.get(ValueLayout.JAVA_INT, DittoScene.LONG_BYTES + RH_HIT)
         if (hitFlag == 0) return null
-        SceneRayHit(
+        return SceneRayHit(
             meshId = res.get(ValueLayout.JAVA_LONG, 0L),
-            hit = RayHit(
-                t = res.get(ValueLayout.JAVA_FLOAT, DittoScene.LONG_BYTES + RH_T),
-                triIndex = res.get(ValueLayout.JAVA_INT, DittoScene.LONG_BYTES + RH_TRI),
-                faceIndex = res.get(ValueLayout.JAVA_INT, DittoScene.LONG_BYTES + RH_FACE),
-                posX = res.get(ValueLayout.JAVA_FLOAT, DittoScene.LONG_BYTES + RH_PX),
-                posY = res.get(ValueLayout.JAVA_FLOAT, DittoScene.LONG_BYTES + RH_PY),
-                posZ = res.get(ValueLayout.JAVA_FLOAT, DittoScene.LONG_BYTES + RH_PZ),
-                normX = res.get(ValueLayout.JAVA_FLOAT, DittoScene.LONG_BYTES + RH_NX),
-                normY = res.get(ValueLayout.JAVA_FLOAT, DittoScene.LONG_BYTES + RH_NY),
-                normZ = res.get(ValueLayout.JAVA_FLOAT, DittoScene.LONG_BYTES + RH_NZ),
-            ),
+            hit = readRayHit(res, DittoScene.LONG_BYTES),
         )
     }
+
+    /** Single-mesh O(log T) BVH raycast with zero per-call Arena allocation (used during active paint/sculpt strokes). */
+    fun raycastMesh(meshId: Long, ray: RayQuery): RayHit? {
+        val res = scene.native.dmMeshRaycast.invokeExact(
+            meshRayAlloc,
+            scene.scenePtr,
+            meshId,
+            ray.ox,
+            ray.oy,
+            ray.oz,
+            ray.dx,
+            ray.dy,
+            ray.dz,
+            ray.tMax,
+        ) as MemorySegment
+        if (res.get(ValueLayout.JAVA_INT, RH_HIT) == 0) return null
+        return readRayHit(res, 0L)
+    }
+
+    private fun readRayHit(seg: MemorySegment, base: Long): RayHit = RayHit(
+        t = seg.get(ValueLayout.JAVA_FLOAT, base + RH_T),
+        triIndex = seg.get(ValueLayout.JAVA_INT, base + RH_TRI),
+        faceIndex = seg.get(ValueLayout.JAVA_INT, base + RH_FACE),
+        posX = seg.get(ValueLayout.JAVA_FLOAT, base + RH_PX),
+        posY = seg.get(ValueLayout.JAVA_FLOAT, base + RH_PY),
+        posZ = seg.get(ValueLayout.JAVA_FLOAT, base + RH_PZ),
+        normX = seg.get(ValueLayout.JAVA_FLOAT, base + RH_NX),
+        normY = seg.get(ValueLayout.JAVA_FLOAT, base + RH_NY),
+        normZ = seg.get(ValueLayout.JAVA_FLOAT, base + RH_NZ),
+    )
 
     private fun optionalSegment(offset: Long, byteSize: Long): MemorySegment? {
         val raw = overlayStruct.get(ValueLayout.ADDRESS, offset)

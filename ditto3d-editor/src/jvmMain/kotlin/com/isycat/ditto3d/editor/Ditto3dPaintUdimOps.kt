@@ -1,12 +1,18 @@
 package com.isycat.ditto3d.editor
 
 import com.isycat.ditto3d.kernel.DirtyPbrPackTargets
+import com.isycat.ditto3d.kernel.DirtyTilePackArgs
 import com.isycat.ditto3d.kernel.DittoScene
 import com.isycat.ditto3d.kernel.DittoSceneMaterialStack
+import com.isycat.ditto3d.kernel.PACK_CH_AORM
+import com.isycat.ditto3d.kernel.PACK_CH_BASE
+import com.isycat.ditto3d.kernel.PACK_CH_EMISSIVE
+import com.isycat.ditto3d.kernel.PACK_CH_NORMAL
+import com.isycat.ditto3d.kernel.PackedDirtyTilesResult
 import com.isycat.ditto3d.kernel.ReprojectStrokesParams
 import com.isycat.ditto3d.kernel.detectUdimGrid
 import com.isycat.ditto3d.kernel.displaceMeshFromHeight
-import com.isycat.ditto3d.kernel.packDirtyPbr
+import com.isycat.ditto3d.kernel.packDirtyPbrTiles
 import com.isycat.ditto3d.kernel.reprojectStrokes
 import com.isycat.ditto3d.kernel.setSeamBlendPx
 import com.isycat.ditto3d.kernel.strokeCount
@@ -41,34 +47,56 @@ internal fun Ditto3dPaintController.packStackTextures(meshId: Long, stack: Ditto
     val w = stack.width
     val h = stack.height
     val count = w * h
-    doc.paintStrokeCount = stack.strokeCount()
-    val (set, needsRecreate) = resolveOrCreateTextureSet(meshId, stack)
+    val strokes = stack.strokeCount()
+    if (doc.paintStrokeCount != strokes) doc.paintStrokeCount = strokes
     val staging = resolveStagingBuffers(meshId, w, h, count)
-    val dirty = stack.packDirtyPbr(staging.targets, pixelCap = count, fullRepack = needsRecreate) ?: return set
-    val isFullRect = needsRecreate || (dirty[2] == w && dirty[3] == h)
-    set.baseColor?.let { syncPackedTexture(staging.targets.baseArgbSeg, it, dirty, isFullRect) }
-    set.aorm?.let { syncPackedTexture(staging.targets.aormArgbSeg, it, dirty, isFullRect) }
-    set.normal?.let { syncPackedTexture(staging.targets.normalArgbSeg, it, dirty, isFullRect) }
-    set.emissive?.let { syncPackedTexture(staging.targets.emissiveArgbSeg, it, dirty, isFullRect) }
+    val (set, needsRecreate) = resolveOrCreateTextureSet(meshId, stack, staging)
+    val packed = stack.packDirtyPbrTiles(
+        DirtyTilePackArgs(
+            targets = staging.targets,
+            rectsSeg = tileRectsSeg,
+            maxRects = Ditto3dPaintController.MAX_DIRTY_TILE_RECTS,
+            channelMaskSeg = channelMaskSeg,
+            pixelCap = count,
+            fullRepack = needsRecreate,
+        ),
+    )
+    if (packed.rectCount <= 0) return set
+    val isFullRect = needsRecreate || (packed.rectCount == 1 && packed.rectsXywh[2] == w && packed.rectsXywh[3] == h)
+    val ch = if (isFullRect) -1 else packed.channelMask
+    markChannelTilesDirty((ch and PACK_CH_BASE) != 0, set.baseColor, packed, isFullRect)
+    markChannelTilesDirty((ch and PACK_CH_AORM) != 0, set.aorm, packed, isFullRect)
+    markChannelTilesDirty((ch and PACK_CH_NORMAL) != 0, set.normal, packed, isFullRect)
+    markChannelTilesDirty((ch and PACK_CH_EMISSIVE) != 0, set.emissive, packed, isFullRect)
     return set
 }
 
-private fun Ditto3dPaintController.resolveOrCreateTextureSet(meshId: Long, stack: DittoSceneMaterialStack): Pair<PbrTextureSet, Boolean> {
+private fun markChannelTilesDirty(dirty: Boolean, tex: Texture2D?, packed: PackedDirtyTilesResult, isFullRect: Boolean) {
+    if (dirty && tex != null) {
+        tex.markDirtyRectsNative(packed.rectsXywh, packed.rectCount, isFullRect)
+    }
+}
+
+private fun Ditto3dPaintController.resolveOrCreateTextureSet(
+    meshId: Long,
+    stack: DittoSceneMaterialStack,
+    staging: Ditto3dPaintController.PackStagingBuffers,
+): Pair<PbrTextureSet, Boolean> {
     val w = stack.width
     val h = stack.height
     val existing = reusableTextures[meshId]
     val matches = existing != null &&
         existing.baseColor?.width == w &&
         existing.baseColor?.height == h &&
+        existing.baseColor?.nativePixels === staging.targets.baseArgbSeg &&
         existing.udimCols == stack.udimCols &&
         existing.udimRows == stack.udimRows
     if (matches) return existing to false
-    val count = w * h
     val created = PbrTextureSet(
-        baseColor = Texture2D(w, h, IntArray(count)),
-        aorm = Texture2D(w, h, IntArray(count)),
-        emissive = Texture2D(w, h, IntArray(count)),
-        normal = Texture2D(w, h, IntArray(count)),
+        baseColor = Texture2D(w, h, nativePixels = staging.targets.baseArgbSeg),
+        aorm = Texture2D(w, h, nativePixels = staging.targets.aormArgbSeg),
+        emissive = Texture2D(w, h, nativePixels = staging.targets.emissiveArgbSeg),
+        normal = Texture2D(w, h, nativePixels = staging.targets.normalArgbSeg),
         udimCols = stack.udimCols,
         udimRows = stack.udimRows,
     )

@@ -212,7 +212,6 @@ private fun launchDesktopApp(cli: HeadlessCliOptions) {
                 initialFile?.let { docs.open(it.filePath) }
             }
         }
-        LaunchedEffect(pace) { pace.handOnFrames() }
         val icon = drawnIcon(Ditto3dBrand::logo)
         CompositionLocalProvider(LocalAppIcon provides icon, LocalMotion provides motion) {
             HostWindows(
@@ -221,6 +220,8 @@ private fun launchDesktopApp(cli: HeadlessCliOptions) {
                 windowState = rememberHostWindowState(appPreferences),
                 icon = icon,
                 around = { body ->
+                    // Pump PointerPace on the window's own display VSync clock (not application scope!).
+                    LaunchedEffect(pace) { pace.handOnFrames() }
                     CompositionLocalProvider(LocalMotion provides motion) { Ditto3dTheme { body() } }
                 },
             ) {

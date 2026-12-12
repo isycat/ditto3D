@@ -55,6 +55,22 @@ class JvmSceneActor(private val libraryPath: Path = DittoMeshLibrary.locate()) :
     }
 
     /**
+     * Submits high-frequency hover raycasts and live paint strokes directly onto `ditto3d-kernel`
+     * without coroutine dispatch or EDT round-trip overhead.
+     */
+    fun postOnKernel(block: (DittoScene) -> Unit) {
+        if (executor.isShutdown) return
+        executor.execute {
+            nativeLock.lock()
+            try {
+                block(ensureScene())
+            } finally {
+                nativeLock.unlock()
+            }
+        }
+    }
+
+    /**
      * Runs [block] only if [ticket] is still the latest requested revision, dropping stale intermediate drag steps.
      */
     suspend fun <T> runLatest(ticket: Long, block: (DittoScene) -> T): T? = withContext(dispatcher) {

@@ -50,15 +50,21 @@ internal fun Ditto3dPaintController.updateBrush(transform: (PaintBrushState) -> 
 }
 
 internal fun Ditto3dPaintController.resolveTargetLayerId(stack: DittoSceneMaterialStack, tool: PaintToolKind): Int {
-    if (tool == PaintToolKind.MaskPaint) {
-        val existing = stack.listLayers()
-        val chosen = doc.activePaintLayerId
-        if (chosen != null && existing.any { it.id == chosen }) return chosen
-        val fallback = existing.lastOrNull()?.id ?: stack.addPaintLayer()
-        doc.activePaintLayerId = fallback
-        return fallback
+    val chosen = doc.activePaintLayerId
+    val cachedHit = chosen?.let { id -> doc.materialLayers.firstOrNull { it.id == id } }
+        ?.takeIf { tool == PaintToolKind.MaskPaint || it.kind == "Paint" }
+    return when {
+        cachedHit != null -> cachedHit.id
+        tool == PaintToolKind.MaskPaint -> {
+            val existing = stack.listLayers()
+            if (chosen != null && existing.any { it.id == chosen }) {
+                chosen
+            } else {
+                (existing.lastOrNull()?.id ?: stack.addPaintLayer()).also { doc.activePaintLayerId = it }
+            }
+        }
+        else -> resolvePaintableLayerId(stack)
     }
-    return resolvePaintableLayerId(stack)
 }
 
 internal fun Ditto3dPaintController.beginPaintStrokeSync(scene: DittoScene, meshId: Long) {
@@ -80,6 +86,33 @@ internal fun syncPackedTexture(srcSeg: MemorySegment, tex: Texture2D, dirty: Int
     }
 }
 
+internal fun syncPackedTextureTiles(srcSeg: MemorySegment, tex: Texture2D, rectsXywh: IntArray, rectCount: Int, isFullRect: Boolean) {
+    val stride = tex.width
+    val pixels = tex.pixels
+    val intBytes = Ditto3dPaintController.BYTES_PER_RGBA.toLong()
+    for (i in 0 until rectCount) {
+        val base = i * RECT_STRIDE
+        val dx = rectsXywh[base]
+        val dy = rectsXywh[base + 1]
+        val dw = rectsXywh[base + 2]
+        val dh = rectsXywh[base + RECT_H_IDX]
+        if (dx == 0 && dw == stride) {
+            val startIdx = dy * stride
+            MemorySegment.copy(srcSeg, ValueLayout.JAVA_INT, startIdx.toLong() * intBytes, pixels, startIdx, dw * dh)
+        } else {
+            for (row in 0 until dh) {
+                val rowStart = (dy + row) * stride + dx
+                MemorySegment.copy(srcSeg, ValueLayout.JAVA_INT, rowStart.toLong() * intBytes, pixels, rowStart, dw)
+            }
+        }
+    }
+    if (isFullRect) {
+        tex.bumpRevision()
+    } else {
+        tex.markDirtyRects(rectsXywh, rectCount)
+    }
+}
+
 internal fun copyDirtyRectFromNative(srcSeg: MemorySegment, dstPixels: IntArray, stride: Int, dirty: IntArray) {
     val dx = dirty[0]
     val dy = dirty[1]
@@ -98,3 +131,4 @@ internal fun copyDirtyRectFromNative(srcSeg: MemorySegment, dstPixels: IntArray,
 }
 
 private const val RECT_H_IDX = 3
+private const val RECT_STRIDE = 4

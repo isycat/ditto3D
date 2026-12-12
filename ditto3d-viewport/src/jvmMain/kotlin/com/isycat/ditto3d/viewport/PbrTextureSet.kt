@@ -1,6 +1,8 @@
 package com.isycat.ditto3d.viewport
 
 import com.isycat.ditto3d.kernel.DittoNativeImages
+import java.lang.foreign.MemorySegment
+import java.lang.foreign.ValueLayout
 import java.nio.file.Files
 import java.nio.file.Path
 import kotlin.math.floor
@@ -15,7 +17,29 @@ enum class PbrChannelSolo {
     Emissive,
 }
 
-class Texture2D(val width: Int, val height: Int, val pixels: IntArray, initialRevision: Long = 0L) {
+class Texture2D(
+    val width: Int,
+    val height: Int,
+    pixels: IntArray = IntArray(0),
+    initialRevision: Long = 0L,
+    val nativePixels: MemorySegment? = null,
+) {
+    private var cpuPixelsBacking: IntArray? = pixels.takeIf { it.isNotEmpty() || nativePixels == null }
+
+    @Volatile
+    private var cpuPixelsDirty: Boolean = nativePixels != null && pixels.isEmpty()
+
+    /**
+     * Lazily synchronized CPU ARGB pixel array: live GPU painting writes strictly into [nativePixels]
+     * with zero JVM heap copies, while CPU fallbacks, 2D/UV previews, and tests automatically read
+     * up-to-date pixels on demand.
+     */
+    val pixels: IntArray
+        get() {
+            syncCpuPixelsIfNeeded()
+            return cpuPixelsBacking ?: IntArray(width * height).also { cpuPixelsBacking = it }
+        }
+
     @Volatile
     var revision: Long = initialRevision
         private set
@@ -25,9 +49,53 @@ class Texture2D(val width: Int, val height: Int, val pixels: IntArray, initialRe
     private var dirtyX1: Int = width
     private var dirtyY1: Int = height
     private var hasPartialDirty: Boolean = false
+    private val dirtyRectList = IntArray(MAX_DIRTY_RECTS * RECT_STRIDE)
+    private var dirtyRectCount: Int = 0
+
+    fun syncCpuPixelsIfNeeded() {
+        val seg = nativePixels ?: return
+        if (!cpuPixelsDirty) return
+        synchronized(this) {
+            if (!cpuPixelsDirty) return
+            val count = width * height
+            val dst = cpuPixelsBacking?.takeIf { it.size >= count } ?: IntArray(count).also { cpuPixelsBacking = it }
+            MemorySegment.copy(seg, ValueLayout.JAVA_INT, 0L, dst, 0, count)
+            cpuPixelsDirty = false
+        }
+    }
+
+    /** Zero-copy dirty notification for off-heap [nativePixels] packed directly by `dittomesh`. */
+    fun markDirtyRectsNative(rectsXywh: IntArray, count: Int, isFullRect: Boolean): Unit = synchronized(this) {
+        cpuPixelsDirty = true
+        if (isFullRect) {
+            hasPartialDirty = false
+            dirtyRectCount = 0
+            dirtyX0 = 0
+            dirtyY0 = 0
+            dirtyX1 = width
+            dirtyY1 = height
+            revision++
+            return
+        }
+        if (count <= 0) return
+        var any = false
+        for (i in 0 until count) {
+            val base = i * RECT_STRIDE
+            val x0 = rectsXywh[base].coerceIn(0, width)
+            val y0 = rectsXywh[base + 1].coerceIn(0, height)
+            val x1 = (rectsXywh[base] + rectsXywh[base + 2]).coerceIn(x0, width)
+            val y1 = (rectsXywh[base + 1] + rectsXywh[base + RECT_H_OFF]).coerceIn(y0, height)
+            if (x1 > x0 && y1 > y0) {
+                appendDirtyBoxLocked(x0, y0, x1, y1)
+                any = true
+            }
+        }
+        if (any) revision++
+    }
 
     fun bumpRevision(): Unit = synchronized(this) {
         hasPartialDirty = false
+        dirtyRectCount = 0
         dirtyX0 = 0
         dirtyY0 = 0
         dirtyX1 = width
@@ -41,6 +109,28 @@ class Texture2D(val width: Int, val height: Int, val pixels: IntArray, initialRe
         val x1 = (x + w).coerceIn(x0, width)
         val y1 = (y + h).coerceIn(y0, height)
         if (x1 <= x0 || y1 <= y0) return
+        appendDirtyBoxLocked(x0, y0, x1, y1)
+        revision++
+    }
+
+    fun markDirtyRects(rectsXywh: IntArray, count: Int): Unit = synchronized(this) {
+        if (count <= 0) return
+        var any = false
+        for (i in 0 until count) {
+            val base = i * RECT_STRIDE
+            val x0 = rectsXywh[base].coerceIn(0, width)
+            val y0 = rectsXywh[base + 1].coerceIn(0, height)
+            val x1 = (rectsXywh[base] + rectsXywh[base + 2]).coerceIn(x0, width)
+            val y1 = (rectsXywh[base + 1] + rectsXywh[base + 3]).coerceIn(y0, height)
+            if (x1 > x0 && y1 > y0) {
+                appendDirtyBoxLocked(x0, y0, x1, y1)
+                any = true
+            }
+        }
+        if (any) revision++
+    }
+
+    private fun appendDirtyBoxLocked(x0: Int, y0: Int, x1: Int, y1: Int) {
         if (hasPartialDirty) {
             dirtyX0 = minOf(dirtyX0, x0)
             dirtyY0 = minOf(dirtyY0, y0)
@@ -53,12 +143,22 @@ class Texture2D(val width: Int, val height: Int, val pixels: IntArray, initialRe
             dirtyY1 = y1
             hasPartialDirty = true
         }
-        revision++
+        if (dirtyRectCount in 0 until MAX_DIRTY_RECTS) {
+            val dst = dirtyRectCount * RECT_STRIDE
+            dirtyRectList[dst] = x0
+            dirtyRectList[dst + 1] = y0
+            dirtyRectList[dst + 2] = x1 - x0
+            dirtyRectList[dst + RECT_H_OFF] = y1 - y0
+            dirtyRectCount++
+        } else {
+            dirtyRectCount = -1
+        }
     }
 
     fun consumeDirtyRect(): IntArray? = synchronized(this) {
         if (!hasPartialDirty) return null
         hasPartialDirty = false
+        dirtyRectCount = 0
         val dw = dirtyX1 - dirtyX0
         val dh = dirtyY1 - dirtyY0
         val isSubRect = dw < width || dh < height
@@ -75,11 +175,32 @@ class Texture2D(val width: Int, val height: Int, val pixels: IntArray, initialRe
             null
         } else {
             hasPartialDirty = false
+            dirtyRectCount = 0
             val dw = dirtyX1 - dirtyX0
             val dh = dirtyY1 - dirtyY0
             val isSubRect = dw < width || dh < height
             if (dw > 0 && dh > 0 && isSubRect) intArrayOf(dirtyX0, dirtyY0, dw, dh) else null
         }
+        rev to rect
+    }
+
+    internal fun consumeRevisionAndDirtyRects(): Pair<Long, IntArray?> = synchronized(this) {
+        val rev = revision
+        if (!hasPartialDirty) {
+            dirtyRectCount = 0
+            return rev to null
+        }
+        hasPartialDirty = false
+        val cnt = dirtyRectCount
+        dirtyRectCount = 0
+        if (cnt > 0) {
+            val copy = dirtyRectList.copyOf(cnt * RECT_STRIDE)
+            return rev to copy
+        }
+        val dw = dirtyX1 - dirtyX0
+        val dh = dirtyY1 - dirtyY0
+        val isSubRect = dw < width || dh < height
+        val rect = if (dw > 0 && dh > 0 && isSubRect) intArrayOf(dirtyX0, dirtyY0, dw, dh) else null
         rev to rect
     }
 
@@ -92,6 +213,10 @@ class Texture2D(val width: Int, val height: Int, val pixels: IntArray, initialRe
     }
 
     companion object {
+        private const val MAX_DIRTY_RECTS = 64
+        private const val RECT_STRIDE = 4
+        private const val RECT_H_OFF = 3
+
         fun loadPng(path: Path): Texture2D? {
             if (!Files.isRegularFile(path)) return null
             val bytes = Files.readAllBytes(path)

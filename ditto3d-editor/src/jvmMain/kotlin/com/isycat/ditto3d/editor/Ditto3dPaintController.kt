@@ -54,6 +54,9 @@ internal class Ditto3dPaintController(internal val doc: Ditto3dDocument) {
     internal val cachedMaterialMaps = HashMap<String, NativePbrMapBuffers>()
     internal val bakedMeshes = HashSet<Long>()
     internal val mapArena: Arena = Arena.ofAuto()
+    internal val ribbonPointsSeg: MemorySegment = mapArena.allocate(ValueLayout.JAVA_FLOAT, MAX_RIBBON_FLOATS)
+    internal val tileRectsSeg: MemorySegment = mapArena.allocate(ValueLayout.JAVA_INT, MAX_DIRTY_TILE_RECTS * RECT_INT_COUNT)
+    internal val channelMaskSeg: MemorySegment = mapArena.allocate(ValueLayout.JAVA_INT, 1L)
     internal val fillConfigs = mutableStateMapOf<Pair<Long, Int>, FillLayerConfig>()
     internal val customChannels = mutableStateListOf<String>()
     private val liveMutationInFlight = AtomicBoolean(false)
@@ -133,32 +136,28 @@ internal class Ditto3dPaintController(internal val doc: Ditto3dDocument) {
         val camTowardEye = doc.camera.facing()
         stack.setBrushFrontFace(brush.frontFacesOnly, camTowardEye.x, camTowardEye.y, camTowardEye.z)
         stack.setBrushSymmetryFrame(sym.origin.x, sym.origin.y, sym.origin.z, sym.radialCount, sym.radialAxis)
-        for (i in points.indices) {
-            val pt = points[i]
-            val prevPt = if (i > 0) points[i - 1] else pt
-            val dabParams = PaintDab3dParams(
-                layerId = layerId,
-                cx = pt.x,
-                cy = pt.y,
-                cz = pt.z,
-                channelMask = brush.channelMask,
-                r = brush.baseR,
-                g = brush.baseG,
-                b = brush.baseB,
-                a = effectiveAlpha,
-                metallic = brush.metallic,
-                roughness = brush.roughness,
-                height = brush.height,
-                radius = effectiveRadius,
-                strength = effectiveStrength,
-                falloff = falloff,
-                symmetryMask = sym.axisMask,
-                eraser = useEraser,
-                recordUndo = recordUndo && i == 0,
-            )
-            dispatchPaintToolSync(stack, PaintDispatchSpec(meshId, triIndex, prevPt, pt, dabParams, sym, useEraser))
-        }
-        stack.evaluateDirty()
+        val firstPt = points.firstOrNull() ?: return packStackTextures(meshId, stack)
+        val baseDab = PaintDab3dParams(
+            layerId = layerId,
+            cx = firstPt.x,
+            cy = firstPt.y,
+            cz = firstPt.z,
+            channelMask = brush.channelMask,
+            r = brush.baseR,
+            g = brush.baseG,
+            b = brush.baseB,
+            a = effectiveAlpha,
+            metallic = brush.metallic,
+            roughness = brush.roughness,
+            height = brush.height,
+            radius = effectiveRadius,
+            strength = effectiveStrength,
+            falloff = falloff,
+            symmetryMask = sym.axisMask,
+            eraser = useEraser,
+            recordUndo = recordUndo,
+        )
+        dispatchPaintRibbonSync(stack, PaintRibbonSpec(meshId, points, triIndex, baseDab, sym, useEraser))
         return packStackTextures(meshId, stack)
     }
 
@@ -328,6 +327,9 @@ internal class Ditto3dPaintController(internal val doc: Ditto3dDocument) {
         const val KIND_PAINT = 1
         const val BYTES_PER_RGBA = 4
         const val RECT_INT_COUNT = 4L
+        const val MAX_DIRTY_TILE_RECTS = 64
+        const val MAX_RIBBON_POINTS = 256
+        const val MAX_RIBBON_FLOATS = MAX_RIBBON_POINTS * 3L
         const val OPAQUE_ALPHA = 0xFF shl 24
         const val DEFAULT_BASE_R = 0.72f
         const val DEFAULT_BASE_G = 0.72f

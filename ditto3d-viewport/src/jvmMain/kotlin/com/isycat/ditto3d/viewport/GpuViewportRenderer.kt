@@ -159,6 +159,8 @@ class GpuViewportRenderer : AutoCloseable {
     private var outlineMaskTex: Int = 0
     private var outlineWidth: Int = 0
     private var outlineHeight: Int = 0
+    private var outlineCacheKey: Long = 0L
+    private var outlineCacheValid: Boolean = false
     private val pboReadback = AsyncPboReadback()
 
     private var backdropProg: Int = 0
@@ -479,7 +481,7 @@ class GpuViewportRenderer : AutoCloseable {
             glBindVertexArray(entry.vao)
             for (run in entry.meta.runs) {
                 val tex = mesh.textureForSlot(run.slot)
-                bindSlotTextures(tex, req.showMaterialBumps, u)
+                bindSlotTextures(tex, req.showMaterialBumps, u, syncLock)
                 glDrawElements(GL_TRIANGLES, run.indexCount, GL_UNSIGNED_INT, run.byteOffset)
             }
         }
@@ -507,33 +509,52 @@ class GpuViewportRenderer : AutoCloseable {
         check(glCheckFramebufferStatus(GL_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE) { "Incomplete outline FBO" }
         outlineWidth = w
         outlineHeight = h
+        outlineCacheValid = false
+    }
+
+    private fun computeOutlineKey(w: Int, h: Int, camera: OrbitCamera, selected: List<RenderMeshInput>): Long {
+        var hKey = w.toLong() * WIRE_KEY_PRIME + h.toLong()
+        hKey = hKey * WIRE_KEY_PRIME + camera.hashCode().toLong()
+        for (mesh in selected) {
+            val g = mesh.surfaceView.generations
+            hKey = hKey * WIRE_KEY_PRIME + mesh.id
+            hKey = hKey * WIRE_KEY_PRIME + g.geometry
+            hKey = hKey * WIRE_KEY_PRIME + g.topology
+        }
+        return hKey
     }
 
     private fun drawSelectedOutlines(req: ViewportRenderRequest, w: Int, h: Int, viewProj: FloatArray, syncLock: ReentrantLock?) {
         val selected = req.meshes.filter { it.selected && it.surfaceView.vertexCount > 0 && it.surfaceView.triCount > 0 }
         if (selected.isEmpty()) return
         val comp = outlineCompUniforms ?: return
-        val prevFbo = glGetInteger(GL_FRAMEBUFFER_BINDING)
         ensureOutlineFramebuffer(w, h)
-        glBindFramebuffer(GL_FRAMEBUFFER, outlineFbo)
-        glViewport(0, 0, w, h)
+        val nextKey = computeOutlineKey(w, h, req.camera, selected)
+        if (!outlineCacheValid || nextKey != outlineCacheKey) {
+            val prevFbo = glGetInteger(GL_FRAMEBUFFER_BINDING)
+            glBindFramebuffer(GL_FRAMEBUFFER, outlineFbo)
+            glViewport(0, 0, w, h)
+            glDisable(GL_DEPTH_TEST)
+            glDepthMask(false)
+            glDisable(GL_BLEND)
+            glClearColor(0f, 0f, 0f, 0f)
+            glClear(GL_COLOR_BUFFER_BIT)
+            glUseProgram(outlineMaskProg)
+            glUniformMatrix4fv(outlineMaskViewProj, false, viewProj)
+            for (mesh in selected) {
+                val entry = syncMeshBuffers(mesh.id, mesh.surfaceView, syncLock)
+                glBindVertexArray(entry.vao)
+                for (run in entry.meta.runs) {
+                    glDrawElements(GL_TRIANGLES, run.indexCount, GL_UNSIGNED_INT, run.byteOffset)
+                }
+            }
+            glBindFramebuffer(GL_FRAMEBUFFER, prevFbo)
+            glViewport(0, 0, w, h)
+            outlineCacheKey = nextKey
+            outlineCacheValid = true
+        }
         glDisable(GL_DEPTH_TEST)
         glDepthMask(false)
-        glDisable(GL_BLEND)
-        glClearColor(0f, 0f, 0f, 0f)
-        glClear(GL_COLOR_BUFFER_BIT)
-        glUseProgram(outlineMaskProg)
-        glUniformMatrix4fv(outlineMaskViewProj, false, viewProj)
-        for (mesh in selected) {
-            val entry = syncMeshBuffers(mesh.id, mesh.surfaceView, syncLock)
-            glBindVertexArray(entry.vao)
-            for (run in entry.meta.runs) {
-                glDrawElements(GL_TRIANGLES, run.indexCount, GL_UNSIGNED_INT, run.byteOffset)
-            }
-        }
-
-        glBindFramebuffer(GL_FRAMEBUFFER, prevFbo)
-        glViewport(0, 0, w, h)
         glEnable(GL_BLEND)
         glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA)
         glUseProgram(outlineCompProg)
@@ -550,7 +571,7 @@ class GpuViewportRenderer : AutoCloseable {
         glDepthMask(true)
     }
 
-    private fun bindSlotTextures(tex: PbrTextureSet, showBumps: Boolean, u: MeshUniforms) {
+    private fun bindSlotTextures(tex: PbrTextureSet, showBumps: Boolean, u: MeshUniforms, syncLock: ReentrantLock?) {
         textures.bindSlotTextures(
             tex = tex,
             showBumps = showBumps,
@@ -561,6 +582,7 @@ class GpuViewportRenderer : AutoCloseable {
                 hasEmissive = u.hasEmissive,
                 hasNormal = u.hasNormal,
             ),
+            syncLock = syncLock,
         )
     }
 
@@ -768,6 +790,7 @@ class GpuViewportRenderer : AutoCloseable {
             outlineMaskTex = 0
             outlineWidth = 0
             outlineHeight = 0
+            outlineCacheValid = false
         }
         glDeleteVertexArrays(emptyVao)
         overlays.release()

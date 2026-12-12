@@ -22,6 +22,7 @@ import androidx.compose.ui.input.pointer.isTertiaryPressed
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.math.abs
 import kotlin.math.hypot
@@ -30,6 +31,10 @@ object PointerSteps {
     const val PRIMARY: Int = 1
     const val SECONDARY: Int = 2
     const val MIDDLE: Int = 4
+
+    /** Set by desktop `PointerPace.install()` so `viewportPointerSteps` avoids adding a second full-frame delay. */
+    @Volatile
+    var externalPacerInstalled: Boolean = false
 }
 
 data class PointerPressInfo(
@@ -94,7 +99,7 @@ private class GestureTracker(private val dragThresholdPx: Float, private val cal
     var pressedButtons: Int = 0
     var dragged: Boolean = false
 
-    fun onEvent(event: PointerEvent, coalescer: PerFrameCoalescer, flushNow: () -> Unit) {
+    fun onEvent(event: PointerEvent, coalescer: PerFrameCoalescer, scheduleFlush: () -> Unit, flushNow: () -> Unit) {
         val change = event.changes.firstOrNull()
         val pos = change?.position
         val mods = event.keyboardModifiers
@@ -107,12 +112,16 @@ private class GestureTracker(private val dragThresholdPx: Float, private val cal
             }
             PointerEventType.Move, PointerEventType.Enter -> if (pos != null) {
                 handleMove(MoveInput(pos.x, pos.y, btnMask, mods, stylus), coalescer)
+                if (PointerSteps.externalPacerInstalled) flushNow() else scheduleFlush()
             }
             PointerEventType.Release -> {
                 flushNow()
                 if (pos != null) handleRelease(pos.x, pos.y, btnMask, mods.isShiftPressed, mods.isCtrlPressed)
             }
-            PointerEventType.Scroll -> if (pos != null) handleScroll(pos.x, pos.y, change.scrollDelta.y, mods, coalescer)
+            PointerEventType.Scroll -> if (pos != null) {
+                handleScroll(pos.x, pos.y, change.scrollDelta.y, mods, coalescer)
+                if (PointerSteps.externalPacerInstalled) flushNow() else scheduleFlush()
+            }
             PointerEventType.Exit -> {
                 flushNow()
                 callbacks.onExit()
@@ -227,6 +236,7 @@ fun Modifier.viewportPointerSteps(
     onExit: () -> Unit = {},
 ): Modifier = composed {
     val coalescer = remember { PerFrameCoalescer() }
+    val pendingSignal = remember { Channel<Unit>(Channel.CONFLATED) }
     val dragThresholdPx = with(LocalDensity.current) { 3.dp.toPx() }
     val currentStep by rememberUpdatedState(onStep)
     val currentClick by rememberUpdatedState(onPrimaryClick)
@@ -239,6 +249,7 @@ fun Modifier.viewportPointerSteps(
 
     LaunchedEffect(coalescer) {
         while (true) {
+            pendingSignal.receive()
             withFrameNanos {
                 coalescer.flushFrame()?.let(currentStep)
             }
@@ -262,9 +273,12 @@ fun Modifier.viewportPointerSteps(
         )
         awaitPointerEventScope {
             while (true) {
-                tracker.onEvent(awaitPointerEvent(), coalescer) {
-                    coalescer.flushFrame()?.let(currentStep)
-                }
+                tracker.onEvent(
+                    event = awaitPointerEvent(),
+                    coalescer = coalescer,
+                    scheduleFlush = { pendingSignal.trySend(Unit) },
+                    flushNow = { coalescer.flushFrame()?.let(currentStep) },
+                )
             }
         }
     }

@@ -16,9 +16,9 @@ import com.isycat.ditto3d.kernel.clearMask
 import com.isycat.ditto3d.kernel.duplicateLayer
 import com.isycat.ditto3d.kernel.exportChannelPng
 import com.isycat.ditto3d.kernel.invertMask
-import com.isycat.ditto3d.kernel.paint3dMaterialDab
+import com.isycat.ditto3d.kernel.paint3dMaterialRibbon
 import com.isycat.ditto3d.kernel.paint3dSmudge
-import com.isycat.ditto3d.kernel.paintMask3dDab
+import com.isycat.ditto3d.kernel.paintMask3dRibbon
 import com.isycat.ditto3d.kernel.paintParticleBrush
 import com.isycat.ditto3d.kernel.polygonFill3d
 import com.isycat.ditto3d.kernel.samplePbrAtWorld
@@ -26,6 +26,7 @@ import com.isycat.ditto3d.kernel.setBrushAlignment
 import com.isycat.dittomat.DittoMatRegistry
 import com.isycat.dittomat.MatAlignment
 import kotlinx.coroutines.launch
+import java.lang.foreign.ValueLayout
 import java.nio.file.Files
 import java.nio.file.Path
 
@@ -62,9 +63,84 @@ internal data class PaintDispatchSpec(
     val useEraser: Boolean,
 )
 
+internal data class PaintRibbonSpec(
+    val meshId: Long,
+    val points: List<Vec3>,
+    val triIndex: Int,
+    val baseDab: PaintDab3dParams,
+    val sym: SymmetrySettings,
+    val useEraser: Boolean,
+)
+
+internal fun Ditto3dPaintController.dispatchPaintRibbonSync(stack: DittoSceneMaterialStack, spec: PaintRibbonSpec) {
+    val brush = doc.state.paintBrush
+    when (brush.tool) {
+        PaintToolKind.Brush, PaintToolKind.Eraser -> {
+            val count = copyPointsToRibbonSeg(spec.points)
+            val matMaps = brush.materialPresetName?.let(::resolveNativeMaterialMaps)
+            val alignCode = when (brush.alignmentMode) {
+                BrushAlignmentMode.MaterialDefault ->
+                    brush.materialPresetName?.let { DittoMatRegistry.findByName(it).alignment.code }
+                        ?: MatAlignment.ModelAligned.code
+                BrushAlignmentMode.BrushAligned -> MatAlignment.BrushAligned.code
+                BrushAlignmentMode.ModelAligned -> MatAlignment.ModelAligned.code
+                BrushAlignmentMode.WorldAligned -> MatAlignment.WorldAligned.code
+                BrushAlignmentMode.Uv -> MatAlignment.Uv.code
+            }
+            stack.setBrushAlignment(alignCode)
+            val matParams = MaterialDab3dParams(
+                dab = spec.baseDab,
+                symOriginX = spec.sym.origin.x,
+                symOriginY = spec.sym.origin.y,
+                symOriginZ = spec.sym.origin.z,
+                radialCount = spec.sym.radialCount,
+                radialAxis = spec.sym.radialAxis,
+                tiling = brush.materialTiling,
+                maps = matMaps,
+            )
+            stack.paint3dMaterialRibbon(spec.meshId, ribbonPointsSeg, count, matParams)
+        }
+        PaintToolKind.MaskPaint -> {
+            val count = copyPointsToRibbonSeg(spec.points)
+            val targetLayerId = doc.activePaintLayerId ?: spec.baseDab.layerId
+            val maskParams = MaskDab3dParams(
+                layerId = targetLayerId,
+                cx = spec.baseDab.cx,
+                cy = spec.baseDab.cy,
+                cz = spec.baseDab.cz,
+                targetValue = if (brush.maskPaintWhite && !spec.useEraser) 1f else 0f,
+                radius = spec.baseDab.radius,
+                strength = spec.baseDab.strength,
+                falloff = spec.baseDab.falloff,
+                symmetryMask = spec.sym.axisMask,
+            )
+            stack.paintMask3dRibbon(spec.meshId, ribbonPointsSeg, count, maskParams)
+        }
+        else -> {
+            for (i in spec.points.indices) {
+                val pt = spec.points[i]
+                val prevPt = if (i > 0) spec.points[i - 1] else pt
+                val dab = spec.baseDab.copy(cx = pt.x, cy = pt.y, cz = pt.z, recordUndo = spec.baseDab.recordUndo && i == 0)
+                dispatchPaintToolSync(stack, PaintDispatchSpec(spec.meshId, spec.triIndex, prevPt, pt, dab, spec.sym, spec.useEraser))
+            }
+        }
+    }
+}
+
+private fun Ditto3dPaintController.copyPointsToRibbonSeg(points: List<Vec3>): Int {
+    val count = points.size.coerceAtMost(Ditto3dPaintController.MAX_RIBBON_POINTS)
+    for (i in 0 until count) {
+        val pt = points[i]
+        val base = i.toLong() * 3L
+        ribbonPointsSeg.setAtIndex(ValueLayout.JAVA_FLOAT, base, pt.x)
+        ribbonPointsSeg.setAtIndex(ValueLayout.JAVA_FLOAT, base + 1L, pt.y)
+        ribbonPointsSeg.setAtIndex(ValueLayout.JAVA_FLOAT, base + 2L, pt.z)
+    }
+    return count
+}
+
 internal fun Ditto3dPaintController.dispatchPaintToolSync(stack: DittoSceneMaterialStack, spec: PaintDispatchSpec) {
     val brush = doc.state.paintBrush
-    val targetLayerId = doc.activePaintLayerId ?: spec.dab.layerId
     when (brush.tool) {
         PaintToolKind.Smudge -> stack.paint3dSmudge(
             spec.meshId,
@@ -81,20 +157,6 @@ internal fun Ditto3dPaintController.dispatchPaintToolSync(stack: DittoSceneMater
                 falloff = spec.dab.falloff,
             ),
         )
-        PaintToolKind.MaskPaint -> stack.paintMask3dDab(
-            spec.meshId,
-            MaskDab3dParams(
-                layerId = targetLayerId,
-                cx = spec.hitPos.x,
-                cy = spec.hitPos.y,
-                cz = spec.hitPos.z,
-                targetValue = if (brush.maskPaintWhite && !spec.useEraser) 1f else 0f,
-                radius = spec.dab.radius,
-                strength = spec.dab.strength,
-                falloff = spec.dab.falloff,
-                symmetryMask = spec.sym.axisMask,
-            ),
-        )
         PaintToolKind.Particle -> paintParticleSync(stack, spec)
         PaintToolKind.PolygonFill -> stack.polygonFill3d(
             spec.meshId,
@@ -102,36 +164,8 @@ internal fun Ditto3dPaintController.dispatchPaintToolSync(stack: DittoSceneMater
             spec.dab,
             fillMode = brush.polygonFillMode.code,
         )
-        PaintToolKind.Brush, PaintToolKind.Eraser, PaintToolKind.Eyedropper -> paintMaterialBrushSync(stack, spec)
+        else -> Unit
     }
-}
-
-private fun Ditto3dPaintController.paintMaterialBrushSync(stack: DittoSceneMaterialStack, spec: PaintDispatchSpec) {
-    val brush = doc.state.paintBrush
-    val matMaps = brush.materialPresetName?.let(::resolveNativeMaterialMaps)
-    val alignCode = when (brush.alignmentMode) {
-        BrushAlignmentMode.MaterialDefault ->
-            brush.materialPresetName?.let { DittoMatRegistry.findByName(it).alignment.code }
-                ?: MatAlignment.ModelAligned.code
-        BrushAlignmentMode.BrushAligned -> MatAlignment.BrushAligned.code
-        BrushAlignmentMode.ModelAligned -> MatAlignment.ModelAligned.code
-        BrushAlignmentMode.WorldAligned -> MatAlignment.WorldAligned.code
-        BrushAlignmentMode.Uv -> MatAlignment.Uv.code
-    }
-    stack.setBrushAlignment(alignCode)
-    stack.paint3dMaterialDab(
-        spec.meshId,
-        MaterialDab3dParams(
-            dab = spec.dab,
-            symOriginX = spec.sym.origin.x,
-            symOriginY = spec.sym.origin.y,
-            symOriginZ = spec.sym.origin.z,
-            radialCount = spec.sym.radialCount,
-            radialAxis = spec.sym.radialAxis,
-            tiling = brush.materialTiling,
-            maps = matMaps,
-        ),
-    )
 }
 
 private fun Ditto3dPaintController.paintParticleSync(stack: DittoSceneMaterialStack, spec: PaintDispatchSpec) {

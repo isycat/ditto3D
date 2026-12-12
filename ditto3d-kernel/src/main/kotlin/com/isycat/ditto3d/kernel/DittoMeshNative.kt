@@ -168,6 +168,21 @@ class DittoMeshNative(libraryPath: Path) : AutoCloseable {
             ValueLayout.JAVA_FLOAT,
         ),
     )
+    val dmMeshRaycast: MethodHandle = downcall(
+        "dm_mesh_raycast",
+        FunctionDescriptor.of(
+            RAY_HIT_LAYOUT,
+            ValueLayout.ADDRESS,
+            ValueLayout.JAVA_LONG,
+            ValueLayout.JAVA_FLOAT,
+            ValueLayout.JAVA_FLOAT,
+            ValueLayout.JAVA_FLOAT,
+            ValueLayout.JAVA_FLOAT,
+            ValueLayout.JAVA_FLOAT,
+            ValueLayout.JAVA_FLOAT,
+            ValueLayout.JAVA_FLOAT,
+        ),
+    )
     val dmSelectBoxNdc: MethodHandle = downcall(
         "dm_select_box_ndc",
         FunctionDescriptor.of(
