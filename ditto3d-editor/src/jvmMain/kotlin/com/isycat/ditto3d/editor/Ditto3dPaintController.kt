@@ -121,6 +121,7 @@ internal class Ditto3dPaintController(internal val doc: Ditto3dDocument) {
         }
         for (i in points.indices) {
             val pt = points[i]
+            val prevPt = if (i > 0) points[i - 1] else pt
             val dabParams = PaintDab3dParams(
                 layerId = layerId,
                 cx = pt.x,
@@ -141,7 +142,7 @@ internal class Ditto3dPaintController(internal val doc: Ditto3dDocument) {
                 eraser = useEraser,
                 recordUndo = recordUndo && i == 0,
             )
-            dispatchPaintToolSync(stack, PaintDispatchSpec(meshId, triIndex, pt, dabParams, sym, useEraser))
+            dispatchPaintToolSync(stack, PaintDispatchSpec(meshId, triIndex, prevPt, pt, dabParams, sym, useEraser))
         }
         stack.evaluateDirty()
         return packStackTextures(meshId, stack)
@@ -258,6 +259,13 @@ internal class Ditto3dPaintController(internal val doc: Ditto3dDocument) {
         }
     }
 
+    fun releaseMesh(meshId: Long) {
+        stacks.remove(meshId)?.close()
+        reusableTextures.remove(meshId)
+        packBuffers.remove(meshId)
+        fillConfigs.keys.filter { it.first == meshId }.forEach { fillConfigs.remove(it) }
+    }
+
     fun closeAll() {
         for (stack in stacks.values) stack.close()
         stacks.clear()
@@ -290,6 +298,7 @@ internal class Ditto3dPaintController(internal val doc: Ditto3dDocument) {
             opacity = info.opacity,
             blendMode = info.blendMode,
             channelMask = info.channelMask,
+            hasMask = info.hasMask,
         )
     }
 

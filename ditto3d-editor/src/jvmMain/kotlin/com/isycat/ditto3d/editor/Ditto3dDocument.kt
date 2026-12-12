@@ -85,6 +85,7 @@ data class MaterialLayerItem(
     val opacity: Float = 1f,
     val blendMode: Int = 0,
     val channelMask: Int = 0x7F,
+    val hasMask: Boolean = false,
 )
 
 data class SkeletonBoneItem(val id: Int, val name: String, val parentId: Int)

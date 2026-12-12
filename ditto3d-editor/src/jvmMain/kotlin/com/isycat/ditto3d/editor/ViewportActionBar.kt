@@ -317,6 +317,9 @@ private fun PaintActionButtons(doc: Ditto3dDocument) {
     BarIcon(Icons.Erase, Ditto3dStrings.paintToolEraser(), selected = tool == PaintToolKind.Eraser) {
         doc.paint.updateBrush { it.copy(tool = PaintToolKind.Eraser) }
     }
+    BarIcon(Icons.Smooth, "Smudge", selected = tool == PaintToolKind.Smudge) {
+        doc.paint.updateBrush { it.copy(tool = PaintToolKind.Smudge) }
+    }
     BarIcon(Ditto3dActionIcons.polyFill, Ditto3dStrings.paintToolPolyFill(), selected = tool == PaintToolKind.PolygonFill) {
         doc.paint.updateBrush { it.copy(tool = PaintToolKind.PolygonFill) }
     }

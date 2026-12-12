@@ -358,24 +358,31 @@ private fun SculptBrushSection(doc: Ditto3dDocument) {
                 modifier = Modifier.weight(1f),
             )
         }
-    }
-    InspectorSection(title = Ditto3dStrings.sculptSectionLayers(), icon = Icons.Layers) {
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            IconButton(Icons.Plus, Ditto3dStrings.sculptLayerAdd(), size = 24.dp) {
-                Ditto3dRound2Actions.addSculptLayer(doc)
-            }
+        FieldRow("Lazy Mouse") {
+            Checkbox(prefs.lazyMouse, onChange = { on -> doc.updateBrushPrefs { it.copy(lazyMouse = on) } })
         }
-        for (layer in doc.sculptLayers) {
-            FieldRow(layer.name) {
+        if (prefs.lazyMouse) {
+            FieldRow("Stabilizer") {
                 DpiMatchedSlider(
-                    value = layer.strength,
-                    range = 0.0..2.0,
-                    onChange = { v -> Ditto3dRound2Actions.setSculptLayerStrength(doc, layer.index, v) },
+                    value = prefs.lazyMouseSmoothing,
+                    range = 0.1..0.85,
+                    onChange = { v -> doc.updateBrushPrefs { it.copy(lazyMouseSmoothing = v) } },
                     modifier = Modifier.weight(1f),
                 )
             }
         }
+        FieldRow("Topology Rake") {
+            DpiMatchedSlider(
+                value = prefs.topologyRake,
+                range = 0.0..1.0,
+                onChange = { v -> doc.updateBrushPrefs { it.copy(topologyRake = v) } },
+                modifier = Modifier.weight(1f),
+            )
+        }
     }
+    ZbrushMaskAndPolyGroupSection(doc)
+    ZbrushDeformationAndRemeshSection(doc)
+    ZbrushSculptLayersSection(doc)
     SymmetryInspectorSection(
         doc = doc,
         linkMode = prefs.symmetryLink,

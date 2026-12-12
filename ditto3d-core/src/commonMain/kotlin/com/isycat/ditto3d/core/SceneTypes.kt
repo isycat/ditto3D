@@ -214,11 +214,16 @@ data class ViewportPreferencesState(
 
 enum class SculptAlphaPreset {
     None,
+    Soft,
+    Hard,
+    Slash,
     Star,
     Rivet,
     Scales,
     Cracks,
     Bricks,
+    SkinPores,
+    Weave,
 }
 
 data class ProportionalEditState(
@@ -238,7 +243,11 @@ data class BrushPreferencesState(
     val alphaPreset: SculptAlphaPreset = SculptAlphaPreset.None,
     val pressureAffectsRadius: Boolean = true,
     val pressureAffectsStrength: Boolean = true,
-    val lazyMouseSmoothing: Float = 0.2f,
+    val lazyMouse: Boolean = false,
+    val lazyMouseSmoothing: Float = 0.55f,
+    val topologyRake: Float = 0f,
+    val cavityMaskFactor: Float = 2.5f,
+    val meshFilterStrength: Float = 0.35f,
     val strokeSpacing: Float = 0.18f,
     val frontFacesOnly: Boolean = true,
     val symmetryX: Boolean = false,
@@ -260,10 +269,80 @@ data class BrushPreferencesState(
 enum class PaintToolKind {
     Brush,
     Eraser,
+    Smudge,
     PolygonFill,
     MaskPaint,
     Eyedropper,
     Particle,
+}
+
+/** All 24 Substance Painter / Photoshop blend modes mapped 1:1 to `dittomesh` `LayerBlendMode` ordinals `0..23`. */
+enum class PaintBlendMode(val label: String) {
+    Normal("Normal"),
+    PassThrough("Pass Through"),
+    Multiply("Multiply"),
+    Divide("Divide"),
+    Add("Linear Dodge (Add)"),
+    Subtract("Subtract"),
+    Screen("Screen"),
+    Overlay("Overlay"),
+    SoftLight("Soft Light"),
+    HardLight("Hard Light"),
+    LinearLight("Linear Light"),
+    VividLight("Vivid Light"),
+    PinLight("Pin Light"),
+    ColorDodge("Color Dodge"),
+    ColorBurn("Color Burn"),
+    Darken("Darken"),
+    Lighten("Lighten"),
+    Difference("Difference"),
+    Exclusion("Exclusion"),
+    Hue("Hue"),
+    Saturation("Saturation"),
+    Color("Color"),
+    Luminosity("Luminosity"),
+    NormalCombine("Normal Combine"),
+    ;
+
+    val code: Int get() = ordinal
+
+    companion object {
+        fun fromCode(code: Int): PaintBlendMode = entries.getOrElse(code) { Normal }
+    }
+}
+
+enum class PaintAlphaPreset(val label: String) {
+    None("Soft Round (Default)"),
+    HardRound("Hard Round"),
+    Square("Square"),
+    Grunge("Grunge"),
+    Splatter("Splatter"),
+    Scratches("Scratches"),
+    Bolts("Bolts"),
+    Weave("Weave"),
+}
+
+private const val EXPORT_STANDARD_CODE = -1
+private const val EXPORT_EXR_CODE = -2
+private const val EXPORT_ORM_CODE = 0
+private const val EXPORT_MASKMAP_CODE = 1
+private const val EXPORT_GLTF_CODE = 2
+
+enum class PbrExportPreset(val label: String, val packCode: Int) {
+    StandardPbr("Standard PBR (PNG)", EXPORT_STANDARD_CODE),
+    UnrealOrm("Unreal Engine (ORM)", EXPORT_ORM_CODE),
+    UnityMaskMap("Unity HDRP/URP (MaskMap)", EXPORT_MASKMAP_CODE),
+    GltfMetallicRoughness("glTF 2.0 (MetalRough)", EXPORT_GLTF_CODE),
+    OpenExr16("OpenEXR 16-bit HDR", EXPORT_EXR_CODE),
+}
+
+enum class SmartMaterialPreset(val label: String) {
+    PaintedMetalEdgeWear("Painted Metal (Edge Wear)"),
+    WeatheredRust("Weathered Rust"),
+    WornLeather("Worn Leather"),
+    MossyStone("Mossy Stone"),
+    MuddySteel("Muddy Steel"),
+    ScratchedChrome("Scratched Chrome"),
 }
 
 enum class ParticleBrushKind {
@@ -319,6 +398,10 @@ data class PaintBrushState(
     val materialPresetName: String? = null,
     val materialTiling: Float = 1.0f,
     val alignmentMode: BrushAlignmentMode = BrushAlignmentMode.MaterialDefault,
+    val alphaPreset: PaintAlphaPreset = PaintAlphaPreset.None,
+    val angleDeg: Float = 0f,
+    val lazyMouse: Boolean = false,
+    val lazySmoothing: Float = 0.55f,
     val maskPaintWhite: Boolean = true,
     val particleKind: ParticleBrushKind = ParticleBrushKind.RainDrips,
 ) {

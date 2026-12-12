@@ -6,6 +6,7 @@ import com.isycat.ditto3d.core.GizmoMode
 import com.isycat.ditto3d.core.MacroMode
 import com.isycat.ditto3d.core.ModelToolMode
 import com.isycat.ditto3d.core.PaintToolKind
+import com.isycat.ditto3d.core.PenTabletPreferences
 import com.isycat.ditto3d.core.Ray3
 import com.isycat.ditto3d.core.ShadingMode
 import com.isycat.ditto3d.core.SymmetrySettings
@@ -24,8 +25,10 @@ import com.isycat.ditto3d.kernel.MeshMode
 import com.isycat.ditto3d.kernel.RayQuery
 import com.isycat.ditto3d.kernel.SelectionDomain
 import com.isycat.ditto3d.kernel.SelectionOp
+import com.isycat.ditto3d.kernel.TopologyRakeParams
 import com.isycat.ditto3d.kernel.selectCircleNdc
 import com.isycat.ditto3d.kernel.selectLassoNdc
+import com.isycat.ditto3d.kernel.topologyRake
 import com.isycat.ditto3d.viewport.SculptCursorState
 import com.isycat.ditto3d.viewport.ViewportDragEvent
 import com.isycat.ditto3d.viewport.ViewportHandles
@@ -33,6 +36,7 @@ import kotlinx.coroutines.launch
 import java.lang.foreign.MemorySegment
 import java.lang.foreign.ValueLayout
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicLong
 import kotlin.math.max
 import kotlin.math.min
 
@@ -80,6 +84,7 @@ internal class Ditto3dInteractionController(internal val doc: Ditto3dDocument) {
     private var hasSmoothedNorm: Boolean = false
     private var strokeIsPaint: Boolean = false
     private val strokeInFlight = AtomicBoolean(false)
+    private val strokeGen = AtomicLong(0L)
     private var pendingStroke: PendingStrokeStep? = null
 
     fun isPrimaryToolDragActive(): Boolean = strokeClaimed || sculptMeshId != null || gizmo.isActive
@@ -225,6 +230,7 @@ internal class Ditto3dInteractionController(internal val doc: Ditto3dDocument) {
         // Synchronously claim the press when hovering over the selected mesh so rapid drags never race classifyDrag into Orbit.
         strokeClaimed = doc.sculptCursor != null
         strokeInFlight.set(true)
+        val gen = strokeGen.incrementAndGet()
         pendingStroke = null
         smoothedNormX = normX
         smoothedNormY = normY
@@ -236,8 +242,8 @@ internal class Ditto3dInteractionController(internal val doc: Ditto3dDocument) {
                         RayQuery(ray.origin.x, ray.origin.y, ray.origin.z, ray.direction.x, ray.direction.y, ray.direction.z),
                     )
                 }?.takeIf { it.meshId in allowedIds }
-                if (hit == null) {
-                    strokeClaimed = false
+                if (hit == null || strokeGen.get() != gen) {
+                    if (strokeGen.get() == gen) strokeClaimed = false
                     return@launch
                 }
                 val targetId = hit.meshId
@@ -257,7 +263,7 @@ internal class Ditto3dInteractionController(internal val doc: Ditto3dDocument) {
                 applyInitialSculptDab(targetId, brush, prefs, ctrl, hitPos)
             } finally {
                 strokeInFlight.set(false)
-                drainPendingStroke()
+                if (strokeGen.get() == gen) drainPendingStroke()
             }
         }
     }
@@ -265,13 +271,9 @@ internal class Ditto3dInteractionController(internal val doc: Ditto3dDocument) {
     private suspend fun applyInitialPaintDab(targetId: Long, hitPos: Vec3, triIndex: Int) {
         val isPick = doc.state.paintBrush.tool == PaintToolKind.Eyedropper
         doc.sculptCursor = SculptCursorState(hitPos, strokeNormal, doc.state.paintBrush.radius, stroking = true)
-        val (tex, srv) = doc.actor.runOnKernel { scene ->
+        val tex = doc.actor.runOnKernel { scene ->
             if (!isPick) doc.paint.beginPaintStrokeSync(scene, targetId)
-            val painted = doc.paint.paintAtSync(scene, targetId, hitPos, triIndex, recordUndo = !isPick)
-            painted to scene.surface.syncSurfaceRenderView(targetId)
-        }
-        doc.directMeshInputs = doc.directMeshInputs.map { input ->
-            if (input.id == targetId) input.copy(surfaceView = srv, materialTextures = listOf(tex)) else input
+            doc.paint.paintAtSync(scene, targetId, hitPos, triIndex, recordUndo = !isPick)
         }
         doc.attachMeshTexture(targetId, tex)
         if (doc.materialLayers.isEmpty()) doc.paint.syncActiveMeshLayers()
@@ -305,7 +307,12 @@ internal class Ditto3dInteractionController(internal val doc: Ditto3dDocument) {
 
     private fun queueBrushDrag(event: ViewportDragEvent, paintMode: Boolean) {
         if (sculptMeshId == null && !strokeClaimed) return
-        val smooth = Ditto3dPreferencesPages.penPrefs.strokeSmoothing.coerceIn(0f, MAX_STROKE_SMOOTH)
+        val lazySmooth = when {
+            paintMode && doc.state.paintBrush.lazyMouse -> doc.state.paintBrush.lazySmoothing
+            !paintMode && doc.state.brushPrefs.lazyMouse -> doc.state.brushPrefs.lazyMouseSmoothing
+            else -> 0f
+        }
+        val smooth = max(Ditto3dPreferencesPages.penPrefs.strokeSmoothing, lazySmooth).coerceIn(0f, MAX_STROKE_SMOOTH)
         val nx: Float
         val ny: Float
         if (hasSmoothedNorm && smooth > MIN_SMOOTH_THRESHOLD) {
@@ -367,7 +374,9 @@ internal class Ditto3dInteractionController(internal val doc: Ditto3dDocument) {
             val hitPos = Vec3(hit.hit.posX, hit.hit.posY, hit.hit.posZ)
             val dist = (hitPos - prevDab).length()
             if (dist < minDist) return@runOnKernel null
-            val ribbonSteps = if (brush.tool in setOf(PaintToolKind.Brush, PaintToolKind.Eraser, PaintToolKind.MaskPaint)) {
+            val ribbonSteps = if (brush.tool in
+                setOf(PaintToolKind.Brush, PaintToolKind.Eraser, PaintToolKind.MaskPaint, PaintToolKind.Smudge)
+            ) {
                 (dist / minDist).toInt().coerceIn(1, MAX_PAINT_RIBBON_STEPS)
             } else {
                 1
@@ -403,14 +412,16 @@ internal class Ditto3dInteractionController(internal val doc: Ditto3dDocument) {
         doc.attachMeshTexture(activeId, tex)
     }
 
+    private fun resolveEffectiveSculptBrush(step: PendingStrokeStep, pen: PenTabletPreferences): BrushKind = when {
+        step.shift -> BrushKind.Smooth
+        step.isEraser && pen.autoSwitchEraser -> BrushKind.Smooth
+        else -> doc.activeBrush
+    }
+
     private suspend fun stepSculptDrag(activeId: Long, ray: Ray3, step: PendingStrokeStep) {
         val prefs = doc.state.brushPrefs
         val pen = Ditto3dPreferencesPages.penPrefs
-        val brush = when {
-            step.shift -> BrushKind.Smooth
-            step.isEraser && pen.autoSwitchEraser -> BrushKind.Smooth
-            else -> doc.activeBrush
-        }
+        val brush = resolveEffectiveSculptBrush(step, pen)
         val grabLike = isGrabLikeBrush(brush)
         val grabTarget = if (grabLike) {
             ViewportHandles.intersectPlane(ray.origin, ray.direction, strokeStartPos, doc.camera.facing()) ?: return
@@ -430,15 +441,13 @@ internal class Ditto3dInteractionController(internal val doc: Ditto3dDocument) {
                 ?: return@runOnKernel null
             if ((targetPos - prevDab).length() < minStep) return@runOnKernel null
             val dabPt = DabPoint(targetPos.x, targetPos.y, targetPos.z, nextNorm.x, nextNorm.y, nextNorm.z)
-            var nextDyn = prevDyn
-            if (prefs.dyntopoEnabled && !grabLike) {
-                val dynStep = max(effectiveRadius * DYNTOPO_STEP_RATIO, prefs.dyntopoDetailSize)
-                if ((targetPos - prevDyn).length() >= dynStep) {
-                    nextDyn = targetPos
-                    refineSculptRegion(scene, activeId, DyntopoRefineSpec(dabPt, effectiveRadius, prefs.dyntopoDetailSize, sym))
-                }
+            val nextDyn = if (prefs.dyntopoEnabled && !grabLike) {
+                maybeRefineDyntopo(scene, activeId, prevDyn, DyntopoRefineSpec(dabPt, effectiveRadius, prefs.dyntopoDetailSize, sym))
+            } else {
+                prevDyn
             }
             scene.sculpt.strokeTo(activeId, dabPt, params, spacingRatio = prefs.strokeSpacing)
+            if (!grabLike) applyOptionalTopologyRake(scene, activeId, prevDab, targetPos, effectiveRadius)
             SculptStepOutput(targetPos, nextNorm, nextDyn, scene.surface.syncSurfaceRenderView(activeId))
         } ?: return
         lastDabPos = result.pos
@@ -449,6 +458,33 @@ internal class Ditto3dInteractionController(internal val doc: Ditto3dDocument) {
             if (input.id == activeId) input.copy(surfaceView = result.surfaceView) else input
         }
         doc.requestFastRender()
+    }
+
+    private fun maybeRefineDyntopo(scene: DittoScene, activeId: Long, prevDyn: Vec3, spec: DyntopoRefineSpec): Vec3 {
+        val targetPos = Vec3(spec.dabPt.cx, spec.dabPt.cy, spec.dabPt.cz)
+        val dynStep = max(spec.radius * DYNTOPO_STEP_RATIO, spec.detailSize)
+        if ((targetPos - prevDyn).length() < dynStep) return prevDyn
+        refineSculptRegion(scene, activeId, spec)
+        return targetPos
+    }
+
+    private fun applyOptionalTopologyRake(scene: DittoScene, activeId: Long, prevDab: Vec3, targetPos: Vec3, effectiveRadius: Float) {
+        val strength = doc.state.brushPrefs.topologyRake
+        if (strength <= MIN_RAKE_STRENGTH) return
+        val move = targetPos - prevDab
+        scene.sculpt.topologyRake(
+            activeId,
+            TopologyRakeParams(
+                cx = targetPos.x,
+                cy = targetPos.y,
+                cz = targetPos.z,
+                dx = move.x,
+                dy = move.y,
+                dz = move.z,
+                radius = effectiveRadius,
+                strength = strength,
+            ),
+        )
     }
 
     private class SculptStepOutput(
@@ -480,6 +516,7 @@ internal class Ditto3dInteractionController(internal val doc: Ditto3dDocument) {
     }
 
     private fun finishBrushStroke() {
+        strokeGen.incrementAndGet()
         val targetId = sculptMeshId ?: return
         val wasPaint = strokeIsPaint
         val label = if (wasPaint) "Paint Stroke" else "Sculpt ${doc.activeBrush.name}"
@@ -526,6 +563,7 @@ internal class Ditto3dInteractionController(internal val doc: Ditto3dDocument) {
         const val DYNTOPO_STEP_RATIO = 0.25f
         const val MAX_STROKE_SMOOTH = 0.85f
         const val MIN_SMOOTH_THRESHOLD = 0.01f
+        const val MIN_RAKE_STRENGTH = 0.01f
         const val MAX_PAINT_RIBBON_STEPS = 10
     }
 }

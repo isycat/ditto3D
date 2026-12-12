@@ -2,6 +2,7 @@ package com.isycat.ditto3d.editor
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.hoverable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -35,9 +36,13 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
 import com.isycat.ditto3d.core.BrushAlignmentMode
 import com.isycat.ditto3d.core.FillProjectionKind
+import com.isycat.ditto3d.core.PaintAlphaPreset
+import com.isycat.ditto3d.core.PaintBlendMode
 import com.isycat.ditto3d.core.PaintBrushState
 import com.isycat.ditto3d.core.PaintToolKind
 import com.isycat.ditto3d.core.ParticleBrushKind
+import com.isycat.ditto3d.core.PbrExportPreset
+import com.isycat.ditto3d.core.SmartMaterialPreset
 import com.isycat.ditto3d.core.SymmetryLinkMode
 import com.isycat.ditto3d.i18n.Ditto3dStrings
 import com.isycat.ditto3d.kernel.FalloffCurve
@@ -65,7 +70,6 @@ import toolkit.ui.rememberHover
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
-private val BLEND_MODE_NAMES = listOf("Normal", "Multiply", "Screen", "Overlay", "Add")
 private const val FILTER_CLEAR = -1
 private const val FILTER_LEVELS = 0
 private const val FILTER_HSL = 1
@@ -108,109 +112,21 @@ internal fun PaintStudioSections(doc: Ditto3dDocument) {
 @Composable
 private fun PaintLayersSection(doc: Ditto3dDocument) {
     var newChannelName by remember { mutableStateOf("") }
-    var maskMenuOpen by remember { mutableStateOf(false) }
-    var filterMenuOpen by remember { mutableStateOf(false) }
-    var exportMenuOpen by remember { mutableStateOf(false) }
     val selectedLayer = doc.materialLayers.firstOrNull { it.id == doc.activePaintLayerId }
 
     Column(
         modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 4.dp),
         verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
-        Row(
-            modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp),
-            horizontalArrangement = Arrangement.spacedBy(4.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            IconButton(Icons.Plus, Ditto3dStrings.paintAddFill(), size = 24.dp) { doc.paint.addFillLayer() }
-            IconButton(Icons.Paint, Ditto3dStrings.paintAddPaint(), size = 24.dp) { doc.paint.addPaintLayer() }
-            Box {
-                IconButton(
-                    Icons.Filter,
-                    Ditto3dStrings.paintToolMask(),
-                    size = 24.dp,
-                    selected = maskMenuOpen,
-                    enabled = selectedLayer != null,
-                ) { maskMenuOpen = true }
-                if (maskMenuOpen && selectedLayer != null) {
-                    ActionBarPopupMenu(
-                        onDismiss = { maskMenuOpen = false },
-                        items = listOf(
-                            MenuItem(Ditto3dStrings.paintMaskWhite()) { doc.paint.addMaskFill(selectedLayer.id, white = true) },
-                            MenuItem(Ditto3dStrings.paintMaskBlack()) { doc.paint.addMaskFill(selectedLayer.id, white = false) },
-                            MenuItem.SEPARATOR,
-                            MenuItem(Ditto3dStrings.paintAddCurvatureMask()) { doc.paint.addSmartMask(selectedLayer.id, "curvature") },
-                            MenuItem(Ditto3dStrings.paintAddAoMask()) { doc.paint.addSmartMask(selectedLayer.id, "ao") },
-                            MenuItem(Ditto3dStrings.paintMaskNoise()) { Ditto3dRound3Actions.addNoiseMask(doc, selectedLayer.id) },
-                            MenuItem.SEPARATOR,
-                            MenuItem(Ditto3dStrings.paintMaskInvert()) { doc.paint.invertLayerMask(selectedLayer.id) },
-                            MenuItem(Ditto3dStrings.paintMaskClear()) { doc.paint.clearLayerMask(selectedLayer.id) },
-                        ),
-                    )
-                }
-            }
-            Box {
-                IconButton(
-                    Icons.Smooth,
-                    Ditto3dStrings.paintLayerFilters(),
-                    size = 24.dp,
-                    selected = filterMenuOpen,
-                    enabled = selectedLayer != null,
-                ) { filterMenuOpen = true }
-                if (filterMenuOpen && selectedLayer != null) {
-                    ActionBarPopupMenu(
-                        onDismiss = { filterMenuOpen = false },
-                        items = listOf(
-                            MenuItem(Ditto3dStrings.paintFilterLevels()) {
-                                Ditto3dRound3Actions.applyLayerFilter(doc, selectedLayer.id, FILTER_LEVELS)
-                            },
-                            MenuItem(Ditto3dStrings.paintFilterHsl()) {
-                                Ditto3dRound3Actions.applyLayerFilter(doc, selectedLayer.id, FILTER_HSL)
-                            },
-                            MenuItem(Ditto3dStrings.paintFilterBlur()) {
-                                Ditto3dRound3Actions.applyLayerFilter(doc, selectedLayer.id, FILTER_BLUR)
-                            },
-                            MenuItem(Ditto3dStrings.paintFilterSharpen()) {
-                                Ditto3dRound3Actions.applyLayerFilter(doc, selectedLayer.id, FILTER_SHARPEN)
-                            },
-                            MenuItem(Ditto3dStrings.paintFilterInvert()) {
-                                Ditto3dRound3Actions.applyLayerFilter(doc, selectedLayer.id, FILTER_INVERT)
-                            },
-                            MenuItem.SEPARATOR,
-                            MenuItem(Ditto3dStrings.paintFilterClear()) {
-                                Ditto3dRound3Actions.applyLayerFilter(doc, selectedLayer.id, FILTER_CLEAR)
-                            },
-                        ),
-                    )
-                }
-            }
-            IconButton(Icons.Duplicate, Ditto3dStrings.paintLayerDuplicate(), size = 24.dp, enabled = selectedLayer != null) {
-                selectedLayer?.let { doc.paint.duplicateActiveLayer(it.id) }
-            }
-            IconButton(Icons.Tools, Ditto3dStrings.materialBakeMaps(), size = 24.dp) { doc.studio.bakeMaterialMaps() }
-            Box {
-                IconButton(Icons.Link, Ditto3dStrings.paintExportMaps(), size = 24.dp, selected = exportMenuOpen) {
-                    exportMenuOpen = true
-                }
-                if (exportMenuOpen) {
-                    ActionBarPopupMenu(
-                        onDismiss = { exportMenuOpen = false },
-                        items = listOf(
-                            MenuItem(Ditto3dStrings.paintExportPng()) { doc.paint.exportPbrMaps() },
-                            MenuItem(Ditto3dStrings.paintExportExr()) { Ditto3dRound2Actions.exportPbrExr(doc) },
-                        ),
-                    )
-                }
-            }
-        }
+        PaintLayersToolbar(doc = doc, selectedLayer = selectedLayer)
         PaintLayerList(doc = doc, layers = doc.materialLayers)
         if (selectedLayer != null) {
             FieldRow(Ditto3dStrings.paintBlendMode()) {
                 DittoDropdown(
-                    selected = selectedLayer.blendMode.coerceIn(0, BLEND_MODE_NAMES.lastIndex),
-                    options = BLEND_MODE_NAMES.indices.toList(),
-                    label = { BLEND_MODE_NAMES[it] },
-                    onSelect = { mode -> doc.paint.updateLayerProps(selectedLayer.id, selectedLayer.opacity, mode) },
+                    selected = PaintBlendMode.fromCode(selectedLayer.blendMode),
+                    options = PaintBlendMode.entries,
+                    label = { it.label },
+                    onSelect = { mode -> doc.paint.updateLayerProps(selectedLayer.id, selectedLayer.opacity, mode.code) },
                     modifier = Modifier.weight(1f),
                 )
             }
@@ -490,6 +406,9 @@ private fun PaintLayerRow(
                 onClick = { doc.paint.toggleLayerVisible(layer.id) },
             )
             PaintLayerSwatch(doc, layer)
+            if (layer.hasMask) {
+                PaintLayerMaskThumbnail(doc, layer, selected)
+            }
             Label(layer.name, color = if (layer.visible) colors.text else colors.textMuted, modifier = Modifier.weight(1f))
             Label(layer.kind, style = LocalType.current.small, color = colors.textMuted)
         }
@@ -502,6 +421,129 @@ private fun PaintLayerRow(
             )
         }
     }
+}
+
+@Composable
+private fun PaintLayersToolbar(doc: Ditto3dDocument, selectedLayer: MaterialLayerItem?) {
+    var maskMenuOpen by remember { mutableStateOf(false) }
+    var filterMenuOpen by remember { mutableStateOf(false) }
+    var smartMatMenuOpen by remember { mutableStateOf(false) }
+    var exportMenuOpen by remember { mutableStateOf(false) }
+
+    Row(
+        modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp),
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        IconButton(Icons.Plus, Ditto3dStrings.paintAddFill(), size = 24.dp) { doc.paint.addFillLayer() }
+        IconButton(Icons.Paint, Ditto3dStrings.paintAddPaint(), size = 24.dp) { doc.paint.addPaintLayer() }
+        Box {
+            IconButton(Icons.Layers, "Smart Materials", size = 24.dp, selected = smartMatMenuOpen) {
+                smartMatMenuOpen = true
+            }
+            if (smartMatMenuOpen) {
+                ActionBarPopupMenu(
+                    onDismiss = { smartMatMenuOpen = false },
+                    items = SmartMaterialPreset.entries.map { preset ->
+                        MenuItem(preset.label) { Ditto3dSubstanceParity.applySmartMaterial(doc, preset) }
+                    },
+                )
+            }
+        }
+        Box {
+            IconButton(
+                Icons.Filter,
+                Ditto3dStrings.paintToolMask(),
+                size = 24.dp,
+                selected = maskMenuOpen,
+                enabled = selectedLayer != null,
+            ) { maskMenuOpen = true }
+            if (maskMenuOpen && selectedLayer != null) {
+                ActionBarPopupMenu(
+                    onDismiss = { maskMenuOpen = false },
+                    items = paintMaskMenuItems(doc, selectedLayer.id),
+                )
+            }
+        }
+        Box {
+            IconButton(
+                Icons.Smooth,
+                Ditto3dStrings.paintLayerFilters(),
+                size = 24.dp,
+                selected = filterMenuOpen,
+                enabled = selectedLayer != null,
+            ) { filterMenuOpen = true }
+            if (filterMenuOpen && selectedLayer != null) {
+                ActionBarPopupMenu(
+                    onDismiss = { filterMenuOpen = false },
+                    items = paintFilterMenuItems(doc, selectedLayer.id),
+                )
+            }
+        }
+        IconButton(Icons.Duplicate, Ditto3dStrings.paintLayerDuplicate(), size = 24.dp, enabled = selectedLayer != null) {
+            selectedLayer?.let { doc.paint.duplicateActiveLayer(it.id) }
+        }
+        IconButton(Icons.Tools, Ditto3dStrings.materialBakeMaps(), size = 24.dp) { doc.studio.bakeMaterialMaps() }
+        Box {
+            IconButton(Icons.Link, Ditto3dStrings.paintExportMaps(), size = 24.dp, selected = exportMenuOpen) {
+                exportMenuOpen = true
+            }
+            if (exportMenuOpen) {
+                ActionBarPopupMenu(
+                    onDismiss = { exportMenuOpen = false },
+                    items = PbrExportPreset.entries.map { preset ->
+                        MenuItem(preset.label) { Ditto3dSubstanceParity.exportWithPreset(doc, preset) }
+                    },
+                )
+            }
+        }
+    }
+}
+
+private fun paintMaskMenuItems(doc: Ditto3dDocument, layerId: Int): List<MenuItem> = listOf(
+    MenuItem(Ditto3dStrings.paintMaskWhite()) { doc.paint.addMaskFill(layerId, white = true) },
+    MenuItem(Ditto3dStrings.paintMaskBlack()) { doc.paint.addMaskFill(layerId, white = false) },
+    MenuItem.SEPARATOR,
+    MenuItem(Ditto3dStrings.paintAddCurvatureMask()) { doc.paint.addSmartMask(layerId, "curvature") },
+    MenuItem(Ditto3dStrings.paintAddAoMask()) { doc.paint.addSmartMask(layerId, "ao") },
+    MenuItem("Top-Down Mask (World Normal)") { Ditto3dSubstanceParity.addWorldNormalMask(doc, layerId) },
+    MenuItem("Ground-Up Mask (Position)") { Ditto3dSubstanceParity.addPositionMask(doc, layerId) },
+    MenuItem(Ditto3dStrings.paintMaskNoise()) { Ditto3dRound3Actions.addNoiseMask(doc, layerId) },
+    MenuItem.SEPARATOR,
+    MenuItem(Ditto3dStrings.paintMaskInvert()) { doc.paint.invertLayerMask(layerId) },
+    MenuItem(Ditto3dStrings.paintMaskClear()) { doc.paint.clearLayerMask(layerId) },
+)
+
+private fun paintFilterMenuItems(doc: Ditto3dDocument, layerId: Int): List<MenuItem> = listOf(
+    MenuItem(Ditto3dStrings.paintFilterLevels()) { Ditto3dRound3Actions.applyLayerFilter(doc, layerId, FILTER_LEVELS) },
+    MenuItem(Ditto3dStrings.paintFilterHsl()) { Ditto3dRound3Actions.applyLayerFilter(doc, layerId, FILTER_HSL) },
+    MenuItem(Ditto3dStrings.paintFilterBlur()) { Ditto3dRound3Actions.applyLayerFilter(doc, layerId, FILTER_BLUR) },
+    MenuItem(Ditto3dStrings.paintFilterSharpen()) { Ditto3dRound3Actions.applyLayerFilter(doc, layerId, FILTER_SHARPEN) },
+    MenuItem(Ditto3dStrings.paintFilterInvert()) { Ditto3dRound3Actions.applyLayerFilter(doc, layerId, FILTER_INVERT) },
+    MenuItem.SEPARATOR,
+    MenuItem(Ditto3dStrings.paintFilterClear()) { Ditto3dRound3Actions.applyLayerFilter(doc, layerId, FILTER_CLEAR) },
+)
+
+@Composable
+private fun PaintLayerMaskThumbnail(doc: Ditto3dDocument, layer: MaterialLayerItem, layerSelected: Boolean) {
+    val colors = LocalColors.current
+    val editingMask = layerSelected && doc.state.paintBrush.tool == PaintToolKind.MaskPaint
+    Box(
+        modifier = Modifier
+            .size(14.dp)
+            .clip(RoundedCornerShape(3.dp))
+            .background(Color(0xFFD8D8E0))
+            .border(
+                width = if (editingMask) 1.5.dp else 1.dp,
+                color = if (editingMask) colors.accent else colors.borderStrong,
+                shape = RoundedCornerShape(3.dp),
+            )
+            .pointerHoverIcon(PointerIcon.Hand)
+            .clickable {
+                doc.activePaintLayerId = layer.id
+                doc.paint.updateBrush { it.copy(tool = PaintToolKind.MaskPaint) }
+            },
+    )
 }
 
 private fun paintLayerContextMenuItems(
@@ -517,36 +559,9 @@ private fun paintLayerContextMenuItems(
         },
     )
     add(MenuItem(Ditto3dStrings.paintLayerDuplicate()) { doc.paint.duplicateActiveLayer(layer.id) })
-    add(
-        MenuItem(
-            label = Ditto3dStrings.paintToolMask(),
-            children = listOf(
-                MenuItem(Ditto3dStrings.paintMaskWhite()) { doc.paint.addMaskFill(layer.id, white = true) },
-                MenuItem(Ditto3dStrings.paintMaskBlack()) { doc.paint.addMaskFill(layer.id, white = false) },
-                MenuItem.SEPARATOR,
-                MenuItem(Ditto3dStrings.paintAddCurvatureMask()) { doc.paint.addSmartMask(layer.id, "curvature") },
-                MenuItem(Ditto3dStrings.paintAddAoMask()) { doc.paint.addSmartMask(layer.id, "ao") },
-                MenuItem(Ditto3dStrings.paintMaskNoise()) { Ditto3dRound3Actions.addNoiseMask(doc, layer.id) },
-                MenuItem.SEPARATOR,
-                MenuItem(Ditto3dStrings.paintMaskInvert()) { doc.paint.invertLayerMask(layer.id) },
-                MenuItem(Ditto3dStrings.paintMaskClear()) { doc.paint.clearLayerMask(layer.id) },
-            ),
-        ),
-    )
-    add(
-        MenuItem(
-            label = Ditto3dStrings.paintLayerFilters(),
-            children = listOf(
-                MenuItem(Ditto3dStrings.paintFilterLevels()) { Ditto3dRound3Actions.applyLayerFilter(doc, layer.id, FILTER_LEVELS) },
-                MenuItem(Ditto3dStrings.paintFilterHsl()) { Ditto3dRound3Actions.applyLayerFilter(doc, layer.id, FILTER_HSL) },
-                MenuItem(Ditto3dStrings.paintFilterBlur()) { Ditto3dRound3Actions.applyLayerFilter(doc, layer.id, FILTER_BLUR) },
-                MenuItem(Ditto3dStrings.paintFilterSharpen()) { Ditto3dRound3Actions.applyLayerFilter(doc, layer.id, FILTER_SHARPEN) },
-                MenuItem(Ditto3dStrings.paintFilterInvert()) { Ditto3dRound3Actions.applyLayerFilter(doc, layer.id, FILTER_INVERT) },
-                MenuItem.SEPARATOR,
-                MenuItem(Ditto3dStrings.paintFilterClear()) { Ditto3dRound3Actions.applyLayerFilter(doc, layer.id, FILTER_CLEAR) },
-            ),
-        ),
-    )
+    add(MenuItem("Add Anchor Point") { Ditto3dSubstanceParity.tagAnchorPoint(doc, layer.id, layer.name) })
+    add(MenuItem(label = Ditto3dStrings.paintToolMask(), children = paintMaskMenuItems(doc, layer.id)))
+    add(MenuItem(label = Ditto3dStrings.paintLayerFilters(), children = paintFilterMenuItems(doc, layer.id)))
     if (canMoveUp || canMoveDown) add(MenuItem.SEPARATOR)
     if (canMoveUp) add(MenuItem("Move Up") { doc.paint.moveLayer(stackIndex, stackIndex + 1) })
     if (canMoveDown) add(MenuItem("Move Down") { doc.paint.moveLayer(stackIndex, stackIndex - 1) })
@@ -631,6 +646,40 @@ private fun PaintBrushSection(doc: Ditto3dDocument) {
         }
         FieldRow(Ditto3dStrings.brushSpacing()) {
             DpiMatchedSlider(brush.spacing, 0.04..0.60, { v -> doc.paint.updateBrush { it.copy(spacing = v) } }, Modifier.weight(1f))
+        }
+        FieldRow("Alpha") {
+            DittoDropdown(
+                selected = brush.alphaPreset,
+                options = PaintAlphaPreset.entries,
+                label = { it.label },
+                onSelect = { preset -> Ditto3dSubstanceParity.applyPaintAlpha(doc, preset) },
+                modifier = Modifier.weight(1f),
+            )
+        }
+        if (brush.alphaPreset != PaintAlphaPreset.None) {
+            FieldRow("Angle") {
+                DpiMatchedSlider(
+                    value = brush.angleDeg,
+                    range = 0.0..360.0,
+                    onChange = { deg -> Ditto3dSubstanceParity.applyPaintAlpha(doc, brush.alphaPreset, deg) },
+                    modifier = Modifier.weight(1f),
+                    decimals = 0,
+                    suffix = "°",
+                )
+            }
+        }
+        FieldRow("Lazy Mouse") {
+            Checkbox(brush.lazyMouse, onChange = { on -> doc.paint.updateBrush { it.copy(lazyMouse = on) } })
+        }
+        if (brush.lazyMouse) {
+            FieldRow("Stabilizer") {
+                DpiMatchedSlider(
+                    value = brush.lazySmoothing,
+                    range = 0.1..0.85,
+                    onChange = { v -> doc.paint.updateBrush { it.copy(lazySmoothing = v) } },
+                    modifier = Modifier.weight(1f),
+                )
+            }
         }
         FieldRow(Ditto3dStrings.brushFrontFaces()) {
             Checkbox(brush.frontFacesOnly, onChange = { on -> doc.paint.updateBrush { it.copy(frontFacesOnly = on) } })

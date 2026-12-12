@@ -90,14 +90,16 @@ fun DittoSceneMaterialStack.listLayers(): List<NativeMaterialLayerInfo> = Arena.
         } else {
             "Layer ${idx + 1}"
         }
+        val id = outId.get(ValueLayout.JAVA_INT, 0L)
         NativeMaterialLayerInfo(
-            id = outId.get(ValueLayout.JAVA_INT, 0L),
+            id = id,
             kind = outKind.get(ValueLayout.JAVA_INT, 0L),
             visible = outVis.get(ValueLayout.JAVA_INT, 0L) != 0,
             opacity = outOp.get(ValueLayout.JAVA_FLOAT, 0L),
             blendMode = outBlend.get(ValueLayout.JAVA_INT, 0L),
             name = name,
             channelMask = outCh.get(ValueLayout.JAVA_INT, 0L),
+            hasMask = hasMask(id),
         )
     }
 }
