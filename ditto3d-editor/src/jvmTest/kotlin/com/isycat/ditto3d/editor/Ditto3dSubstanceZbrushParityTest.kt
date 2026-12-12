@@ -61,6 +61,7 @@ import com.isycat.ditto3d.kernel.selectLassoNdc
 import com.isycat.ditto3d.kernel.setActiveFaceGroup
 import com.isycat.ditto3d.kernel.setAnchorName
 import com.isycat.ditto3d.kernel.setBrushAlpha
+import com.isycat.ditto3d.kernel.setBrushEmissive
 import com.isycat.ditto3d.kernel.setLayerProps
 import com.isycat.ditto3d.kernel.setLayerUvTransform
 import com.isycat.ditto3d.kernel.setSculptLayerMuted
@@ -268,10 +269,20 @@ class Ditto3dSubstanceZbrushParityTest {
                 assertTrue(stack.polygonFill3d(meshId, seedTri = 0, p = polyDab, fillMode = PolygonFillModeKind.FaceGroup.code) > 0)
                 val dab2d = Paint2dUdimDabParams(pl, 1.5f, 0.5f, 0x1F, 0.2f, 0.4f, 0.9f, 0f, 0.4f, 0.7f, 0.08f, 0.9f)
                 assertTrue(stack.paint2dUdimDab(dab2d) > 0)
+                assertTrue(stack.setBrushEmissive(1f, 0.5f, 0.1f))
                 assertTrue(stack.beginPaintStroke(pl))
-                val dab3d = MaterialDab3dParams(PaintDab3dParams(pl, cx = 0f, cy = 1f, cz = 0f, radius = 0.6f, strength = 0.9f))
+                val dab3d = MaterialDab3dParams(
+                    PaintDab3dParams(pl, cx = 0f, cy = 1f, cz = 0f, radius = 0.6f, strength = 0.9f, channelMask = 0x4F),
+                )
                 assertTrue(stack.paint3dMaterialDab(meshId, dab3d) > 0)
                 assertTrue(stack.endPaintStroke())
+                val emPixels = stack.packChannelRgba8(channelId = 5, srgb = true)
+                assertTrue(
+                    emPixels.indices.step(4).any { i ->
+                        (emPixels[i].toInt() and 0xFF) > 10
+                    },
+                    "Emissive brush dab must paint non-black emissive pixels",
+                )
                 assertEquals(1, stack.strokeCount())
                 assertTrue(stack.reprojectStrokes(ReprojectStrokesParams(meshId, 256, 256, cols, rows)) >= 1)
                 assertEquals(512, stack.width)

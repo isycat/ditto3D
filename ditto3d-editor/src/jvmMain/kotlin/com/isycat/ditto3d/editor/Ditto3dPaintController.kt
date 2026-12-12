@@ -22,6 +22,7 @@ import com.isycat.ditto3d.kernel.detectUdimGrid
 import com.isycat.ditto3d.kernel.listLayers
 import com.isycat.ditto3d.kernel.moveLayer
 import com.isycat.ditto3d.kernel.removeLayer
+import com.isycat.ditto3d.kernel.setBrushEmissive
 import com.isycat.ditto3d.kernel.setFillPbrMaps
 import com.isycat.ditto3d.kernel.setFillValues
 import com.isycat.ditto3d.kernel.setLayerProps
@@ -124,6 +125,8 @@ internal class Ditto3dPaintController(internal val doc: Ditto3dDocument) {
             points.lastOrNull()?.let { pickSurfaceMaterialSync(stack, meshId, it) }
             return packStackTextures(meshId, stack)
         }
+        val emMul = if (brush.paintEmissive) brush.emissiveStrength else 0f
+        stack.setBrushEmissive(brush.emissiveR * emMul, brush.emissiveG * emMul, brush.emissiveB * emMul)
         for (i in points.indices) {
             val pt = points[i]
             val prevPt = if (i > 0) points[i - 1] else pt
@@ -395,6 +398,9 @@ internal fun Ditto3dPaintController.updateFillLayer(layerId: Int, transform: (Fi
                     metallic = next.metallic,
                     roughness = next.roughness,
                     height = next.height,
+                    emissiveR = next.emissiveR * next.emissiveStrength,
+                    emissiveG = next.emissiveG * next.emissiveStrength,
+                    emissiveB = next.emissiveB * next.emissiveStrength,
                 ),
             )
         }

@@ -339,6 +339,20 @@ private fun FillLayerPropertiesSection(doc: Ditto3dDocument, layerId: Int) {
                     doc.paint.updateFillLayer(layerId) { it.copy(height = v) }
                 }, Modifier.weight(1f))
             }
+            HsvColorFieldRow(
+                label = Ditto3dStrings.channelEmissive(),
+                r = cfg.emissiveR,
+                g = cfg.emissiveG,
+                b = cfg.emissiveB,
+                onChange = { r, g, b ->
+                    doc.paint.updateFillLayer(layerId) { it.copy(emissiveR = r, emissiveG = g, emissiveB = b) }
+                },
+            )
+            FieldRow("Glow") {
+                DpiMatchedSlider(cfg.emissiveStrength, 0.0..4.0, { v ->
+                    doc.paint.updateFillLayer(layerId) { it.copy(emissiveStrength = v) }
+                }, Modifier.weight(1f))
+            }
         }
     }
 }
@@ -833,6 +847,25 @@ private fun PaintBrushSection(doc: Ditto3dDocument) {
         FieldRow(Ditto3dStrings.channelHeight()) {
             DpiMatchedSlider(brush.height, -1.0..1.0, { v -> doc.paint.updateBrush { it.copy(height = v) } }, Modifier.weight(1f))
         }
+        if (brush.paintEmissive) {
+            HsvColorFieldRow(
+                label = Ditto3dStrings.channelEmissive(),
+                r = brush.emissiveR,
+                g = brush.emissiveG,
+                b = brush.emissiveB,
+                onChange = { r, g, b ->
+                    doc.paint.updateBrush { it.copy(paintEmissive = true, emissiveR = r, emissiveG = g, emissiveB = b) }
+                },
+            )
+            FieldRow("Glow") {
+                DpiMatchedSlider(
+                    brush.emissiveStrength,
+                    0.0..4.0,
+                    { v -> doc.paint.updateBrush { it.copy(paintEmissive = true, emissiveStrength = v) } },
+                    Modifier.weight(1f),
+                )
+            }
+        }
         Column(Modifier.fillMaxWidth().padding(vertical = 2.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Label(Ditto3dStrings.paintChannels(), style = LocalType.current.small, color = LocalColors.current.textSecondary)
             ChannelToggleRow(brush) { next -> doc.paint.updateBrush { next } }
@@ -902,6 +935,9 @@ private fun ChannelToggleRow(brush: PaintBrushState, onUpdate: (PaintBrushState)
             },
             ChannelChipItem(Ditto3dStrings.channelHeight(), brush.paintHeight, colors.warning) {
                 onUpdate(brush.copy(paintHeight = !brush.paintHeight))
+            },
+            ChannelChipItem(Ditto3dStrings.channelEmissive(), brush.paintEmissive, colors.axisX) {
+                onUpdate(brush.copy(paintEmissive = !brush.paintEmissive))
             },
         ),
     )

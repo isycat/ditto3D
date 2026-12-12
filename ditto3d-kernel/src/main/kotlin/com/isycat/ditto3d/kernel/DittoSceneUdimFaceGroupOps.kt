@@ -70,6 +70,10 @@ fun DittoSceneMaterialStack.setSeamBlendPx(seamBlendPx: Int): Boolean = (
     scene.native.udimFaceGroup.dmMatStackSetSeamBlend.invokeExact(stackPtr, seamBlendPx.coerceIn(0, MAX_SEAM_BLEND_PX)) as Int
     ) != 0
 
+fun DittoSceneMaterialStack.setBrushEmissive(r: Float, g: Float, b: Float): Boolean = (
+    scene.native.udimFaceGroup.dmMatStackSetBrushEmissive.invokeExact(stackPtr, r, g, b) as Int
+    ) != 0
+
 fun DittoSceneMaterialStack.addFaceGroupMask(layerId: Int, groupId: Int, featherPx: Float = DEFAULT_FACE_GROUP_FEATHER_PX): Boolean = (
     scene.native.udimFaceGroup.dmMatStackAddMaskFaceGroup.invokeExact(stackPtr, layerId, groupId, featherPx) as Int
     ) != 0

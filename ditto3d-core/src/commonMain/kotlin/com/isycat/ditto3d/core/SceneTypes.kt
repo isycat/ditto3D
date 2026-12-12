@@ -391,6 +391,8 @@ enum class Texture2dViewMode {
     Expanded,
 }
 
+private const val EMISSIVE_CHANNEL_BIT = 1 shl 6
+
 data class PaintBrushState(
     val tool: PaintToolKind = PaintToolKind.Brush,
     val radius: Float = 0.30f,
@@ -405,10 +407,15 @@ data class PaintBrushState(
     val metallic: Float = 0.0f,
     val roughness: Float = 0.42f,
     val height: Float = 0.0f,
+    val emissiveR: Float = 1.0f,
+    val emissiveG: Float = 0.45f,
+    val emissiveB: Float = 0.12f,
+    val emissiveStrength: Float = 1.0f,
     val paintBaseColor: Boolean = true,
     val paintMetallic: Boolean = true,
     val paintRoughness: Boolean = true,
     val paintHeight: Boolean = true,
+    val paintEmissive: Boolean = false,
     val symmetryX: Boolean = false,
     val symmetryLink: SymmetryLinkMode = SymmetryLinkMode.Linked,
     val customSymmetry: SymmetrySettings = SymmetrySettings(),
@@ -431,7 +438,8 @@ data class PaintBrushState(
         get() = (if (paintBaseColor) 1 else 0) or
             (if (paintMetallic) 2 else 0) or
             (if (paintRoughness) 4 else 0) or
-            (if (paintHeight) 8 else 0)
+            (if (paintHeight) 8 else 0) or
+            (if (paintEmissive) EMISSIVE_CHANNEL_BIT else 0)
 
     fun effectiveSymmetry(sceneSymmetry: SymmetrySettings): SymmetrySettings = when (symmetryLink) {
         SymmetryLinkMode.Linked -> sceneSymmetry
@@ -448,6 +456,10 @@ data class FillLayerConfig(
     val metallic: Float = 0f,
     val roughness: Float = 0.48f,
     val height: Float = 0f,
+    val emissiveR: Float = 0f,
+    val emissiveG: Float = 0f,
+    val emissiveB: Float = 0f,
+    val emissiveStrength: Float = 1f,
     val tiling: Float = 1.0f,
     val offsetU: Float = 0f,
     val offsetV: Float = 0f,

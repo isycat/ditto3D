@@ -363,7 +363,7 @@ internal object GpuViewportShaders {
             float specOcc = clamp(pow(ndotv + ao, exp2(-16.0 * rClamped - 1.0)) - 1.0 + ao, 0.0, 1.0);
             vec3 ibl = kd_ibl * baseLin * irrad * ao + specBrdf * prefilt * specOcc;
 
-            vec3 hdr = direct * (0.25 + 0.75 * ao) + ibl + emLin * 1.25;
+            vec3 hdr = direct * (0.25 + 0.75 * ao) + ibl + emLin * 2.4;
             vec3 lit = linearToSrgb(pbrNeutralToneMap(hdr));
             float alpha = uShadingMode == 3 ? 0.55 : 1.0;
             fragColor = vec4(clamp(lit, 0.0, 1.0), alpha);

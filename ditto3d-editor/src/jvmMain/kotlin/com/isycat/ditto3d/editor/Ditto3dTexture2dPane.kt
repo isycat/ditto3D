@@ -37,6 +37,7 @@ import com.isycat.ditto3d.core.Texture2dViewMode
 import com.isycat.ditto3d.kernel.FalloffCurve
 import com.isycat.ditto3d.kernel.Paint2dUdimDabParams
 import com.isycat.ditto3d.kernel.paint2dUdimDab
+import com.isycat.ditto3d.kernel.setBrushEmissive
 import com.isycat.ditto3d.viewport.DittoDropdown
 import com.isycat.ditto3d.viewport.PointerSteps
 import com.isycat.ditto3d.viewport.Texture2D
@@ -305,6 +306,8 @@ private fun paint2dDabOnActiveMesh(doc: Ditto3dDocument, u: Float, vBottomUp: Fl
             } else {
                 doc.paint.resolvePaintableLayerId(stack)
             }
+            val emMul = if (brush.paintEmissive) brush.emissiveStrength else 0f
+            stack.setBrushEmissive(brush.emissiveR * emMul, brush.emissiveG * emMul, brush.emissiveB * emMul)
             stack.paint2dUdimDab(
                 Paint2dUdimDabParams(
                     layerId = layerId,
