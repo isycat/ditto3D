@@ -36,12 +36,14 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
 import com.isycat.ditto3d.core.BrushAlignmentMode
 import com.isycat.ditto3d.core.FillProjectionKind
+import com.isycat.ditto3d.core.ModelToolMode
 import com.isycat.ditto3d.core.PaintAlphaPreset
 import com.isycat.ditto3d.core.PaintBlendMode
 import com.isycat.ditto3d.core.PaintBrushState
 import com.isycat.ditto3d.core.PaintToolKind
 import com.isycat.ditto3d.core.ParticleBrushKind
 import com.isycat.ditto3d.core.PbrExportPreset
+import com.isycat.ditto3d.core.PolygonFillModeKind
 import com.isycat.ditto3d.core.SmartMaterialPreset
 import com.isycat.ditto3d.core.SymmetryLinkMode
 import com.isycat.ditto3d.i18n.Ditto3dStrings
@@ -56,6 +58,7 @@ import com.isycat.ditto3d.viewport.HsvColorFieldRow
 import com.isycat.ditto3d.viewport.canvasPointerDrag
 import com.isycat.ditto3d.viewport.onSecondaryClick
 import com.isycat.dittomat.DittoMatRegistry
+import toolkit.ui.Button
 import toolkit.ui.Checkbox
 import toolkit.ui.FieldRow
 import toolkit.ui.IconButton
@@ -100,6 +103,58 @@ internal fun PaintLayersPanelSections(doc: Ditto3dDocument) {
     val selectedLayer = doc.materialLayers.firstOrNull { it.id == doc.activePaintLayerId }
     if (selectedLayer != null && selectedLayer.kind == "Fill") {
         FillLayerPropertiesSection(doc, selectedLayer.id)
+    }
+    FaceGroupsSection(doc, ModelToolMode.Paint)
+    TextureSetAndSeamlessSection(doc)
+}
+
+private val TEXTURE_RES_OPTIONS = listOf(512, 1024, 2048)
+
+@Composable
+private fun TextureSetAndSeamlessSection(doc: Ditto3dDocument) {
+    val brush = doc.state.paintBrush
+    val activeId = doc.state.activeObjectId
+    val texSet = activeId?.let { doc.texturesByMesh[it]?.firstOrNull() }
+    val udimLabel = if ((texSet?.udimCols ?: 1) * (texSet?.udimRows ?: 1) > 1) {
+        "${texSet?.udimCols}x${texSet?.udimRows} UDIM"
+    } else {
+        "1001"
+    }
+    InspectorSection(title = "Texture Set · $udimLabel", icon = Icons.Grid) {
+        FieldRow("Resolution") {
+            DittoDropdown(
+                selected = brush.textureResolution,
+                options = TEXTURE_RES_OPTIONS,
+                label = { "${it}px" },
+                onSelect = { res -> doc.paint.reprojectActiveResolution(res) },
+                modifier = Modifier.weight(1f),
+            )
+        }
+        FieldRow("Seam Blend") {
+            DpiMatchedSlider(
+                value = brush.seamBlendPx.toFloat(),
+                range = 0.0..8.0,
+                onChange = { v -> doc.paint.setSeamBlendPx(v.roundToInt()) },
+                modifier = Modifier.weight(1f),
+                decimals = 0,
+                suffix = " px",
+            )
+        }
+        FieldRow("Strokes") {
+            Row(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
+                Label("${doc.paintStrokeCount} projected", style = LocalType.current.small, color = LocalColors.current.textMuted)
+                Button("Re-Project") { doc.paint.reprojectActiveResolution(brush.textureResolution) }
+            }
+        }
+        FieldRow("Displace") {
+            DpiMatchedSlider(
+                value = brush.displacementStrength,
+                range = -0.5..0.5,
+                onChange = { v -> doc.paint.updateBrush { it.copy(displacementStrength = v) } },
+                modifier = Modifier.weight(1f),
+            )
+        }
+        Button("Apply Height Displacement") { doc.paint.applyCrackFreeDisplacement() }
     }
 }
 
@@ -232,6 +287,33 @@ private fun FillLayerPropertiesSection(doc: Ditto3dDocument, layerId: Int) {
         FieldRow(Ditto3dStrings.paintTiling()) {
             DpiMatchedSlider(cfg.tiling, 0.25..16.0, { v ->
                 doc.paint.updateFillLayer(layerId) { it.copy(tiling = v) }
+            }, Modifier.weight(1f))
+        }
+        FieldRow("UV Offset U") {
+            DpiMatchedSlider(cfg.offsetU, -1.0..1.0, { v ->
+                doc.paint.updateFillLayer(layerId) { it.copy(offsetU = v) }
+            }, Modifier.weight(1f))
+        }
+        FieldRow("UV Offset V") {
+            DpiMatchedSlider(cfg.offsetV, -1.0..1.0, { v ->
+                doc.paint.updateFillLayer(layerId) { it.copy(offsetV = v) }
+            }, Modifier.weight(1f))
+        }
+        FieldRow("UV Rotation") {
+            DpiMatchedSlider(cfg.rotationDeg, -180.0..180.0, { v ->
+                doc.paint.updateFillLayer(layerId) { it.copy(rotationDeg = v) }
+            }, Modifier.weight(1f), decimals = 0, suffix = "°")
+        }
+        if (cfg.projection == FillProjectionKind.Triplanar) {
+            FieldRow("Triplanar Blend") {
+                DpiMatchedSlider(cfg.triplanarHardness, 0.5..16.0, { v ->
+                    doc.paint.updateFillLayer(layerId) { it.copy(triplanarHardness = v) }
+                }, Modifier.weight(1f), decimals = 1)
+            }
+        }
+        FieldRow("Edge Blend") {
+            DpiMatchedSlider(cfg.tileEdgeBlend, 0.0..0.45, { v ->
+                doc.paint.updateFillLayer(layerId) { it.copy(tileEdgeBlend = v) }
             }, Modifier.weight(1f))
         }
         if (cfg.materialPresetName == null) {
@@ -596,6 +678,17 @@ private fun PaintBrushSection(doc: Ditto3dDocument) {
         modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 4.dp),
         verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
+        if (brush.tool == PaintToolKind.PolygonFill) {
+            FieldRow("Fill Scope") {
+                DittoDropdown(
+                    selected = brush.polygonFillMode,
+                    options = PolygonFillModeKind.entries,
+                    label = { it.label },
+                    onSelect = { m -> doc.paint.updateBrush { it.copy(polygonFillMode = m) } },
+                    modifier = Modifier.weight(1f),
+                )
+            }
+        }
         if (brush.tool == PaintToolKind.MaskPaint) {
             FieldRow(Ditto3dStrings.paintToolMask()) {
                 FlatSegmentedRail(Modifier.weight(1f)) {

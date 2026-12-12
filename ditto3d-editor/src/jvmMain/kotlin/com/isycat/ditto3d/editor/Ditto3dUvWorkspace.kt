@@ -45,7 +45,8 @@ import toolkit.ui.Separator
 internal fun UvWorkspaceContent(doc: Ditto3dDocument, leftClearance: Dp, hudInsets: ViewportHudInsets) {
     val uvPrefs = doc.state.uvPrefs
     val activeId = doc.state.activeObjectId
-    val backdropTex = activeId?.let { doc.texturesByMesh[it]?.firstOrNull()?.baseColor }
+    val texSet = activeId?.let { doc.texturesByMesh[it]?.firstOrNull() }
+    val backdropTex = texSet?.baseColor
 
     Box(Modifier.fillMaxSize()) {
         Row(Modifier.fillMaxSize()) {
@@ -59,6 +60,8 @@ internal fun UvWorkspaceContent(doc: Ditto3dDocument, leftClearance: Dp, hudInse
                     snapshot = doc.uvOverlaySnapshot,
                     backdropTexture = backdropTex,
                     textureRevision = doc.textureRevision,
+                    texUdimCols = texSet?.udimCols ?: 1,
+                    texUdimRows = texSet?.udimRows ?: 1,
                     backdropMode = uvPrefs.backdrop,
                     activeTool = uvPrefs.activeTool,
                     udimTiles = uvPrefs.udimTiles,

@@ -26,6 +26,7 @@ import com.isycat.ditto3d.core.ProjectionMode
 import com.isycat.ditto3d.core.SceneDocumentState
 import com.isycat.ditto3d.core.SceneObjectInfo
 import com.isycat.ditto3d.core.ShadingMode
+import com.isycat.ditto3d.core.Texture2dViewMode
 import com.isycat.ditto3d.core.Vec3
 import com.isycat.ditto3d.core.ViewPreset
 import com.isycat.ditto3d.core.lockedAbout
@@ -35,6 +36,7 @@ import com.isycat.ditto3d.i18n.Ditto3dStrings
 import com.isycat.ditto3d.kernel.BrushKind
 import com.isycat.ditto3d.kernel.DittoSceneMaterialStack
 import com.isycat.ditto3d.kernel.DittoSceneRig
+import com.isycat.ditto3d.kernel.FaceGroupInfo
 import com.isycat.ditto3d.kernel.MeshMode
 import com.isycat.ditto3d.kernel.SelectionDomain
 import com.isycat.ditto3d.kernel.averageIslandsScale
@@ -148,6 +150,17 @@ class Ditto3dDocument(
         internal set
 
     var sculptLayers: List<SculptLayerItem> by mutableStateOf(emptyList())
+        internal set
+
+    var faceGroups: List<FaceGroupInfo> by mutableStateOf(emptyList())
+        internal set
+
+    val faceGroupNames: MutableMap<Pair<Long, Int>, String> = mutableStateMapOf()
+
+    var paintStrokeCount: Int by mutableIntStateOf(0)
+        internal set
+
+    var texture2dViewMode: Texture2dViewMode by mutableStateOf(Texture2dViewMode.Hidden)
         internal set
 
     var liveHeadsUp: String by mutableStateOf("")
@@ -543,6 +556,7 @@ class Ditto3dDocumentActions internal constructor(internal val doc: Ditto3dDocum
     fun selectObject(id: Long, additive: Boolean = false) {
         val next = if (additive) doc.state.selectedIds + id else setOf(id)
         doc.state = doc.state.withSelection(next, activeId = id)
+        Ditto3dFaceGroupActions.refresh(doc)
         if (doc.state.toolMode == ModelToolMode.Paint) {
             doc.paint.syncActiveMeshLayers()
         }
@@ -960,7 +974,7 @@ class Ditto3dStudioActions internal constructor(internal val doc: Ditto3dDocumen
             else -> Ditto3dStrings.uvPackUdim()
         }
         doc.context.scope.launch {
-            doc.actor.runOnKernel { scene ->
+            val reprojectedTex = doc.actor.runOnKernel { scene ->
                 when (action) {
                     "seams" -> scene.uv.autoSeams(id, angleDeg = prefs.angleLimitDeg)
                     "mark-seam" -> scene.uv.markSelectedSeams(id, seam = true)
@@ -977,7 +991,13 @@ class Ditto3dStudioActions internal constructor(internal val doc: Ditto3dDocumen
                     "relax" -> scene.uv.relaxUvs(id, iterations = prefs.relaxIterations)
                     "pack" -> scene.uv.packUdim(id, tileCount = prefs.udimTiles, margin = prefs.islandMargin)
                 }
+                if (action !in setOf("seams", "mark-seam", "clear-seam")) {
+                    doc.paint.syncAfterUvChangeSync(scene, id)
+                } else {
+                    null
+                }
             }
+            if (reprojectedTex != null) doc.attachMeshTexture(id, reprojectedTex)
             doc.actions.recordKernelUndo(label, id)
             doc.announce(label)
             refreshUvPreview()

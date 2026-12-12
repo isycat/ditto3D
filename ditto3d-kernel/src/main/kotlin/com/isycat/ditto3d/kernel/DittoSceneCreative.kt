@@ -154,8 +154,33 @@ class DittoSceneNodes internal constructor(private val scene: DittoScene) {
     }
 }
 
-class DittoSceneMaterialStack internal constructor(internal val scene: DittoScene, val width: Int, val height: Int) : AutoCloseable {
-    internal val stackPtr: MemorySegment = scene.native.creative.dmMatStackCreate.invokeExact(width, height) as MemorySegment
+class DittoSceneMaterialStack internal constructor(
+    internal val scene: DittoScene,
+    tileWidth: Int,
+    tileHeight: Int,
+    udimCols: Int = 1,
+    udimRows: Int = 1,
+) : AutoCloseable {
+    var udimCols: Int = udimCols.coerceIn(1, MAX_UDIM_COLS)
+        internal set
+    var udimRows: Int = udimRows.coerceIn(1, MAX_UDIM_ROWS)
+        internal set
+    var width: Int = tileWidth * this.udimCols
+        internal set
+    var height: Int = tileHeight * this.udimRows
+        internal set
+    val tileWidth: Int get() = (width / udimCols).coerceAtLeast(1)
+    val tileHeight: Int get() = (height / udimRows).coerceAtLeast(1)
+    internal val stackPtr: MemorySegment = if (this.udimCols == 1 && this.udimRows == 1) {
+        scene.native.creative.dmMatStackCreate.invokeExact(tileWidth, tileHeight) as MemorySegment
+    } else {
+        scene.native.udimFaceGroup.dmMatStackCreateUdim.invokeExact(
+            tileWidth,
+            tileHeight,
+            this.udimCols,
+            this.udimRows,
+        ) as MemorySegment
+    }
 
     fun addFillLayer(r: Float, g: Float, b: Float, metallic: Float = 0f, roughness: Float = 0.45f): Int =
         scene.native.creative.dmMatStackAddFillLayer.invokeExact(stackPtr, r, g, b, 1f, metallic, roughness, 0f) as Int
@@ -203,12 +228,17 @@ class DittoSceneMaterialStack internal constructor(internal val scene: DittoScen
         const val ALL_CHANNELS_MASK = 0xFF
         const val DEFAULT_AO_RAYS = 16
         const val SEAM_DILATION_PX = 4
+        const val MAX_UDIM_COLS = 10
+        const val MAX_UDIM_ROWS = 4
     }
 }
 
 class DittoSceneStudio internal constructor(private val scene: DittoScene) {
     fun createMaterialStack(width: Int = DEFAULT_TEX_SIZE, height: Int = DEFAULT_TEX_SIZE): DittoSceneMaterialStack =
         DittoSceneMaterialStack(scene, width, height)
+
+    fun createMaterialStackUdim(tileWidth: Int, tileHeight: Int, udimCols: Int, udimRows: Int): DittoSceneMaterialStack =
+        DittoSceneMaterialStack(scene, tileWidth, tileHeight, udimCols, udimRows)
 
     fun createRig(): DittoSceneRig = DittoSceneRig(scene)
 

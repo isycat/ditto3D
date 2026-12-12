@@ -106,6 +106,8 @@ data class PbrTextureSet(
     val aorm: Texture2D? = null,
     val emissive: Texture2D? = null,
     val normal: Texture2D? = null,
+    val udimCols: Int = 1,
+    val udimRows: Int = 1,
 ) {
     val hasAny: Boolean get() = baseColor != null || aorm != null || emissive != null || normal != null
 

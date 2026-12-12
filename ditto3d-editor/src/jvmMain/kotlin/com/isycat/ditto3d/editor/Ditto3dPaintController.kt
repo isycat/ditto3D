@@ -3,6 +3,7 @@ package com.isycat.ditto3d.editor
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateMapOf
 import com.isycat.ditto3d.core.FillLayerConfig
+import com.isycat.ditto3d.core.FillProjectionKind
 import com.isycat.ditto3d.core.MacroMode
 import com.isycat.ditto3d.core.PaintToolKind
 import com.isycat.ditto3d.core.Vec3
@@ -12,28 +13,21 @@ import com.isycat.ditto3d.kernel.DittoScene
 import com.isycat.ditto3d.kernel.DittoSceneMaterialStack
 import com.isycat.ditto3d.kernel.FalloffCurve
 import com.isycat.ditto3d.kernel.FillValuesParams
-import com.isycat.ditto3d.kernel.MaskDab3dParams
-import com.isycat.ditto3d.kernel.MaterialDab3dParams
+import com.isycat.ditto3d.kernel.LayerUvTransformParams
 import com.isycat.ditto3d.kernel.NativePbrMapBuffers
 import com.isycat.ditto3d.kernel.PaintDab3dParams
-import com.isycat.ditto3d.kernel.ParticleDab3dParams
 import com.isycat.ditto3d.kernel.addAoMask
 import com.isycat.ditto3d.kernel.addCurvatureMask
+import com.isycat.ditto3d.kernel.detectUdimGrid
 import com.isycat.ditto3d.kernel.listLayers
 import com.isycat.ditto3d.kernel.moveLayer
-import com.isycat.ditto3d.kernel.packDirtyPbr
-import com.isycat.ditto3d.kernel.paint3dMaterialDab
-import com.isycat.ditto3d.kernel.paintMask3dDab
-import com.isycat.ditto3d.kernel.paintParticleBrush
-import com.isycat.ditto3d.kernel.polygonFill3d
 import com.isycat.ditto3d.kernel.removeLayer
-import com.isycat.ditto3d.kernel.samplePbrAtWorld
 import com.isycat.ditto3d.kernel.setFillPbrMaps
 import com.isycat.ditto3d.kernel.setFillValues
-import com.isycat.ditto3d.kernel.setLayerProjection
 import com.isycat.ditto3d.kernel.setLayerProps
+import com.isycat.ditto3d.kernel.setLayerUvTransform
+import com.isycat.ditto3d.kernel.setSeamBlendPx
 import com.isycat.ditto3d.viewport.PbrTextureSet
-import com.isycat.ditto3d.viewport.Texture2D
 import com.isycat.dittomat.DittoMatData
 import com.isycat.dittomat.DittoMatEvaluator
 import com.isycat.dittomat.DittoMatRegistry
@@ -51,16 +45,17 @@ import java.util.concurrent.atomic.AtomicReference
  */
 internal class Ditto3dPaintController(internal val doc: Ditto3dDocument) {
     internal val stacks = HashMap<Long, DittoSceneMaterialStack>()
-    private val reusableTextures = HashMap<Long, PbrTextureSet>()
-    private val packBuffers = HashMap<Long, PackStagingBuffers>()
+    internal val reusableTextures = HashMap<Long, PbrTextureSet>()
+    internal val packBuffers = HashMap<Long, PackStagingBuffers>()
     internal val cachedMaterialMaps = HashMap<String, NativePbrMapBuffers>()
-    private val mapArena: Arena = Arena.ofAuto()
+    internal val bakedMeshes = HashSet<Long>()
+    internal val mapArena: Arena = Arena.ofAuto()
     internal val fillConfigs = mutableStateMapOf<Pair<Long, Int>, FillLayerConfig>()
     internal val customChannels = mutableStateListOf<String>()
     private val liveMutationInFlight = AtomicBoolean(false)
     private val pendingLiveMutation = AtomicReference<Pair<Long, (DittoSceneMaterialStack) -> Unit>?>(null)
 
-    private class PackStagingBuffers(val width: Int, val height: Int, val targets: DirtyPbrPackTargets)
+    internal class PackStagingBuffers(val width: Int, val height: Int, val targets: DirtyPbrPackTargets)
 
     fun ensureStackSync(scene: DittoScene, meshId: Long): DittoSceneMaterialStack {
         // Fast path: never re-run UV overlay sync on every brush dab once the stack exists.
@@ -75,7 +70,11 @@ internal class Ditto3dPaintController(internal val doc: Ditto3dDocument) {
             }
         }
         return stacks.getOrPut(meshId) {
-            val stack = scene.studio.createMaterialStack(PAINT_TEX_SIZE, PAINT_TEX_SIZE)
+            val (cols, rows) = scene.detectUdimGrid(meshId)
+            val baseRes = doc.state.paintBrush.textureResolution.coerceIn(MIN_TILE_RES, MAX_TILE_RES)
+            val tileRes = if (cols * rows > LARGE_UDIM_THRESHOLD) baseRes.coerceAtMost(LARGE_UDIM_TILE_RES) else baseRes
+            val stack = scene.studio.createMaterialStackUdim(tileRes, tileRes, cols, rows)
+            stack.setSeamBlendPx(doc.state.paintBrush.seamBlendPx)
             val fillId = stack.addFillLayer(DEFAULT_BASE_R, DEFAULT_BASE_G, DEFAULT_BASE_B, metallic = 0f, roughness = DEFAULT_ROUGH)
             fillConfigs[meshId to fillId] = FillLayerConfig(
                 baseR = DEFAULT_BASE_R,
@@ -88,6 +87,12 @@ internal class Ditto3dPaintController(internal val doc: Ditto3dDocument) {
             doc.activePaintLayerId = paintId
             stack.evaluateDirty()
             stack
+        }
+    }
+
+    internal fun ensureBakedSync(stack: DittoSceneMaterialStack, meshId: Long) {
+        if (bakedMeshes.add(meshId)) {
+            stack.bakeMeshMaps(meshId)
         }
     }
 
@@ -302,47 +307,12 @@ internal class Ditto3dPaintController(internal val doc: Ditto3dDocument) {
         )
     }
 
-    internal fun packStackTextures(meshId: Long, stack: DittoSceneMaterialStack): PbrTextureSet {
-        val w = stack.width
-        val h = stack.height
-        val count = w * h
-        val isNew = !reusableTextures.containsKey(meshId)
-        val set = reusableTextures.getOrPut(meshId) {
-            PbrTextureSet(
-                baseColor = Texture2D(w, h, IntArray(count)),
-                aorm = Texture2D(w, h, IntArray(count)),
-                emissive = Texture2D(w, h, IntArray(count)),
-                normal = Texture2D(w, h, IntArray(count)),
-            )
-        }
-        val baseTex = set.baseColor ?: Texture2D(w, h, IntArray(count))
-        val aormTex = set.aorm ?: Texture2D(w, h, IntArray(count))
-        val normTex = set.normal ?: Texture2D(w, h, IntArray(count))
-        val emTex = set.emissive ?: Texture2D(w, h, IntArray(count))
-        val staging = packBuffers[meshId]?.takeIf { it.width == w && it.height == h }
-            ?: PackStagingBuffers(
-                width = w,
-                height = h,
-                targets = DirtyPbrPackTargets(
-                    baseArgbSeg = mapArena.allocate(ValueLayout.JAVA_INT, count.toLong()),
-                    aormArgbSeg = mapArena.allocate(ValueLayout.JAVA_INT, count.toLong()),
-                    normalArgbSeg = mapArena.allocate(ValueLayout.JAVA_INT, count.toLong()),
-                    emissiveArgbSeg = mapArena.allocate(ValueLayout.JAVA_INT, count.toLong()),
-                    rectSeg = mapArena.allocate(ValueLayout.JAVA_INT, RECT_INT_COUNT),
-                ),
-            ).also { packBuffers[meshId] = it }
-
-        val dirty = stack.packDirtyPbr(staging.targets, pixelCap = count, fullRepack = isNew) ?: return set
-        val isFullRect = isNew || (dirty[2] == w && dirty[3] == h)
-        syncPackedTexture(staging.targets.baseArgbSeg, baseTex, dirty, isFullRect)
-        syncPackedTexture(staging.targets.aormArgbSeg, aormTex, dirty, isFullRect)
-        syncPackedTexture(staging.targets.normalArgbSeg, normTex, dirty, isFullRect)
-        syncPackedTexture(staging.targets.emissiveArgbSeg, emTex, dirty, isFullRect)
-        return set
-    }
-
     internal companion object {
         const val PAINT_TEX_SIZE = 1024
+        const val MIN_TILE_RES = 256
+        const val MAX_TILE_RES = 2048
+        const val LARGE_UDIM_THRESHOLD = 4
+        const val LARGE_UDIM_TILE_RES = 512
         const val MAT_MAP_SIZE = 256
         const val SMART_ANGLE_RAD = 0.95f
         const val SMART_MARGIN = 0.02f
@@ -381,12 +351,32 @@ internal fun Ditto3dPaintController.updateFillLayer(layerId: Int, transform: (Fi
     val prev = fillConfigFor(layerId)
     val next = transform(prev)
     fillConfigs[meshId to layerId] = next
-    val projChanged = prev.projection != next.projection || prev.tiling != next.tiling
+    val projChanged = prev.projection != next.projection ||
+        prev.tiling != next.tiling ||
+        prev.offsetU != next.offsetU ||
+        prev.offsetV != next.offsetV ||
+        prev.rotationDeg != next.rotationDeg ||
+        prev.triplanarHardness != next.triplanarHardness ||
+        prev.tileEdgeBlend != next.tileEdgeBlend
     val presetChanged = prev.materialPresetName != next.materialPresetName
     scheduleLiveStackMutation { stack ->
         val preset = next.materialPresetName
+        if (next.projection != FillProjectionKind.Uv) {
+            ensureBakedSync(stack, meshId)
+        }
         if (projChanged) {
-            stack.setLayerProjection(layerId, next.projection.code, tiling = next.tiling)
+            stack.setLayerUvTransform(
+                LayerUvTransformParams(
+                    layerId = layerId,
+                    projectionCode = next.projection.code,
+                    tiling = next.tiling,
+                    offsetU = next.offsetU,
+                    offsetV = next.offsetV,
+                    rotationRad = (next.rotationDeg * kotlin.math.PI / 180.0).toFloat(),
+                    triplanarHardness = next.triplanarHardness,
+                    tileEdgeBlend = next.tileEdgeBlend,
+                ),
+            )
         }
         if (preset != null) {
             if (presetChanged) {

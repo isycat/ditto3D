@@ -130,6 +130,8 @@ fun UvEditorCanvas(
     modifier: Modifier = Modifier,
     leftClearance: Dp = 0.dp,
     textureRevision: Long = backdropTexture?.revision ?: 0L,
+    texUdimCols: Int = 1,
+    texUdimRows: Int = 1,
     contextMenuItems: (() -> List<MenuItem>)? = null,
 ) {
     val colors = LocalColors.current
@@ -272,13 +274,22 @@ fun UvEditorCanvas(
     ) {
         Canvas(Modifier.fillMaxSize()) {
             val sc = effectiveScale()
-            val tiles = udimTiles.coerceAtLeast(1)
+            val tiles = max(udimTiles.coerceAtLeast(1), texUdimCols.coerceAtLeast(1))
             val ox = originX(sc)
             val oy = originY(sc)
+            val cols = texUdimCols.coerceAtLeast(1)
+            val rows = texUdimRows.coerceAtLeast(1)
 
             for (tile in 0 until tiles) {
                 val tx = ox + tile * sc
-                drawUvTileBackdrop(tx, oy, sc, backdropMode, if (tile == 0) backdropBitmap else null)
+                val tileSrc = if (backdropBitmap != null && tile < cols) {
+                    val tw = (backdropBitmap.width / cols).coerceAtLeast(1)
+                    val th = (backdropBitmap.height / rows).coerceAtLeast(1)
+                    IntOffset(tile * tw, (rows - 1) * th) to IntSize(tw, th)
+                } else {
+                    null
+                }
+                drawUvTileBackdrop(tx, oy, sc, backdropMode, backdropBitmap, tileSrc)
                 drawUvTileGrid(tx, oy, sc, colors.borderStrong)
             }
 
@@ -308,13 +319,22 @@ fun UvEditorCanvas(
     }
 }
 
-private fun DrawScope.drawUvTileBackdrop(tx: Float, ty: Float, sc: Float, mode: UvBackdropMode, texture: ImageBitmap?) {
+private fun DrawScope.drawUvTileBackdrop(
+    tx: Float,
+    ty: Float,
+    sc: Float,
+    mode: UvBackdropMode,
+    texture: ImageBitmap?,
+    srcSlice: Pair<IntOffset, IntSize>? = null,
+) {
     drawRect(UV_TILE_BG, Offset(tx, ty), Size(sc, sc))
     when (mode) {
         UvBackdropMode.Checker -> drawUvChecker(tx, ty, sc)
-        UvBackdropMode.Texture -> if (texture != null) {
+        UvBackdropMode.Texture -> if (texture != null && srcSlice != null) {
             drawImage(
                 image = texture,
+                srcOffset = srcSlice.first,
+                srcSize = srcSlice.second,
                 dstOffset = IntOffset(tx.roundToInt(), ty.roundToInt()),
                 dstSize = IntSize(sc.roundToInt().coerceAtLeast(1), sc.roundToInt().coerceAtLeast(1)),
                 filterQuality = FilterQuality.Medium,

@@ -8,7 +8,6 @@ import com.isycat.ditto3d.core.Vec3
 import com.isycat.ditto3d.core.facing
 import com.isycat.ditto3d.kernel.DittoMeshNative
 import com.isycat.ditto3d.kernel.SurfaceRenderView
-import org.lwjgl.BufferUtils
 import org.lwjgl.glfw.GLFW.GLFW_CONTEXT_VERSION_MAJOR
 import org.lwjgl.glfw.GLFW.GLFW_CONTEXT_VERSION_MINOR
 import org.lwjgl.glfw.GLFW.GLFW_FALSE
@@ -27,12 +26,10 @@ import org.lwjgl.opengl.GL11.GL_COLOR_BUFFER_BIT
 import org.lwjgl.opengl.GL11.GL_DEPTH_BUFFER_BIT
 import org.lwjgl.opengl.GL11.GL_DEPTH_TEST
 import org.lwjgl.opengl.GL11.GL_FLOAT
-import org.lwjgl.opengl.GL11.GL_LINEAR
 import org.lwjgl.opengl.GL11.GL_NEAREST
 import org.lwjgl.opengl.GL11.GL_ONE_MINUS_SRC_ALPHA
 import org.lwjgl.opengl.GL11.GL_POLYGON_OFFSET_FILL
 import org.lwjgl.opengl.GL11.GL_RED
-import org.lwjgl.opengl.GL11.GL_REPEAT
 import org.lwjgl.opengl.GL11.GL_RGBA8
 import org.lwjgl.opengl.GL11.GL_SHORT
 import org.lwjgl.opengl.GL11.GL_SRC_ALPHA
@@ -59,15 +56,10 @@ import org.lwjgl.opengl.GL11.glGetInteger
 import org.lwjgl.opengl.GL11.glPolygonOffset
 import org.lwjgl.opengl.GL11.glTexImage2D
 import org.lwjgl.opengl.GL11.glTexParameteri
-import org.lwjgl.opengl.GL11.glTexSubImage2D
 import org.lwjgl.opengl.GL11.glViewport
-import org.lwjgl.opengl.GL12.GL_BGRA
 import org.lwjgl.opengl.GL12.GL_CLAMP_TO_EDGE
 import org.lwjgl.opengl.GL13.GL_MULTISAMPLE
 import org.lwjgl.opengl.GL13.GL_TEXTURE0
-import org.lwjgl.opengl.GL13.GL_TEXTURE1
-import org.lwjgl.opengl.GL13.GL_TEXTURE2
-import org.lwjgl.opengl.GL13.GL_TEXTURE3
 import org.lwjgl.opengl.GL13.glActiveTexture
 import org.lwjgl.opengl.GL15.GL_ARRAY_BUFFER
 import org.lwjgl.opengl.GL15.GL_DYNAMIC_DRAW
@@ -116,8 +108,6 @@ import org.lwjgl.opengl.GL30.glRenderbufferStorage
 import org.lwjgl.opengl.GL30.glRenderbufferStorageMultisample
 import org.lwjgl.system.MemoryUtil
 import java.lang.foreign.ValueLayout
-import java.nio.IntBuffer
-import java.util.IdentityHashMap
 import java.util.concurrent.locks.ReentrantLock
 import kotlin.math.PI
 import kotlin.math.abs
@@ -185,14 +175,11 @@ class GpuViewportRenderer : AutoCloseable {
     private val overlays = GpuOverlayRenderer()
 
     private val meshCache = HashMap<Long, GpuMeshEntry>()
-    private val textureCache = IdentityHashMap<Texture2D, GpuTexEntry>()
-    private var uploadIntBuf: IntBuffer? = null
+    private val textures = GpuTextureStore()
 
     private enum class GlState { UNINITIALIZED, READY, UNAVAILABLE }
 
     private class MaterialRun(val slot: Int, val byteOffset: Long, val indexCount: Int)
-
-    private class GpuTexEntry(val glId: Int, var uploadedRevision: Long, val width: Int, val height: Int)
 
     private class GpuMeshMeta(
         var geomGen: Long = -1L,
@@ -225,6 +212,7 @@ class GpuViewportRenderer : AutoCloseable {
         val hasAorm: Int = glGetUniformLocation(program, "uHasAorm")
         val hasEmissive: Int = glGetUniformLocation(program, "uHasEmissive")
         val hasNormal: Int = glGetUniformLocation(program, "uHasNormal")
+        val udimGrid: Int = glGetUniformLocation(program, "uUdimGrid")
     }
 
     private class OutlineCompUniforms(program: Int) {
@@ -563,88 +551,17 @@ class GpuViewportRenderer : AutoCloseable {
     }
 
     private fun bindSlotTextures(tex: PbrTextureSet, showBumps: Boolean, u: MeshUniforms) {
-        // Activate each texture unit BEFORE uploadTexture so glBindTexture inside uploadTexture
-        // never overwrites the previously bound unit (e.g. binding AORM onto GL_TEXTURE0 BaseColor).
-        glActiveTexture(GL_TEXTURE0)
-        val bcId = tex.baseColor?.let(::uploadTexture) ?: 0
-        glBindTexture(GL_TEXTURE_2D, bcId)
-        glUniform1i(u.hasBaseColor, if (bcId != 0) 1 else 0)
-
-        glActiveTexture(GL_TEXTURE1)
-        val aormId = tex.aorm?.let(::uploadTexture) ?: 0
-        glBindTexture(GL_TEXTURE_2D, aormId)
-        glUniform1i(u.hasAorm, if (aormId != 0) 1 else 0)
-
-        glActiveTexture(GL_TEXTURE2)
-        val emId = tex.emissive?.let(::uploadTexture) ?: 0
-        glBindTexture(GL_TEXTURE_2D, emId)
-        glUniform1i(u.hasEmissive, if (emId != 0) 1 else 0)
-
-        glActiveTexture(GL_TEXTURE3)
-        val normId = if (showBumps) tex.normal?.let(::uploadTexture) ?: 0 else 0
-        glBindTexture(GL_TEXTURE_2D, normId)
-        glUniform1i(u.hasNormal, if (normId != 0) 1 else 0)
-    }
-
-    private fun ensureUploadBuffer(capacityInts: Int): IntBuffer {
-        var buf = uploadIntBuf
-        if (buf == null || buf.capacity() < capacityInts) {
-            buf = BufferUtils.createIntBuffer(capacityInts)
-            uploadIntBuf = buf
-        }
-        buf.clear()
-        return buf
-    }
-
-    private fun stagedUploadBuffer(pixels: IntArray): IntBuffer {
-        val buf = ensureUploadBuffer(pixels.size)
-        buf.put(pixels)
-        buf.flip()
-        return buf
-    }
-
-    private fun stagedSubRectBuffer(tex: Texture2D, dx: Int, dy: Int, dw: Int, dh: Int): IntBuffer {
-        val buf = ensureUploadBuffer(dw * dh)
-        val stride = tex.width
-        val pixels = tex.pixels
-        for (row in 0 until dh) {
-            buf.put(pixels, (dy + row) * stride + dx, dw)
-        }
-        buf.flip()
-        return buf
-    }
-
-    private fun uploadTexture(tex: Texture2D): Int {
-        val existing = textureCache[tex]
-        if (existing != null && existing.width == tex.width && existing.height == tex.height) {
-            if (existing.uploadedRevision == tex.revision) return existing.glId
-            glBindTexture(GL_TEXTURE_2D, existing.glId)
-            val (rev, dirty) = tex.consumeRevisionAndDirty()
-            if (dirty != null) {
-                val dx = dirty[0]
-                val dy = dirty[1]
-                val dw = dirty[2]
-                val dh = dirty[3]
-                val buf = stagedSubRectBuffer(tex, dx, dy, dw, dh)
-                glTexSubImage2D(GL_TEXTURE_2D, 0, dx, dy, dw, dh, GL_BGRA, GL_UNSIGNED_BYTE, buf)
-            } else {
-                val buf = stagedUploadBuffer(tex.pixels)
-                glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, tex.width, tex.height, GL_BGRA, GL_UNSIGNED_BYTE, buf)
-            }
-            existing.uploadedRevision = rev
-            return existing.glId
-        }
-        val (rev, _) = tex.consumeRevisionAndDirty()
-        val id = existing?.glId ?: glGenTextures()
-        glBindTexture(GL_TEXTURE_2D, id)
-        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_REPEAT)
-        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_REPEAT)
-        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR)
-        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR)
-        val buf = stagedUploadBuffer(tex.pixels)
-        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, tex.width, tex.height, 0, GL_BGRA, GL_UNSIGNED_BYTE, buf)
-        textureCache[tex] = GpuTexEntry(id, rev, tex.width, tex.height)
-        return id
+        textures.bindSlotTextures(
+            tex = tex,
+            showBumps = showBumps,
+            u = PbrTextureUniforms(
+                udimGrid = u.udimGrid,
+                hasBaseColor = u.hasBaseColor,
+                hasAorm = u.hasAorm,
+                hasEmissive = u.hasEmissive,
+                hasNormal = u.hasNormal,
+            ),
+        )
     }
 
     private fun syncMeshBuffers(id: Long, view: SurfaceRenderView, syncLock: ReentrantLock?): GpuMeshEntry {
@@ -841,8 +758,7 @@ class GpuViewportRenderer : AutoCloseable {
             glDeleteBuffers(entry.ibo)
         }
         meshCache.clear()
-        for (tex in textureCache.values) glDeleteTextures(tex.glId)
-        textureCache.clear()
+        textures.release()
         pboReadback.release(bridge)
         deleteMainFramebuffers()
         if (outlineFbo != 0) {

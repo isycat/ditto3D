@@ -374,6 +374,23 @@ enum class BrushAlignmentMode {
     Uv,
 }
 
+enum class PolygonFillModeKind(val label: String) {
+    Triangle("Triangle"),
+    Face("Polygon"),
+    UvIsland("UV Island"),
+    ConnectedMesh("Connected Shell"),
+    FaceGroup("Face Group"),
+    ;
+
+    val code: Int get() = ordinal
+}
+
+enum class Texture2dViewMode {
+    Hidden,
+    Docked,
+    Expanded,
+}
+
 data class PaintBrushState(
     val tool: PaintToolKind = PaintToolKind.Brush,
     val radius: Float = 0.30f,
@@ -404,6 +421,11 @@ data class PaintBrushState(
     val lazySmoothing: Float = 0.55f,
     val maskPaintWhite: Boolean = true,
     val particleKind: ParticleBrushKind = ParticleBrushKind.RainDrips,
+    val polygonFillMode: PolygonFillModeKind = PolygonFillModeKind.FaceGroup,
+    val seamBlendPx: Int = 2,
+    val activeFaceGroupId: Int? = null,
+    val textureResolution: Int = 1024,
+    val displacementStrength: Float = 0.08f,
 ) {
     val channelMask: Int
         get() = (if (paintBaseColor) 1 else 0) or
@@ -427,6 +449,11 @@ data class FillLayerConfig(
     val roughness: Float = 0.48f,
     val height: Float = 0f,
     val tiling: Float = 1.0f,
+    val offsetU: Float = 0f,
+    val offsetV: Float = 0f,
+    val rotationDeg: Float = 0f,
+    val triplanarHardness: Float = 4f,
+    val tileEdgeBlend: Float = 0f,
     val projection: FillProjectionKind = FillProjectionKind.Uv,
 )
 

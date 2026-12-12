@@ -30,6 +30,7 @@ import com.isycat.ditto3d.core.ModelToolMode
 import com.isycat.ditto3d.core.PaintToolKind
 import com.isycat.ditto3d.core.ParticleBrushKind
 import com.isycat.ditto3d.core.SelectToolKind
+import com.isycat.ditto3d.core.Texture2dViewMode
 import com.isycat.ditto3d.i18n.Ditto3dStrings
 import com.isycat.ditto3d.kernel.BrushKind
 import com.isycat.ditto3d.viewport.ActionBarPopupMenu
@@ -186,6 +187,16 @@ private fun MeshEditActionButtons(doc: Ditto3dDocument) {
             )
         },
     )
+    BarIcon(
+        Icons.Eye,
+        "Select Through (X-Ray Selection)",
+        selected = doc.state.viewportPrefs.xraySelection,
+    ) {
+        val next = !doc.state.viewportPrefs.xraySelection
+        doc.state = doc.state.copy(viewportPrefs = doc.state.viewportPrefs.copy(xraySelection = next))
+        doc.announce(if (next) "Select Through: ON" else "Select Through: OFF")
+        doc.requestRender()
+    }
     BarIcon(
         Icons.Move,
         doc.tipWithShortcut(Ditto3dStrings.toolMove(), Ditto3dKeys.toolMove),
@@ -360,5 +371,17 @@ private fun PaintActionButtons(doc: Ditto3dDocument) {
     BarDivider()
     BarIcon(Icons.Search, Ditto3dStrings.paintToolEyedropper(), selected = tool == PaintToolKind.Eyedropper) {
         doc.paint.updateBrush { it.copy(tool = PaintToolKind.Eyedropper) }
+    }
+    BarDivider()
+    BarIcon(
+        Icons.Grid,
+        "2D Texture Map View",
+        selected = doc.texture2dViewMode != Texture2dViewMode.Hidden,
+    ) {
+        doc.texture2dViewMode = when (doc.texture2dViewMode) {
+            Texture2dViewMode.Hidden -> Texture2dViewMode.Docked
+            Texture2dViewMode.Docked -> Texture2dViewMode.Expanded
+            Texture2dViewMode.Expanded -> Texture2dViewMode.Hidden
+        }
     }
 }

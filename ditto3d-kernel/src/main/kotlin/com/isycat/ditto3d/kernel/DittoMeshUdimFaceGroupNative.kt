@@ -1,0 +1,184 @@
+package com.isycat.ditto3d.kernel
+
+import java.lang.foreign.FunctionDescriptor
+import java.lang.foreign.Linker
+import java.lang.foreign.SymbolLookup
+import java.lang.foreign.ValueLayout
+import java.lang.invoke.MethodHandle
+
+/**
+ * Panama FFM downcalls for Face Groups, Multi-Tile UDIMs, Seamless UV Tiling & Cross-Seam Blending,
+ * Crack-Free Height Displacement, 2D Texture Map UDIM Painting, and Projected 3D Stroke Re-Projection.
+ */
+class DittoMeshUdimFaceGroupNative internal constructor(private val linker: Linker, private val lookup: SymbolLookup) {
+    private fun downcall(name: String, descriptor: FunctionDescriptor): MethodHandle = linker.downcallHandle(
+        lookup.find(name).orElseThrow { UnsatisfiedLinkError("Missing dittomesh symbol: $name") },
+        descriptor,
+    )
+
+    val dmMatStackCreateUdim: MethodHandle = downcall(
+        "dm_mat_stack_create_udim",
+        FunctionDescriptor.of(
+            ValueLayout.ADDRESS,
+            ValueLayout.JAVA_INT,
+            ValueLayout.JAVA_INT,
+            ValueLayout.JAVA_INT,
+            ValueLayout.JAVA_INT,
+        ),
+    )
+
+    val dmMatStackSetLayerUvTransform: MethodHandle = downcall(
+        "dm_mat_stack_set_layer_uv_transform",
+        FunctionDescriptor.of(
+            ValueLayout.JAVA_INT,
+            ValueLayout.ADDRESS,
+            ValueLayout.JAVA_INT,
+            ValueLayout.JAVA_INT,
+            ValueLayout.JAVA_FLOAT,
+            ValueLayout.JAVA_FLOAT,
+            ValueLayout.JAVA_FLOAT,
+            ValueLayout.JAVA_FLOAT,
+            ValueLayout.JAVA_FLOAT,
+            ValueLayout.JAVA_FLOAT,
+        ),
+    )
+
+    val dmMatStackSetActiveFaceGroup: MethodHandle = downcall(
+        "dm_mat_stack_set_active_face_group",
+        FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.JAVA_INT, ValueLayout.JAVA_INT),
+    )
+
+    val dmMatStackSetSeamBlend: MethodHandle = downcall(
+        "dm_mat_stack_set_seam_blend",
+        FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.JAVA_INT),
+    )
+
+    val dmMatStackAddMaskFaceGroup: MethodHandle = downcall(
+        "dm_mat_stack_add_mask_face_group",
+        FunctionDescriptor.of(
+            ValueLayout.JAVA_INT,
+            ValueLayout.ADDRESS,
+            ValueLayout.JAVA_INT,
+            ValueLayout.JAVA_INT,
+            ValueLayout.JAVA_FLOAT,
+        ),
+    )
+
+    val dmMatStackDisplaceMesh: MethodHandle = downcall(
+        "dm_mat_stack_displace_mesh",
+        FunctionDescriptor.of(
+            ValueLayout.JAVA_INT,
+            ValueLayout.ADDRESS,
+            ValueLayout.ADDRESS,
+            ValueLayout.JAVA_LONG,
+            ValueLayout.JAVA_FLOAT,
+            ValueLayout.JAVA_FLOAT,
+        ),
+    )
+
+    val dmMatStackExportUdimTilePng: MethodHandle = downcall(
+        "dm_mat_stack_export_udim_tile_png",
+        FunctionDescriptor.of(
+            ValueLayout.JAVA_LONG,
+            ValueLayout.ADDRESS,
+            ValueLayout.JAVA_INT,
+            ValueLayout.JAVA_INT,
+            ValueLayout.JAVA_INT,
+            ValueLayout.ADDRESS,
+            ValueLayout.JAVA_LONG,
+        ),
+    )
+
+    val dmMatStackPaint2dUdim: MethodHandle = downcall(
+        "dm_mat_stack_paint_2d_udim",
+        FunctionDescriptor.of(
+            ValueLayout.JAVA_INT,
+            ValueLayout.ADDRESS,
+            ValueLayout.JAVA_INT,
+            ValueLayout.JAVA_FLOAT,
+            ValueLayout.JAVA_FLOAT,
+            ValueLayout.JAVA_INT,
+            ValueLayout.JAVA_FLOAT,
+            ValueLayout.JAVA_FLOAT,
+            ValueLayout.JAVA_FLOAT,
+            ValueLayout.JAVA_FLOAT,
+            ValueLayout.JAVA_FLOAT,
+            ValueLayout.JAVA_FLOAT,
+            ValueLayout.JAVA_FLOAT,
+            ValueLayout.JAVA_FLOAT,
+            ValueLayout.JAVA_INT,
+            ValueLayout.JAVA_INT,
+            ValueLayout.JAVA_INT,
+            ValueLayout.JAVA_FLOAT,
+        ),
+    )
+
+    val dmMatStackReprojectStrokes: MethodHandle = downcall(
+        "dm_mat_stack_reproject_strokes",
+        FunctionDescriptor.of(
+            ValueLayout.JAVA_INT,
+            ValueLayout.ADDRESS,
+            ValueLayout.ADDRESS,
+            ValueLayout.JAVA_LONG,
+            ValueLayout.JAVA_INT,
+            ValueLayout.JAVA_INT,
+            ValueLayout.JAVA_INT,
+            ValueLayout.JAVA_INT,
+        ),
+    )
+
+    val dmMatStackStrokeCount: MethodHandle = downcall(
+        "dm_mat_stack_stroke_count",
+        FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS),
+    )
+
+    val dmMeshDetectUdimGrid: MethodHandle = downcall(
+        "dm_mesh_detect_udim_grid",
+        FunctionDescriptor.of(
+            ValueLayout.JAVA_INT,
+            ValueLayout.ADDRESS,
+            ValueLayout.JAVA_LONG,
+            ValueLayout.ADDRESS,
+            ValueLayout.ADDRESS,
+        ),
+    )
+
+    val dmMeshAssignFaceGroupFromSelection: MethodHandle = downcall(
+        "dm_mesh_assign_face_group_from_selection",
+        FunctionDescriptor.of(
+            ValueLayout.JAVA_INT,
+            ValueLayout.ADDRESS,
+            ValueLayout.JAVA_LONG,
+            ValueLayout.JAVA_INT,
+            ValueLayout.ADDRESS,
+        ),
+    )
+
+    val dmMeshListFaceGroups: MethodHandle = downcall(
+        "dm_mesh_list_face_groups",
+        FunctionDescriptor.of(
+            ValueLayout.JAVA_INT,
+            ValueLayout.ADDRESS,
+            ValueLayout.JAVA_LONG,
+            ValueLayout.ADDRESS,
+            ValueLayout.ADDRESS,
+            ValueLayout.JAVA_INT,
+        ),
+    )
+
+    val dmMeshSelectFaceGroup: MethodHandle = downcall(
+        "dm_mesh_select_face_group",
+        FunctionDescriptor.of(
+            ValueLayout.JAVA_INT,
+            ValueLayout.ADDRESS,
+            ValueLayout.JAVA_LONG,
+            ValueLayout.JAVA_INT,
+            ValueLayout.JAVA_INT,
+        ),
+    )
+
+    val dmMeshFaceGroupAtTri: MethodHandle = downcall(
+        "dm_mesh_face_group_at_tri",
+        FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.JAVA_LONG, ValueLayout.JAVA_INT),
+    )
+}

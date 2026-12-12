@@ -13,6 +13,7 @@ import com.isycat.ditto3d.kernel.addWorldNormalMask
 import com.isycat.ditto3d.kernel.exportChannelPng
 import com.isycat.ditto3d.kernel.exportExr
 import com.isycat.ditto3d.kernel.exportPackedPresetPng
+import com.isycat.ditto3d.kernel.exportUdimTilePng
 import com.isycat.ditto3d.kernel.renameLayer
 import com.isycat.ditto3d.kernel.setAnchorName
 import com.isycat.ditto3d.kernel.setBrushAlpha
@@ -118,12 +119,46 @@ internal object Ditto3dSubstanceParity {
 
     fun exportWithPreset(doc: Ditto3dDocument, preset: PbrExportPreset) {
         when (preset) {
-            PbrExportPreset.StandardPbr -> doc.paint.exportPbrMaps()
+            PbrExportPreset.StandardPbr -> exportStandardOrUdimPbr(doc)
             PbrExportPreset.OpenExr16 -> Ditto3dRound2Actions.exportPbrExr(doc)
             PbrExportPreset.UnrealOrm,
             PbrExportPreset.UnityMaskMap,
             PbrExportPreset.GltfMetallicRoughness,
             -> exportEnginePackedMaps(doc, preset)
+        }
+    }
+
+    private fun exportStandardOrUdimPbr(doc: Ditto3dDocument) {
+        val meshId = doc.state.activeObjectId ?: return
+        val baseName = (doc.state.activeObject()?.name ?: "mesh").replace(Regex("[^A-Za-z0-9_-]"), "_")
+        val exportDir = Path.of(System.getProperty("user.home"), "ditto3D-exports", baseName)
+        doc.context.scope.launch {
+            val count = doc.actor.runOnKernel { scene ->
+                val stack = doc.paint.ensureStackSync(scene, meshId)
+                stack.evaluateDirty()
+                if (stack.udimCols <= 1 && stack.udimRows <= 1) return@runOnKernel -1
+                Files.createDirectories(exportDir)
+                val channels = listOf(0 to "BaseColor", 1 to "Metallic", 2 to "Roughness", 3 to "Height", NORMAL_CHANNEL_IDX to "Normal")
+                var written = 0
+                for (tv in 0 until stack.udimRows) {
+                    for (tu in 0 until stack.udimCols) {
+                        val udimId = UDIM_BASE_ID + tu + tv * UDIM_ROW_STRIDE
+                        for ((chCode, chName) in channels) {
+                            val bytes = stack.exportUdimTilePng(chCode, tu, tv)
+                            if (bytes.isNotEmpty()) {
+                                Files.write(exportDir.resolve("${baseName}_$chName.$udimId.png"), bytes)
+                                written++
+                            }
+                        }
+                    }
+                }
+                written
+            }
+            if (count == -1) {
+                doc.paint.exportPbrMaps()
+            } else if (count > 0) {
+                doc.announce("Exported UDIM PBR ($count tiles)")
+            }
         }
     }
 
@@ -223,6 +258,8 @@ internal object Ditto3dSubstanceParity {
     }
 
     private const val NORMAL_CHANNEL_IDX = 4
+    private const val UDIM_BASE_ID = 1001
+    private const val UDIM_ROW_STRIDE = 10
 }
 
 internal fun generatePaintAlpha(preset: PaintAlphaPreset): FloatArray? {

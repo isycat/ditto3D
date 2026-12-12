@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -34,6 +35,7 @@ import com.isycat.ditto3d.core.MacroMode
 import com.isycat.ditto3d.core.ModelToolMode
 import com.isycat.ditto3d.core.NumberFormatter
 import com.isycat.ditto3d.core.SelectToolKind
+import com.isycat.ditto3d.core.Texture2dViewMode
 import com.isycat.ditto3d.core.flown
 import com.isycat.ditto3d.core.lookFrom
 import com.isycat.ditto3d.core.spinQuarter
@@ -75,6 +77,7 @@ internal fun Ditto3dWorkspace(doc: Ditto3dDocument, modifier: Modifier = Modifie
     val colors = LocalColors.current
     val focusRequester = remember { FocusRequester() }
     LaunchedEffect(Unit) { runCatching { focusRequester.requestFocus() } }
+    LaunchedEffect(doc.state.activeObjectId) { Ditto3dFaceGroupActions.refresh(doc) }
 
     val dock = remember { createDefaultPanelDock() }
     var rootSize by remember { mutableStateOf(IntSize(960, 600)) }
@@ -123,6 +126,29 @@ internal fun Ditto3dWorkspace(doc: Ditto3dDocument, modifier: Modifier = Modifie
         )
 
         PanelDockOverlay(dock = dock, panels = activePanels, rootSize = rootSize)
+
+        if (doc.state.macroMode == MacroMode.Model &&
+            doc.state.toolMode == ModelToolMode.Paint &&
+            doc.texture2dViewMode != Texture2dViewMode.Hidden
+        ) {
+            val isExpanded = doc.texture2dViewMode == Texture2dViewMode.Expanded
+            val paneMod = if (isExpanded) {
+                Modifier
+                    .fillMaxSize()
+                    .padding(
+                        start = leftInset + FLOATING_PANEL_GAP,
+                        end = rightInset + FLOATING_PANEL_GAP,
+                        top = HEADS_UP_BELOW_PILL,
+                        bottom = 68.dp,
+                    )
+            } else {
+                Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(top = HEADS_UP_BELOW_PILL, end = rightInset + FLOATING_PANEL_GAP)
+                    .size(width = 280.dp, height = 280.dp)
+            }
+            Texture2dFloatingPane(doc = doc, expanded = isExpanded, modifier = paneMod)
+        }
     }
 }
 

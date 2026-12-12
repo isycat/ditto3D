@@ -381,6 +381,7 @@ private fun SculptBrushSection(doc: Ditto3dDocument) {
         }
     }
     ZbrushMaskAndPolyGroupSection(doc)
+    FaceGroupsSection(doc, ModelToolMode.Sculpt)
     ZbrushDeformationAndRemeshSection(doc)
     ZbrushSculptLayersSection(doc)
     SymmetryInspectorSection(
@@ -451,8 +452,14 @@ private fun MeshEditInspectorSections(doc: Ditto3dDocument) {
 
 @Composable
 internal fun MeshEditToolSections(doc: Ditto3dDocument) {
-    if (doc.state.selectTool == SelectToolKind.Circle) {
-        InspectorSection(title = Ditto3dStrings.selectModeCircle(), icon = Icons.Orbit) {
+    InspectorSection(title = "Selection", icon = Ditto3dActionIcons.selectTool) {
+        FieldRow("Select Through") {
+            Checkbox(doc.state.viewportPrefs.xraySelection, onChange = { on ->
+                doc.state = doc.state.copy(viewportPrefs = doc.state.viewportPrefs.copy(xraySelection = on))
+                doc.requestRender()
+            })
+        }
+        if (doc.state.selectTool == SelectToolKind.Circle) {
             FieldRow(Ditto3dStrings.selectBrushRadius()) {
                 DpiMatchedSlider(
                     value = doc.state.viewportPrefs.brushSelectRadiusPx,
@@ -467,6 +474,7 @@ internal fun MeshEditToolSections(doc: Ditto3dDocument) {
             }
         }
     }
+    FaceGroupsSection(doc, ModelToolMode.MeshEdit)
     val prop = doc.state.proportionalEdit
     InspectorSection(title = Ditto3dStrings.editSectionProportional(), icon = Icons.Smooth) {
         FieldRow(Ditto3dStrings.editPropEnabled()) {

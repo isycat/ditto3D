@@ -183,14 +183,14 @@ fun DittoSceneMaterialStack.paint3dDab(meshId: Long, p: PaintDab3dParams): Int =
     if (p.recordUndo) 1 else 0,
 ) as Int
 
-fun DittoSceneMaterialStack.polygonFill3d(meshId: Long, seedTri: Int, p: PaintDab3dParams): Int =
+fun DittoSceneMaterialStack.polygonFill3d(meshId: Long, seedTri: Int, p: PaintDab3dParams, fillMode: Int = 0): Int =
     scene.native.ops.dmMatStackPolygonFill3d.invokeExact(
         stackPtr,
         scene.scenePtr,
         meshId,
         p.layerId,
         seedTri,
-        0,
+        fillMode,
         0,
         p.channelMask,
         p.r,

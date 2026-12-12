@@ -96,7 +96,12 @@ internal fun Ditto3dPaintController.dispatchPaintToolSync(stack: DittoSceneMater
             ),
         )
         PaintToolKind.Particle -> paintParticleSync(stack, spec)
-        PaintToolKind.PolygonFill -> stack.polygonFill3d(spec.meshId, spec.triIndex, spec.dab)
+        PaintToolKind.PolygonFill -> stack.polygonFill3d(
+            spec.meshId,
+            spec.triIndex,
+            spec.dab,
+            fillMode = brush.polygonFillMode.code,
+        )
         PaintToolKind.Brush, PaintToolKind.Eraser, PaintToolKind.Eyedropper -> paintMaterialBrushSync(stack, spec)
     }
 }

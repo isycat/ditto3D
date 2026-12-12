@@ -123,6 +123,7 @@ internal object GpuViewportShaders {
         uniform int uHasAorm;
         uniform int uHasEmissive;
         uniform int uHasNormal;
+        uniform ivec2 uUdimGrid;
         uniform sampler2D uBaseColorTex;
         uniform sampler2D uAormTex;
         uniform sampler2D uEmissiveTex;
@@ -130,11 +131,9 @@ internal object GpuViewportShaders {
 
         out vec4 fragColor;
 
-        vec3 perturbNormal(vec3 N, vec3 pos, vec2 uv, vec3 mapN) {
+        vec3 perturbNormal(vec3 N, vec3 pos, vec2 duv1, vec2 duv2, vec3 mapN) {
             vec3 dp1 = dFdx(pos);
             vec3 dp2 = dFdy(pos);
-            vec2 duv1 = dFdx(uv);
-            vec2 duv2 = dFdy(uv);
             vec3 dp2perp = cross(dp2, N);
             vec3 dp1perp = cross(N, dp1);
             vec3 T = dp2perp * duv1.x + dp1perp * duv2.x;
@@ -142,6 +141,100 @@ internal object GpuViewportShaders {
             float invmax = inversesqrt(max(dot(T, T), dot(B, B)) + 1e-8);
             mat3 TBN = mat3(T * invmax, B * invmax, N);
             return normalize(TBN * mapN);
+        }
+
+        vec3 srgbToLinear(vec3 c) {
+            vec3 lo = c / 12.92;
+            vec3 hi = pow((c + 0.055) / 1.055, vec3(2.4));
+            return mix(lo, hi, step(vec3(0.04045), c));
+        }
+
+        vec3 linearToSrgb(vec3 c) {
+            c = max(c, vec3(0.0));
+            vec3 lo = c * 12.92;
+            vec3 hi = 1.055 * pow(c, vec3(1.0 / 2.4)) - 0.055;
+            return mix(lo, hi, step(vec3(0.0031308), c));
+        }
+
+        // Khronos PBR Neutral tone mapper (preserves exact OpenPBR albedo hues with smooth highlight roll-off).
+        vec3 pbrNeutralToneMap(vec3 color) {
+            const float startCompression = 0.8 - 0.04;
+            const float desaturation = 0.15;
+            float x = min(color.r, min(color.g, color.b));
+            float offset = x < 0.08 ? x - 6.25 * x * x : 0.04;
+            color -= offset;
+            float peak = max(color.r, max(color.g, color.b));
+            if (peak < startCompression) return color;
+            float d = 1.0 - startCompression;
+            float newPeak = 1.0 - d * d / (peak + d - startCompression);
+            color *= newPeak / peak;
+            float g = 1.0 - 1.0 / (desaturation * (peak - newPeak) + 1.0);
+            return mix(color, vec3(newPeak), g);
+        }
+
+        // OpenPBR Surface v1.0 GGX NDF, Smith height-correlated visibility, F82-tint conductor Fresnel,
+        // energy-conserving multi-scatter compensation, and Fujii Oren-Nayar diffuse lobe.
+        float D_GGX(float ndoth, float a2) {
+            float d = (ndoth * a2 - ndoth) * ndoth + 1.0;
+            return a2 / (3.14159265 * d * d + 1e-7);
+        }
+
+        float V_SmithGGXCorrelated(float ndotv, float ndotl, float a2) {
+            float gv = ndotl * sqrt(ndotv * ndotv * (1.0 - a2) + a2);
+            float gl = ndotv * sqrt(ndotl * ndotl * (1.0 - a2) + a2);
+            return 0.5 / max(gv + gl, 1e-5);
+        }
+
+        vec3 F_OpenPbr(float vdotH, vec3 f0, float metal) {
+            float u = clamp(1.0 - vdotH, 0.0, 1.0);
+            float u2 = u * u;
+            float u5 = u2 * u2 * u;
+            vec3 schlick = f0 + (vec3(1.0) - f0) * u5;
+            // OpenPBR F82-tint subtle grazing dip for conductors (metals) near 82 degrees.
+            vec3 f82Tint = mix(vec3(1.0), mix(vec3(0.92), f0, 0.35), metal);
+            float b = (1.0 - f82Tint.r) * vdotH * u5 * 1.45;
+            return clamp(schlick - vec3(b) * metal, vec3(0.0), vec3(1.0));
+        }
+
+        vec3 evalOpenPbrLight(vec3 N, vec3 V, vec3 L, vec3 radiance, vec3 baseLin, float rough, float metal) {
+            float ndotl = max(dot(N, L), 0.0);
+            if (ndotl <= 1e-5) return vec3(0.0);
+            float ndotv = max(dot(N, V), 1e-4);
+            vec3 H = normalize(V + L);
+            float ndoth = max(dot(N, H), 0.0);
+            float vdoth = max(dot(V, H), 0.0);
+            float r = clamp(rough, 0.045, 1.0);
+            float a = r * r;
+            float a2 = a * a;
+            vec3 f0 = mix(vec3(0.04), baseLin, metal);
+            vec3 F = F_OpenPbr(vdoth, f0, metal);
+            float D = D_GGX(ndoth, a2);
+            float Vis = V_SmithGGXCorrelated(ndotv, ndotl, a2);
+            // Multi-scattering energy compensation (Turquin / OpenPBR) so rough metals preserve energy.
+            vec3 multiScatter = 1.0 + f0 * (r * 0.42);
+            vec3 spec = (D * Vis) * F * multiScatter;
+            // OpenPBR energy-conserving diffuse (Fujii qualitative Oren-Nayar).
+            vec3 kd = (vec3(1.0) - F) * (1.0 - metal);
+            float s = dot(L, V) - ndotl * ndotv;
+            float t = s > 0.0 ? max(ndotl, ndotv) : 1.0;
+            float sigma = r * 0.7;
+            float onA = 1.0 / (3.14159265 + (1.5707963 - 0.6666667) * sigma);
+            vec3 diff = kd * baseLin * (onA * (1.0 + sigma * (s / max(t, 1e-4))));
+            return (diff + spec) * radiance * ndotl;
+        }
+
+        vec3 evalStudioIbl(vec3 dir, float rough) {
+            float y = clamp(dir.y * 0.5 + 0.5, 0.0, 1.0);
+            vec3 ground = vec3(0.11, 0.115, 0.13);
+            vec3 horizon = vec3(0.32, 0.33, 0.36);
+            vec3 zenith = vec3(0.54, 0.56, 0.62);
+            vec3 env = y < 0.5 ? mix(ground, horizon, y * 2.0) : mix(horizon, zenith, (y - 0.5) * 2.0);
+            // Studio overhead + side softboxes filtered by GGX roughness.
+            float lobePow = mix(36.0, 2.0, rough * rough);
+            float soft1 = pow(max(dot(dir, normalize(vec3(0.55, 0.72, 0.42))), 0.0), lobePow);
+            float soft2 = pow(max(dot(dir, normalize(vec3(-0.70, 0.38, -0.60))), 0.0), lobePow * 0.5);
+            return env + vec3(0.95, 0.94, 0.92) * soft1 * mix(1.35, 0.28, rough)
+                       + vec3(0.45, 0.49, 0.58) * soft2 * mix(0.65, 0.18, rough);
         }
 
         void main() {
@@ -174,23 +267,37 @@ internal object GpuViewportShaders {
             if (uShadingMode == 1) {
                 base = vec3(0.76, 0.58, 0.49);
             } else {
-                vec2 uv = vec2(vUv.x, 1.0 - vUv.y);
+                vec2 uvFlipped = vec2(vUv.x, 1.0 - vUv.y);
+                vec2 duv1 = dFdx(uvFlipped);
+                vec2 duv2 = dFdy(uvFlipped);
+                bool multiTile = uUdimGrid.x > 1 || uUdimGrid.y > 1;
+                vec2 uv = uvFlipped;
+                vec2 gradX = duv1;
+                vec2 gradY = duv2;
+                if (multiTile) {
+                    vec2 gridF = vec2(float(uUdimGrid.x), float(uUdimGrid.y));
+                    vec2 tile = clamp(floor(vUv), vec2(0.0), gridF - vec2(1.0));
+                    vec2 localUv = clamp(vUv - tile, vec2(0.0005), vec2(0.9995));
+                    uv = vec2((tile.x + localUv.x) / gridF.x, 1.0 - (tile.y + localUv.y) / gridF.y);
+                    gradX = duv1 / gridF;
+                    gradY = duv2 / gridF;
+                }
                 if (uHasBaseColor != 0) {
-                    base = texture(uBaseColorTex, uv).rgb;
+                    base = multiTile ? textureGrad(uBaseColorTex, uv, gradX, gradY).rgb : texture(uBaseColorTex, uv).rgb;
                 }
                 if (uHasAorm != 0) {
-                    vec3 aorm = texture(uAormTex, uv).rgb;
+                    vec3 aorm = multiTile ? textureGrad(uAormTex, uv, gradX, gradY).rgb : texture(uAormTex, uv).rgb;
                     ao = aorm.r;
                     rough = aorm.g;
                     metal = aorm.b;
                 }
                 if (uHasEmissive != 0) {
-                    emissive = texture(uEmissiveTex, uv).rgb;
+                    emissive = multiTile ? textureGrad(uEmissiveTex, uv, gradX, gradY).rgb : texture(uEmissiveTex, uv).rgb;
                 }
                 if (uHasNormal != 0) {
-                    vec3 mapN = texture(uNormalTex, uv).rgb * 2.0 - 1.0;
+                    vec3 mapN = (multiTile ? textureGrad(uNormalTex, uv, gradX, gradY).rgb : texture(uNormalTex, uv).rgb) * 2.0 - 1.0;
                     if (dot(mapN.xy, mapN.xy) > 1e-4) {
-                        n = perturbNormal(n, vWorldPos, uv, mapN);
+                        n = perturbNormal(n, vWorldPos, duv1, duv2, mapN);
                         ndotv = max(0.0, dot(n, viewDir));
                     }
                 }
@@ -203,28 +310,28 @@ internal object GpuViewportShaders {
             if (uChannelSolo == 5) { fragColor = vec4(vec3(ao), 1.0); return; }
             if (uChannelSolo == 6) { fragColor = vec4(emissive, 1.0); return; }
 
+            vec3 baseLin = srgbToLinear(base);
+            vec3 emLin = srgbToLinear(emissive);
             vec3 keyDir = normalize(vec3(0.577, 0.660, 0.480));
             vec3 fillDir = normalize(vec3(-0.680, 0.280, -0.678));
-            float keyDot = max(0.0, dot(n, keyDir));
-            float fillDot = max(0.0, dot(n, fillDir));
-            float rimTerm = clamp(1.0 - ndotv, 0.0, 1.0);
-            float rim = rimTerm * rimTerm * rimTerm;
-            float hemi = 0.5 * (n.y + 1.0);
-            vec3 halfVec = normalize(keyDir + viewDir);
-            float shininess = 6.0 + (1.0 - rough) * 42.0;
-            float specStrength = 0.28 * (1.0 - rough * 0.5) * (1.0 + metal * 0.5);
-            float spec = pow(max(0.0, dot(n, halfVec)), shininess) * specStrength;
-            float aoScale = 0.35 + 0.65 * ao;
+            vec3 rimDir = normalize(vec3(-0.180, 0.520, -0.835));
 
-            vec3 diffuseLight = vec3(0.23, 0.23, 0.24)
-                + vec3(0.14, 0.14, 0.15) * hemi
-                + vec3(0.76, 0.75, 0.74) * keyDot
-                + vec3(0.24, 0.25, 0.27) * fillDot;
-            vec3 specTint = mix(vec3(1.0), base, metal);
-            vec3 lit = base * diffuseLight * aoScale
-                + specTint * spec
-                + vec3(0.16, 0.17, 0.19) * rim
-                + emissive * 1.25;
+            vec3 direct = evalOpenPbrLight(n, viewDir, keyDir, vec3(2.45, 2.42, 2.38), baseLin, rough, metal)
+                        + evalOpenPbrLight(n, viewDir, fillDir, vec3(0.78, 0.82, 0.90), baseLin, rough, metal)
+                        + evalOpenPbrLight(n, viewDir, rimDir, vec3(0.52, 0.55, 0.62), baseLin, rough, metal);
+
+            // OpenPBR split-sum studio IBL diffuse + GGX specular reflection with specular occlusion.
+            vec3 f0 = mix(vec3(0.04), baseLin, metal);
+            vec3 F_ibl = F_OpenPbr(ndotv, f0, metal) * mix(1.0, 0.52, rough * rough);
+            vec3 kd_ibl = (vec3(1.0) - F_ibl) * (1.0 - metal);
+            vec3 irrad = evalStudioIbl(n, 0.92);
+            vec3 reflDir = reflect(-viewDir, n);
+            vec3 prefilt = evalStudioIbl(reflDir, rough);
+            float specOcc = clamp(pow(ndotv + ao, exp2(-16.0 * rough - 1.0)) - 1.0 + ao, 0.0, 1.0);
+            vec3 ibl = kd_ibl * baseLin * irrad * ao + F_ibl * prefilt * specOcc;
+
+            vec3 hdr = direct * (0.25 + 0.75 * ao) + ibl + emLin * 1.25;
+            vec3 lit = linearToSrgb(pbrNeutralToneMap(hdr));
             float alpha = uShadingMode == 3 ? 0.55 : 1.0;
             fragColor = vec4(clamp(lit, 0.0, 1.0), alpha);
         }

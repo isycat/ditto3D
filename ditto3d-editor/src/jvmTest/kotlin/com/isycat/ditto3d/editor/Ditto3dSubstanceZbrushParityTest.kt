@@ -1,42 +1,72 @@
 package com.isycat.ditto3d.editor
 
+import com.isycat.ditto3d.core.FillProjectionKind
 import com.isycat.ditto3d.core.PaintAlphaPreset
 import com.isycat.ditto3d.core.PaintBlendMode
 import com.isycat.ditto3d.core.PbrExportPreset
+import com.isycat.ditto3d.core.PolygonFillModeKind
 import com.isycat.ditto3d.core.SculptAlphaPreset
+import com.isycat.ditto3d.kernel.BoxSelectQuery
 import com.isycat.ditto3d.kernel.BrushDabParams
 import com.isycat.ditto3d.kernel.BrushKind
+import com.isycat.ditto3d.kernel.CircleSelectQuery
 import com.isycat.ditto3d.kernel.DabPoint
 import com.isycat.ditto3d.kernel.DittoScene
 import com.isycat.ditto3d.kernel.FalloffCurve
+import com.isycat.ditto3d.kernel.LassoSelectQuery
+import com.isycat.ditto3d.kernel.LayerUvTransformParams
+import com.isycat.ditto3d.kernel.MaterialDab3dParams
 import com.isycat.ditto3d.kernel.MeshMode
+import com.isycat.ditto3d.kernel.Paint2dUdimDabParams
 import com.isycat.ditto3d.kernel.PaintDab3dParams
+import com.isycat.ditto3d.kernel.ReprojectStrokesParams
+import com.isycat.ditto3d.kernel.SelectionDomain
+import com.isycat.ditto3d.kernel.SelectionOp
 import com.isycat.ditto3d.kernel.SmudgeDabParams
 import com.isycat.ditto3d.kernel.TopologyRakeParams
+import com.isycat.ditto3d.kernel.addFaceGroupMask
 import com.isycat.ditto3d.kernel.addMaskFill
 import com.isycat.ditto3d.kernel.addPositionMask
 import com.isycat.ditto3d.kernel.addSculptLayer
 import com.isycat.ditto3d.kernel.addWorldNormalMask
+import com.isycat.ditto3d.kernel.assignFaceGroupFromSelection
 import com.isycat.ditto3d.kernel.bakeAllSculptLayers
+import com.isycat.ditto3d.kernel.beginPaintStroke
+import com.isycat.ditto3d.kernel.detectUdimGrid
+import com.isycat.ditto3d.kernel.displaceMeshFromHeight
+import com.isycat.ditto3d.kernel.endPaintStroke
 import com.isycat.ditto3d.kernel.evaluateSculptLayers
 import com.isycat.ditto3d.kernel.exportPackedPresetPng
+import com.isycat.ditto3d.kernel.exportUdimTilePng
 import com.isycat.ditto3d.kernel.faceSetFromMasked
 import com.isycat.ditto3d.kernel.hasMask
+import com.isycat.ditto3d.kernel.listFaceGroups
 import com.isycat.ditto3d.kernel.listLayers
 import com.isycat.ditto3d.kernel.maskByCavity
 import com.isycat.ditto3d.kernel.maskByFaceSet
 import com.isycat.ditto3d.kernel.maskByNormal
 import com.isycat.ditto3d.kernel.mergeSculptLayerDown
 import com.isycat.ditto3d.kernel.meshFilter
+import com.isycat.ditto3d.kernel.paint2dUdimDab
 import com.isycat.ditto3d.kernel.paint3dDab
+import com.isycat.ditto3d.kernel.paint3dMaterialDab
 import com.isycat.ditto3d.kernel.paint3dSmudge
+import com.isycat.ditto3d.kernel.polygonFill3d
 import com.isycat.ditto3d.kernel.recordActiveSculptLayer
 import com.isycat.ditto3d.kernel.renameLayer
+import com.isycat.ditto3d.kernel.reprojectStrokes
+import com.isycat.ditto3d.kernel.selectCircleNdc
+import com.isycat.ditto3d.kernel.selectFaceGroup
+import com.isycat.ditto3d.kernel.selectLassoNdc
+import com.isycat.ditto3d.kernel.setActiveFaceGroup
 import com.isycat.ditto3d.kernel.setAnchorName
 import com.isycat.ditto3d.kernel.setBrushAlpha
 import com.isycat.ditto3d.kernel.setLayerProps
+import com.isycat.ditto3d.kernel.setLayerUvTransform
 import com.isycat.ditto3d.kernel.setSculptLayerMuted
 import com.isycat.ditto3d.kernel.setSculptLayerStrength
+import com.isycat.ditto3d.kernel.setSeamBlendPx
+import com.isycat.ditto3d.kernel.strokeCount
 import com.isycat.ditto3d.kernel.subdivideCatmullClark
 import com.isycat.ditto3d.kernel.topologyRake
 import kotlin.test.Test
@@ -151,6 +181,105 @@ class Ditto3dSubstanceZbrushParityTest {
                     TopologyRakeParams(cx = 0f, cy = 1f, cz = 0f, dx = 0.2f, dy = 0f, dz = 0f, radius = 0.6f, strength = 0.5f),
                 ) > 0,
             )
+        }
+    }
+
+    @Test
+    fun exactSelectThroughAndFaceGroupsWork() {
+        DittoScene.open().use { scene ->
+            val meshId = scene.primitives.createCube(2.0f)
+            scene.edit.subdivideCatmullClark(meshId, levels = 2)
+            val idMat = floatArrayOf(
+                1f, 0f, 0f, 0f,
+                0f, 1f, 0f, 0f,
+                0f, 0f, 1f, 0f,
+                0f, 0f, 0f, 1f,
+            )
+            scene.setMode(meshId, MeshMode.Edit)
+            val boxXray = scene.edit.selectBoxNdc(
+                meshId,
+                BoxSelectQuery(idMat, SelectionDomain.Face, -1.5f, -1.5f, 1.5f, 1.5f, SelectionOp.Replace, xray = true),
+            )
+            val boxFront = scene.edit.selectBoxNdc(
+                meshId,
+                BoxSelectQuery(idMat, SelectionDomain.Face, -1.5f, -1.5f, 1.5f, 1.5f, SelectionOp.Replace, xray = false),
+            )
+            assertTrue(boxXray > boxFront && boxFront > 0, "Select-through must include occluded back faces ($boxXray > $boxFront)")
+            val circleXray = scene.edit.selectCircleNdc(
+                meshId,
+                CircleSelectQuery(idMat, SelectionDomain.Face, 0f, 0f, 2f, 1f, SelectionOp.Replace, xray = true),
+            )
+            assertEquals(boxXray, circleXray)
+            val lassoXray = scene.edit.selectLassoNdc(
+                meshId,
+                LassoSelectQuery(
+                    idMat,
+                    SelectionDomain.Face,
+                    floatArrayOf(-1.5f, -1.5f, 1.5f, -1.5f, 1.5f, 1.5f, -1.5f, 1.5f),
+                    SelectionOp.Replace,
+                    xray = true,
+                ),
+            )
+            assertEquals(boxXray, lassoXray)
+
+            val topFaces = scene.edit.selectBoxNdc(
+                meshId,
+                BoxSelectQuery(idMat, SelectionDomain.Face, -1.5f, 0.1f, 1.5f, 1.5f, SelectionOp.Replace, xray = true),
+            )
+            val (gid, assigned) = scene.assignFaceGroupFromSelection(meshId, groupId = 0)
+            assertTrue(gid >= 1 && assigned == topFaces)
+            val groups = scene.listFaceGroups(meshId)
+            assertEquals(2, groups.size)
+            assertEquals(assigned, scene.selectFaceGroup(meshId, gid))
+        }
+    }
+
+    @Test
+    fun udimSeamlessBlendingDisplacement2dPaintAndStrokeReprojectWork() {
+        DittoScene.open().use { scene ->
+            val meshId = scene.primitives.createCube(2.0f)
+            scene.edit.subdivideCatmullClark(meshId, levels = 2)
+            scene.uv.smartProject(meshId, angleLimitRad = 0.95f, margin = 0.02f)
+            assertTrue(scene.uv.packUdim(meshId, tileCount = 2, margin = 0.02f) >= 2)
+            val (cols, rows) = scene.detectUdimGrid(meshId)
+            assertEquals(2, cols)
+            assertEquals(1, rows)
+
+            scene.setMode(meshId, MeshMode.Edit)
+            val idMat = floatArrayOf(1f, 0f, 0f, 0f, 0f, 1f, 0f, 0f, 0f, 0f, 1f, 0f, 0f, 0f, 0f, 1f)
+            scene.edit.selectBoxNdc(
+                meshId,
+                BoxSelectQuery(idMat, SelectionDomain.Face, -1.5f, 0.1f, 1.5f, 1.5f, SelectionOp.Replace, xray = true),
+            )
+            val (gid, _) = scene.assignFaceGroupFromSelection(meshId, groupId = 0)
+
+            scene.studio.createMaterialStackUdim(128, 128, cols, rows).use { stack ->
+                assertTrue(stack.bakeMeshMaps(meshId, aoRays = 8))
+                val f0 = stack.addFillLayer(0.6f, 0.6f, 0.6f, metallic = 0f, roughness = 0.5f)
+                val f1 = stack.addFillLayer(0.9f, 0.2f, 0.1f, metallic = 0.3f, roughness = 0.3f)
+                assertTrue(f0 > 0 && f1 > f0)
+                val uvCfg = LayerUvTransformParams(f1, FillProjectionKind.Triplanar.code, 3f, 0.1f, -0.1f, 0.4f, 4f, 0.2f)
+                assertTrue(stack.setLayerUvTransform(uvCfg))
+                assertTrue(stack.addFaceGroupMask(f1, gid, featherPx = 2f))
+                assertTrue(stack.setSeamBlendPx(3))
+                val pl = stack.addPaintLayer()
+                assertTrue(stack.setActiveFaceGroup(gid))
+                val polyDab = PaintDab3dParams(pl, cx = 0f, cy = 1f, cz = 0f, r = 0.1f, g = 0.8f, b = 0.2f)
+                assertTrue(stack.polygonFill3d(meshId, seedTri = 0, p = polyDab, fillMode = PolygonFillModeKind.FaceGroup.code) > 0)
+                val dab2d = Paint2dUdimDabParams(pl, 1.5f, 0.5f, 0x1F, 0.2f, 0.4f, 0.9f, 0f, 0.4f, 0.7f, 0.08f, 0.9f)
+                assertTrue(stack.paint2dUdimDab(dab2d) > 0)
+                assertTrue(stack.beginPaintStroke(pl))
+                val dab3d = MaterialDab3dParams(PaintDab3dParams(pl, cx = 0f, cy = 1f, cz = 0f, radius = 0.6f, strength = 0.9f))
+                assertTrue(stack.paint3dMaterialDab(meshId, dab3d) > 0)
+                assertTrue(stack.endPaintStroke())
+                assertEquals(1, stack.strokeCount())
+                assertTrue(stack.reprojectStrokes(ReprojectStrokesParams(meshId, 256, 256, cols, rows)) >= 1)
+                assertEquals(512, stack.width)
+                assertEquals(256, stack.height)
+                assertTrue(stack.exportUdimTilePng(0, tileU = 0, tileV = 0).size > 64)
+                assertTrue(stack.exportUdimTilePng(0, tileU = 1, tileV = 0).size > 64)
+                assertTrue(stack.displaceMeshFromHeight(meshId, strength = 0.1f, midlevel = 0.5f) > 0)
+            }
         }
     }
 }
