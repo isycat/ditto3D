@@ -86,6 +86,8 @@ internal class Ditto3dInteractionController(internal val doc: Ditto3dDocument) {
     private val strokeInFlight = AtomicBoolean(false)
     private val strokeGen = AtomicLong(0L)
     private var pendingStroke: PendingStrokeStep? = null
+    private val hoverInFlight = AtomicBoolean(false)
+    private val pendingHover = java.util.concurrent.atomic.AtomicReference<Pair<Float, Float>?>(null)
 
     fun isPrimaryToolDragActive(): Boolean = strokeClaimed || sculptMeshId != null || gizmo.isActive
 
@@ -94,52 +96,63 @@ internal class Ditto3dInteractionController(internal val doc: Ditto3dDocument) {
         if (sculptMeshId != null || strokeClaimed) return
         val toolMode = doc.state.toolMode
         val showRing = toolMode == ModelToolMode.Sculpt || toolMode == ModelToolMode.Paint
-        val radius = if (toolMode == ModelToolMode.Paint) doc.state.paintBrush.radius else doc.state.brushPrefs.radius
         if (!showRing) {
-            if (doc.sculptCursor != null) {
-                doc.sculptCursor = null
-                doc.requestFastRender()
-            }
+            if (doc.sculptCursor != null) doc.sculptCursor = null
             gizmo.updateHover(normX, normY)
             return
         }
-        val allowedIds = editableBrushMeshIds()
-        if (allowedIds.isEmpty()) {
-            if (doc.sculptCursor != null) {
-                doc.sculptCursor = null
-                doc.requestFastRender()
-            }
+        if (editableBrushMeshIds().isEmpty()) {
+            if (doc.sculptCursor != null) doc.sculptCursor = null
             return
         }
-        doc.gizmoLitPart = null
+        if (doc.gizmoLitPart != null) doc.gizmoLitPart = null
+        // Coalesce hover raycasts in a single latest-wins slot so rapid mouse/pen sweeps never pile up
+        // on the kernel thread, and update the 3D brush ring in the draw pass with ZERO GPU re-renders!
+        pendingHover.set(normX to normY)
+        drainHoverRaycast()
+    }
+
+    private fun drainHoverRaycast() {
+        val next = pendingHover.getAndSet(null) ?: return
+        if (!hoverInFlight.compareAndSet(false, true)) {
+            pendingHover.compareAndSet(null, next)
+            return
+        }
+        val (normX, normY) = next
+        val toolMode = doc.state.toolMode
+        val radius = if (toolMode == ModelToolMode.Paint) doc.state.paintBrush.radius else doc.state.brushPrefs.radius
+        val allowedIds = editableBrushMeshIds()
         val ray = doc.camera.screenRay(normX, normY, doc.viewportAspect())
-        val ticket = doc.hoverTicket.incrementAndGet()
         doc.context.scope.launch {
-            val hit = doc.actor.runOnKernel { scene ->
-                scene.views.raycastScene(
-                    RayQuery(ray.origin.x, ray.origin.y, ray.origin.z, ray.direction.x, ray.direction.y, ray.direction.z),
-                )
-            }?.takeIf { it.meshId in allowedIds }
-            if (doc.hoverTicket.get() != ticket) return@launch
-            camera.lastHoverHit = hit?.let { Vec3(it.hit.posX, it.hit.posY, it.hit.posZ) }
-            doc.sculptCursor = hit?.let {
-                SculptCursorState(
-                    center = Vec3(it.hit.posX, it.hit.posY, it.hit.posZ),
-                    normal = Vec3(it.hit.normX, it.hit.normY, it.hit.normZ),
-                    radius = radius,
-                    stroking = false,
-                )
+            try {
+                val hit = doc.actor.runOnKernel { scene ->
+                    scene.views.raycastScene(
+                        RayQuery(ray.origin.x, ray.origin.y, ray.origin.z, ray.direction.x, ray.direction.y, ray.direction.z),
+                    )
+                }?.takeIf { it.meshId in allowedIds }
+                if (sculptMeshId != null || strokeClaimed) return@launch
+                camera.lastHoverHit = hit?.let { Vec3(it.hit.posX, it.hit.posY, it.hit.posZ) }
+                doc.sculptCursor = hit?.let {
+                    SculptCursorState(
+                        center = Vec3(it.hit.posX, it.hit.posY, it.hit.posZ),
+                        normal = Vec3(it.hit.normX, it.hit.normY, it.hit.normZ),
+                        radius = radius,
+                        stroking = false,
+                    )
+                }
+            } finally {
+                hoverInFlight.set(false)
+                if (pendingHover.get() != null) drainHoverRaycast()
             }
-            doc.requestFastRender()
         }
     }
 
     fun onHoverExit() {
+        pendingHover.set(null)
         doc.gizmoLitPart = null
         camera.lastHoverHit = null
         if (doc.sculptCursor != null && sculptMeshId == null) {
             doc.sculptCursor = null
-            doc.requestRender()
         }
     }
 

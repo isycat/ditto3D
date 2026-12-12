@@ -172,8 +172,15 @@ class Ditto3dDocument(
     var announcement: HeadsUpAnnouncement? by mutableStateOf(null)
         internal set
 
-    var sculptCursor: SculptCursorState? by mutableStateOf(null)
-        internal set
+    @Volatile
+    private var sculptCursorBacking: SculptCursorState? = null
+
+    var sculptCursor: SculptCursorState?
+        get() = sculptCursorBacking
+        internal set(value) {
+            sculptCursorBacking = value
+            directViewport.updateBrushCursor(value)
+        }
 
     var gizmoLitPart: GizmoPartId? by mutableStateOf(null)
         internal set
@@ -250,7 +257,6 @@ class Ditto3dDocument(
     fun updateBrushPrefs(transform: (BrushPreferencesState) -> BrushPreferencesState) {
         state = state.copy(brushPrefs = transform(state.brushPrefs))
         sculptCursor = sculptCursor?.copy(radius = state.brushPrefs.radius)
-        requestRender()
     }
 
     suspend fun loadBytesSync(extension: String, name: String, bytes: ByteArray, sourcePath: Path? = null) {
@@ -851,7 +857,7 @@ internal fun Ditto3dDocument.buildViewportRenderRequest(w: Int, h: Int): Viewpor
         editContext = effectiveEditCtx,
         inSubEdit = inSubEdit,
         channelSolo = channelSolo,
-        sculptCursor = sculptCursor,
+        sculptCursor = null,
         symmetryOverlay = symOverlay,
         showMaterialBumps = showMaterialBumps,
     )

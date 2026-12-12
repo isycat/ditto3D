@@ -22,6 +22,8 @@ import org.lwjgl.opengl.GL15.glUnmapBuffer
 import org.lwjgl.opengl.GL21.GL_PIXEL_PACK_BUFFER
 import java.lang.foreign.MemorySegment
 import java.util.concurrent.Executors
+import java.util.concurrent.ScheduledFuture
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
 import java.util.concurrent.locks.ReentrantLock
@@ -84,18 +86,34 @@ internal class AsyncPboReadback {
     fun readToBridge(w: Int, h: Int, async: Boolean, bridge: DirectViewportBridge) {
         ensureSize(w, h)
         ensureRing(w, h, bridge)
-        // Only pipeline against the alternate PBO when an un-presented async frame is genuinely in flight;
-        // otherwise read writePbo directly so we never flash a stale previous frame before the new frame.
-        val useAsync = async && primed && hasPendingAsync
         val writePbo = pboIds[pboIndex]
-        val readPbo = if (useAsync) pboIds[1 - pboIndex] else writePbo
         glBindBuffer(GL_PIXEL_PACK_BUFFER, writePbo)
         glReadPixels(0, 0, w, h, GL_BGRA, GL_UNSIGNED_BYTE, 0L)
-
-        copyPboIntoFreeRingSlot(readPbo, bridge)
+        if (!async) {
+            copyPboIntoFreeRingSlot(writePbo, bridge)
+            pboIndex = 1 - pboIndex
+            primed = false
+            hasPendingAsync = false
+            return
+        }
+        if (primed && hasPendingAsync) {
+            // Read the PREVIOUS frame's already-completed DMA PBO for zero GPU pipeline stall.
+            copyPboIntoFreeRingSlot(pboIds[1 - pboIndex], bridge)
+            pboIndex = 1 - pboIndex
+            hasPendingAsync = true
+            return
+        }
+        if (!primed) {
+            // First interactive frame: present immediately for zero start-of-motion latency, then arm async.
+            copyPboIntoFreeRingSlot(writePbo, bridge)
+            pboIndex = 1 - pboIndex
+            primed = true
+            hasPendingAsync = false
+            return
+        }
+        // Second frame: kick off async DMA into writePbo without stalling; frame 3+ reads it stall-free.
         pboIndex = 1 - pboIndex
-        primed = useAsync
-        hasPendingAsync = useAsync
+        hasPendingAsync = true
     }
 
     fun flushPendingToBridge(bridge: DirectViewportBridge) {
@@ -206,18 +224,21 @@ internal class AsyncPboReadback {
  */
 class GpuViewportThread(private val syncLock: ReentrantLock, private val bridge: DirectViewportBridge) : AutoCloseable {
     private val renderer = GpuViewportRenderer()
-    private val executor = Executors.newSingleThreadExecutor { runnable ->
+    private val executor = Executors.newSingleThreadScheduledExecutor { runnable ->
         Thread(runnable, "ditto3d-gpu").apply { isDaemon = true }
     }
     private val pending = AtomicReference<(() -> ViewportRenderRequest)?>(null)
+    private val pendingAsync = AtomicBoolean(true)
     private val scheduled = AtomicBoolean(false)
     private val closed = AtomicBoolean(false)
+    private var flushTask: ScheduledFuture<*>? = null
 
     fun submit(asyncPbo: Boolean = true, requestProvider: () -> ViewportRenderRequest) {
         if (closed.get()) return
         pending.set(requestProvider)
+        if (!asyncPbo) pendingAsync.set(false)
         if (scheduled.compareAndSet(false, true)) {
-            executor.execute { drain(asyncPbo) }
+            executor.execute { drain() }
         }
     }
 
@@ -225,21 +246,31 @@ class GpuViewportThread(private val syncLock: ReentrantLock, private val bridge:
         renderer.renderToImageBitmap(request, syncLock = syncLock, asyncPbo = false)
     }.get()
 
-    private fun drain(asyncPbo: Boolean) {
+    private fun drain() {
+        flushTask?.cancel(false)
+        flushTask = null
         try {
             while (!closed.get()) {
                 val provider = pending.getAndSet(null) ?: break
+                val useAsync = pendingAsync.getAndSet(true)
                 val req = provider()
-                val moreQueued = pending.get() != null
-                renderer.renderToBridge(req, bridge, syncLock = syncLock, asyncPbo = asyncPbo && moreQueued)
+                renderer.renderToBridge(req, bridge, syncLock = syncLock, asyncPbo = useAsync)
             }
             if (!closed.get() && pending.get() == null) {
-                renderer.flushPendingToBridge(bridge)
+                flushTask = executor.schedule(
+                    {
+                        if (!closed.get() && pending.get() == null) {
+                            renderer.flushPendingToBridge(bridge)
+                        }
+                    },
+                    IDLE_PBO_FLUSH_MS,
+                    TimeUnit.MILLISECONDS,
+                )
             }
         } finally {
             scheduled.set(false)
             if (!closed.get() && pending.get() != null && scheduled.compareAndSet(false, true)) {
-                executor.execute { drain(asyncPbo) }
+                executor.execute { drain() }
             }
         }
     }
@@ -247,7 +278,12 @@ class GpuViewportThread(private val syncLock: ReentrantLock, private val bridge:
     override fun close() {
         if (!closed.compareAndSet(false, true)) return
         pending.set(null)
+        flushTask?.cancel(false)
         runCatching { executor.submit { renderer.close(bridge) }.get() }
         executor.shutdown()
+    }
+
+    private companion object {
+        const val IDLE_PBO_FLUSH_MS = 18L
     }
 }

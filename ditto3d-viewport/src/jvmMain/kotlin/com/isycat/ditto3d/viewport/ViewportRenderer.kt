@@ -306,7 +306,7 @@ class ViewportRenderer {
 
         val invArea = 1f / area
         val lightInfo = buildTriangleLightInfo(verts, tri, ctx, selected)
-        val textured = textures.hasAny && ctx.shading != ShadingMode.MatCap
+        val textured = textures.hasAny
         val isXRay = ctx.shading == ShadingMode.XRay
         val z0 = projZ[tri.i0]
         val z1 = projZ[tri.i1]
@@ -363,7 +363,7 @@ class ViewportRenderer {
         val ndotv = unitN.dot(viewDir)
         val normal = if (ndotv < 0f) unitN * -1f else unitN
 
-        val base = resolveBaseColor(verts, tri.i0, selected, ctx.shading)
+        val base = resolveBaseColor(verts, tri.i0, selected)
         val stride = DittoMeshNative.MOONSHINE_VERTEX_BYTES
         val b0 = tri.i0.toLong() * stride
         val b1 = tri.i1.toLong() * stride
@@ -434,7 +434,7 @@ class ViewportRenderer {
         )
     }
 
-    private fun resolveBaseColor(verts: MemorySegment, index: Int, selected: Boolean, shading: ShadingMode): Vec3 {
+    private fun resolveBaseColor(verts: MemorySegment, index: Int, selected: Boolean): Vec3 {
         val packed = verts.get(ValueLayout.JAVA_INT, index.toLong() * DittoMeshNative.MOONSHINE_VERTEX_BYTES + OFFSET_COLOR)
         var r = ((packed and BYTE_MASK) / CHANNEL_MAX).coerceIn(MIN_ALBEDO, 1f)
         var g = (((packed ushr SHIFT_GREEN) and BYTE_MASK) / CHANNEL_MAX).coerceIn(MIN_ALBEDO, 1f)
@@ -443,11 +443,6 @@ class ViewportRenderer {
             r = STUDIO_GRAY_R
             g = STUDIO_GRAY_G
             b = STUDIO_GRAY_B
-        }
-        if (shading == ShadingMode.MatCap) {
-            r = MATCAP_R
-            g = MATCAP_G
-            b = MATCAP_B
         }
         if (selected) {
             r = (r * SEL_KEEP_R + SEL_TINT_R).coerceAtMost(1f)
@@ -649,9 +644,6 @@ class ViewportRenderer {
         const val STUDIO_GRAY_R = 0.71f
         const val STUDIO_GRAY_G = 0.72f
         const val STUDIO_GRAY_B = 0.74f
-        const val MATCAP_R = 0.80f
-        const val MATCAP_G = 0.60f
-        const val MATCAP_B = 0.50f
         const val SEL_KEEP_R = 0.90f
         const val SEL_TINT_R = 0.054f
         const val SEL_KEEP_G = 0.90f

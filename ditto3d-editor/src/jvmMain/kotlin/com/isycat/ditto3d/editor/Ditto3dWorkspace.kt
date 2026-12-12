@@ -305,6 +305,50 @@ internal fun SharedViewportArea(
         ""
     }
 
+    val viewportInteractions = remember(doc) {
+        ViewportInteractions(
+            onViewportResize = doc::onViewportResize,
+            onOrbitStart = doc.interaction.camera::beginOrbit,
+            onOrbit = doc.interaction.camera::continueOrbit,
+            onPanStart = doc.interaction.camera::beginPan,
+            onPan = { dx, dy -> doc.view.updateCamera { it.pan(dx, dy) } },
+            onPanPixels = doc.interaction.camera::continuePanPixels,
+            onViewDragEnd = doc.interaction.camera::endViewDrag,
+            onZoom = { factor -> doc.view.updateCamera { it.zoom(factor) } },
+            onZoomAt = doc.interaction.camera::zoomAtCursor,
+            onSpaceMouseFly = { motion, seconds, pivot, flight ->
+                doc.view.updateCamera { it.flown(motion, seconds, pivot, flight) }
+            },
+            findSpaceMousePivot = doc.interaction.camera::spaceMousePivot,
+            onLookFrom = { cubeView ->
+                doc.view.updateCamera { it.lookFrom(cubeView.x.toFloat(), cubeView.y.toFloat(), cubeView.z.toFloat()) }
+            },
+            onSpinQuarter = { quarters -> doc.view.updateCamera { it.spinQuarter(quarters) } },
+            onPrimaryPick = doc.interaction::onPrimaryClick,
+            onPrimaryPress = doc.interaction::onPrimaryPress,
+            onPrimaryDrag = doc.interaction::onPrimaryDrag,
+            onPrimaryRelease = { _, _, wasDrag -> doc.interaction.onPrimaryRelease(wasDrag) },
+            isPrimaryToolDragActive = doc.interaction::isPrimaryToolDragActive,
+            onBoxSelect = { sx, sy, ex, ey, shift, ctrl ->
+                doc.interaction.boxSelect(BoxSelectRect(sx, sy, ex, ey, shift, ctrl))
+            },
+            onCircleSelect = { nx, ny, radiusNdc, shift, ctrl ->
+                doc.interaction.circleSelect(CircleSelectSpec(nx, ny, radiusNdc, shift, ctrl))
+            },
+            onLassoSelect = { polyNormXY, shift, ctrl ->
+                doc.interaction.lassoSelect(polyNormXY, shift, ctrl)
+            },
+            onHover = doc.interaction::onHover,
+            onHoverExit = doc.interaction::onHoverExit,
+            onSecondaryClick = doc.interaction::onSecondaryClick,
+            matchesBrushGesture = { p, s, c, a, sh ->
+                Ditto3dBrushGesture.matches(doc, BrushGestureInput(p, s, c, a, sh))
+            },
+            onBrushAdjust = { dx, dy -> Ditto3dBrushGesture.applyDrag(doc, dx, dy) },
+            onBrushAdjustEnd = { Ditto3dBrushGesture.endDrag(doc) },
+        )
+    }
+
     Box(Modifier.fillMaxSize()) {
         Ditto3dViewport(
             frameBitmap = doc.frameBitmap,
@@ -341,47 +385,7 @@ internal fun SharedViewportArea(
             ),
             contextMenuItems = { viewportContextMenu(doc) },
             hudInsets = hudInsets,
-            interactions = ViewportInteractions(
-                onViewportResize = doc::onViewportResize,
-                onOrbitStart = doc.interaction.camera::beginOrbit,
-                onOrbit = doc.interaction.camera::continueOrbit,
-                onPanStart = doc.interaction.camera::beginPan,
-                onPan = { dx, dy -> doc.view.updateCamera { it.pan(dx, dy) } },
-                onPanPixels = doc.interaction.camera::continuePanPixels,
-                onViewDragEnd = doc.interaction.camera::endViewDrag,
-                onZoom = { factor -> doc.view.updateCamera { it.zoom(factor) } },
-                onZoomAt = doc.interaction.camera::zoomAtCursor,
-                onSpaceMouseFly = { motion, seconds, pivot, flight ->
-                    doc.view.updateCamera { it.flown(motion, seconds, pivot, flight) }
-                },
-                findSpaceMousePivot = doc.interaction.camera::spaceMousePivot,
-                onLookFrom = { cubeView ->
-                    doc.view.updateCamera { it.lookFrom(cubeView.x.toFloat(), cubeView.y.toFloat(), cubeView.z.toFloat()) }
-                },
-                onSpinQuarter = { quarters -> doc.view.updateCamera { it.spinQuarter(quarters) } },
-                onPrimaryPick = doc.interaction::onPrimaryClick,
-                onPrimaryPress = doc.interaction::onPrimaryPress,
-                onPrimaryDrag = doc.interaction::onPrimaryDrag,
-                onPrimaryRelease = { _, _, wasDrag -> doc.interaction.onPrimaryRelease(wasDrag) },
-                isPrimaryToolDragActive = doc.interaction::isPrimaryToolDragActive,
-                onBoxSelect = { sx, sy, ex, ey, shift, ctrl ->
-                    doc.interaction.boxSelect(BoxSelectRect(sx, sy, ex, ey, shift, ctrl))
-                },
-                onCircleSelect = { nx, ny, radiusNdc, shift, ctrl ->
-                    doc.interaction.circleSelect(CircleSelectSpec(nx, ny, radiusNdc, shift, ctrl))
-                },
-                onLassoSelect = { polyNormXY, shift, ctrl ->
-                    doc.interaction.lassoSelect(polyNormXY, shift, ctrl)
-                },
-                onHover = doc.interaction::onHover,
-                onHoverExit = doc.interaction::onHoverExit,
-                onSecondaryClick = doc.interaction::onSecondaryClick,
-                matchesBrushGesture = { p, s, c, a, sh ->
-                    Ditto3dBrushGesture.matches(doc, BrushGestureInput(p, s, c, a, sh))
-                },
-                onBrushAdjust = { dx, dy -> Ditto3dBrushGesture.applyDrag(doc, dx, dy) },
-                onBrushAdjustEnd = { Ditto3dBrushGesture.endDrag(doc) },
-            ),
+            interactions = viewportInteractions,
             modifier = Modifier.fillMaxSize(),
         )
         if (showActionBar) {

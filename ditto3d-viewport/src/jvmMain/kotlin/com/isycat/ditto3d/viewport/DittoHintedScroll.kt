@@ -73,6 +73,7 @@ fun HintedScrollColumn(
                 .fillMaxWidth()
                 .fadedVerticalEnds(state)
                 .verticalScroll(state)
+                .verticalDragScroll(state)
                 .then(contentModifier),
             verticalArrangement = verticalArrangement,
             horizontalAlignment = horizontalAlignment,

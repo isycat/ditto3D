@@ -23,6 +23,8 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.toComposeImageBitmap
+import androidx.compose.ui.input.pointer.PointerIcon
+import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.unit.IntOffset
@@ -38,6 +40,9 @@ import toolkit.ui.Label
 import toolkit.ui.LocalColors
 import toolkit.ui.LocalType
 import toolkit.ui.MenuItem
+import java.awt.Point
+import java.awt.Toolkit
+import java.awt.image.BufferedImage
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import kotlin.math.PI
@@ -50,6 +55,11 @@ import org.jetbrains.skia.Image as SkiaImage
 private data class MarqueeBox(val startX: Float, val startY: Float, val endX: Float, val endY: Float)
 
 private data class CircleOverlay(val x: Float, val y: Float, val radiusPx: Float)
+
+private val INVISIBLE_CURSOR_ICON: PointerIcon by lazy {
+    val img = BufferedImage(1, 1, BufferedImage.TYPE_INT_ARGB)
+    PointerIcon(Toolkit.getDefaultToolkit().createCustomCursor(img, Point(0, 0), "ditto3d-blank"))
+}
 
 private enum class ActiveDragKind { NONE, ORBIT, PAN, PRIMARY_TOOL, BRUSH_ADJUST, MARQUEE, CIRCLE_SELECT, LASSO_SELECT }
 
@@ -131,6 +141,7 @@ fun Ditto3dViewport(
         val invH = 1f / heightPx.toFloat()
 
         val latestCamera by rememberUpdatedState(camera)
+        val latestInteractions by rememberUpdatedState(interactions)
         val overlays = remember(brushSelectRadiusPx) {
             OverlaySetters(
                 brushSelectRadiusPx = brushSelectRadiusPx,
@@ -139,13 +150,13 @@ fun Ditto3dViewport(
                 bumpLasso = { lassoRevision++ },
             )
         }
-        val env = remember(widthPx, heightPx, leftDragMode, interactions, motion) {
+        val env = remember(widthPx, heightPx, leftDragMode, motion) {
             StepEnv(
                 cameraProvider = { latestCamera },
                 isFlying = { motion?.input?.recentlyFlying == true },
                 sizePx = widthPx to heightPx,
                 leftDragMode = leftDragMode,
-                interactions = interactions,
+                interactions = latestInteractions,
                 session = dragSession,
             )
         }
@@ -153,9 +164,11 @@ fun Ditto3dViewport(
             { step: PointerFrameStep -> handleViewportStep(step, env, overlays) }
         }
 
+        val hideOsPointer = leftDragMode == LeftDragMode.SculptOrOrbit
         Box(
             modifier = Modifier
                 .fillMaxSize()
+                .then(if (hideOsPointer) Modifier.pointerHoverIcon(INVISIBLE_CURSOR_ICON) else Modifier)
                 .viewportPointerSteps(
                     onStep = stepHandler,
                     onPrimaryClick = { px, py, shift ->
@@ -223,6 +236,7 @@ fun Ditto3dViewport(
             DirectGlViewport(
                 bridge = directViewport,
                 fallbackBitmap = frameBitmap,
+                cameraProvider = { latestCamera },
                 modifier = Modifier.fillMaxSize(),
             )
 

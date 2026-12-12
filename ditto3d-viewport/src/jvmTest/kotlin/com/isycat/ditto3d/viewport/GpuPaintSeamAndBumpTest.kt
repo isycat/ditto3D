@@ -155,6 +155,65 @@ class GpuPaintSeamAndBumpTest {
     }
 
     @Test
+    fun openPbrMaxRoughnessPurpleHasNoWhiteSpecularGlareAndMatcapPreservesColor() {
+        val size = 64
+        val count = size * size
+        val purpleArgb = (0xFF shl 24) or (0x66 shl 16) or (0x0A shl 8) or 0xCC
+        val maxRoughAorm = (0xFF shl 24) or (0xFF shl 16) or (0xFF shl 8) or 0x00
+        val pbr = PbrTextureSet(
+            baseColor = Texture2D(size, size, IntArray(count) { purpleArgb }),
+            aorm = Texture2D(size, size, IntArray(count) { maxRoughAorm }),
+        )
+        DittoScene.open().use { scene ->
+            val sphereId = scene.primitives.createIcosphere(1.2f, subdivisions = 3)
+            scene.uv.smartProject(sphereId, angleLimitRad = 0.65f, margin = 0.02f)
+            val surface = scene.surface.syncSurfaceRenderView(sphereId)
+            val req = ViewportRenderRequest(
+                width = 160,
+                height = 160,
+                camera = OrbitCamera(yawRad = 0.45f, pitchRad = 0.30f, distance = 2.8f),
+                meshes = listOf(RenderMeshInput(sphereId, surface, selected = false, materialTextures = listOf(pbr))),
+                shading = ShadingMode.StudioPbr,
+                showGrid = false,
+            )
+            GpuViewportRenderer().use { gpu ->
+                assertMattePurpleSphere(gpu.renderToImageBitmap(req))
+                val matcapFrame = gpu.renderToImageBitmap(req.copy(shading = ShadingMode.MatCap))
+                val matcapPixels = IntArray(matcapFrame.width * matcapFrame.height)
+                matcapFrame.readPixels(matcapPixels)
+                val centerPx = matcapPixels[(matcapFrame.height / 2) * matcapFrame.width + (matcapFrame.width / 2)]
+                val mr = (centerPx ushr 16) and 0xFF
+                val mg = (centerPx ushr 8) and 0xFF
+                val mb = centerPx and 0xFF
+                assertTrue(mb > mr && mb > mg, "MatCap must preserve purple paint instead of turning orange (rgb=$mr,$mg,$mb)")
+            }
+        }
+    }
+
+    private fun assertMattePurpleSphere(matteFrame: androidx.compose.ui.graphics.ImageBitmap) {
+        val mattePixels = IntArray(matteFrame.width * matteFrame.height)
+        matteFrame.readPixels(mattePixels)
+        var maxGreenOnSphere = 0
+        var purplePixels = 0
+        for (py in 35 until 125) {
+            for (px in 35 until 125) {
+                val c = mattePixels[py * matteFrame.width + px]
+                val r = (c ushr 16) and 0xFF
+                val g = (c ushr 8) and 0xFF
+                val b = c and 0xFF
+                if (b <= 70 || b <= r) continue
+                purplePixels++
+                maxGreenOnSphere = maxOf(maxGreenOnSphere, g)
+            }
+        }
+        assertTrue(purplePixels > 1000, "Expected purple sphere pixels, saw $purplePixels")
+        assertTrue(
+            maxGreenOnSphere < 75,
+            "100% rough purple must stay matte with zero white glare (maxG=$maxGreenOnSphere)",
+        )
+    }
+
+    @Test
     fun fiveHundredFullHdSculptFramesThroughRingBridgeDoNotLeakOrCrash() {
         val bridge = DirectViewportBridge()
         val gpu = GpuViewportRenderer()

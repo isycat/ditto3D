@@ -181,6 +181,7 @@ private fun launchDesktopApp(cli: HeadlessCliOptions) {
     prepareDesktopProcess(cli.offScreen)
     val pace = PointerPace.install()
     val motion = if (cli.offScreen) null else Motion(HidMotion.started())
+    pace.suppressWheel = { motion?.input?.recentlyFlying == true }
     val program = buildDitto3dProgram()
     val parts = CompletableFuture.supplyAsync { loadHostParts(program) }
     val card = showOpeningSplash()

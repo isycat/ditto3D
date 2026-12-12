@@ -18,7 +18,11 @@ import java.util.concurrent.TimeUnit
  * the entire application before Compose or Swing processes them, while flushing immediately before
  * any press, release, enter, or exit event so nothing is ever reordered or lost.
  */
-internal class PointerPace(private val frameNanos: Long, private val post: (Runnable) -> Unit = EventQueue::invokeLater) : EventQueue() {
+internal class PointerPace(
+    private val frameNanos: Long,
+    private val post: (Runnable) -> Unit = EventQueue::invokeLater,
+    @Volatile var suppressWheel: () -> Boolean = { false },
+) : EventQueue() {
     private var heldMove: MouseEvent? = null
     private var heldWheel: MouseWheelEvent? = null
     private val handing = HandOn(frameNanos)
@@ -35,7 +39,7 @@ internal class PointerPace(private val frameNanos: Long, private val post: (Runn
 
     public override fun dispatchEvent(event: AWTEvent) {
         when {
-            event is MouseWheelEvent -> keep(event)
+            event is MouseWheelEvent -> if (!suppressWheel()) keep(event)
             event is MouseEvent && (event.id == MouseEvent.MOUSE_MOVED || event.id == MouseEvent.MOUSE_DRAGGED) -> keep(event)
             event is MouseEvent -> {
                 handKept()

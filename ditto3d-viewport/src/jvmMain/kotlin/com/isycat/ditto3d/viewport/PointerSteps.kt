@@ -1,5 +1,6 @@
 package com.isycat.ditto3d.viewport
 
+import androidx.compose.foundation.gestures.ScrollableState
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
@@ -22,6 +23,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.withTimeoutOrNull
+import kotlin.math.abs
 import kotlin.math.hypot
 
 object PointerSteps {
@@ -407,3 +409,67 @@ fun Modifier.tapOpens(onOpen: () -> Unit): Modifier = composed {
         }
     }
 }
+
+/**
+ * Pen & touch-friendly left-click vertical drag scrolling for scrollable panels (kept inside
+ * `PointerSteps.kt` per `PointerInputRuleTest`): activates only once vertical travel exceeds touch
+ * slop and dominates horizontal motion, so taps, dropdowns, and horizontal sliders stay untouched.
+ */
+fun Modifier.verticalDragScroll(state: ScrollableState): Modifier = composed {
+    val currentState by rememberUpdatedState(state)
+    val slopPx = with(LocalDensity.current) { DRAG_SCROLL_SLOP_DP.dp.toPx() }
+    pointerInput(Unit) {
+        awaitPointerEventScope {
+            while (true) {
+                val press = awaitPointerEvent(PointerEventPass.Main)
+                if (press.type == PointerEventType.Press && press.buttons.isPrimaryPressed) {
+                    val ch = press.changes.firstOrNull()
+                    if (ch != null && !ch.isConsumed) {
+                        trackVerticalDragScroll(ch.position.x, ch.position.y, slopPx) { delta ->
+                            currentState.dispatchRawDelta(delta)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+private suspend fun androidx.compose.ui.input.pointer.AwaitPointerEventScope.trackVerticalDragScroll(
+    startX: Float,
+    startY: Float,
+    slopPx: Float,
+    scrollBy: (Float) -> Unit,
+) {
+    var lastY = startY
+    var scrolling = false
+    var tracking = true
+    while (tracking) {
+        val ev = awaitPointerEvent(PointerEventPass.Main)
+        val ch = ev.changes.firstOrNull()
+        val ended = ch == null || ev.type == PointerEventType.Release || ev.type == PointerEventType.Exit || !ev.buttons.isPrimaryPressed
+        if (ended) {
+            if (scrolling) ch?.consume()
+            tracking = false
+        } else if (ev.type == PointerEventType.Move) {
+            val dx = abs(ch.position.x - startX)
+            val dy = abs(ch.position.y - startY)
+            when {
+                scrolling -> {
+                    scrollBy(lastY - ch.position.y)
+                    lastY = ch.position.y
+                    ch.consume()
+                }
+                ch.isConsumed || (dx > slopPx && dx > dy) -> tracking = false
+                dy > slopPx -> {
+                    scrolling = true
+                    scrollBy(startY - ch.position.y)
+                    lastY = ch.position.y
+                    ch.consume()
+                }
+            }
+        }
+    }
+}
+
+private const val DRAG_SCROLL_SLOP_DP = 6f

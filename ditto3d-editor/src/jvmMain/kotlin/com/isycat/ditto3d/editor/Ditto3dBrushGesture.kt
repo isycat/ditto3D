@@ -68,7 +68,6 @@ internal object Ditto3dBrushGesture {
         doc.state = doc.state.copy(brushPrefs = next)
         doc.sculptCursor = doc.sculptCursor?.copy(radius = next.radius)
         doc.liveHeadsUp = formatHud(next.radius, next.strength, flow = null)
-        doc.requestFastRender()
     }
 
     private fun applySculptAxis(
@@ -92,7 +91,6 @@ internal object Ditto3dBrushGesture {
         doc.state = doc.state.copy(paintBrush = next)
         doc.sculptCursor = doc.sculptCursor?.copy(radius = next.radius)
         doc.liveHeadsUp = formatHud(next.radius, next.strength, flow = next.flow)
-        doc.requestFastRender()
     }
 
     private fun applyPaintAxis(

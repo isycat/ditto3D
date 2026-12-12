@@ -14,6 +14,7 @@ import com.isycat.ditto3d.core.Flight
 import com.isycat.ditto3d.core.SixAxis
 import com.isycat.ditto3d.core.Vec3
 import kotlinx.coroutines.flow.collectLatest
+import kotlin.math.exp
 
 /**
  * Six-axis controller input state ported directly from dittoCAD's `Motion.kt`.
@@ -96,15 +97,33 @@ fun FlyEachFrame(motion: Motion?, findPivot: () -> Vec3, onFly: (motion: SixAxis
             if (!appActive) return@collectLatest
             val pivot = currentPivot()
             var last = withFrameNanos { it }
+            var smooth = SixAxis.STILL
             while (true) {
                 val now = withFrameNanos { it }
                 if (activeMotion.input.clearIfStale()) break
-                val sample = activeMotion.input.motion()
-                if (!sample.still) {
-                    val seconds = ((now - last) / NANOS_PER_SECOND).coerceIn(0.0, LONGEST_STEP)
-                    currentFly(sample, seconds, pivot, activeMotion.flight)
-                }
+                val raw = activeMotion.input.motion()
+                val seconds = ((now - last) / NANOS_PER_SECOND).coerceIn(0.0, LONGEST_STEP)
                 last = now
+                if (raw.still) {
+                    smooth = SixAxis.STILL
+                    continue
+                }
+                val blend = 1.0 - exp(-seconds / MOTION_SMOOTH_TAU_SEC)
+                smooth = if (smooth.still) {
+                    raw
+                } else {
+                    SixAxis(
+                        tx = smooth.tx + (raw.tx - smooth.tx) * blend,
+                        ty = smooth.ty + (raw.ty - smooth.ty) * blend,
+                        tz = smooth.tz + (raw.tz - smooth.tz) * blend,
+                        rx = smooth.rx + (raw.rx - smooth.rx) * blend,
+                        ry = smooth.ry + (raw.ry - smooth.ry) * blend,
+                        rz = smooth.rz + (raw.rz - smooth.rz) * blend,
+                    )
+                }
+                if (seconds > 0.0) {
+                    currentFly(smooth, seconds, pivot, activeMotion.flight)
+                }
             }
         }
     }
@@ -112,5 +131,6 @@ fun FlyEachFrame(motion: Motion?, findPivot: () -> Vec3, onFly: (motion: SixAxis
 
 private const val NANOS_PER_SECOND = 1e9
 private const val LONGEST_STEP = 0.033
+private const val MOTION_SMOOTH_TAU_SEC = 0.016
 private const val STALE_MOTION_NANOS = 200_000_000L
-private const val WHEEL_SUPPRESS_NANOS = 180_000_000L
+private const val WHEEL_SUPPRESS_NANOS = 260_000_000L
