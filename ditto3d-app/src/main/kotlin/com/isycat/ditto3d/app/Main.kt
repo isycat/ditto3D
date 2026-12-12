@@ -17,12 +17,14 @@ import com.isycat.ditto3d.editor.Ditto3dActionIcons
 import com.isycat.ditto3d.editor.Ditto3dHostHooks
 import com.isycat.ditto3d.i18n.Ditto3dStrings
 import com.isycat.ditto3d.viewport.Ditto3dTheme
+import com.isycat.ditto3d.viewport.HintedScrollColumn
 import com.isycat.ditto3d.viewport.LocalMotion
 import com.isycat.ditto3d.viewport.Motion
 import com.isycat.dittomat.DittoMatHostHooks
 import com.isycat.editormodule.Command
 import com.isycat.editormodule.Log
 import com.isycat.editormodule.extension.EditorExtension
+import com.isycat.editormodule.frame.HostWindows
 import com.isycat.editormodule.frame.SystemDialogs
 import com.isycat.editormodule.frame.rememberHostWindowState
 import com.isycat.editormodule.host.EditorProgram
@@ -50,7 +52,6 @@ import toolkit.ui.LocalType
 import toolkit.ui.OffScreen
 import toolkit.ui.OpeningCard
 import toolkit.ui.PreferencesPageHeader
-import toolkit.ui.ScrollColumn
 import toolkit.ui.SwingPainting
 import toolkit.ui.drawnIcon
 import toolkit.ui.host.PrivateDesktop
@@ -103,7 +104,7 @@ private fun GeneralPreferencesPage(state: HostDocuments, modifier: Modifier) {
                 maxLines = 2,
             )
         }
-        ScrollColumn(Modifier.weight(1f).fillMaxWidth(), Modifier.padding(start = 12.dp, end = 12.dp, bottom = 12.dp)) {
+        HintedScrollColumn(Modifier.weight(1f).fillMaxWidth(), Modifier.padding(start = 12.dp, end = 12.dp, bottom = 12.dp)) {
             Spacer(Modifier.height(6.dp))
             InterfaceRows(interfaceSettings)
         }
@@ -213,29 +214,32 @@ private fun launchDesktopApp(cli: HeadlessCliOptions) {
         LaunchedEffect(pace) { pace.handOnFrames() }
         val icon = drawnIcon(Ditto3dBrand::logo)
         CompositionLocalProvider(LocalAppIcon provides icon, LocalMotion provides motion) {
-            Ditto3dHostWindows(
+            HostWindows(
                 state = state,
                 program = program,
                 windowState = rememberHostWindowState(appPreferences),
                 icon = icon,
-                motion = motion,
+                around = { body ->
+                    CompositionLocalProvider(LocalMotion provides motion) { Ditto3dTheme { body() } }
+                },
             ) {
                 Ditto3dTheme { LastCrashNotice(program.name) }
-                LaunchedEffect(Unit) {
-                    withFrameNanos {}
-                    card.close()
-                    FirstPicture.drawn()
-                    val quitSeconds = cli.quitAfterSeconds
-                    if (quitSeconds != null) {
-                        delay((quitSeconds * MILLIS_PER_SECOND).toLong().coerceAtLeast(1L))
-                        exitApplication()
-                    }
-                }
+                LaunchedEffect(Unit) { finishStartupAfterFirstFrame(card, cli.quitAfterSeconds, ::exitApplication) }
             }
         }
     }
     Crashes.ended()
     exitProcess(0)
+}
+
+private suspend fun finishStartupAfterFirstFrame(card: OpeningCard, quitSeconds: Double?, exit: () -> Unit) {
+    withFrameNanos {}
+    card.close()
+    FirstPicture.drawn()
+    if (quitSeconds != null) {
+        delay((quitSeconds * MILLIS_PER_SECOND).toLong().coerceAtLeast(1L))
+        exit()
+    }
 }
 
 private fun shutdownDesktopApp(exit: () -> Unit) {

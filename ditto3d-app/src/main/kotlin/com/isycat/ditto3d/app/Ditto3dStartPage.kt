@@ -30,6 +30,7 @@ import com.isycat.ditto3d.editor.Ditto3dActionIcons
 import com.isycat.ditto3d.editor.Ditto3dDocument
 import com.isycat.ditto3d.i18n.Ditto3dStrings
 import com.isycat.ditto3d.viewport.Ditto3dTheme
+import com.isycat.ditto3d.viewport.HintedScrollColumn
 import com.isycat.dittomat.DittoMatData
 import com.isycat.dittomat.DittoMatDocument
 import com.isycat.editormodule.host.HostDocuments
@@ -41,7 +42,6 @@ import toolkit.ui.Icons
 import toolkit.ui.Label
 import toolkit.ui.LocalColors
 import toolkit.ui.LocalType
-import toolkit.ui.ScrollColumn
 import toolkit.ui.rememberHover
 
 /**
@@ -67,7 +67,7 @@ private fun Ditto3dStartPageContent(documents: HostDocuments) {
             .background(colors.window),
         contentAlignment = Alignment.Center,
     ) {
-        ScrollColumn(
+        HintedScrollColumn(
             modifier = Modifier.widthIn(max = 580.dp).fillMaxWidth(),
             contentModifier = Modifier.padding(horizontal = 28.dp, vertical = 32.dp),
         ) {

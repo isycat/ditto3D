@@ -209,15 +209,6 @@ class Ditto3dDocument(
     override val undo: UndoStack = UndoStack().apply { onChange = { undoRevision++ } }
     override val dirty: Boolean get() = undoRevision >= 0 && undo.isDirty
 
-    override fun save() {
-        val snap = snapshot() ?: return
-        context.scope.launch {
-            snap.write(context.files, filePath)
-            snap.savedAs(filePath)
-            announce(Ditto3dStrings.statusSaved())
-        }
-    }
-
     override fun snapshot(): DocumentSnapshot? {
         val primaryId = state.activeObjectId ?: state.order.firstOrNull() ?: return null
         return object : DocumentSnapshot {

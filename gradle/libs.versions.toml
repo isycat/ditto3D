@@ -7,7 +7,7 @@ skiko = "0.150.2"
 kotlinx-coroutines = "1.10.2"
 kotlinx-serialization = "1.9.0"
 lwjgl = "3.3.6"
-isycat-host = "0.5.0"
+isycat-host = "0.16.2"
 isycat-fluent = "0.2.0"
 ktlint-gradle = "14.2.0"
 ktlint = "1.8.0"
@@ -16,6 +16,7 @@ detekt = "1.23.8"
 [libraries]
 # Standard Host / Frame / Editor Module Framework (KMP: JVM + WasmJS)
 editor-module-api = { module = "com.isycat:editor-module-api", version.ref = "isycat-host" }
+editor-module-api-ui = { module = "com.isycat:editor-module-api-ui", version.ref = "isycat-host" }
 editor-module-host = { module = "com.isycat:editor-module-host", version.ref = "isycat-host" }
 editor-module-frame = { module = "com.isycat:editor-module-frame", version.ref = "isycat-host" }
 

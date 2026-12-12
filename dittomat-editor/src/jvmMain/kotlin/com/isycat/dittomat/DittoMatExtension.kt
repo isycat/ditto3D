@@ -6,6 +6,7 @@ import com.isycat.editormodule.extension.DocumentContext
 import com.isycat.editormodule.extension.EditorDocument
 import com.isycat.editormodule.extension.EditorExtension
 import com.isycat.editormodule.extension.EditorExtensionHost
+import com.isycat.editormodule.extension.EditorModuleApi
 import com.isycat.editormodule.extension.FileDocumentType
 import toolkit.files.FilePath
 import toolkit.ui.Icons
@@ -18,10 +19,11 @@ import toolkit.ui.Icons
 class DittoMatExtension : EditorExtension {
     override val id: String = "com.isycat.dittomat"
     override val name: String get() = DittoMatStrings.matModuleName()
+    override val apiVersion: String = EditorModuleApi.VERSION
 
     override fun install(host: EditorExtensionHost) {
         host.files(DittoMatDocumentType())
-        host.service(DittoMatBridge::class) { ctx -> DittoMatBridge(ctx) }
+        host.service(DittoMatBridge::class) { ctx -> DittoMatBridge(ctx as DocumentContext) }
     }
 }
 

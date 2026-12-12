@@ -97,15 +97,6 @@ class DittoMatDocument(
     override val undo: UndoStack = UndoStack().apply { onChange = { undoRevision++ } }
     override val dirty: Boolean get() = undoRevision >= 0 && undo.isDirty
 
-    override fun save() {
-        val snap = snapshot()
-        context.scope.launch {
-            snap.write(context.files, filePath)
-            snap.savedAs(filePath)
-            statusText = DittoMatStrings.matSaved()
-        }
-    }
-
     override fun snapshot(): DocumentSnapshot = object : DocumentSnapshot {
         override suspend fun write(files: FileStore, file: FilePath) {
             files.write(file, data.toJson().encodeToByteArray())

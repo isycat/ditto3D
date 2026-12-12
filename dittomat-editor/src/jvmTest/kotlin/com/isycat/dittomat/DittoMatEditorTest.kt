@@ -1,11 +1,11 @@
 package com.isycat.dittomat
 
-import com.isycat.editormodule.extension.DocumentContext
 import com.isycat.editormodule.extension.EditorExtension
 import com.isycat.editormodule.extension.EditorExtensionHost
 import com.isycat.editormodule.extension.EditorPanel
 import com.isycat.editormodule.extension.ExtensionCommand
 import com.isycat.editormodule.extension.FileDocumentType
+import com.isycat.editormodule.extension.ModuleContext
 import com.isycat.editormodule.extension.PanelPlace
 import com.isycat.editormodule.extension.ShortcutLine
 import java.util.ServiceLoader
@@ -71,7 +71,7 @@ class DittoMatEditorTest {
         }
         override fun layer(layer: @androidx.compose.runtime.Composable (PanelPlace) -> Unit) = Unit
         override fun barItem(item: @androidx.compose.runtime.Composable () -> Unit) = Unit
-        override fun <T : Any> service(type: KClass<T>, make: (DocumentContext) -> T) {
+        override fun <T : Any> service(type: KClass<T>, make: (ModuleContext) -> T) {
             services += type
         }
     }

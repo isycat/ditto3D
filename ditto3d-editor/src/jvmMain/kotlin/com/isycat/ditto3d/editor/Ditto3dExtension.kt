@@ -3,8 +3,10 @@ package com.isycat.ditto3d.editor
 import androidx.compose.ui.unit.dp
 import com.isycat.ditto3d.core.Ditto3dKeys
 import com.isycat.ditto3d.i18n.Ditto3dStrings
+import com.isycat.editormodule.extension.DocumentContext
 import com.isycat.editormodule.extension.EditorExtension
 import com.isycat.editormodule.extension.EditorExtensionHost
+import com.isycat.editormodule.extension.EditorModuleApi
 import com.isycat.editormodule.extension.ShortcutLine
 import toolkit.ui.IconButton
 import toolkit.ui.Icons
@@ -28,6 +30,8 @@ class Ditto3dExtension : EditorExtension {
 
     override val name: String get() = Ditto3dStrings.appName()
 
+    override val apiVersion: String = EditorModuleApi.VERSION
+
     override fun install(host: EditorExtensionHost) {
         host.files(Ditto3dDocumentType())
 
@@ -44,7 +48,7 @@ class Ditto3dExtension : EditorExtension {
 
         Ditto3dPreferencesPages.all().forEach(host::preferences)
 
-        host.service(Ditto3dBridge::class) { docs -> Ditto3dBridge(docs) }
+        host.service(Ditto3dBridge::class) { docs -> Ditto3dBridge(docs as DocumentContext) }
 
         host.barItem {
             IconButton(
