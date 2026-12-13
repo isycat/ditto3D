@@ -51,6 +51,7 @@ import com.isycat.ditto3d.kernel.registerCustomChannel
 import com.isycat.ditto3d.kernel.undoPaint
 import com.isycat.ditto3d.viewport.Ditto3dTheme
 import com.isycat.ditto3d.viewport.HintedScrollColumn
+import com.isycat.ditto3d.viewport.TippedFieldRow
 import com.isycat.ditto3d.viewport.toViewportImageBitmap
 import com.isycat.dittomat.DittoMatData
 import com.isycat.dittomat.DittoMatRegistry
@@ -58,7 +59,6 @@ import com.isycat.dittomat.MatLayer
 import com.isycat.dittomat.MatLayerKind
 import kotlinx.coroutines.launch
 import toolkit.ui.Button
-import toolkit.ui.FieldRow
 import toolkit.ui.Icon
 import toolkit.ui.IconButton
 import toolkit.ui.Icons
@@ -103,7 +103,10 @@ internal fun MaterialShelfFieldRow(
     }
     val previewBmp = rememberMaterialThumbnail(activeMat)
 
-    FieldRow(Ditto3dStrings.paintMaterial()) {
+    TippedFieldRow(
+        Ditto3dStrings.paintMaterial(),
+        "Procedural or uniform OpenPBR material preset from the Material Shelf.",
+    ) {
         Box(Modifier.weight(1f)) {
             Row(
                 modifier = Modifier.fillMaxWidth(),

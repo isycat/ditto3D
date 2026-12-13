@@ -55,12 +55,13 @@ import com.isycat.ditto3d.viewport.DittoDropdown
 import com.isycat.ditto3d.viewport.FlatSegmentItem
 import com.isycat.ditto3d.viewport.FlatSegmentedRail
 import com.isycat.ditto3d.viewport.HsvColorFieldRow
+import com.isycat.ditto3d.viewport.TippedFieldRow
 import com.isycat.ditto3d.viewport.canvasPointerDrag
 import com.isycat.ditto3d.viewport.onSecondaryClick
+import com.isycat.ditto3d.viewport.trackFocusedInput
 import com.isycat.dittomat.DittoMatRegistry
 import toolkit.ui.Button
 import toolkit.ui.Checkbox
-import toolkit.ui.FieldRow
 import toolkit.ui.IconButton
 import toolkit.ui.Icons
 import toolkit.ui.Label
@@ -121,7 +122,10 @@ private fun TextureSetAndSeamlessSection(doc: Ditto3dDocument) {
         "1001"
     }
     InspectorSection(title = "Texture Set · $udimLabel", icon = Icons.Grid) {
-        FieldRow("Resolution") {
+        TippedFieldRow(
+            "Resolution",
+            "Pixel dimensions of each UDIM texture tile. Changing resolution re-projects all recorded paint strokes non-destructively.",
+        ) {
             DittoDropdown(
                 selected = brush.textureResolution,
                 options = TEXTURE_RES_OPTIONS,
@@ -130,7 +134,10 @@ private fun TextureSetAndSeamlessSection(doc: Ditto3dDocument) {
                 modifier = Modifier.weight(1f),
             )
         }
-        FieldRow("Seam Blend") {
+        TippedFieldRow(
+            "Seam Blend",
+            "Number of pixels padded and blended across UV island borders so texture seams stay invisible at all mip levels.",
+        ) {
             DpiMatchedSlider(
                 value = brush.seamBlendPx.toFloat(),
                 range = 0.0..8.0,
@@ -140,13 +147,19 @@ private fun TextureSetAndSeamlessSection(doc: Ditto3dDocument) {
                 suffix = " px",
             )
         }
-        FieldRow("Strokes") {
+        TippedFieldRow(
+            "Strokes",
+            "Resolution-independent 3D strokes stored for this mesh. Re-Project replays them cleanly onto new UVs or resolutions.",
+        ) {
             Row(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
                 Label("${doc.paintStrokeCount} projected", style = LocalType.current.small, color = LocalColors.current.textMuted)
                 Button("Re-Project") { doc.paint.reprojectActiveResolution(brush.textureResolution) }
             }
         }
-        FieldRow("Displace") {
+        TippedFieldRow(
+            "Displace",
+            "World-space displacement scale applied along welded seam normals when baking the Height channel into geometry.",
+        ) {
             DpiMatchedSlider(
                 value = brush.displacementStrength,
                 range = -0.5..0.5,
@@ -176,7 +189,7 @@ private fun PaintLayersSection(doc: Ditto3dDocument) {
         PaintLayersToolbar(doc = doc, selectedLayer = selectedLayer)
         PaintLayerList(doc = doc, layers = doc.materialLayers)
         if (selectedLayer != null) {
-            FieldRow(Ditto3dStrings.paintBlendMode()) {
+            TippedFieldRow(Ditto3dStrings.paintBlendMode(), "How this layer combines with the composite of all layers underneath it.") {
                 DittoDropdown(
                     selected = PaintBlendMode.fromCode(selectedLayer.blendMode),
                     options = PaintBlendMode.entries,
@@ -185,7 +198,7 @@ private fun PaintLayersSection(doc: Ditto3dDocument) {
                     modifier = Modifier.weight(1f),
                 )
             }
-            FieldRow(Ditto3dStrings.paintOpacity()) {
+            TippedFieldRow(Ditto3dStrings.paintOpacity(), "Overall transparency of the selected layer across all its enabled channels.") {
                 DpiMatchedSlider(
                     value = selectedLayer.opacity,
                     range = 0.0..1.0,
@@ -196,7 +209,10 @@ private fun PaintLayersSection(doc: Ditto3dDocument) {
             LayerChannelToggleRow(doc, selectedLayer)
         }
         Spacer(Modifier.height(4.dp))
-        FieldRow(Ditto3dStrings.paintCustomChannels()) {
+        TippedFieldRow(
+            Ditto3dStrings.paintCustomChannels(),
+            "Add extra user-defined texture channels (such as Subsurface, Clearcoat, or Opacity) to this material stack.",
+        ) {
             Row(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
                 TextInput(
                     value = newChannelName,
@@ -207,7 +223,7 @@ private fun PaintLayersSection(doc: Ditto3dDocument) {
                         }
                     },
                     placeholder = "Subsurface, Coat...",
-                    modifier = Modifier.weight(1f),
+                    modifier = Modifier.weight(1f).trackFocusedInput(),
                 )
                 IconButton(Icons.Plus, Ditto3dStrings.paintAddCustomChannel(), size = 22.dp) {
                     val chosen = newChannelName.ifBlank { "Custom ${doc.paint.customChannels.size + 1}" }
@@ -240,7 +256,7 @@ private fun CustomChannelRow(name: String, onRename: (String) -> Unit, onDelete:
         TextInput(
             value = name,
             onCommit = onRename,
-            modifier = Modifier.weight(1f),
+            modifier = Modifier.weight(1f).trackFocusedInput(),
         )
         IconButton(
             icon = Icons.Trash,
@@ -275,7 +291,10 @@ private fun FillLayerPropertiesSection(doc: Ditto3dDocument, layerId: Int) {
                 doc.paint.updateFillLayer(layerId) { it.copy(materialPresetName = created.name) }
             },
         )
-        FieldRow(Ditto3dStrings.paintProjection()) {
+        TippedFieldRow(
+            Ditto3dStrings.paintProjection(),
+            "How this fill layer maps onto the mesh: standard UV coordinates or seamless 3D Triplanar projection.",
+        ) {
             DittoDropdown(
                 selected = cfg.projection,
                 options = FillProjectionKind.entries,
@@ -284,34 +303,37 @@ private fun FillLayerPropertiesSection(doc: Ditto3dDocument, layerId: Int) {
                 modifier = Modifier.weight(1f),
             )
         }
-        FieldRow(Ditto3dStrings.paintTiling()) {
+        TippedFieldRow(Ditto3dStrings.paintTiling(), "Number of times the procedural material repeats across the UV or Triplanar space.") {
             DpiMatchedSlider(cfg.tiling, 0.25..16.0, { v ->
                 doc.paint.updateFillLayer(layerId) { it.copy(tiling = v) }
             }, Modifier.weight(1f))
         }
-        FieldRow("UV Offset U") {
+        TippedFieldRow("UV Offset U", "Horizontal texture shift in normalized UV units.") {
             DpiMatchedSlider(cfg.offsetU, -1.0..1.0, { v ->
                 doc.paint.updateFillLayer(layerId) { it.copy(offsetU = v) }
             }, Modifier.weight(1f))
         }
-        FieldRow("UV Offset V") {
+        TippedFieldRow("UV Offset V", "Vertical texture shift in normalized UV units.") {
             DpiMatchedSlider(cfg.offsetV, -1.0..1.0, { v ->
                 doc.paint.updateFillLayer(layerId) { it.copy(offsetV = v) }
             }, Modifier.weight(1f))
         }
-        FieldRow("UV Rotation") {
+        TippedFieldRow("UV Rotation", "Rotates the fill layer pattern around the UV center in degrees.") {
             DpiMatchedSlider(cfg.rotationDeg, -180.0..180.0, { v ->
                 doc.paint.updateFillLayer(layerId) { it.copy(rotationDeg = v) }
             }, Modifier.weight(1f), decimals = 0, suffix = "°")
         }
         if (cfg.projection == FillProjectionKind.Triplanar) {
-            FieldRow("Triplanar Blend") {
+            TippedFieldRow(
+                "Triplanar Blend",
+                "Sharpness of transitions between the X, Y, and Z triplanar projections. Higher values blend more tightly.",
+            ) {
                 DpiMatchedSlider(cfg.triplanarHardness, 0.5..16.0, { v ->
                     doc.paint.updateFillLayer(layerId) { it.copy(triplanarHardness = v) }
                 }, Modifier.weight(1f), decimals = 1)
             }
         }
-        FieldRow("Edge Blend") {
+        TippedFieldRow("Edge Blend", "Soft cross-fade band around tile borders to hide repeating seams on non-tileable materials.") {
             DpiMatchedSlider(cfg.tileEdgeBlend, 0.0..0.45, { v ->
                 doc.paint.updateFillLayer(layerId) { it.copy(tileEdgeBlend = v) }
             }, Modifier.weight(1f))
@@ -323,18 +345,28 @@ private fun FillLayerPropertiesSection(doc: Ditto3dDocument, layerId: Int) {
                 g = cfg.baseG,
                 b = cfg.baseB,
                 onChange = { r, g, b -> doc.paint.updateFillLayer(layerId) { it.copy(baseR = r, baseG = g, baseB = b) } },
+                tooltip = "OpenPBR base albedo color (diffuse color for dielectrics, reflectance tint for metals).",
             )
-            FieldRow(Ditto3dStrings.channelRoughness()) {
+            TippedFieldRow(
+                Ditto3dStrings.channelRoughness(),
+                "Microsurface roughness (0 = mirror polish, 1 = completely matte OpenPBR diffuse).",
+            ) {
                 DpiMatchedSlider(cfg.roughness, 0.02..1.0, { v ->
                     doc.paint.updateFillLayer(layerId) { it.copy(roughness = v) }
                 }, Modifier.weight(1f))
             }
-            FieldRow(Ditto3dStrings.channelMetallic()) {
+            TippedFieldRow(
+                Ditto3dStrings.channelMetallic(),
+                "Conductor metalness (0 = dielectric like plastic/stone, 1 = raw metal with F82-tint Fresnel).",
+            ) {
                 DpiMatchedSlider(cfg.metallic, 0.0..1.0, { v ->
                     doc.paint.updateFillLayer(layerId) { it.copy(metallic = v) }
                 }, Modifier.weight(1f))
             }
-            FieldRow(Ditto3dStrings.channelHeight()) {
+            TippedFieldRow(
+                Ditto3dStrings.channelHeight(),
+                "Relative surface elevation (-1 recessed, 0 neutral, +1 raised); derives normal detail automatically.",
+            ) {
                 DpiMatchedSlider(cfg.height, -1.0..1.0, { v ->
                     doc.paint.updateFillLayer(layerId) { it.copy(height = v) }
                 }, Modifier.weight(1f))
@@ -348,8 +380,9 @@ private fun FillLayerPropertiesSection(doc: Ditto3dDocument, layerId: Int) {
             onChange = { r, g, b ->
                 doc.paint.updateFillLayer(layerId) { it.copy(emissiveR = r, emissiveG = g, emissiveB = b) }
             },
+            tooltip = "Self-illuminating light emission color added independently of scene lighting.",
         )
-        FieldRow("Glow") {
+        TippedFieldRow("Glow", "Intensity multiplier for emissive light output (0 disables emission, >1 creates HDR glow).") {
             DpiMatchedSlider(cfg.emissiveStrength, 0.0..4.0, { v ->
                 doc.paint.updateFillLayer(layerId) { it.copy(emissiveStrength = v) }
             }, Modifier.weight(1f))
@@ -693,7 +726,10 @@ private fun PaintBrushSection(doc: Ditto3dDocument) {
         verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
         if (brush.tool == PaintToolKind.PolygonFill) {
-            FieldRow("Fill Scope") {
+            TippedFieldRow(
+                "Fill Scope",
+                "Choose whether Polygon Fill paints a single triangle, a UV island, a face group, or the whole mesh.",
+            ) {
                 DittoDropdown(
                     selected = brush.polygonFillMode,
                     options = PolygonFillModeKind.entries,
@@ -704,7 +740,7 @@ private fun PaintBrushSection(doc: Ditto3dDocument) {
             }
         }
         if (brush.tool == PaintToolKind.MaskPaint) {
-            FieldRow(Ditto3dStrings.paintToolMask()) {
+            TippedFieldRow(Ditto3dStrings.paintToolMask(), "White reveals the active layer; Black hides it (press X to swap).") {
                 FlatSegmentedRail(Modifier.weight(1f)) {
                     FlatSegmentItem(Ditto3dStrings.paintMaskPaintWhite(), brush.maskPaintWhite) {
                         doc.paint.updateBrush { it.copy(maskPaintWhite = true) }
@@ -716,7 +752,10 @@ private fun PaintBrushSection(doc: Ditto3dDocument) {
             }
         }
         if (brush.tool == PaintToolKind.Particle) {
-            FieldRow(Ditto3dStrings.paintToolParticle()) {
+            TippedFieldRow(
+                Ditto3dStrings.paintToolParticle(),
+                "Physics particle emitter used to paint drips, leaks, dust, or fractures along the mesh surface.",
+            ) {
                 DittoDropdown(
                     selected = brush.particleKind,
                     options = ParticleBrushKind.entries,
@@ -733,16 +772,16 @@ private fun PaintBrushSection(doc: Ditto3dDocument) {
                 )
             }
         }
-        FieldRow(Ditto3dStrings.brushRadius()) {
+        TippedFieldRow(Ditto3dStrings.brushRadius(), "World-space radius of the paint brush ([ / ] or Ctrl+Alt drag).") {
             DpiMatchedSlider(brush.radius, 0.03..2.5, { v -> doc.paint.updateBrush { it.copy(radius = v) } }, Modifier.weight(1f))
         }
-        FieldRow(Ditto3dStrings.brushStrength()) {
+        TippedFieldRow(Ditto3dStrings.brushStrength(), "Maximum opacity applied by a single stroke before overlapping dabs saturate.") {
             DpiMatchedSlider(brush.strength, 0.05..1.0, { v -> doc.paint.updateBrush { it.copy(strength = v) } }, Modifier.weight(1f))
         }
-        FieldRow(Ditto3dStrings.brushFlow()) {
+        TippedFieldRow(Ditto3dStrings.brushFlow(), "Amount of paint deposited per stamp; lower flow builds up smoothly like an airbrush.") {
             DpiMatchedSlider(brush.flow, 0.05..1.0, { v -> doc.paint.updateBrush { it.copy(flow = v) } }, Modifier.weight(1f))
         }
-        FieldRow(Ditto3dStrings.brushFalloff()) {
+        TippedFieldRow(Ditto3dStrings.brushFalloff(), "Hardness curve controlling how brush opacity fades from center to outer edge.") {
             DittoDropdown(
                 selected = FalloffCurve.entries.getOrElse(brush.falloffOrdinal) { FalloffCurve.Smooth },
                 options = FalloffCurve.entries,
@@ -751,10 +790,13 @@ private fun PaintBrushSection(doc: Ditto3dDocument) {
                 modifier = Modifier.weight(1f),
             )
         }
-        FieldRow(Ditto3dStrings.brushSpacing()) {
-            DpiMatchedSlider(brush.spacing, 0.04..0.60, { v -> doc.paint.updateBrush { it.copy(spacing = v) } }, Modifier.weight(1f))
+        TippedFieldRow(
+            Ditto3dStrings.brushSpacing(),
+            "Gap between brush stamps as a fraction of radius. Lower values make continuous strokes smoother.",
+        ) {
+            DpiMatchedSlider(brush.spacing, 0.03..0.60, { v -> doc.paint.updateBrush { it.copy(spacing = v) } }, Modifier.weight(1f))
         }
-        FieldRow("Alpha") {
+        TippedFieldRow("Alpha", "Shape mask stamped by the brush tip (Soft, Hard, Square, Grunge, Scratches, Rivets, etc.).") {
             DittoDropdown(
                 selected = brush.alphaPreset,
                 options = PaintAlphaPreset.entries,
@@ -764,7 +806,7 @@ private fun PaintBrushSection(doc: Ditto3dDocument) {
             )
         }
         if (brush.alphaPreset != PaintAlphaPreset.None) {
-            FieldRow("Angle") {
+            TippedFieldRow("Angle", "Rotation angle of the brush alpha stamp in degrees.") {
                 DpiMatchedSlider(
                     value = brush.angleDeg,
                     range = 0.0..360.0,
@@ -775,11 +817,14 @@ private fun PaintBrushSection(doc: Ditto3dDocument) {
                 )
             }
         }
-        FieldRow("Lazy Mouse") {
+        TippedFieldRow("Lazy Mouse", "Trails the brush smoothly behind your pointer to remove hand wobble on crisp lines and curves.") {
             Checkbox(brush.lazyMouse, onChange = { on -> doc.paint.updateBrush { it.copy(lazyMouse = on) } })
         }
         if (brush.lazyMouse) {
-            FieldRow("Stabilizer") {
+            TippedFieldRow(
+                "Stabilizer",
+                "Smoothing strength for Lazy Mouse. Higher values steady long strokes with more trailing distance.",
+            ) {
                 DpiMatchedSlider(
                     value = brush.lazySmoothing,
                     range = 0.1..0.85,
@@ -788,7 +833,10 @@ private fun PaintBrushSection(doc: Ditto3dDocument) {
                 )
             }
         }
-        FieldRow(Ditto3dStrings.brushFrontFaces()) {
+        TippedFieldRow(
+            Ditto3dStrings.brushFrontFaces(),
+            "Only paint faces facing the camera so strokes do not bleed through onto back sides.",
+        ) {
             Checkbox(brush.frontFacesOnly, onChange = { on -> doc.paint.updateBrush { it.copy(frontFacesOnly = on) } })
         }
         MaterialShelfFieldRow(
@@ -814,12 +862,15 @@ private fun PaintBrushSection(doc: Ditto3dDocument) {
             },
         )
         if (brush.materialPresetName != null) {
-            FieldRow(Ditto3dStrings.paintTiling()) {
+            TippedFieldRow(Ditto3dStrings.paintTiling(), "Repeat frequency of the procedural material painted by the brush.") {
                 DpiMatchedSlider(brush.materialTiling, 0.25..16.0, { v ->
                     doc.paint.updateBrush { it.copy(materialTiling = v) }
                 }, Modifier.weight(1f))
             }
-            FieldRow(Ditto3dStrings.paintAlignment()) {
+            TippedFieldRow(
+                Ditto3dStrings.paintAlignment(),
+                "Coordinate frame used to align the painted material pattern (Brush, Model, World, or UV).",
+            ) {
                 DittoDropdown(
                     selected = brush.alignmentMode,
                     options = BrushAlignmentMode.entries,
@@ -837,14 +888,24 @@ private fun PaintBrushSection(doc: Ditto3dDocument) {
             onChange = { r, g, b ->
                 doc.paint.updateBrush { it.copy(materialPresetName = null, baseR = r, baseG = g, baseB = b) }
             },
+            tooltip = "OpenPBR base albedo color painted onto the active layer.",
         )
-        FieldRow(Ditto3dStrings.channelRoughness()) {
+        TippedFieldRow(
+            Ditto3dStrings.channelRoughness(),
+            "Microsurface roughness painted by the brush (0 = mirror glossy, 1 = fully matte OpenPBR diffuse).",
+        ) {
             DpiMatchedSlider(brush.roughness, 0.02..1.0, { v -> doc.paint.updateBrush { it.copy(roughness = v) } }, Modifier.weight(1f))
         }
-        FieldRow(Ditto3dStrings.channelMetallic()) {
+        TippedFieldRow(
+            Ditto3dStrings.channelMetallic(),
+            "Metallic factor painted by the brush (0 = dielectric, 1 = raw conductor metal).",
+        ) {
             DpiMatchedSlider(brush.metallic, 0.0..1.0, { v -> doc.paint.updateBrush { it.copy(metallic = v) } }, Modifier.weight(1f))
         }
-        FieldRow(Ditto3dStrings.channelHeight()) {
+        TippedFieldRow(
+            Ditto3dStrings.channelHeight(),
+            "Relative surface height painted by the brush (-1 engraved, 0 flat neutral, +1 embossed).",
+        ) {
             DpiMatchedSlider(brush.height, -1.0..1.0, { v -> doc.paint.updateBrush { it.copy(height = v) } }, Modifier.weight(1f))
         }
         if (brush.paintEmissive) {
@@ -856,8 +917,9 @@ private fun PaintBrushSection(doc: Ditto3dDocument) {
                 onChange = { r, g, b ->
                     doc.paint.updateBrush { it.copy(paintEmissive = true, emissiveR = r, emissiveG = g, emissiveB = b) }
                 },
+                tooltip = "Self-illuminating emission color painted onto the surface.",
             )
-            FieldRow("Glow") {
+            TippedFieldRow("Glow", "Emission intensity multiplier painted into the emissive channel.") {
                 DpiMatchedSlider(
                     brush.emissiveStrength,
                     0.0..4.0,

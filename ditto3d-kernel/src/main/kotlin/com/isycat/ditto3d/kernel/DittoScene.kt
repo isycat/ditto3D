@@ -563,9 +563,14 @@ class DittoSceneInterchange internal constructor(private val scene: DittoScene) 
                 outSkelBuf,
             ) as Long
             "obj" -> scene.native.dmMeshImportObj.invokeExact(scene.scenePtr, seg, bytes.size.toLong()) as Long
+            "stl" -> scene.native.dmMeshImportStl.invokeExact(scene.scenePtr, seg, bytes.size.toLong()) as Long
             "usd", "usda" -> scene.native.dmIoImportUsda.invokeExact(scene.scenePtr, seg, bytes.size.toLong(), outSkelBuf) as Long
             else -> throw IllegalArgumentException("Unsupported 3D file extension: .$extension")
         }
+    }
+
+    fun exportStl(meshId: Long): ByteArray = exportNativeBytes {
+        scene.native.dmMeshExportStl.invokeExact(scene.scenePtr, meshId, outLenBuf) as MemorySegment
     }
 
     fun exportGlb(meshId: Long): ByteArray = exportNativeBytes {

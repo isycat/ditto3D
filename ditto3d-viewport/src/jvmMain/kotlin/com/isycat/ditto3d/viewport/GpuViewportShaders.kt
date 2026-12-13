@@ -172,8 +172,8 @@ internal object GpuViewportShaders {
             return mix(color, vec3(newPeak), g);
         }
 
-        // OpenPBR Surface v1.0 GGX NDF, Smith height-correlated visibility, F82-tint conductor Fresnel,
-        // energy-conserving multi-scatter compensation, and Fujii Oren-Nayar diffuse lobe.
+        // OpenPBR Surface v1.0 GGX NDF, Smith height-correlated visibility, per-channel F82-tint
+        // conductor Fresnel, Kulla-Conty/Turquin multi-scatter compensation, and EON diffuse BRDF.
         float D_GGX(float ndoth, float a2) {
             float d = (ndoth * a2 - ndoth) * ndoth + 1.0;
             return a2 / (3.14159265 * d * d + 1e-7);
@@ -185,15 +185,46 @@ internal object GpuViewportShaders {
             return 0.5 / max(gv + gl, 1e-5);
         }
 
+        // OpenPBR Surface v1.0 F82-tint Fresnel (Hoffman 2019 / OpenPBR spec sec. 5.2):
+        // exact Schlick dielectric for metal=0, per-channel F82 grazing dip for conductors.
         vec3 F_OpenPbr(float vdotH, vec3 f0, float metal) {
-            float u = clamp(1.0 - vdotH, 0.0, 1.0);
+            float mu = clamp(vdotH, 0.0, 1.0);
+            float u = 1.0 - mu;
             float u2 = u * u;
             float u5 = u2 * u2 * u;
             vec3 schlick = f0 + (vec3(1.0) - f0) * u5;
-            // OpenPBR F82-tint subtle grazing dip for conductors (metals) near 82 degrees.
-            vec3 f82Tint = mix(vec3(1.0), mix(vec3(0.92), f0, 0.35), metal);
-            float b = (1.0 - f82Tint.r) * vdotH * u5 * 1.45;
-            return clamp(schlick - vec3(b) * metal, vec3(0.0), vec3(1.0));
+            if (metal <= 1e-4) return schlick;
+            const float muBar = 1.0 / 7.0;
+            const float invDenom = 1.0 / (muBar * pow(1.0 - muBar, 6.0));
+            vec3 f82Tint = mix(vec3(0.92), f0, 0.35);
+            vec3 fBar = f0 + (vec3(1.0) - f0) * pow(1.0 - muBar, 5.0);
+            vec3 b = fBar * (vec3(1.0) - f82Tint) * invDenom;
+            vec3 conductor = clamp(schlick - b * mu * (u5 * u), vec3(0.0), vec3(1.0));
+            return mix(schlick, conductor, metal);
+        }
+
+        // OpenPBR Surface v1.0 EON (Energy-Preserving Oren-Nayar, Portsmouth & Andersson 2024).
+        float evalEonDiffuse(float ndotl, float ndotv, float vdotl, float rough) {
+            const float invPi = 0.318309886;
+            const float c1 = 0.5 - 2.0 / (3.0 * 3.14159265);
+            const float c2 = 2.0 / 3.0 - 28.0 / (15.0 * 3.14159265);
+            float s = vdotl - ndotl * ndotv;
+            float stinv = s > 0.0 ? s / max(max(ndotl, ndotv), 1e-4) : s;
+            float af = 1.0 / (1.0 + c1 * rough);
+            float fSs = invPi * af * (1.0 + rough * stinv);
+            float gL = c1 * (ndotl - ndotl * ndotl) + c2 * rough * (ndotl * ndotl - ndotl * ndotl * ndotl);
+            float gV = c1 * (ndotv - ndotv * ndotv) + c2 * rough * (ndotv * ndotv - ndotv * ndotv * ndotv);
+            float eAvg = af * (1.0 + (c2 / 3.0) * rough);
+            float fMs = invPi * max(0.0, 1.0 - af * (1.0 + rough * gL)) * max(0.0, 1.0 - af * (1.0 + rough * gV)) / max(1.0 - eAvg, 1e-4);
+            return max(fSs + fMs * 0.25, 0.0);
+        }
+
+        vec2 envBRDFApprox(float rough, float ndotv) {
+            const vec4 c0 = vec4(-1.0, -0.0275, -0.572, 0.022);
+            const vec4 c1 = vec4(1.0, 0.0425, 1.04, -0.04);
+            vec4 r = rough * c0 + c1;
+            float a004 = min(r.x * r.x, exp2(-9.28 * ndotv)) * r.x + r.y;
+            return vec2(-1.04, 1.04) * a004 + r.zw;
         }
 
         vec3 evalOpenPbrLight(vec3 N, vec3 V, vec3 L, vec3 radiance, vec3 baseLin, float rough, float metal) {
@@ -210,25 +241,18 @@ internal object GpuViewportShaders {
             vec3 F = F_OpenPbr(vdoth, f0, metal);
             float D = D_GGX(ndoth, a2);
             float Vis = V_SmithGGXCorrelated(ndotv, ndotl, a2);
-            // Multi-scattering energy compensation (Turquin / OpenPBR) so rough metals preserve energy.
-            vec3 multiScatter = 1.0 + f0 * (r * 0.42);
+            // OpenPBR / Turquin multi-scatter compensation from single-scatter directional albedo.
+            vec2 abV = envBRDFApprox(r, ndotv);
+            vec2 abL = envBRDFApprox(r, ndotl);
+            float eSs = clamp(abV.x + abV.y, 0.08, 1.0);
+            vec3 multiScatter = 1.0 + f0 * (1.0 / eSs - 1.0);
             vec3 spec = (D * Vis) * F * multiScatter;
-            // OpenPBR energy-conserving diffuse (Fujii qualitative Oren-Nayar).
-            vec3 kd = (vec3(1.0) - F) * (1.0 - metal);
-            float s = dot(L, V) - ndotl * ndotv;
-            float t = s > 0.0 ? max(ndotl, ndotv) : 1.0;
-            float sigma = r * 0.7;
-            float onA = 1.0 / (3.14159265 + (1.5707963 - 0.6666667) * sigma);
-            vec3 diff = kd * baseLin * (onA * (1.0 + sigma * (s / max(t, 1e-4))));
+            // OpenPBR directional-albedo specular-diffuse energy coupling + EON diffuse lobe.
+            vec3 eSpecV = clamp(f0 * abV.x + vec3(abV.y), vec3(0.0), vec3(1.0));
+            vec3 eSpecL = clamp(f0 * abL.x + vec3(abL.y), vec3(0.0), vec3(1.0));
+            vec3 kd = (vec3(1.0) - max(eSpecV, eSpecL)) * (1.0 - metal);
+            vec3 diff = kd * baseLin * evalEonDiffuse(ndotl, ndotv, dot(V, L), r);
             return (diff + spec) * radiance * ndotl;
-        }
-
-        vec2 envBRDFApprox(float rough, float ndotv) {
-            const vec4 c0 = vec4(-1.0, -0.0275, -0.572, 0.022);
-            const vec4 c1 = vec4(1.0, 0.0425, 1.04, -0.04);
-            vec4 r = rough * c0 + c1;
-            float a004 = min(r.x * r.x, exp2(-9.28 * ndotv)) * r.x + r.y;
-            return vec2(-1.04, 1.04) * a004 + r.zw;
         }
 
         const vec3 STUDIO_SOFT1_DIR = vec3(0.5517, 0.7222, 0.4213);
@@ -239,9 +263,9 @@ internal object GpuViewportShaders {
 
         vec3 evalStudioDome(vec3 dir) {
             float y = clamp(dir.y * 0.5 + 0.5, 0.0, 1.0);
-            vec3 ground = vec3(0.11, 0.115, 0.13);
-            vec3 horizon = vec3(0.32, 0.33, 0.36);
-            vec3 zenith = vec3(0.54, 0.56, 0.62);
+            vec3 ground = vec3(0.04, 0.042, 0.048);
+            vec3 horizon = vec3(0.28, 0.29, 0.32);
+            vec3 zenith = vec3(0.56, 0.58, 0.64);
             float sy = smoothstep(0.0, 1.0, y);
             float horizGlow = exp(-dir.y * dir.y * 5.0);
             return mix(ground, zenith, sy) + (horizon - 0.5 * (ground + zenith)) * horizGlow;
@@ -254,16 +278,17 @@ internal object GpuViewportShaders {
             return env + vec3(0.95, 0.94, 0.92) * (s1 * 0.062) + vec3(0.45, 0.49, 0.58) * (s2 * 0.041);
         }
 
-        vec3 evalStudioIbl(vec3 dir, float rough) {
+        vec3 evalStudioIbl(vec3 dir, vec3 n, float rough) {
             vec3 env = evalStudioDome(dir);
-            // Studio overhead + side softboxes filtered by GGX roughness (attenuate cleanly to diffuse at rough=1).
+            // Studio overhead + side softboxes filtered by GGX roughness; at rough=1 converges strictly to irradiance(n).
             float invR = clamp(1.0 - rough, 0.0, 1.0);
             float softFade = invR * invR;
             float lobePow = mix(1.5, 48.0, softFade);
             float soft1 = pow(max(dot(dir, STUDIO_SOFT1_DIR), 0.0), lobePow);
             float soft2 = pow(max(dot(dir, STUDIO_SOFT2_DIR), 0.0), max(1.0, lobePow * 0.5));
-            return env + vec3(0.95, 0.94, 0.92) * soft1 * mix(0.06, 1.35, softFade)
-                       + vec3(0.45, 0.49, 0.58) * soft2 * mix(0.04, 0.65, softFade);
+            vec3 specEnv = env + vec3(0.95, 0.94, 0.92) * (soft1 * 1.35 * softFade)
+                               + vec3(0.45, 0.49, 0.58) * (soft2 * 0.65 * softFade);
+            return mix(evalStudioIrradiance(n), specEnv, invR);
         }
 
         vec3 evalViewSpaceMatcap(vec3 n, vec3 viewDir, vec3 baseLin) {
@@ -380,7 +405,7 @@ internal object GpuViewportShaders {
             vec3 reflDir = reflect(-viewDir, n);
             float smoothness = clamp(1.0 - rClamped, 0.0, 1.0);
             vec3 specDir = normalize(mix(n, reflDir, smoothness * (sqrt(smoothness) + rClamped)));
-            vec3 prefilt = evalStudioIbl(specDir, rClamped);
+            vec3 prefilt = evalStudioIbl(specDir, n, rClamped);
             float specOcc = clamp(pow(ndotv + ao, exp2(-16.0 * rClamped - 1.0)) - 1.0 + ao, 0.0, 1.0);
             vec3 ibl = kd_ibl * baseLin * irrad * ao + specBrdf * prefilt * specOcc;
 
@@ -391,6 +416,20 @@ internal object GpuViewportShaders {
         }
     """
 
+    val OUTLINE_MASK_VERT: String get() = GpuOverlayShaderSources.OUTLINE_MASK_VERT
+    val OUTLINE_MASK_FRAG: String get() = GpuOverlayShaderSources.OUTLINE_MASK_FRAG
+    val OUTLINE_COMP_FRAG: String get() = GpuOverlayShaderSources.OUTLINE_COMP_FRAG
+    val GRID_VERT: String get() = GpuOverlayShaderSources.GRID_VERT
+    val GRID_FRAG: String get() = GpuOverlayShaderSources.GRID_FRAG
+    val LINE_VERT: String get() = GpuOverlayShaderSources.LINE_VERT
+    val LINE_FRAG: String get() = GpuOverlayShaderSources.LINE_FRAG
+    val WIRE_VERT: String get() = GpuOverlayShaderSources.WIRE_VERT
+    val WIRE_FRAG: String get() = GpuOverlayShaderSources.WIRE_FRAG
+    val POINT_VERT: String get() = GpuOverlayShaderSources.POINT_VERT
+    val POINT_FRAG: String get() = GpuOverlayShaderSources.POINT_FRAG
+}
+
+private object GpuOverlayShaderSources {
     const val OUTLINE_MASK_VERT: String = """
         #version 330 core
         layout(location = 0) in vec3 aPos;

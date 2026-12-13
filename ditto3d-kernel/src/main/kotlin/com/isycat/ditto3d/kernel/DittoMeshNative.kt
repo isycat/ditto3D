@@ -387,6 +387,14 @@ class DittoMeshNative(libraryPath: Path) : AutoCloseable {
         "dm_mesh_import_obj",
         FunctionDescriptor.of(ValueLayout.JAVA_LONG, ValueLayout.ADDRESS, ValueLayout.ADDRESS, ValueLayout.JAVA_LONG),
     )
+    val dmMeshImportStl: MethodHandle = downcall(
+        "dm_mesh_import_stl",
+        FunctionDescriptor.of(ValueLayout.JAVA_LONG, ValueLayout.ADDRESS, ValueLayout.ADDRESS, ValueLayout.JAVA_LONG),
+    )
+    val dmMeshExportStl: MethodHandle = downcall(
+        "dm_mesh_export_stl",
+        FunctionDescriptor.of(ValueLayout.ADDRESS, ValueLayout.ADDRESS, ValueLayout.JAVA_LONG, ValueLayout.ADDRESS),
+    )
     val dmIoImportGlbScene: MethodHandle = downcall(
         "dm_io_import_glb_scene",
         FunctionDescriptor.of(ValueLayout.JAVA_LONG, ValueLayout.ADDRESS, ValueLayout.ADDRESS, ValueLayout.JAVA_LONG, ValueLayout.ADDRESS),

@@ -3,6 +3,7 @@ package com.isycat.ditto3d.viewport
 import androidx.compose.foundation.layout.Box
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
@@ -53,6 +54,7 @@ class DirectViewportBridge {
     internal val publishedSlot = AtomicInteger(-1)
     internal val frameTick = mutableLongStateOf(0L)
     internal val cursorTick = mutableLongStateOf(0L)
+    internal val fpsHudText = mutableStateOf("")
     internal val sceneVersion = AtomicLong(0L)
     internal val directRenderedCount = AtomicLong(0L)
     private val directGlActive = AtomicBoolean(false)
@@ -204,6 +206,11 @@ private class DirectGlViewportNode(
     private var cachedVpCamera: OrbitCamera? = null
     private var cachedVpAspect: Float = Float.NaN
     private var cachedVpMatrix: FloatArray? = null
+    private val frameStampsNs = LongArray(FPS_WINDOW_FRAMES)
+    private var frameStampHead: Int = 0
+    private var frameStampCount: Int = 0
+    private var lastFpsPublishNs: Long = 0L
+    private var smoothedDrawMs: Double = 0.0
 
     fun update(nextBridge: DirectViewportBridge?, nextFallback: ImageBitmap?, nextCamera: (() -> OrbitCamera)?) {
         if (bridge !== nextBridge) {
@@ -221,6 +228,7 @@ private class DirectGlViewportNode(
     }
 
     override fun ContentDrawScope.draw() {
+        val drawStartNs = System.nanoTime()
         drawContent()
         // Reading snapshot states strictly inside draw() subscribes ONLY this draw scope — zero recomposition!
         bridge?.frameTick?.longValue
@@ -238,7 +246,37 @@ private class DirectGlViewportNode(
             if (cursor != null && cam != null) {
                 drawBrushRing3d(cursor, cam, dstW, dstH)
             }
+            recordFrameTiming(activeBridge, drawStartNs, System.nanoTime(), drewDirect)
         }
+    }
+
+    private fun recordFrameTiming(activeBridge: DirectViewportBridge, startNs: Long, endNs: Long, drewDirect: Boolean) {
+        val drawMs = (endNs - startNs) / NANOS_PER_MS
+        smoothedDrawMs = if (frameStampCount == 0) drawMs else smoothedDrawMs * FPS_EMA_KEEP + drawMs * FPS_EMA_NEW
+        frameStampsNs[frameStampHead] = endNs
+        frameStampHead = (frameStampHead + 1) % FPS_WINDOW_FRAMES
+        if (frameStampCount < FPS_WINDOW_FRAMES) frameStampCount++
+        if (endNs - lastFpsPublishNs < FPS_PUBLISH_INTERVAL_NS && activeBridge.fpsHudText.value.isNotEmpty()) return
+        lastFpsPublishNs = endNs
+        val cutoffNs = endNs - FPS_HORIZON_NS
+        var recentCount = 0
+        var oldestRecentNs = endNs
+        for (i in 0 until frameStampCount) {
+            val t = frameStampsNs[i]
+            if (t >= cutoffNs) {
+                recentCount++
+                if (t < oldestRecentNs) oldestRecentNs = t
+            }
+        }
+        val spanSec = ((endNs - oldestRecentNs).coerceAtLeast(1L)) / NANOS_PER_SEC
+        val fps = if (recentCount >= 2 && spanSec > MIN_SPAN_SEC) {
+            ((recentCount - 1) / spanSec).roundToInt()
+        } else {
+            0
+        }
+        val path = if (drewDirect) "DirectGL" else "PBO"
+        val msText = "%.1f".format(java.util.Locale.US, smoothedDrawMs)
+        activeBridge.fpsHudText.value = "$fps FPS · $msText ms · $path"
     }
 
     private fun DrawScope.drawDirectGpuTexture(activeBridge: DirectViewportBridge, w: Int, h: Int): Boolean {
@@ -368,6 +406,14 @@ private class DirectGlViewportNode(
         const val OUTER_STROKE_PX = 1.6f
         const val INNER_STROKE_PX = 1.1f
         const val DOT_RADIUS_PX = 2.2f
+        const val FPS_WINDOW_FRAMES = 256
+        const val FPS_HORIZON_NS = 500_000_000L
+        const val FPS_PUBLISH_INTERVAL_NS = 250_000_000L
+        const val NANOS_PER_MS = 1_000_000.0
+        const val NANOS_PER_SEC = 1_000_000_000.0
+        const val MIN_SPAN_SEC = 0.001
+        const val FPS_EMA_KEEP = 0.85
+        const val FPS_EMA_NEW = 0.15
         val RING_COS = FloatArray(RING_SEGMENTS + 1) { cos((it.toDouble() / RING_SEGMENTS) * TWO_PI).toFloat() }
         val RING_SIN = FloatArray(RING_SEGMENTS + 1) { sin((it.toDouble() / RING_SEGMENTS) * TWO_PI).toFloat() }
         val IDLE_RING_COLOR = Color(0xD8BEB6FF)

@@ -1,6 +1,5 @@
 package com.isycat.ditto3d.app
 
-import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.runtime.withFrameNanos
 import com.isycat.ditto3d.viewport.PointerSteps
 import kotlinx.coroutines.channels.Channel
@@ -85,14 +84,11 @@ internal class PointerPace(
         try {
             while (true) {
                 kept.receive()
-                // Deliver coalesced pointer motion directly inside withFrameNanos (on EDT, right
-                // before SceneWindow.render) and flush snapshot notifications immediately so camera
-                // orbit and brush cursor render on the SAME VSync with zero extra-frame lag.
-                withFrameNanos {
-                    handing.drawn()
-                    handFrame(System.nanoTime())
-                    Snapshot.sendApplyNotifications()
-                }
+                // Post handed events on EDT AFTER withFrameNanos returns so SceneWindow's
+                // InterfaceFrames.rendering flag is false when Snapshot notifications fire,
+                // avoiding dropped dirty flags and 30 FPS fallback-timer stalls.
+                withFrameNanos { handing.drawn() }
+                post { handFrame(System.nanoTime()) }
             }
         } finally {
             pumping.set(false)

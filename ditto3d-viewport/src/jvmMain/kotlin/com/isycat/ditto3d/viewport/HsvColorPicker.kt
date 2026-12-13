@@ -53,7 +53,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Popup
 import androidx.compose.ui.window.PopupPositionProvider
 import androidx.compose.ui.window.PopupProperties
-import toolkit.ui.FieldRow
 import toolkit.ui.Label
 import toolkit.ui.LocalColors
 import toolkit.ui.LocalType
@@ -149,8 +148,9 @@ fun HsvColorFieldRow(
     b: Float,
     onChange: (r: Float, g: Float, b: Float) -> Unit,
     modifier: Modifier = Modifier,
+    tooltip: String? = null,
 ) {
-    FieldRow(label, modifier = modifier) {
+    TippedFieldRow(label = label, tooltip = tooltip, modifier = modifier) {
         HsvColorPicker(r = r, g = g, b = b, onChange = onChange, modifier = Modifier.weight(1f))
     }
 }

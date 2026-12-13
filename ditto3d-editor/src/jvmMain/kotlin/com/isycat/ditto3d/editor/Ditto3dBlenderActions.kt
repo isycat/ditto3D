@@ -211,10 +211,11 @@ object Ditto3dBlenderDispatcher {
         "mask-sharpen" -> doc.actions.runExtendedSculptOp("Sharpen Mask") { s, id -> s.sculpt.maskSharpen(id) }
         "mask-normal" -> doc.actions.runExtendedSculptOp("Mask by Top Normal") { s, id -> s.sculpt.maskByNormal(id) }
         "mask-slice" -> doc.actions.runExtendedSculptOp("Slice Mask") { s, id -> s.sculpt.maskSlice(id) }
-        "filter-smooth" -> doc.actions.runExtendedSculptOp("Filter: Smooth") { s, id -> s.sculpt.meshFilter(id, filterKind = 1) }
+        "filter-smooth" -> doc.actions.runExtendedSculptOp("Filter: Smooth") { s, id -> s.sculpt.meshFilter(id, filterKind = 2) }
         "filter-inflate" -> doc.actions.runExtendedSculptOp("Filter: Inflate") { s, id -> s.sculpt.meshFilter(id, filterKind = 0) }
-        "filter-relax" -> doc.actions.runExtendedSculptOp("Filter: Relax") { s, id -> s.sculpt.meshFilter(id, filterKind = 2) }
+        "filter-relax" -> doc.actions.runExtendedSculptOp("Filter: Relax PolyGroups") { s, id -> s.sculpt.meshFilter(id, filterKind = 6) }
         "filter-sharpen" -> doc.actions.runExtendedSculptOp("Filter: Sharpen") { s, id -> s.sculpt.meshFilter(id, filterKind = 3) }
+        "filter-sphere" -> doc.actions.runExtendedSculptOp("Filter: Spherize") { s, id -> s.sculpt.meshFilter(id, filterKind = 4) }
         "fset-loose" -> doc.actions.runExtendedSculptOp("Face Sets from Loose") { s, id -> s.sculpt.faceSetInitLoose(id) }
         "fset-masked" -> doc.actions.runExtendedSculptOp("Face Set from Mask") { s, id -> s.sculpt.faceSetFromMasked(id) }
         "reveal-all" -> doc.actions.runExtendedSculptOp("Reveal All") { s, id -> s.sculpt.revealAll(id) }

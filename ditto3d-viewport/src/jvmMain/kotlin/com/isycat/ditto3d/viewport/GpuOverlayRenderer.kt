@@ -39,7 +39,13 @@ import org.lwjgl.opengl.GL30.glGenVertexArrays
 import org.lwjgl.opengl.GL32.GL_PROGRAM_POINT_SIZE
 import java.util.concurrent.locks.ReentrantLock
 
-private class OverlayPassCtx(val viewProj: FloatArray, val cameraFacing: Vec3, val cullBackfaces: Boolean, val syncLock: ReentrantLock?)
+private class OverlayPassCtx(
+    val viewProj: FloatArray,
+    val cameraFacing: Vec3,
+    val cullBackfaces: Boolean,
+    val syncLock: ReentrantLock?,
+    val nonBlocking: Boolean = false,
+)
 
 /**
  * Hardware OpenGL overlay pass: cached backface-culled wireframe, circular 2D screen-space vertex
@@ -100,11 +106,15 @@ internal class GpuOverlayRenderer {
         configurePointVao(pointVao, pointVbo)
     }
 
-    fun draw(req: ViewportRenderRequest, viewProj: FloatArray, syncLock: ReentrantLock?) {
+    var deferredUpload: Boolean = false
+        private set
+
+    fun draw(req: ViewportRenderRequest, viewProj: FloatArray, syncLock: ReentrantLock?, nonBlocking: Boolean = false) {
+        deferredUpload = false
         val inSubEdit = req.inSubEdit
         val drawWire = req.shading == ShadingMode.Wireframe || req.showWireframeOverlay || inSubEdit
         val cullBackfaces = req.shading != ShadingMode.Wireframe && req.shading != ShadingMode.XRay
-        val ctx = OverlayPassCtx(viewProj, req.camera.facing(), cullBackfaces, syncLock)
+        val ctx = OverlayPassCtx(viewProj, req.camera.facing(), cullBackfaces, syncLock, nonBlocking)
         if (inSubEdit) {
             drawCachedSelectedFaces(req.meshes, viewProj, syncLock)
         }
@@ -146,6 +156,51 @@ internal class GpuOverlayRenderer {
         glBindVertexArray(0)
     }
 
+    private fun ensureWireframeVao() {
+        if (wireVao != 0) return
+        wireVao = glGenVertexArrays()
+        wireVbo = glGenBuffers()
+        glBindVertexArray(wireVao)
+        glBindBuffer(GL_ARRAY_BUFFER, wireVbo)
+        glEnableVertexAttribArray(0)
+        glVertexAttribPointer(0, VEC3_LEN, GL_FLOAT, false, GpuOverlayBatch.WIRE_VERTEX_BYTES, 0L)
+        glEnableVertexAttribArray(1)
+        glVertexAttribPointer(1, VEC3_LEN, GL_FLOAT, false, GpuOverlayBatch.WIRE_VERTEX_BYTES, GpuOverlayBatch.WIRE_NORMAL_OFFSET)
+        glEnableVertexAttribArray(ATTR_COLOR)
+        glVertexAttribPointer(
+            ATTR_COLOR,
+            VEC4_LEN,
+            GL_FLOAT,
+            false,
+            GpuOverlayBatch.WIRE_VERTEX_BYTES,
+            GpuOverlayBatch.WIRE_COLOR_OFFSET,
+        )
+        glBindVertexArray(0)
+    }
+
+    private fun uploadWireframeIfStale(meshes: List<RenderMeshInput>, ctx: OverlayPassCtx, onSolidMesh: Boolean, key: Long) {
+        if (key == wireCacheKey) return
+        val lock = ctx.syncLock
+        val acquired = when {
+            lock == null -> true
+            ctx.nonBlocking && wireVertCount > 0 -> lock.tryLock()
+            else -> true.also { lock.lock() }
+        }
+        if (!acquired) {
+            deferredUpload = true
+            return
+        }
+        val verts = try {
+            GpuOverlayBatch.buildWireframe(meshes, onSolidMesh = onSolidMesh)
+        } finally {
+            lock?.unlock()
+        }
+        wireVertCount = verts.size / GpuOverlayBatch.WIRE_VERTEX_FLOATS
+        glBindBuffer(GL_ARRAY_BUFFER, wireVbo)
+        glBufferData(GL_ARRAY_BUFFER, verts, GL_STATIC_DRAW)
+        wireCacheKey = key
+    }
+
     private fun drawCachedWireframe(meshes: List<RenderMeshInput>, ctx: OverlayPassCtx, onSolidMesh: Boolean) {
         var key = CACHE_KEY_SEED * CACHE_KEY_PRIME + if (onSolidMesh) 1L else 0L
         for (m in meshes) {
@@ -157,38 +212,8 @@ internal class GpuOverlayRenderer {
             key = key * CACHE_KEY_PRIME + (m.overlayView?.edges?.edgeCount ?: 0)
             key = key * CACHE_KEY_PRIME + if (m.selected) 1L else 0L
         }
-        if (wireVao == 0) {
-            wireVao = glGenVertexArrays()
-            wireVbo = glGenBuffers()
-            glBindVertexArray(wireVao)
-            glBindBuffer(GL_ARRAY_BUFFER, wireVbo)
-            glEnableVertexAttribArray(0)
-            glVertexAttribPointer(0, VEC3_LEN, GL_FLOAT, false, GpuOverlayBatch.WIRE_VERTEX_BYTES, 0L)
-            glEnableVertexAttribArray(1)
-            glVertexAttribPointer(1, VEC3_LEN, GL_FLOAT, false, GpuOverlayBatch.WIRE_VERTEX_BYTES, GpuOverlayBatch.WIRE_NORMAL_OFFSET)
-            glEnableVertexAttribArray(ATTR_COLOR)
-            glVertexAttribPointer(
-                ATTR_COLOR,
-                VEC4_LEN,
-                GL_FLOAT,
-                false,
-                GpuOverlayBatch.WIRE_VERTEX_BYTES,
-                GpuOverlayBatch.WIRE_COLOR_OFFSET,
-            )
-            glBindVertexArray(0)
-        }
-        if (key != wireCacheKey) {
-            ctx.syncLock?.lock()
-            val verts = try {
-                GpuOverlayBatch.buildWireframe(meshes, onSolidMesh = onSolidMesh)
-            } finally {
-                ctx.syncLock?.unlock()
-            }
-            wireVertCount = verts.size / GpuOverlayBatch.WIRE_VERTEX_FLOATS
-            glBindBuffer(GL_ARRAY_BUFFER, wireVbo)
-            glBufferData(GL_ARRAY_BUFFER, verts, GL_STATIC_DRAW)
-            wireCacheKey = key
-        }
+        ensureWireframeVao()
+        uploadWireframeIfStale(meshes, ctx, onSolidMesh, key)
         if (wireVertCount <= 0) return
         glEnable(GL_DEPTH_TEST)
         glDepthMask(false)

@@ -75,6 +75,43 @@ fun FlatModeTab(label: String, selected: Boolean, onClick: () -> Unit, modifier:
 }
 
 /**
+ * Compact borderless dropdown trigger for the right half of the top pill bar (`Add | Mesh | Sculpt | UV | Rig`),
+ * visually harmonized with [FlatModeTab] and opening a themed [ActionBarPopupMenu] directly underneath.
+ */
+@Composable
+fun FlatMenuTab(label: String, open: Boolean, onClick: () -> Unit, modifier: Modifier = Modifier) {
+    val colors = LocalColors.current
+    val type = LocalType.current
+    val hover = rememberHover()
+    val shape = RoundedCornerShape(STRIP_RADIUS)
+    val bg = when {
+        open -> colors.selection
+        hover.hovered -> colors.hover
+        else -> Color.Transparent
+    }
+    val fg = when {
+        open -> colors.accent
+        hover.hovered -> colors.text
+        else -> colors.textSecondary
+    }
+    Row(
+        modifier = modifier
+            .height(26.dp)
+            .clip(shape)
+            .background(bg)
+            .hoverable(hover.source)
+            .clickable(hover.source, indication = null, onClick = onClick)
+            .pointerHoverIcon(PointerIcon.Hand)
+            .padding(horizontal = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(3.dp),
+    ) {
+        Label(label, style = type.small, color = fg)
+        Icon(toolkit.ui.Icons.ChevronDown, size = 10.dp, tint = fg)
+    }
+}
+
+/**
  * Borderless segmented control group matching `dittoCAD`'s clean top-pill toggles:
  * sits flat inside [DittoFloatingTopPill] with ZERO nested outer border box, using a crisp
  * `colors.selection` fill + `colors.accent` label on the active segment.

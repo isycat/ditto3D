@@ -17,6 +17,7 @@ import toolkit.ui.Icons
  */
 object Ditto3dHostHooks {
     var onNewScene: (() -> Unit)? = null
+    var onPickImportFile: (() -> toolkit.files.FilePath?)? = null
 }
 
 /**

@@ -327,8 +327,8 @@ class GpuViewportRenderer : AutoCloseable {
                     }
                 }
             }
-            overlays.draw(req, viewProj, syncLock)
-            if (textures.deferredUpload) hadDeferredUpload = true
+            overlays.draw(req, viewProj, syncLock, nonBlocking = nonBlocking)
+            if (textures.deferredUpload || overlays.deferredUpload) hadDeferredUpload = true
         } finally {
             nonBlockingSync = false
         }

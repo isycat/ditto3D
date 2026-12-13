@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -25,8 +26,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.input.key.onKeyEvent
+import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import com.isycat.ditto3d.core.Ditto3dKeys
@@ -41,18 +43,23 @@ import com.isycat.ditto3d.core.flown
 import com.isycat.ditto3d.core.lookFrom
 import com.isycat.ditto3d.core.spinQuarter
 import com.isycat.ditto3d.i18n.Ditto3dStrings
+import com.isycat.ditto3d.viewport.ActionBarPopupMenu
 import com.isycat.ditto3d.viewport.Ditto3dViewport
 import com.isycat.ditto3d.viewport.DittoFloatingTopPill
 import com.isycat.ditto3d.viewport.FLOATING_PANEL_GAP
+import com.isycat.ditto3d.viewport.FlatMenuTab
 import com.isycat.ditto3d.viewport.FlatModeTab
 import com.isycat.ditto3d.viewport.FloatingPanelSide
+import com.isycat.ditto3d.viewport.FocusedInputRegistry
 import com.isycat.ditto3d.viewport.HintedScrollColumn
 import com.isycat.ditto3d.viewport.LeftDragMode
+import com.isycat.ditto3d.viewport.LocalFocusedInputRegistry
 import com.isycat.ditto3d.viewport.PbrChannelSolo
 import com.isycat.ditto3d.viewport.ViewMenuActions
 import com.isycat.ditto3d.viewport.ViewMenuLabels
 import com.isycat.ditto3d.viewport.ViewportHudInsets
 import com.isycat.ditto3d.viewport.ViewportInteractions
+import com.isycat.ditto3d.viewport.onInitialPress
 import toolkit.ui.AddMenu
 import toolkit.ui.EmptyMessage
 import toolkit.ui.Icon
@@ -76,7 +83,9 @@ private val HEADS_UP_BELOW_PILL = 54.dp
 @Composable
 internal fun Ditto3dWorkspace(doc: Ditto3dDocument, modifier: Modifier = Modifier) {
     val colors = LocalColors.current
+    val focusManager = LocalFocusManager.current
     val focusRequester = remember { FocusRequester() }
+    val focusedInputs = remember { FocusedInputRegistry() }
     LaunchedEffect(Unit) { runCatching { focusRequester.requestFocus() } }
     LaunchedEffect(doc.state.activeObjectId) { Ditto3dFaceGroupActions.refresh(doc) }
 
@@ -93,62 +102,76 @@ internal fun Ditto3dWorkspace(doc: Ditto3dDocument, modifier: Modifier = Modifie
         bottomEnd = rightInset,
     )
 
-    Box(
-        modifier = modifier
-            .fillMaxSize()
-            .background(colors.window)
-            .onSizeChanged { rootSize = it }
-            .focusRequester(focusRequester)
-            .focusable()
-            .onKeyEvent { ev -> handleDitto3dKeyEvent(doc, ev) },
-    ) {
-        when (doc.state.macroMode) {
-            MacroMode.Model -> SharedViewportArea(
-                doc,
-                showHandles = true,
-                showActionBar = true,
-                hudInsets = hudInsets,
-                onResetLayout = dock::resetAll,
-            )
-            MacroMode.Rig -> Box(Modifier.fillMaxSize()) {
-                SharedViewportArea(doc, showHandles = false, showActionBar = false, hudInsets = hudInsets, onResetLayout = dock::resetAll)
-                RigFloatingActionBar(
-                    doc = doc,
-                    modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = FLOATING_PANEL_GAP),
-                )
-            }
-            MacroMode.Uv -> UvWorkspaceContent(doc, leftInset, hudInsets.copy(bottomStart = FLOATING_PANEL_GAP))
-            MacroMode.Nodes -> NodesSplitContent(doc, leftInset, hudInsets.copy(bottomStart = FLOATING_PANEL_GAP))
-        }
-
-        FloatingModePill(
-            doc = doc,
-            modifier = Modifier.align(Alignment.TopCenter).padding(top = FLOATING_PANEL_GAP),
-        )
-
-        PanelDockOverlay(dock = dock, panels = activePanels, rootSize = rootSize)
-
-        if (doc.state.macroMode == MacroMode.Model &&
-            doc.state.toolMode == ModelToolMode.Paint &&
-            doc.texture2dViewMode != Texture2dViewMode.Hidden
+    CompositionLocalProvider(LocalFocusedInputRegistry provides focusedInputs) {
+        Box(
+            modifier = modifier
+                .fillMaxSize()
+                .background(colors.window)
+                .onSizeChanged { rootSize = it }
+                .onInitialPress { x, y ->
+                    if (!focusedInputs.contains(x, y)) {
+                        focusManager.clearFocus(force = true)
+                        runCatching { focusRequester.requestFocus() }
+                    }
+                }
+                .focusRequester(focusRequester)
+                .focusable()
+                .onPreviewKeyEvent { ev -> handleDitto3dKeyEvent(doc, ev) },
         ) {
-            val isExpanded = doc.texture2dViewMode == Texture2dViewMode.Expanded
-            val paneMod = if (isExpanded) {
-                Modifier
-                    .fillMaxSize()
-                    .padding(
-                        start = leftInset + FLOATING_PANEL_GAP,
-                        end = rightInset + FLOATING_PANEL_GAP,
-                        top = HEADS_UP_BELOW_PILL,
-                        bottom = 68.dp,
+            when (doc.state.macroMode) {
+                MacroMode.Model -> SharedViewportArea(
+                    doc,
+                    showHandles = true,
+                    showActionBar = true,
+                    hudInsets = hudInsets,
+                    onResetLayout = dock::resetAll,
+                )
+                MacroMode.Rig -> Box(Modifier.fillMaxSize()) {
+                    SharedViewportArea(
+                        doc,
+                        showHandles = false,
+                        showActionBar = false,
+                        hudInsets = hudInsets,
+                        onResetLayout = dock::resetAll,
                     )
-            } else {
-                Modifier
-                    .align(Alignment.TopEnd)
-                    .padding(top = HEADS_UP_BELOW_PILL, end = rightInset + FLOATING_PANEL_GAP)
-                    .size(width = 280.dp, height = 280.dp)
+                    RigFloatingActionBar(
+                        doc = doc,
+                        modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = FLOATING_PANEL_GAP),
+                    )
+                }
+                MacroMode.Uv -> UvWorkspaceContent(doc, leftInset, hudInsets.copy(bottomStart = FLOATING_PANEL_GAP))
+                MacroMode.Nodes -> NodesSplitContent(doc, leftInset, hudInsets.copy(bottomStart = FLOATING_PANEL_GAP))
             }
-            Texture2dFloatingPane(doc = doc, expanded = isExpanded, modifier = paneMod)
+
+            FloatingModePill(
+                doc = doc,
+                modifier = Modifier.align(Alignment.TopCenter).padding(top = FLOATING_PANEL_GAP),
+            )
+
+            PanelDockOverlay(dock = dock, panels = activePanels, rootSize = rootSize)
+
+            if (doc.state.macroMode == MacroMode.Model &&
+                doc.state.toolMode == ModelToolMode.Paint &&
+                doc.texture2dViewMode != Texture2dViewMode.Hidden
+            ) {
+                val isExpanded = doc.texture2dViewMode == Texture2dViewMode.Expanded
+                val paneMod = if (isExpanded) {
+                    Modifier
+                        .fillMaxSize()
+                        .padding(
+                            start = leftInset + FLOATING_PANEL_GAP,
+                            end = rightInset + FLOATING_PANEL_GAP,
+                            top = HEADS_UP_BELOW_PILL,
+                            bottom = 68.dp,
+                        )
+                } else {
+                    Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(top = HEADS_UP_BELOW_PILL, end = rightInset + FLOATING_PANEL_GAP)
+                        .size(width = 280.dp, height = 280.dp)
+                }
+                Texture2dFloatingPane(doc = doc, expanded = isExpanded, modifier = paneMod)
+            }
         }
     }
 }
@@ -176,11 +199,11 @@ private fun modeSpecificPanels(doc: Ditto3dDocument): List<DockablePanelSpec> {
         )
         ModelToolMode.MeshEdit -> listOf(
             inspectorPanelSpec(doc, PANEL_KEY_INSPECTOR, Ditto3dStrings.panelInspector()),
-            DockablePanelSpec(PANEL_KEY_TOOL, Ditto3dStrings.toolModeEdit()) {
+            DockablePanelSpec(PANEL_KEY_TOOL, "Tool") {
                 InspectorScrollContainer(Modifier.weight(1f).fillMaxWidth()) { MeshEditToolSections(doc) }
             },
         )
-        ModelToolMode.Sculpt -> listOf(inspectorPanelSpec(doc, PANEL_KEY_TOOL, Ditto3dStrings.toolModeSculpt()))
+        ModelToolMode.Sculpt -> listOf(inspectorPanelSpec(doc, PANEL_KEY_TOOL, "Brush"))
     }
 }
 
@@ -220,10 +243,14 @@ private fun SkeletonBonesPanel(doc: Ditto3dDocument, modifier: Modifier) {
     }
 }
 
-// Static 6-tab workspace switcher: never dynamically changes width or pops extra controls in/out.
+// Static top pill: Left half = 6 workspace modes, Right half = operation dropdown menus (Add, Mesh, Sculpt, UV, Rig).
 @Composable
 private fun FloatingModePill(doc: Ditto3dDocument, modifier: Modifier = Modifier) {
+    val colors = LocalColors.current
     val inModel = doc.state.macroMode == MacroMode.Model
+    val operationMenus = remember(doc) { doc.commands() }
+    var openMenuLabel by remember { mutableStateOf<String?>(null) }
+
     DittoFloatingTopPill(modifier = modifier) {
         FlatModeTab(
             label = Ditto3dStrings.toolModeEdit(),
@@ -255,6 +282,33 @@ private fun FloatingModePill(doc: Ditto3dDocument, modifier: Modifier = Modifier
             selected = doc.state.macroMode == MacroMode.Nodes,
             onClick = { doc.studio.setMacroMode(MacroMode.Nodes) },
         )
+        Box(
+            Modifier
+                .padding(horizontal = 6.dp)
+                .width(1.dp)
+                .height(16.dp)
+                .background(colors.borderStrong),
+        )
+        for (menu in operationMenus) {
+            val menuLabel = menu.label
+            val menuChildren = menu.children
+            if (menuLabel.isNullOrBlank() || menuChildren.isNullOrEmpty()) continue
+            val isOpen = openMenuLabel == menuLabel
+            Box {
+                FlatMenuTab(
+                    label = menuLabel,
+                    open = isOpen,
+                    onClick = { openMenuLabel = if (isOpen) null else menuLabel },
+                )
+                if (isOpen) {
+                    ActionBarPopupMenu(
+                        items = menuChildren,
+                        onDismiss = { openMenuLabel = null },
+                        preferAbove = false,
+                    )
+                }
+            }
+        }
     }
 }
 

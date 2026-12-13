@@ -31,17 +31,25 @@ internal object Ditto3dModeMenus {
             ),
         ),
         MenuItem(
-            label = "Mesh Filter",
+            label = "Deformation & Filter",
             children = listOf(
-                MenuItem("Smooth") { Ditto3dBlenderDispatcher.runSculptMenuAction(doc, "filter-smooth") },
-                MenuItem("Inflate") { Ditto3dBlenderDispatcher.runSculptMenuAction(doc, "filter-inflate") },
-                MenuItem("Relax") { Ditto3dBlenderDispatcher.runSculptMenuAction(doc, "filter-relax") },
-                MenuItem("Sharpen") { Ditto3dBlenderDispatcher.runSculptMenuAction(doc, "filter-sharpen") },
+                MenuItem("Polish Surface") { Ditto3dBlenderDispatcher.runSculptMenuAction(doc, "filter-smooth") },
+                MenuItem("Inflate Filter") { Ditto3dBlenderDispatcher.runSculptMenuAction(doc, "filter-inflate") },
+                MenuItem("Sharpen Filter") { Ditto3dBlenderDispatcher.runSculptMenuAction(doc, "filter-sharpen") },
+                MenuItem("Spherize") { Ditto3dBlenderDispatcher.runSculptMenuAction(doc, "filter-sphere") },
+                MenuItem("Relax PolyGroups") { Ditto3dBlenderDispatcher.runSculptMenuAction(doc, "filter-relax") },
                 MenuItem("Fair Surface") { doc.actions.sculptFairSurface() },
-                MenuItem("Flood Fill Detail") { doc.actions.dyntopoFloodFill() },
                 MenuItem.SEPARATOR,
+                MenuItem("Cloth Drop") { Ditto3dRound3Actions.clothFilter(doc, forceKind = 0) },
                 MenuItem("Cloth Inflate") { Ditto3dRound3Actions.clothFilter(doc, forceKind = 1) },
-                MenuItem("Cloth Gravity") { Ditto3dRound3Actions.clothFilter(doc, forceKind = 0) },
+            ),
+        ),
+        MenuItem(
+            label = "Remesh",
+            children = listOf(
+                MenuItem("Voxel Remesh", shortcut = "Ctrl+R") { doc.actions.applyModifier("voxel") },
+                MenuItem("Detail Flood Fill") { doc.actions.dyntopoFloodFill() },
+                MenuItem("Decimate") { doc.actions.applyModifier("decimate") },
             ),
         ),
         MenuItem(

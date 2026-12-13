@@ -267,6 +267,13 @@ fun Ditto3dViewport(
                 )
             }
 
+            if (directViewport != null) {
+                ViewportFpsHud(
+                    bridge = directViewport,
+                    modifier = Modifier.align(Alignment.TopStart).padding(start = hudInsets.bottomStart + 10.dp, top = 12.dp),
+                )
+            }
+
             ViewCube(
                 cameraProvider = latestCameraProvider,
                 onLookFrom = interactions.onLookFrom,
@@ -497,6 +504,26 @@ private fun smoothLassoPolygon(points: List<Offset>): List<Offset> {
     }
     out.add(points.last())
     return out
+}
+
+@Composable
+private fun ViewportFpsHud(bridge: DirectViewportBridge, modifier: Modifier = Modifier) {
+    // Isolated in its own composable scope so 4 Hz FPS readout updates never recompose Ditto3dViewport.
+    val text = bridge.fpsHudText.value
+    if (text.isBlank()) return
+    val colors = LocalColors.current
+    val base = LocalType.current.mono
+    Label(
+        text = text,
+        style = TextStyle(
+            fontFamily = base.fontFamily,
+            fontSize = STATS_FONT_SP.sp,
+            color = colors.accent,
+            shadow = Shadow(color = colors.window.copy(alpha = STATS_HALO_ALPHA), offset = Offset.Zero, blurRadius = STATS_HALO_PX),
+        ),
+        color = colors.accent,
+        modifier = modifier,
+    )
 }
 
 @Composable

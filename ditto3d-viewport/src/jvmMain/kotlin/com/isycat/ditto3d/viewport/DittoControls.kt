@@ -13,6 +13,9 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -22,12 +25,19 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.PointerIcon
 import androidx.compose.ui.input.pointer.pointerHoverIcon
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.unit.dp
 import toolkit.ui.Icon
 import toolkit.ui.Icons
@@ -39,6 +49,8 @@ import toolkit.ui.TextInput
 import toolkit.ui.rememberHover
 import java.awt.Cursor
 import kotlin.math.abs
+import kotlin.math.exp
+import kotlin.math.ln
 import kotlin.math.round
 
 private val CONTROL_HEIGHT = 24.dp
@@ -48,6 +60,63 @@ private const val CLICK_SLOP_PX = 3f
 private const val FLOAT_DECIMALS_DEFAULT = 2
 private const val FILL_ALPHA = 0.28f
 private const val DECIMAL_BASE = 10f
+
+/**
+ * Tracks the screen/root bounds of whichever text field currently holds keyboard focus so a root
+ * `onInitialPress` observer can clear focus on ANY click outside that field without breaking
+ * caret clicks inside the focused field itself.
+ */
+class FocusedInputRegistry {
+    @Volatile
+    private var owner: Any? = null
+
+    @Volatile
+    private var bounds: Rect? = null
+
+    fun setFocused(key: Any, rect: Rect?) {
+        owner = key
+        bounds = rect
+    }
+
+    fun clearFocused(key: Any) {
+        if (owner === key) {
+            owner = null
+            bounds = null
+        }
+    }
+
+    fun contains(x: Float, y: Float): Boolean = bounds?.contains(Offset(x, y)) == true
+}
+
+val LocalFocusedInputRegistry = compositionLocalOf<FocusedInputRegistry?> { null }
+
+/**
+ * Attaches root-bounds tracking to any `TextInput` or `SearchField` so clicking anywhere outside
+ * it immediately blurs it while clicking inside it keeps focus for caret placement and selection.
+ */
+@Composable
+fun Modifier.trackFocusedInput(): Modifier {
+    val registry = LocalFocusedInputRegistry.current ?: return this
+    val token = remember { Any() }
+    var focused by remember { mutableStateOf(false) }
+    var latestBounds by remember { mutableStateOf<Rect?>(null) }
+    DisposableEffect(registry, token) {
+        onDispose { registry.clearFocused(token) }
+    }
+    return this
+        .onGloballyPositioned { coords ->
+            latestBounds = coords.boundsInRoot()
+            if (focused) registry.setFocused(token, latestBounds)
+        }
+        .onFocusChanged { state ->
+            focused = state.isFocused || state.hasFocus
+            if (focused) {
+                registry.setFocused(token, latestBounds)
+            } else {
+                registry.clearFocused(token)
+            }
+        }
+}
 
 /**
  * `dittoCAD`-themed dropdown selector whose popup is always wrapped in [Ditto3dTheme] via
@@ -129,10 +198,12 @@ fun DittoSliderField(
     modifier: Modifier = Modifier,
     decimals: Int = FLOAT_DECIMALS_DEFAULT,
     suffix: String = "",
+    logScale: Boolean = false,
     onFinished: () -> Unit = {},
 ) {
     val colors = LocalColors.current
     val type = LocalType.current
+    val focusManager = LocalFocusManager.current
     val hover = rememberHover()
     val shape = RoundedCornerShape(CONTROL_RADIUS)
     var widthPx by remember { mutableFloatStateOf(1f) }
@@ -142,9 +213,15 @@ fun DittoSliderField(
     var movedDuringPress by remember { mutableStateOf(false) }
 
     val span = (range.endInclusive - range.start).coerceAtLeast(1e-6f)
+    val useLog = logScale && range.start > 0f && range.endInclusive > range.start
     val clamped = value.coerceIn(range.start, range.endInclusive)
-    val fraction = ((clamped - range.start) / span).coerceIn(0f, 1f)
-    val formatted = formatSliderNumber(clamped, decimals, suffix)
+    val fraction = if (useLog) {
+        (ln(clamped / range.start) / ln(range.endInclusive / range.start)).coerceIn(0f, 1f)
+    } else {
+        ((clamped - range.start) / span).coerceIn(0f, 1f)
+    }
+    val displayDecimals = if (useLog) adaptiveLogDecimals(clamped) else decimals
+    val formatted = formatSliderNumber(clamped, displayDecimals, suffix)
 
     val fillColor = colors.selection.copy(alpha = if (dragging) 0.78f else 0.52f)
     val accentLine = colors.accent.copy(alpha = if (dragging || hover.hovered) 0.95f else FILL_ALPHA + 0.35f)
@@ -156,7 +233,7 @@ fun DittoSliderField(
 
     if (editing) {
         SliderInlineInput(
-            initial = formatSliderNumber(clamped, decimals, ""),
+            initial = formatSliderNumber(clamped, displayDecimals, ""),
             range = range,
             modifier = modifier.fillMaxWidth().height(CONTROL_HEIGHT),
             onCommit = { parsed ->
@@ -191,6 +268,7 @@ fun DittoSliderField(
             .pointerHoverIcon(resizeCursor)
             .canvasPointerDrag(
                 onPress = { sample ->
+                    focusManager.clearFocus(force = true)
                     if (sample.secondary) {
                         editing = true
                     } else {
@@ -205,8 +283,14 @@ fun DittoSliderField(
                             movedDuringPress = true
                         }
                         if (movedDuringPress) {
-                            val next = range.start + (sample.x / widthPx).coerceIn(0f, 1f) * span
-                            onChange(roundToDecimals(next, decimals).coerceIn(range.start, range.endInclusive))
+                            val t = (sample.x / widthPx).coerceIn(0f, 1f)
+                            val next = if (useLog) {
+                                range.start * exp(t * ln(range.endInclusive / range.start))
+                            } else {
+                                range.start + t * span
+                            }
+                            val nextDec = if (useLog) adaptiveLogDecimals(next) else decimals
+                            onChange(roundToDecimals(next, nextDec).coerceIn(range.start, range.endInclusive))
                         }
                     }
                 },
@@ -241,16 +325,65 @@ private fun SliderInlineInput(
     onCommit: (Float) -> Unit,
     onCancel: () -> Unit,
 ) {
-    TextInput(
-        value = initial,
+    InlineNumericEdit(
+        initial = initial,
         onCommit = { raw ->
             val parsed = raw.trim().toFloatOrNull()
             if (parsed != null) onCommit(parsed.coerceIn(range.start, range.endInclusive)) else onCancel()
         },
-        selectOnFocus = true,
-        onEscape = onCancel,
+        onCancel = onCancel,
         modifier = modifier,
     )
+}
+
+@Composable
+private fun InlineNumericEdit(initial: String, onCommit: (String) -> Unit, onCancel: () -> Unit, modifier: Modifier) {
+    val requester = remember { FocusRequester() }
+    var hadFocus by remember { mutableStateOf(false) }
+    var closed by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) { runCatching { requester.requestFocus() } }
+    TextInput(
+        value = initial,
+        onCommit = { raw ->
+            if (!closed) {
+                closed = true
+                onCommit(raw)
+            }
+        },
+        selectOnFocus = true,
+        onEscape = {
+            if (!closed) {
+                closed = true
+                onCancel()
+            }
+        },
+        modifier = modifier
+            .focusRequester(requester)
+            .trackFocusedInput()
+            .onFocusChanged { state ->
+                if (state.isFocused || state.hasFocus) {
+                    hadFocus = true
+                } else if (hadFocus && !closed) {
+                    closed = true
+                    onCancel()
+                }
+            },
+    )
+}
+
+private const val LOG_TINY_LIMIT = 0.01f
+private const val LOG_SMALL_LIMIT = 0.1f
+private const val LOG_MED_LIMIT = 10f
+private const val LOG_LARGE_LIMIT = 100f
+private const val DECIMALS_TINY = 4
+private const val DECIMALS_SMALL = 3
+
+private fun adaptiveLogDecimals(value: Float): Int = when {
+    value < LOG_TINY_LIMIT -> DECIMALS_TINY
+    value < LOG_SMALL_LIMIT -> DECIMALS_SMALL
+    value < LOG_MED_LIMIT -> FLOAT_DECIMALS_DEFAULT
+    value < LOG_LARGE_LIMIT -> 1
+    else -> 0
 }
 
 private fun roundToDecimals(value: Float, decimals: Int): Float {
@@ -288,6 +421,7 @@ fun DittoNumberField(
 ) {
     val colors = LocalColors.current
     val type = LocalType.current
+    val focusManager = LocalFocusManager.current
     val hover = rememberHover()
     val shape = RoundedCornerShape(CONTROL_RADIUS)
     var dragging by remember { mutableStateOf(false) }
@@ -297,14 +431,13 @@ fun DittoNumberField(
     var moved by remember { mutableStateOf(false) }
 
     if (editing) {
-        TextInput(
-            value = formatSliderNumber(value, decimals, ""),
+        InlineNumericEdit(
+            initial = formatSliderNumber(value, decimals, ""),
             onCommit = { raw ->
                 editing = false
                 raw.trim().toFloatOrNull()?.let { onChange(roundToDecimals(it, decimals)) }
             },
-            selectOnFocus = true,
-            onEscape = { editing = false },
+            onCancel = { editing = false },
             modifier = modifier.fillMaxWidth().height(CONTROL_HEIGHT),
         )
         return
@@ -335,6 +468,7 @@ fun DittoNumberField(
             .pointerHoverIcon(resizeCursor)
             .canvasPointerDrag(
                 onPress = { s ->
+                    focusManager.clearFocus(force = true)
                     if (s.secondary) {
                         editing = true
                     } else {

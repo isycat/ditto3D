@@ -44,6 +44,7 @@ class Texture2D(
     var revision: Long = initialRevision
         private set
 
+    private var needsFullUpload: Boolean = true
     private var dirtyX0: Int = 0
     private var dirtyY0: Int = 0
     private var dirtyX1: Int = width
@@ -68,6 +69,7 @@ class Texture2D(
     fun markDirtyRectsNative(rectsXywh: IntArray, count: Int, isFullRect: Boolean): Unit = synchronized(this) {
         cpuPixelsDirty = true
         if (isFullRect) {
+            needsFullUpload = true
             hasPartialDirty = false
             dirtyRectCount = 0
             dirtyX0 = 0
@@ -78,6 +80,11 @@ class Texture2D(
             return
         }
         if (count <= 0) return
+        if (needsFullUpload) {
+            // Preserve pending full-texture upload until GPU consumes it; never downgrade to a partial rect.
+            revision++
+            return
+        }
         var any = false
         for (i in 0 until count) {
             val base = i * RECT_STRIDE
@@ -94,6 +101,7 @@ class Texture2D(
     }
 
     fun bumpRevision(): Unit = synchronized(this) {
+        needsFullUpload = true
         hasPartialDirty = false
         dirtyRectCount = 0
         dirtyX0 = 0
@@ -171,22 +179,26 @@ class Texture2D(
 
     internal fun consumeRevisionAndDirty(): Pair<Long, IntArray?> = synchronized(this) {
         val rev = revision
-        val rect = if (!hasPartialDirty) {
-            null
-        } else {
+        if (needsFullUpload || !hasPartialDirty) {
+            needsFullUpload = false
             hasPartialDirty = false
             dirtyRectCount = 0
-            val dw = dirtyX1 - dirtyX0
-            val dh = dirtyY1 - dirtyY0
-            val isSubRect = dw < width || dh < height
-            if (dw > 0 && dh > 0 && isSubRect) intArrayOf(dirtyX0, dirtyY0, dw, dh) else null
+            return rev to null
         }
+        hasPartialDirty = false
+        dirtyRectCount = 0
+        val dw = dirtyX1 - dirtyX0
+        val dh = dirtyY1 - dirtyY0
+        val isSubRect = dw < width || dh < height
+        val rect = if (dw > 0 && dh > 0 && isSubRect) intArrayOf(dirtyX0, dirtyY0, dw, dh) else null
         rev to rect
     }
 
     internal fun consumeRevisionAndDirtyRects(): Pair<Long, IntArray?> = synchronized(this) {
         val rev = revision
-        if (!hasPartialDirty) {
+        if (needsFullUpload || !hasPartialDirty) {
+            needsFullUpload = false
+            hasPartialDirty = false
             dirtyRectCount = 0
             return rev to null
         }

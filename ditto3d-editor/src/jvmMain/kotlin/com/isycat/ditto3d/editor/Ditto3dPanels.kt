@@ -25,6 +25,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.unit.dp
 import com.isycat.ditto3d.core.Ditto3dKeys
+import com.isycat.ditto3d.core.LengthUnit
 import com.isycat.ditto3d.core.MacroMode
 import com.isycat.ditto3d.core.ModelToolMode
 import com.isycat.ditto3d.core.SculptAlphaPreset
@@ -38,10 +39,11 @@ import com.isycat.ditto3d.viewport.DittoDropdown
 import com.isycat.ditto3d.viewport.DittoNumberField
 import com.isycat.ditto3d.viewport.DittoSliderField
 import com.isycat.ditto3d.viewport.HintedScrollColumn
+import com.isycat.ditto3d.viewport.TippedFieldRow
 import com.isycat.ditto3d.viewport.onSecondaryClick
+import com.isycat.ditto3d.viewport.trackFocusedInput
 import toolkit.ui.Checkbox
 import toolkit.ui.EmptyMessage
-import toolkit.ui.FieldRow
 import toolkit.ui.Icon
 import toolkit.ui.IconButton
 import toolkit.ui.Icons
@@ -55,6 +57,7 @@ import toolkit.ui.SearchField
 import toolkit.ui.Section
 import toolkit.ui.TextInput
 import toolkit.ui.rememberHover
+import kotlin.math.sqrt
 
 /**
  * Scene Hierarchy sidebar kept persistently visible across Model, UV, Nodes, and Rig modes.
@@ -73,7 +76,7 @@ internal fun SceneHierarchyContent(doc: Ditto3dDocument, modifier: Modifier = Mo
                 query = query,
                 onQuery = { query = it },
                 placeholder = Ditto3dStrings.hierarchySearch(),
-                modifier = Modifier.weight(1f),
+                modifier = Modifier.weight(1f).trackFocusedInput(),
             )
             HierarchyAddButton(doc)
         }
@@ -137,6 +140,10 @@ private fun HierarchyAddButton(doc: Ditto3dDocument) {
                     MenuItem(Ditto3dDocument.stripMnemonic(Ditto3dStrings.actionAddSculptGrid()), icon = Icons.Grid) {
                         doc.actions.addPrimitive("grid")
                     },
+                    MenuItem.SEPARATOR,
+                    MenuItem("Import File (3MF, STL, OBJ, FBX, GLB, USD)...", icon = Icons.Directory) {
+                        doc.actions.importMeshFile()
+                    },
                 ),
             )
         }
@@ -180,7 +187,7 @@ private fun HierarchyObjectRow(doc: Ditto3dDocument, id: Long, name: String, sel
                     },
                     selectOnFocus = true,
                     onEscape = { renaming = false },
-                    modifier = Modifier.weight(1f),
+                    modifier = Modifier.weight(1f).trackFocusedInput(),
                 )
             } else {
                 Label(
@@ -286,6 +293,7 @@ internal fun DpiMatchedSlider(
     modifier: Modifier = Modifier,
     decimals: Int = 2,
     suffix: String = "",
+    logScale: Boolean = false,
 ) {
     DittoSliderField(
         value = value,
@@ -294,24 +302,46 @@ internal fun DpiMatchedSlider(
         modifier = modifier,
         decimals = decimals,
         suffix = suffix,
+        logScale = logScale,
     )
 }
 
+private const val EQUILATERAL_DENSITY_NUM = 4.0
+private const val SQRT_3 = 1.7320508075688772
+private const val MIN_DYNTOPO_EDGE_M = 0.0005f
+private const val MAX_DYNTOPO_EDGE_M = 0.40f
+
+private fun edgeMetersToDensity(edgeMeters: Float, unit: LengthUnit): Float {
+    val eUnit = (edgeMeters / unit.metersPerUnit.toFloat()).coerceAtLeast(1e-5f)
+    return (EQUILATERAL_DENSITY_NUM / (SQRT_3 * eUnit * eUnit)).toFloat()
+}
+
+private fun densityToEdgeMeters(density: Float, unit: LengthUnit): Float {
+    val eUnit = sqrt(EQUILATERAL_DENSITY_NUM / (SQRT_3 * density.toDouble().coerceAtLeast(1e-8)))
+    return (eUnit * unit.metersPerUnit).toFloat().coerceIn(MIN_DYNTOPO_EDGE_M, MAX_DYNTOPO_EDGE_M)
+}
+
+private fun densityRangeFor(unit: LengthUnit): ClosedFloatingPointRange<Double> =
+    edgeMetersToDensity(MAX_DYNTOPO_EDGE_M, unit).toDouble()..edgeMetersToDensity(MIN_DYNTOPO_EDGE_M, unit).toDouble()
+
 /**
- * Sculpt brush settings ONLY (brush selection lives once in the icon-only ActionBar — zero duplication!).
+ * Sculpt brush settings ONLY (brush selection lives in the ActionBar; mesh operations live in the
+ * top-bar Sculpt menu). Dynamic Detail appears only on brushes that support topology refinement and
+ * uses absolute world-space surface density (`tris/mm²`, `tris/cm²`, `tris/m²`, `tris/in²`).
  */
 @Composable
 private fun SculptBrushSection(doc: Ditto3dDocument) {
     val prefs = doc.state.brushPrefs
-    val activeLabel = "${Ditto3dStrings.toolModeSculpt()} · ${brushDisplayName(doc.activeBrush)}"
-    InspectorSection(title = activeLabel, icon = Icons.Raise) {
-        FieldRow(Ditto3dStrings.brushRadius()) {
+    val unit = doc.state.viewportPrefs.lengthUnit
+    val canDyntopo = supportsDynamicDetail(doc.activeBrush)
+    InspectorSection(title = brushDisplayName(doc.activeBrush), icon = Icons.Raise) {
+        TippedFieldRow(Ditto3dStrings.brushRadius(), "World-space influence radius of the sculpt brush ([ / ] or Ctrl+Alt drag).") {
             DpiMatchedSlider(prefs.radius, 0.05..3.0, { v -> doc.updateBrushPrefs { it.copy(radius = v) } }, Modifier.weight(1f))
         }
-        FieldRow(Ditto3dStrings.brushStrength()) {
+        TippedFieldRow(Ditto3dStrings.brushStrength(), "Intensity of each brush dab; hold Shift to smooth or Ctrl to invert.") {
             DpiMatchedSlider(prefs.strength, 0.05..1.0, { v -> doc.updateBrushPrefs { it.copy(strength = v) } }, Modifier.weight(1f))
         }
-        FieldRow(Ditto3dStrings.brushFalloff()) {
+        TippedFieldRow(Ditto3dStrings.brushFalloff(), "Profile curve controlling how brush strength tapers from center to edge.") {
             DittoDropdown(
                 selected = FalloffCurve.entries.getOrElse(prefs.falloffOrdinal) { FalloffCurve.Smooth },
                 options = FalloffCurve.entries,
@@ -320,28 +350,61 @@ private fun SculptBrushSection(doc: Ditto3dDocument) {
                 modifier = Modifier.weight(1f),
             )
         }
-        FieldRow(Ditto3dStrings.brushSpacing()) {
-            DpiMatchedSlider(prefs.strokeSpacing, 0.04..0.60, { v ->
+        TippedFieldRow(
+            Ditto3dStrings.brushSpacing(),
+            "Distance between consecutive brush dabs as a fraction of brush radius. Lower values are smoother.",
+        ) {
+            DpiMatchedSlider(prefs.strokeSpacing, 0.02..0.60, { v ->
                 doc.updateBrushPrefs { it.copy(strokeSpacing = v) }
             }, Modifier.weight(1f))
         }
-        FieldRow(Ditto3dStrings.brushFrontFaces()) {
+        TippedFieldRow(
+            Ditto3dStrings.brushFrontFaces(),
+            "Restrict sculpting to faces pointing toward the camera so thin walls do not pull through.",
+        ) {
             Checkbox(prefs.frontFacesOnly, onChange = { on -> doc.updateBrushPrefs { it.copy(frontFacesOnly = on) } })
         }
-        FieldRow(Ditto3dStrings.brushDyntopo()) {
-            Checkbox(prefs.dyntopoEnabled, onChange = { on -> doc.updateBrushPrefs { it.copy(dyntopoEnabled = on) } })
-        }
-        if (prefs.dyntopoEnabled) {
-            FieldRow(Ditto3dStrings.brushDetailSize()) {
-                DpiMatchedSlider(
-                    value = prefs.dyntopoDetailSize,
-                    range = 0.02..0.40,
-                    onChange = { v -> doc.updateBrushPrefs { it.copy(dyntopoDetailSize = v) } },
-                    modifier = Modifier.weight(1f),
-                )
+        if (canDyntopo) {
+            TippedFieldRow(
+                Ditto3dStrings.brushDyntopo(),
+                "Automatically subdivides or collapses triangles under the brush to maintain a fixed world-space polygon density.",
+            ) {
+                Checkbox(prefs.dyntopoEnabled, onChange = { on -> doc.updateBrushPrefs { it.copy(dyntopoEnabled = on) } })
+            }
+            if (prefs.dyntopoEnabled) {
+                val density = edgeMetersToDensity(prefs.dyntopoDetailSize, unit)
+                TippedFieldRow(
+                    "Detail Density",
+                    "Absolute world-space triangle density (independent of camera zoom) in triangles per square ${unit.suffix}.",
+                ) {
+                    DpiMatchedSlider(
+                        value = density,
+                        range = densityRangeFor(unit),
+                        onChange = { nextDensity ->
+                            doc.updateBrushPrefs { it.copy(dyntopoDetailSize = densityToEdgeMeters(nextDensity, unit)) }
+                        },
+                        modifier = Modifier.weight(1f),
+                        suffix = " tris/${unit.suffix}²",
+                        logScale = true,
+                    )
+                }
+                TippedFieldRow(
+                    "Align Edges",
+                    "Aligns newly created Dynamic Detail edges along the brush stroke direction to reduce jagged ridges.",
+                ) {
+                    DpiMatchedSlider(
+                        value = prefs.topologyRake,
+                        range = 0.0..1.0,
+                        onChange = { v -> doc.updateBrushPrefs { it.copy(topologyRake = v) } },
+                        modifier = Modifier.weight(1f),
+                    )
+                }
             }
         }
-        FieldRow(Ditto3dStrings.sculptAlphaStencil()) {
+        TippedFieldRow(
+            Ditto3dStrings.sculptAlphaStencil(),
+            "Grayscale stamp mask modulating the brush shape for pores, rivets, cracks, and surface grain.",
+        ) {
             DittoDropdown(
                 selected = prefs.alphaPreset,
                 options = SculptAlphaPreset.entries,
@@ -350,19 +413,14 @@ private fun SculptBrushSection(doc: Ditto3dDocument) {
                 modifier = Modifier.weight(1f),
             )
         }
-        FieldRow(Ditto3dStrings.brushVoxelSize()) {
-            DpiMatchedSlider(
-                value = prefs.voxelRemeshSize,
-                range = 0.03..0.40,
-                onChange = { v -> doc.updateBrushPrefs { it.copy(voxelRemeshSize = v) } },
-                modifier = Modifier.weight(1f),
-            )
-        }
-        FieldRow("Lazy Mouse") {
+        TippedFieldRow("Lazy Mouse", "Trails the brush smoothly behind your pointer to eliminate hand jitter on long curves.") {
             Checkbox(prefs.lazyMouse, onChange = { on -> doc.updateBrushPrefs { it.copy(lazyMouse = on) } })
         }
         if (prefs.lazyMouse) {
-            FieldRow("Stabilizer") {
+            TippedFieldRow(
+                "Stabilizer",
+                "Smoothing weight for Lazy Mouse. Higher values produce steadier strokes with more trailing lag.",
+            ) {
                 DpiMatchedSlider(
                     value = prefs.lazyMouseSmoothing,
                     range = 0.1..0.85,
@@ -371,18 +429,8 @@ private fun SculptBrushSection(doc: Ditto3dDocument) {
                 )
             }
         }
-        FieldRow("Topology Rake") {
-            DpiMatchedSlider(
-                value = prefs.topologyRake,
-                range = 0.0..1.0,
-                onChange = { v -> doc.updateBrushPrefs { it.copy(topologyRake = v) } },
-                modifier = Modifier.weight(1f),
-            )
-        }
     }
-    ZbrushMaskAndPolyGroupSection(doc)
     FaceGroupsSection(doc, ModelToolMode.Sculpt)
-    ZbrushDeformationAndRemeshSection(doc)
     ZbrushSculptLayersSection(doc)
     SymmetryInspectorSection(
         doc = doc,
@@ -408,15 +456,18 @@ private fun MeshEditInspectorSections(doc: Ditto3dDocument) {
         return
     }
     InspectorSection(title = Ditto3dStrings.inspectorSectionTransform(), icon = Icons.Move) {
-        FieldRow(Ditto3dStrings.inspectorFieldName()) {
+        TippedFieldRow(Ditto3dStrings.inspectorFieldName(), "Display name of the selected object in the scene hierarchy.") {
             TextInput(
                 value = active.name,
                 onCommit = { next -> doc.actions.renameObject(active.id, next) },
                 selectOnFocus = true,
-                modifier = Modifier.weight(1f),
+                modifier = Modifier.weight(1f).trackFocusedInput(),
             )
         }
-        FieldRow(Ditto3dStrings.inspectorFieldLocation()) {
+        TippedFieldRow(
+            Ditto3dStrings.inspectorFieldLocation(),
+            "World-space center position (X, Y, Z). Drag to scrub or click to type an exact value.",
+        ) {
             XyzNumberRow(
                 x = active.location.x,
                 y = active.location.y,
@@ -426,7 +477,10 @@ private fun MeshEditInspectorSections(doc: Ditto3dDocument) {
                 modifier = Modifier.weight(1f),
             )
         }
-        FieldRow(Ditto3dStrings.inspectorFieldRotation()) {
+        TippedFieldRow(
+            Ditto3dStrings.inspectorFieldRotation(),
+            "Object orientation in degrees (X, Y, Z). Drag to scrub or click to type.",
+        ) {
             XyzNumberRow(
                 x = active.rotationDeg.x,
                 y = active.rotationDeg.y,
@@ -436,7 +490,7 @@ private fun MeshEditInspectorSections(doc: Ditto3dDocument) {
                 modifier = Modifier.weight(1f),
             )
         }
-        FieldRow(Ditto3dStrings.inspectorFieldScale()) {
+        TippedFieldRow(Ditto3dStrings.inspectorFieldScale(), "Object scale multipliers along X, Y, and Z.") {
             XyzNumberRow(
                 x = active.scale.x,
                 y = active.scale.y,
@@ -453,14 +507,17 @@ private fun MeshEditInspectorSections(doc: Ditto3dDocument) {
 @Composable
 internal fun MeshEditToolSections(doc: Ditto3dDocument) {
     InspectorSection(title = "Selection", icon = Ditto3dActionIcons.selectTool) {
-        FieldRow("Select Through") {
+        TippedFieldRow(
+            "Select Through",
+            "Include back-facing and occluded vertices, edges, and faces inside Box, Circle, and Lasso selections.",
+        ) {
             Checkbox(doc.state.viewportPrefs.xraySelection, onChange = { on ->
                 doc.state = doc.state.copy(viewportPrefs = doc.state.viewportPrefs.copy(xraySelection = on))
                 doc.requestRender()
             })
         }
         if (doc.state.selectTool == SelectToolKind.Circle) {
-            FieldRow(Ditto3dStrings.selectBrushRadius()) {
+            TippedFieldRow(Ditto3dStrings.selectBrushRadius(), "Screen-space radius of the Circle Select brush ([ / ]).") {
                 DpiMatchedSlider(
                     value = doc.state.viewportPrefs.brushSelectRadiusPx,
                     range = 8.0..200.0,
@@ -477,18 +534,21 @@ internal fun MeshEditToolSections(doc: Ditto3dDocument) {
     FaceGroupsSection(doc, ModelToolMode.MeshEdit)
     val prop = doc.state.proportionalEdit
     InspectorSection(title = Ditto3dStrings.editSectionProportional(), icon = Icons.Smooth) {
-        FieldRow(Ditto3dStrings.editPropEnabled()) {
+        TippedFieldRow(
+            Ditto3dStrings.editPropEnabled(),
+            "Smoothly pull neighboring unselected geometry when transforming in Edit mode (O).",
+        ) {
             Checkbox(prop.enabled, onChange = { on ->
                 doc.state = doc.state.copy(proportionalEdit = prop.copy(enabled = on))
             })
         }
         if (prop.enabled) {
-            FieldRow(Ditto3dStrings.editPropRadius()) {
+            TippedFieldRow(Ditto3dStrings.editPropRadius(), "World-space falloff radius for proportional editing.") {
                 DpiMatchedSlider(prop.radius, 0.1..4.0, { v ->
                     doc.state = doc.state.copy(proportionalEdit = prop.copy(radius = v))
                 }, Modifier.weight(1f))
             }
-            FieldRow(Ditto3dStrings.brushFalloff()) {
+            TippedFieldRow(Ditto3dStrings.brushFalloff(), "Falloff curve shaping how strongly neighbors follow the selection.") {
                 DittoDropdown(
                     selected = FalloffCurve.entries.getOrElse(prop.falloffOrdinal) { FalloffCurve.Smooth },
                     options = FalloffCurve.entries,
@@ -497,7 +557,10 @@ internal fun MeshEditToolSections(doc: Ditto3dDocument) {
                     modifier = Modifier.weight(1f),
                 )
             }
-            FieldRow(Ditto3dStrings.editPropConnected()) {
+            TippedFieldRow(
+                Ditto3dStrings.editPropConnected(),
+                "Restrict proportional falloff to topologically connected mesh islands only.",
+            ) {
                 Checkbox(prop.connectedOnly, onChange = { on ->
                     doc.state = doc.state.copy(proportionalEdit = prop.copy(connectedOnly = on))
                 })

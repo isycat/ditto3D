@@ -487,3 +487,23 @@ private suspend fun androidx.compose.ui.input.pointer.AwaitPointerEventScope.tra
 }
 
 private const val DRAG_SCROLL_SLOP_DP = 6f
+
+/**
+ * Global non-consuming press observer (`PointerEventPass.Initial`) kept inside `PointerSteps.kt`
+ * per `PointerInputRuleTest`: notifies on every mouse/pen press with its local (root) coordinates
+ * so focus can be cleared immediately whenever the user clicks outside an active text input.
+ */
+fun Modifier.onInitialPress(onPress: (x: Float, y: Float) -> Unit): Modifier = composed {
+    val currentPress by rememberUpdatedState(onPress)
+    pointerInput(Unit) {
+        awaitPointerEventScope {
+            while (true) {
+                val ev = awaitPointerEvent(PointerEventPass.Initial)
+                if (ev.type == PointerEventType.Press) {
+                    val pos = ev.changes.firstOrNull()?.position
+                    if (pos != null) currentPress(pos.x, pos.y)
+                }
+            }
+        }
+    }
+}

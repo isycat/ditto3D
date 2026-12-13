@@ -56,6 +56,8 @@ import toolkit.ui.SwingPainting
 import toolkit.ui.drawnIcon
 import toolkit.ui.host.PrivateDesktop
 import toolkit.ui.host.runApplication
+import java.awt.FileDialog
+import java.awt.Frame
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.StandardCopyOption
@@ -208,6 +210,7 @@ private fun launchDesktopApp(cli: HeadlessCliOptions) {
                 newMakesDocument = true,
             ).also { docs ->
                 Ditto3dHostHooks.onNewScene = { docs.newDocument() }
+                Ditto3dHostHooks.onPickImportFile = ::pickImportMeshFile
                 DittoMatHostHooks.onOpenDocument = { matDoc -> docs.show(matDoc) }
                 initialFile?.let { docs.open(it.filePath) }
             }
@@ -273,6 +276,21 @@ private fun showOpeningSplash(): OpeningCard {
     SwingUtilities.invokeAndWait(SwingPainting::tiled)
     FirstPicture.hold()
     return card
+}
+
+private val IMPORT_EXTENSIONS = setOf("3mf", "stl", "obj", "fbx", "glb", "gltf", "usd", "usda", "d3d")
+
+private fun pickImportMeshFile(): toolkit.files.FilePath? {
+    val dialog = FileDialog(null as Frame?, "Import 3D Mesh", FileDialog.LOAD)
+    dialog.file = "*.3mf;*.stl;*.obj;*.fbx;*.glb;*.gltf;*.usd;*.usda;*.d3d"
+    dialog.setFilenameFilter { _, name ->
+        val ext = name.substringAfterLast('.', "").lowercase()
+        ext in IMPORT_EXTENSIONS
+    }
+    dialog.isVisible = true
+    val dir = dialog.directory ?: return null
+    val file = dialog.file ?: return null
+    return Path.of(dir, file).filePath
 }
 
 private class LoadedHostParts(val settings: HostSettings<Command>, val extensions: HostExtensions)

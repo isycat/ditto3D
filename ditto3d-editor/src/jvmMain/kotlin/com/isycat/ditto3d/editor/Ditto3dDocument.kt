@@ -240,6 +240,7 @@ class Ditto3dDocument(
                     when (file.extension.lowercase()) {
                         "d3d" -> scene.interchange.exportD3d(rig)
                         "fbx" -> scene.interchange.exportFbxBinary(primaryId)
+                        "stl" -> scene.interchange.exportStl(primaryId)
                         "usd", "usda" -> scene.interchange.exportUsda(primaryId)
                         else -> scene.interchange.exportGlb(primaryId)
                     }
@@ -264,39 +265,7 @@ class Ditto3dDocument(
     suspend fun loadBytesSync(extension: String, name: String, bytes: ByteArray, sourcePath: Path? = null) {
         liveHeadsUp = Ditto3dStrings.statusLoading()
         val ext = extension.lowercase().trimStart('.')
-        val importedPairs = actor.runOnKernel { scene ->
-            if (ext == "d3d") {
-                val result = scene.interchange.importD3d(bytes)
-                result.meshIds.mapIndexed { idx, id ->
-                    val summary = actor.summarizeSync(scene, id)
-                    val meshName = scene.surface.meshName(id).ifBlank { "$name ${idx + 1}" }
-                    SceneObjectInfo(
-                        id = id,
-                        name = meshName,
-                        location = summary.bounds.center,
-                        vertexCount = summary.vertexCount,
-                        triangleCount = summary.triangleCount,
-                        edgeCount = summary.edgeCount,
-                        bounds = summary.bounds,
-                    ) to summary.materialNames
-                }
-            } else {
-                val id = scene.interchange.importBytes(ext, bytes)
-                check(id > 0L) { "Failed to import .$ext file: $name (${scene.surface.lastError()})" }
-                val summary = actor.summarizeSync(scene, id)
-                listOf(
-                    SceneObjectInfo(
-                        id = id,
-                        name = name,
-                        location = summary.bounds.center,
-                        vertexCount = summary.vertexCount,
-                        triangleCount = summary.triangleCount,
-                        edgeCount = summary.edgeCount,
-                        bounds = summary.bounds,
-                    ) to summary.materialNames,
-                )
-            }
-        }
+        val importedPairs = actor.runOnKernel { scene -> importBytesOnKernel(actor, scene, ext, name, bytes) }
         var nextState = state
         for ((obj, materialNames) in importedPairs) {
             val slotTextures = sourcePath?.let { PbrTextureSet.discoverMaterialSlots(it, materialNames) }.orEmpty()
@@ -370,6 +339,8 @@ class Ditto3dDocument(
                 MenuItem(stripMnemonic(Ditto3dStrings.actionAddCylinder()), icon = Icons.Model) { actions.addPrimitive("cylinder") },
                 MenuItem(stripMnemonic(Ditto3dStrings.actionAddTorus()), icon = Icons.Orbit) { actions.addPrimitive("torus") },
                 MenuItem(stripMnemonic(Ditto3dStrings.actionAddSculptGrid()), icon = Icons.Grid) { actions.addPrimitive("grid") },
+                MenuItem.SEPARATOR,
+                MenuItem("Import File (3MF, STL, OBJ, FBX, GLB, USD)...", icon = Icons.Directory) { actions.importMeshFile() },
             ),
         ),
         MenuItem(

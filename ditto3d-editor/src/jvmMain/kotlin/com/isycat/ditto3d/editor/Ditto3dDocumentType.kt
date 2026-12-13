@@ -17,7 +17,7 @@ class Ditto3dDocumentType : FileDocumentType {
 
     override val extensions: List<String> = listOf("d3d")
 
-    override val imports: List<String> = listOf("fbx", "glb", "gltf", "obj", "usd", "usda")
+    override val imports: List<String> = listOf("3mf", "stl", "fbx", "glb", "gltf", "obj", "usd", "usda")
 
     override suspend fun open(context: DocumentContext, file: FilePath): EditorDocument {
         val bytes = context.files.read(file)

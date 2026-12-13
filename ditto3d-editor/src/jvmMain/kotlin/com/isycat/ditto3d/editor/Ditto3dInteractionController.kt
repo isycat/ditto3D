@@ -385,19 +385,22 @@ internal class Ditto3dInteractionController(internal val doc: Ditto3dDocument) {
         val sym = prefs.effectiveSymmetry(doc.state.sceneSymmetry)
         val params = buildSculptParams(brush, prefs, ctrl, sym = sym)
         doc.sculptCursor = SculptCursorState(hitPos, strokeNormal, prefs.radius, stroking = true, inverted = ctrl)
-        val srv = doc.actor.runOnKernel { scene ->
+        val (srv, ov, topoRv) = doc.actor.runOnKernel { scene ->
             scene.setMode(targetId, MeshMode.Sculpt)
             val dabPt = DabPoint(hitPos.x, hitPos.y, hitPos.z, strokeNormal.x, strokeNormal.y, strokeNormal.z)
             scene.sculpt.beginStroke(targetId, brush, hitPos.x, hitPos.y, hitPos.z)
-            if (prefs.dyntopoEnabled && !isGrabLikeBrush(brush)) {
+            if (prefs.dyntopoEnabled && supportsDynamicDetail(brush) && brush != BrushKind.Simplify) {
                 refineSculptRegion(scene, targetId, DyntopoRefineSpec(dabPt, prefs.radius, prefs.dyntopoDetailSize, sym))
             }
             scene.sculpt.dab(targetId, dabPt, params)
-            scene.surface.syncSurfaceRenderView(targetId)
+            val s = scene.surface.syncSurfaceRenderView(targetId)
+            val vp = doc.state.viewportPrefs
+            val needWire = vp.showWireframeOverlay || vp.shading == ShadingMode.Wireframe
+            val e = if (needWire) scene.views.syncEditOverlay(targetId) else null
+            val r = if (needWire) scene.views.syncRenderView(targetId) else null
+            Triple(s, e, r)
         }
-        doc.directMeshInputs = doc.directMeshInputs.map { input ->
-            if (input.id == targetId) input.copy(surfaceView = srv) else input
-        }
+        updateDirectMeshSurface(doc, targetId, srv, ov, topoRv)
         doc.requestFastRender()
     }
 
@@ -605,7 +608,10 @@ internal class Ditto3dInteractionController(internal val doc: Ditto3dDocument) {
             ?: return
         if ((targetPos - prevDab).length() < b.minStep) return
         val dabPt = DabPoint(targetPos.x, targetPos.y, targetPos.z, nextNorm.x, nextNorm.y, nextNorm.z)
-        val nextDyn = if (spec.prefs.dyntopoEnabled && !b.grabLike) {
+        val allowDyntopo = spec.prefs.dyntopoEnabled &&
+            supportsDynamicDetail(b.params.kind) &&
+            b.params.kind != BrushKind.Simplify
+        val nextDyn = if (allowDyntopo) {
             maybeRefineDyntopo(
                 scene,
                 spec.activeId,
@@ -616,23 +622,25 @@ internal class Ditto3dInteractionController(internal val doc: Ditto3dDocument) {
             prevDyn
         }
         scene.sculpt.strokeTo(spec.activeId, dabPt, b.params, spacingRatio = spec.prefs.strokeSpacing)
-        if (!b.grabLike) applyOptionalTopologyRake(scene, spec.activeId, prevDab, targetPos, b.effectiveRadius)
+        if (!b.grabLike) {
+            applyTopologyRakeIfActive(
+                scene = scene,
+                activeId = spec.activeId,
+                strength = doc.state.brushPrefs.topologyRake,
+                rake = RakeStrokeSpec(prevDab, targetPos, b.effectiveRadius),
+            )
+        }
         val srv = scene.surface.syncSurfaceRenderView(spec.activeId)
+        val vp = doc.state.viewportPrefs
+        val needWire = vp.showWireframeOverlay || vp.shading == ShadingMode.Wireframe
+        val ov = if (needWire) scene.views.syncEditOverlay(spec.activeId) else null
+        val topoRv = if (needWire) scene.views.syncRenderView(spec.activeId) else null
         lastDabPos = targetPos
         lastDyntopoPos = nextDyn
         strokeNormal = nextNorm
         doc.sculptCursor = SculptCursorState(targetPos, nextNorm, b.effectiveRadius, stroking = true, inverted = spec.step.ctrl)
-        replaceDirectMeshSurface(spec.activeId, srv)
+        updateDirectMeshSurface(doc, spec.activeId, srv, ov, topoRv)
         doc.requestFastRender()
-    }
-
-    private fun replaceDirectMeshSurface(activeId: Long, srv: com.isycat.ditto3d.kernel.SurfaceRenderView) {
-        val current = doc.directMeshInputs
-        val idx = current.indexOfFirst { it.id == activeId }
-        if (idx < 0) return
-        val updated = ArrayList(current)
-        updated[idx] = current[idx].copy(surfaceView = srv)
-        doc.directMeshInputs = updated
     }
 
     private fun maybeRefineDyntopo(scene: DittoScene, activeId: Long, prevDyn: Vec3, spec: DyntopoRefineSpec): Vec3 {
@@ -641,25 +649,6 @@ internal class Ditto3dInteractionController(internal val doc: Ditto3dDocument) {
         if ((targetPos - prevDyn).length() < dynStep) return prevDyn
         refineSculptRegion(scene, activeId, spec)
         return targetPos
-    }
-
-    private fun applyOptionalTopologyRake(scene: DittoScene, activeId: Long, prevDab: Vec3, targetPos: Vec3, effectiveRadius: Float) {
-        val strength = doc.state.brushPrefs.topologyRake
-        if (strength <= MIN_RAKE_STRENGTH) return
-        val move = targetPos - prevDab
-        scene.sculpt.topologyRake(
-            activeId,
-            TopologyRakeParams(
-                cx = targetPos.x,
-                cy = targetPos.y,
-                cz = targetPos.z,
-                dx = move.x,
-                dy = move.y,
-                dz = move.z,
-                radius = effectiveRadius,
-                strength = strength,
-            ),
-        )
     }
 
     private fun resolveSculptTargetSync(
@@ -779,6 +768,23 @@ private fun domainForEditCtx(ctx: EditContext): SelectionDomain = when (ctx) {
     else -> SelectionDomain.Face
 }
 
+internal fun supportsDynamicDetail(brush: BrushKind): Boolean = brush in setOf(
+    BrushKind.Draw,
+    BrushKind.DrawSharp,
+    BrushKind.Clay,
+    BrushKind.ClayStrips,
+    BrushKind.Inflate,
+    BrushKind.Crease,
+    BrushKind.Flatten,
+    BrushKind.Scrape,
+    BrushKind.Fill,
+    BrushKind.Pinch,
+    BrushKind.Blob,
+    BrushKind.SnakeHook,
+    BrushKind.Smooth,
+    BrushKind.Simplify,
+)
+
 private fun isGrabLikeBrush(brush: BrushKind): Boolean = brush in setOf(
     BrushKind.Grab,
     BrushKind.Elastic,
@@ -802,6 +808,7 @@ private fun buildSculptParams(
     strength = strength.coerceIn(MIN_BRUSH_STRENGTH, 1.0f),
     invert = ctrl,
     symmetryMask = sym.axisMask,
+    secondary = if (brush == BrushKind.Simplify) prefs.dyntopoDetailSize else 0f,
     radialX = if (sym.radialAxis == 0) sym.radialCount.coerceAtLeast(1) else 1,
     radialY = if (sym.radialAxis == 1) sym.radialCount.coerceAtLeast(1) else 1,
     radialZ = if (sym.radialAxis == 2) sym.radialCount.coerceAtLeast(1) else 1,
@@ -1071,3 +1078,45 @@ private fun pointInPolyNorm(x: Float, y: Float, poly: FloatArray): Boolean {
     }
     return inside
 }
+
+private fun updateDirectMeshSurface(
+    doc: Ditto3dDocument,
+    activeId: Long,
+    srv: com.isycat.ditto3d.kernel.SurfaceRenderView,
+    ov: com.isycat.ditto3d.kernel.EditOverlayView?,
+    topoRv: com.isycat.ditto3d.kernel.ZeroCopyRenderView?,
+) {
+    val current = doc.directMeshInputs
+    val idx = current.indexOfFirst { it.id == activeId }
+    if (idx < 0) return
+    val updated = ArrayList(current)
+    val prev = current[idx]
+    updated[idx] = prev.copy(
+        surfaceView = srv,
+        overlayView = ov ?: prev.overlayView,
+        overlayRenderView = topoRv ?: prev.overlayRenderView,
+    )
+    doc.directMeshInputs = updated
+}
+
+private class RakeStrokeSpec(val prevDab: Vec3, val targetPos: Vec3, val radius: Float)
+
+private fun applyTopologyRakeIfActive(scene: DittoScene, activeId: Long, strength: Float, rake: RakeStrokeSpec) {
+    if (strength <= RAKE_STRENGTH_EPS) return
+    val move = rake.targetPos - rake.prevDab
+    scene.sculpt.topologyRake(
+        activeId,
+        TopologyRakeParams(
+            cx = rake.targetPos.x,
+            cy = rake.targetPos.y,
+            cz = rake.targetPos.z,
+            dx = move.x,
+            dy = move.y,
+            dz = move.z,
+            radius = rake.radius,
+            strength = strength,
+        ),
+    )
+}
+
+private const val RAKE_STRENGTH_EPS = 0.001f
