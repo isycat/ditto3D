@@ -48,8 +48,11 @@ internal class Ditto3dGizmoController(private val doc: Ditto3dDocument) {
     private var startDist: Float = 1f
     private var usedTempSelectAll: Boolean = false
     private var lastAppliedDelta: Vec3 = Vec3.ZERO
+    private var lastMoveScalar: Float = 0f
     private var lastScaleMul: Vec3 = Vec3(1f, 1f, 1f)
+    private var lastScaleScalar: Float = 1f
     private var lastRotDeltaDeg: Vec3 = Vec3.ZERO
+    private var lastRotScalar: Float = 0f
     private var hasDragged: Boolean = false
     private val dragInFlight = AtomicBoolean(false)
     private val pendingDragStep = AtomicReference<PendingGizmoStep?>(null)
@@ -103,9 +106,13 @@ internal class Ditto3dGizmoController(private val doc: Ditto3dDocument) {
 
         usedTempSelectAll = doc.state.editContext !in setOf(EditContext.Vertex, EditContext.Edge, EditContext.Face)
         lastAppliedDelta = Vec3.ZERO
+        lastMoveScalar = 0f
         lastScaleMul = Vec3(1f, 1f, 1f)
+        lastScaleScalar = 1f
         lastRotDeltaDeg = Vec3.ZERO
+        lastRotScalar = 0f
         hasDragged = false
+        doc.transformDialog = null
         pendingDragStep.set(null)
         val wholeMesh = usedTempSelectAll
         doc.context.scope.launch {
@@ -196,6 +203,7 @@ internal class Ditto3dGizmoController(private val doc: Ditto3dDocument) {
         val finalScaleMul = lastScaleMul
         val finalRotDelta = lastRotDeltaDeg
         val finalPending = pendingDragStep.getAndSet(null)
+        maybeOpenTransformDialog(id, shouldCommit)
         dragMeshId = null
         hasDragged = false
         doc.gizmoLitPart = null
@@ -241,6 +249,24 @@ internal class Ditto3dGizmoController(private val doc: Ditto3dDocument) {
         }
     }
 
+    private fun maybeOpenTransformDialog(id: Long, shouldCommit: Boolean) {
+        if (dragMode == GizmoMode.Select) return
+        val isAxisClick = !hasDragged && part in AXIS_PARTS
+        if (!isAxisClick && !(hasDragged && shouldCommit)) return
+        val appliedVal = when (dragMode) {
+            GizmoMode.Move -> lastMoveScalar
+            GizmoMode.Rotate -> lastRotScalar
+            GizmoMode.Scale -> lastScaleScalar
+            GizmoMode.Select -> 0f
+        }
+        val initVal = when {
+            hasDragged -> appliedVal
+            dragMode == GizmoMode.Scale -> 1f
+            else -> 0f
+        }
+        doc.transformDialog = Ditto3dTransformDialog(id, dragMode, part, pivot, usedTempSelectAll, initVal)
+    }
+
     private fun computeTransform(mode: GizmoMode, ray: Ray3, snapLarge: Boolean, fine: Boolean): Pair<FloatArray, String> = when (mode) {
         GizmoMode.Move -> computeMove(ray, snapLarge, fine)
         GizmoMode.Rotate -> computeRotate(ray, snapLarge, fine)
@@ -264,8 +290,10 @@ internal class Ditto3dGizmoController(private val doc: Ditto3dDocument) {
             )
         }
         val label = if (axisDir != null) {
-            "Move ${axisName(part)}  ${formatSignedDelta(delta.dot(axisDir))}"
+            lastMoveScalar = delta.dot(axisDir)
+            "Move ${axisName(part)}  ${formatSignedDelta(lastMoveScalar)}"
         } else {
+            lastMoveScalar = delta.length()
             "Move  ${formatSignedDelta(delta.x)}, ${formatSignedDelta(delta.y)}, ${formatSignedDelta(delta.z)}"
         }
         return translationMat4(delta.x, delta.y, delta.z) to label
@@ -278,6 +306,7 @@ internal class Ditto3dGizmoController(private val doc: Ditto3dDocument) {
         val deg = snapStep(rawDeg, ROT_SNAP_LARGE, ROT_SNAP_FINE, snapLarge, fine)
         val angleRad = deg * DEG_TO_RAD
         lastRotDeltaDeg = Vec3(axis.x * deg, axis.y * deg, axis.z * deg)
+        lastRotScalar = deg
         doc.gizmoRotatePreview = GizmoRotatePreview(part, axis, startRotateDir, angleRad)
         return rotationAroundPivotMat4(pivot, axis, angleRad) to "Rotate ${axisName(part)}  ${formatSignedDelta(deg)}°"
     }
@@ -301,11 +330,13 @@ internal class Ditto3dGizmoController(private val doc: Ditto3dDocument) {
             else -> Triple(factor, factor, factor)
         }
         lastScaleMul = Vec3(sx, sy, sz)
+        lastScaleScalar = factor
         return scaleAroundPivotMat4(pivot, sx, sy, sz) to "Scale ${axisName(part)}  ${"%.2f".format(factor)}×"
     }
 
     private companion object {
         const val MIN_PIVOT_DIST = 0.05f
+        val AXIS_PARTS = setOf(GizmoPartId.AxisX, GizmoPartId.AxisY, GizmoPartId.AxisZ)
         const val MIN_SCALE = 0.05f
         const val MAX_SCALE = 20f
         const val MOVE_SNAP_LARGE = 0.5f

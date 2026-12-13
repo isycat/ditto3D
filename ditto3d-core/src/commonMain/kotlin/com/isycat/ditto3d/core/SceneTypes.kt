@@ -203,6 +203,10 @@ data class ViewportPreferencesState(
     val orbitAbout: OrbitAbout = OrbitAbout.Selection,
     val shading: ShadingMode = ShadingMode.StudioPbr,
     val showGrid: Boolean = true,
+    val showGridEdit: Boolean = true,
+    val showGridSculpt: Boolean = false,
+    val showGridPaint: Boolean = false,
+    val showGridRig: Boolean = true,
     val showWireframeOverlay: Boolean = false,
     val backfaceCulling: Boolean = false,
     val xraySelection: Boolean = false,
@@ -211,7 +215,28 @@ data class ViewportPreferencesState(
     val brushSelectRadiusPx: Float = 36f,
     val lengthUnit: LengthUnit = LengthUnit.Millimeters,
     val showFps: Boolean = true,
-)
+    val bloom: Boolean = true,
+) {
+    fun showGridFor(macro: MacroMode, tool: ModelToolMode): Boolean = when (macro) {
+        MacroMode.Rig -> showGridRig
+        MacroMode.Model -> when (tool) {
+            ModelToolMode.MeshEdit -> showGridEdit
+            ModelToolMode.Sculpt -> showGridSculpt
+            ModelToolMode.Paint -> showGridPaint
+        }
+        else -> showGrid
+    }
+
+    fun withGridToggled(macro: MacroMode, tool: ModelToolMode): ViewportPreferencesState = when (macro) {
+        MacroMode.Rig -> copy(showGridRig = !showGridRig)
+        MacroMode.Model -> when (tool) {
+            ModelToolMode.MeshEdit -> copy(showGridEdit = !showGridEdit, showGrid = !showGridEdit)
+            ModelToolMode.Sculpt -> copy(showGridSculpt = !showGridSculpt)
+            ModelToolMode.Paint -> copy(showGridPaint = !showGridPaint)
+        }
+        else -> copy(showGrid = !showGrid)
+    }
+}
 
 enum class SculptAlphaPreset {
     None,
@@ -244,8 +269,7 @@ data class BrushPreferencesState(
     val alphaPreset: SculptAlphaPreset = SculptAlphaPreset.None,
     val pressureAffectsRadius: Boolean = true,
     val pressureAffectsStrength: Boolean = true,
-    val lazyMouse: Boolean = false,
-    val lazyMouseSmoothing: Float = 0.55f,
+    val lazyMouseSmoothing: Float = 0f,
     val topologyRake: Float = 0f,
     val cavityMaskFactor: Float = 2.5f,
     val meshFilterStrength: Float = 0.35f,
@@ -259,6 +283,9 @@ data class BrushPreferencesState(
 ) {
     val symmetryMask: Int
         get() = (if (symmetryX) 1 else 0) or (if (symmetryY) 2 else 0) or (if (symmetryZ) 4 else 0)
+
+    val lazyMouse: Boolean
+        get() = lazyMouseSmoothing > 0.001f
 
     fun effectiveSymmetry(sceneSymmetry: SymmetrySettings): SymmetrySettings = when (symmetryLink) {
         SymmetryLinkMode.Linked -> sceneSymmetry
@@ -274,7 +301,6 @@ enum class PaintToolKind {
     PolygonFill,
     MaskPaint,
     Eyedropper,
-    Particle,
 }
 
 /** All 24 Substance Painter / Photoshop blend modes mapped 1:1 to `dittomesh` `LayerBlendMode` ordinals `0..23`. */
@@ -425,9 +451,12 @@ data class PaintBrushState(
     val alignmentMode: BrushAlignmentMode = BrushAlignmentMode.MaterialDefault,
     val alphaPreset: PaintAlphaPreset = PaintAlphaPreset.None,
     val angleDeg: Float = 0f,
-    val lazyMouse: Boolean = false,
-    val lazySmoothing: Float = 0.55f,
+    val lazySmoothing: Float = 0f,
+    val sizeJitter: Float = 0f,
+    val flowJitter: Float = 0f,
+    val angleJitter: Float = 0f,
     val maskPaintWhite: Boolean = true,
+    val emissionMode: BrushEmissionMode = BrushEmissionMode.Standard,
     val particleKind: ParticleBrushKind = ParticleBrushKind.RainDrips,
     val polygonFillMode: PolygonFillModeKind = PolygonFillModeKind.FaceGroup,
     val seamBlendPx: Int = 2,
@@ -441,6 +470,9 @@ data class PaintBrushState(
             (if (paintRoughness) 4 else 0) or
             (if (paintHeight) 8 else 0) or
             (if (paintEmissive) EMISSIVE_CHANNEL_BIT else 0)
+
+    val lazyMouse: Boolean
+        get() = lazySmoothing > 0.001f
 
     fun effectiveSymmetry(sceneSymmetry: SymmetrySettings): SymmetrySettings = when (symmetryLink) {
         SymmetryLinkMode.Linked -> sceneSymmetry

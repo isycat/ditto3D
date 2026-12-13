@@ -40,21 +40,13 @@ internal fun syncRenderMeshInputs(
     val needOverlay = snapshotState.viewportPrefs.showWireframeOverlay ||
         snapshotState.viewportPrefs.shading == ShadingMode.Wireframe ||
         inSubEdit
-    var subCounts = SubSelectionCounts()
-    var subCentroid: Vec3? = null
+    val activeSelected = snapshotState.selectedIds.ifEmpty { setOfNotNull(snapshotState.activeObjectId) }
     val inputs = snapshotState.order.mapNotNull { id ->
-        val info = snapshotState.objectById(id) ?: return@mapNotNull null
-        if (!info.visible) return@mapNotNull null
+        if (snapshotState.objectById(id)?.visible != true) return@mapNotNull null
         val srv = scene.surface.syncSurfaceRenderView(id)
         val ov = if (needOverlay) scene.views.syncEditOverlay(id) else null
         val topoRv = if (needOverlay) scene.views.syncRenderView(id) else null
         val t2f = if (inSubEdit) scene.surface.triToFace(id) else null
-        if (inSubEdit && ov != null && id == snapshotState.activeObjectId) {
-            subCounts = countSubSelection(ov)
-            if (topoRv != null) {
-                subCentroid = computeSubSelectionCentroid(snapshotState.editContext, ov, topoRv, t2f?.triToFace, t2f?.count ?: 0)
-            }
-        }
         RenderMeshInput(
             id = id,
             surfaceView = srv,
@@ -66,7 +58,42 @@ internal fun syncRenderMeshInputs(
             materialTextures = texMap[id].orEmpty(),
         )
     }
+    if (!inSubEdit) return SyncedRenderInputs(inputs, SubSelectionCounts(), null)
+    val (subCounts, subCentroid) = aggregateSubSelection(inputs, activeSelected, snapshotState.editContext)
     return SyncedRenderInputs(inputs, subCounts, subCentroid)
+}
+
+private fun aggregateSubSelection(
+    inputs: List<RenderMeshInput>,
+    activeSelected: Set<Long>,
+    editContext: EditContext,
+): Pair<SubSelectionCounts, Vec3?> {
+    var verts = 0
+    var edges = 0
+    var faces = 0
+    val centroids = ArrayList<Vec3>()
+    for (m in inputs) {
+        if (m.id !in activeSelected) continue
+        val ov = m.overlayView ?: continue
+        val c = countSubSelection(ov)
+        verts += c.vertices
+        edges += c.edges
+        faces += c.faces
+        m.overlayRenderView?.let { rv ->
+            computeSubSelectionCentroid(editContext, ov, rv, m.triToFace, m.triToFaceCount)
+        }?.let(centroids::add)
+    }
+    val subCentroid = if (centroids.isEmpty()) {
+        null
+    } else {
+        val inv = 1f / centroids.size.toFloat()
+        Vec3(
+            centroids.sumOf { it.x.toDouble() }.toFloat() * inv,
+            centroids.sumOf { it.y.toDouble() }.toFloat() * inv,
+            centroids.sumOf { it.z.toDouble() }.toFloat() * inv,
+        )
+    }
+    return SubSelectionCounts(verts, edges, faces) to subCentroid
 }
 
 internal fun computeSubSelectionCentroid(

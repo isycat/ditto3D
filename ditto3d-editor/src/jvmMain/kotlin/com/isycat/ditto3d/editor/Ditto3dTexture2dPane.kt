@@ -3,6 +3,7 @@ package com.isycat.ditto3d.editor
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.hoverable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -11,6 +12,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -21,6 +23,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
@@ -28,6 +31,8 @@ import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.input.pointer.PointerIcon
+import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
@@ -42,6 +47,7 @@ import com.isycat.ditto3d.viewport.DittoDropdown
 import com.isycat.ditto3d.viewport.PointerSteps
 import com.isycat.ditto3d.viewport.Texture2D
 import com.isycat.ditto3d.viewport.UvOverlaySnapshot
+import com.isycat.ditto3d.viewport.canvasPointerDrag
 import com.isycat.ditto3d.viewport.toViewportImageBitmap
 import com.isycat.ditto3d.viewport.viewportPointerSteps
 import kotlinx.coroutines.launch
@@ -50,6 +56,8 @@ import toolkit.ui.Icons
 import toolkit.ui.Label
 import toolkit.ui.LocalColors
 import toolkit.ui.LocalType
+import toolkit.ui.rememberHover
+import java.awt.Cursor
 import kotlin.math.min
 import kotlin.math.pow
 import kotlin.math.roundToInt
@@ -67,18 +75,25 @@ private const val MAX_ZOOM_SCALE = 6000f
 private const val ZOOM_BASE = 1.12f
 private const val PAINT_2D_RADIUS_SCALE = 0.08f
 private val HEADER_HEIGHT = 28.dp
-private val PANE_CORNER = 6.dp
+private val PANE_CORNER = 10.dp
+private val RESIZE_CORNER_SIZE = 14.dp
 private val UV_WIRE_COLOR = Color(0x88DCD6FF)
 private val TILE_BORDER_COLOR = Color(0xFF6B6592)
 
 /**
- * Substance Painter-style Floating / Docked / Expandable **2D Texture Map Pane** with:
- * - Multi-tile UDIM display (`1001, 1002, ...`) + channel picker (`BaseColor`, `AORM`, `Normal`, `Emissive`)
- * - Toggleable UV wireframe overlay + middle/right pan & cursor wheel zoom
+ * Substance Painter-style movable & resizable **2D Texture Map Pane** with:
+ * - Drag-by-header repositioning + corner resize handle (never stuck over the orientation cube!)
+ * - Channel picker (`BaseColor`, `AORM`, `Normal`, `Emissive`) + UV wireframe toggle
  * - Direct **2D Texture & Mask Painting** synced live to the 3D viewport!
  */
 @Composable
-internal fun Texture2dFloatingPane(doc: Ditto3dDocument, expanded: Boolean, modifier: Modifier = Modifier) {
+internal fun Texture2dFloatingPane(
+    doc: Ditto3dDocument,
+    expanded: Boolean,
+    modifier: Modifier = Modifier,
+    onMoveDelta: ((dxPx: Float, dyPx: Float) -> Unit)? = null,
+    onResizeDelta: ((dwPx: Float, dhPx: Float) -> Unit)? = null,
+) {
     val colors = LocalColors.current
     var channel by remember { mutableStateOf(Texture2dChannel.BaseColor) }
     var showUvWire by remember { mutableStateOf(true) }
@@ -95,30 +110,73 @@ internal fun Texture2dFloatingPane(doc: Ditto3dDocument, expanded: Boolean, modi
     val bmp: ImageBitmap? = remember(displayTex, doc.textureRevision) {
         displayTex?.let { it.pixels.toViewportImageBitmap(it.width, it.height) }
     }
+    val tileSummary = if (cols * rows > 1) "${cols}x$rows UDIM" else null
 
-    Column(
+    Box(
         modifier = modifier
             .clip(RoundedCornerShape(PANE_CORNER))
             .background(colors.panel)
             .border(1.dp, colors.borderStrong, RoundedCornerShape(PANE_CORNER)),
     ) {
-        Texture2dPaneHeader(
-            doc = doc,
-            channel = channel,
-            onChannel = { channel = it },
-            showUvWire = showUvWire,
-            onToggleUvWire = { showUvWire = !showUvWire },
-            expanded = expanded,
-            tileSummary = if (cols * rows > 1) "${cols}x$rows UDIM" else "1001",
-        )
-        Texture2dInteractiveCanvas(
-            doc = doc,
-            bitmap = bmp,
-            uvSnapshot = if (showUvWire) doc.uvOverlaySnapshot else null,
-            udimCols = cols,
-            udimRows = rows,
-            modifier = Modifier.weight(1f).fillMaxWidth(),
-        )
+        Column(Modifier.fillMaxSize()) {
+            Texture2dPaneHeader(
+                doc = doc,
+                channel = channel,
+                onChannel = { channel = it },
+                showUvWire = showUvWire,
+                onToggleUvWire = { showUvWire = !showUvWire },
+                expanded = expanded,
+                tileSummary = tileSummary,
+                onMoveDelta = if (!expanded) onMoveDelta else null,
+            )
+            Texture2dInteractiveCanvas(
+                doc = doc,
+                bitmap = bmp,
+                uvSnapshot = if (showUvWire) doc.uvOverlaySnapshot else null,
+                udimCols = cols,
+                udimRows = rows,
+                modifier = Modifier.weight(1f).fillMaxWidth(),
+            )
+        }
+        if (!expanded && onResizeDelta != null) {
+            Texture2dResizeCorner(
+                onResizeDelta = onResizeDelta,
+                modifier = Modifier.align(Alignment.BottomEnd),
+            )
+        }
+    }
+}
+
+@Composable
+private fun Texture2dResizeCorner(onResizeDelta: (Float, Float) -> Unit, modifier: Modifier = Modifier) {
+    val colors = LocalColors.current
+    val hover = rememberHover()
+    var lastX by remember { mutableFloatStateOf(0f) }
+    var lastY by remember { mutableFloatStateOf(0f) }
+    val gripColor = if (hover.hovered) colors.accent else colors.textMuted.copy(alpha = 0.55f)
+    Box(
+        modifier = modifier
+            .size(RESIZE_CORNER_SIZE)
+            .hoverable(hover.source)
+            .pointerHoverIcon(PointerIcon(Cursor.getPredefinedCursor(Cursor.SE_RESIZE_CURSOR)))
+            .canvasPointerDrag(
+                onPress = { s ->
+                    lastX = s.x
+                    lastY = s.y
+                },
+                onDrag = { s ->
+                    val dx = s.x - lastX
+                    val dy = s.y - lastY
+                    lastX = s.x
+                    lastY = s.y
+                    if (dx != 0f || dy != 0f) onResizeDelta(dx, dy)
+                },
+            ),
+    ) {
+        Canvas(Modifier.fillMaxSize()) {
+            drawLine(gripColor, Offset(size.width * 0.35f, size.height - 2f), Offset(size.width - 2f, size.height * 0.35f), 1.4f)
+            drawLine(gripColor, Offset(size.width * 0.65f, size.height - 2f), Offset(size.width - 2f, size.height * 0.65f), 1.4f)
+        }
     }
 }
 
@@ -130,19 +188,41 @@ private fun Texture2dPaneHeader(
     showUvWire: Boolean,
     onToggleUvWire: () -> Unit,
     expanded: Boolean,
-    tileSummary: String,
+    tileSummary: String?,
+    onMoveDelta: ((Float, Float) -> Unit)?,
 ) {
     val colors = LocalColors.current
+    var dragStartX by remember { mutableFloatStateOf(0f) }
+    var dragStartY by remember { mutableFloatStateOf(0f) }
+    val dragMod = if (onMoveDelta != null) {
+        Modifier
+            .pointerHoverIcon(PointerIcon(Cursor.getPredefinedCursor(Cursor.MOVE_CURSOR)))
+            .canvasPointerDrag(
+                onPress = { s ->
+                    dragStartX = s.x
+                    dragStartY = s.y
+                },
+                onDrag = { s ->
+                    val dx = s.x - dragStartX
+                    val dy = s.y - dragStartY
+                    if (dx != 0f || dy != 0f) onMoveDelta(dx, dy)
+                },
+            )
+    } else {
+        Modifier
+    }
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .height(HEADER_HEIGHT)
             .background(colors.panelRaised)
+            .then(dragMod)
             .padding(horizontal = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(4.dp),
     ) {
-        Label("2D View · $tileSummary", style = LocalType.current.small, color = colors.text)
+        val heading = if (tileSummary != null) "2D View · $tileSummary" else "2D View"
+        Label(heading, style = LocalType.current.small, color = colors.text)
         Box(Modifier.weight(1f)) {
             DittoDropdown(
                 selected = channel,
@@ -162,10 +242,11 @@ private fun Texture2dPaneHeader(
         )
         IconButton(
             icon = Icons.ChevronDown,
-            tooltip = if (expanded) "Dock Compact" else "Expand Full 2D View",
+            tooltip = if (expanded) "Restore Floating Size" else "Expand Full 2D View",
             selected = expanded,
             size = 22.dp,
             iconSize = 12.dp,
+            modifier = Modifier.rotate(if (expanded) 0f else 180f),
             onClick = {
                 doc.texture2dViewMode = if (expanded) Texture2dViewMode.Docked else Texture2dViewMode.Expanded
             },

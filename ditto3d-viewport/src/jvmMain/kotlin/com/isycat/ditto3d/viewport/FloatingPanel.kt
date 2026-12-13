@@ -26,6 +26,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -59,6 +60,7 @@ data class PanelPlacement(
     val collapsed: Boolean = false,
     val bottom: Boolean = false,
     val floatingAt: Offset? = null,
+    val splitWeight: Float = 1f,
 )
 
 /** Live drag preview state while the user drags a panel header to re-dock or float it. */
@@ -100,6 +102,18 @@ class PanelDockState(private val defaults: Map<String, PanelPlacement>) {
         } else {
             map[key] = cur.copy(width = width)
         }
+    }
+
+    fun resizeSplit(topKey: String, bottomKey: String, deltaFraction: Float) {
+        val top = placement(topKey)
+        val bottom = placement(bottomKey)
+        val total = (top.splitWeight + bottom.splitWeight).coerceAtLeast(MIN_SPLIT_WEIGHT * 2f)
+        val minW = total * MIN_SPLIT_FRACTION
+        val maxW = total - minW
+        val nextTop = (top.splitWeight + deltaFraction * total).coerceIn(minW, maxW)
+        val nextBottom = (total - nextTop).coerceAtLeast(minW)
+        map[topKey] = top.copy(splitWeight = nextTop)
+        map[bottomKey] = bottom.copy(splitWeight = nextBottom)
     }
 
     fun beginDrag(key: String, pointerInRoot: Offset, containerW: Float, containerH: Float) {
@@ -153,6 +167,8 @@ class PanelDockState(private val defaults: Map<String, PanelPlacement>) {
         const val MIN_DOCK_ZONE_PX = 140f
         const val MAX_DOCK_ZONE_PX = 280f
         const val HALF_HEIGHT = 0.5f
+        const val MIN_SPLIT_WEIGHT = 0.2f
+        const val MIN_SPLIT_FRACTION = 0.16f
     }
 }
 
@@ -262,9 +278,10 @@ fun DittoFloatingPanel(
                 )
                 if (!collapsed) headerActions()
                 Icon(
-                    icon = if (collapsed) Icons.ChevronDown else Icons.Up,
+                    icon = Icons.ChevronDown,
                     size = 14.dp,
                     tint = colors.textSecondary,
+                    modifier = Modifier.rotate(if (collapsed) 0f else CHEVRON_FLIP_DEG),
                 )
             }
             if (!collapsed) {
@@ -327,4 +344,5 @@ private const val TOP_PILL_ALPHA = 0.84f
 private const val TOP_PILL_BORDER_ALPHA = 0.72f
 private const val TITLE_GLOW_ALPHA = 0.06f
 private const val GLOW_STOP = 0.55f
+private const val CHEVRON_FLIP_DEG = 180f
 private val NO_GLOW = SolidColor(Color.Transparent)

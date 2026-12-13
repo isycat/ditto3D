@@ -60,6 +60,13 @@ internal class GpuTextureStore {
         bindUnit(GL_TEXTURE3, if (showBumps) tex.normal else null, multiTile, u.hasNormal, sync)
     }
 
+    fun bindSingleTexture(tex: Texture2D?, unitIndex: Int, clampEdge: Boolean = false, sync: TextureUploadSync = DEFAULT_SYNC): Boolean {
+        glActiveTexture(GL_TEXTURE0 + unitIndex)
+        val id = tex?.let { uploadTexture(it, clampEdge = clampEdge, sync = sync) } ?: 0
+        glBindTexture(GL_TEXTURE_2D, id)
+        return id != 0
+    }
+
     private fun bindUnit(unit: Int, tex: Texture2D?, clampEdge: Boolean, hasUniform: Int, sync: TextureUploadSync) {
         glActiveTexture(unit)
         val id = tex?.let { uploadTexture(it, clampEdge = clampEdge, sync = sync) } ?: 0

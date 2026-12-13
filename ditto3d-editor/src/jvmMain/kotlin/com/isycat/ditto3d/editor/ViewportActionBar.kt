@@ -23,6 +23,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.unit.dp
+import com.isycat.ditto3d.core.BasicQuickAction
 import com.isycat.ditto3d.core.Ditto3dKeys
 import com.isycat.ditto3d.core.EditContext
 import com.isycat.ditto3d.core.GizmoMode
@@ -234,39 +235,41 @@ private fun MeshEditActionButtons(doc: Ditto3dDocument) {
     ) { doc.view.setEditContext(EditContext.Face) }
     BarDivider()
     BarIcon(
-        Ditto3dActionIcons.subdivide,
-        doc.tipWithShortcut(Ditto3dDocument.stripMnemonic(Ditto3dStrings.actionSubdivide()), Ditto3dKeys.subdivide),
-        enabled = hasSelection,
-    ) { doc.actions.subdivideActive() }
-    BarIcon(
         Icons.Raise,
         doc.tipWithShortcut(Ditto3dStrings.actionExtrude(), Ditto3dKeys.extrude),
         enabled = hasSelection,
     ) { doc.actions.extrudeActive() }
-    BarIcon(
-        Ditto3dActionIcons.dissolve,
-        doc.tipWithShortcut(Ditto3dStrings.actionDissolve(), Ditto3dKeys.dissolve),
-        enabled = hasSelection && inSubEdit,
-    ) { doc.actions.dissolveActive() }
-    BarIcon(
-        Icons.Trash,
-        "${Ditto3dDocument.stripMnemonic(Ditto3dStrings.actionDelete())} (Del)",
-        enabled = hasSelection,
-    ) { doc.actions.deleteInContext() }
-    BarMenuButton(
-        tooltip = Ditto3dStrings.actionModelingOps(),
-        items = {
-            listOf(
-                MenuItem(Ditto3dStrings.actionInset(), shortcut = "I") { doc.actions.insetActive() },
-                MenuItem(Ditto3dStrings.actionBevel(), shortcut = "Ctrl+B") { doc.actions.bevelActive() },
-                MenuItem(Ditto3dStrings.actionSmoothSubdivide()) { doc.actions.smoothSubdivideActive() },
-                MenuItem.SEPARATOR,
-                MenuItem(Ditto3dStrings.actionTrisToQuads(), shortcut = "Alt+J") {
-                    Ditto3dBlenderDispatcher.runTopologyAction(doc, "tris-to-quads")
-                },
-            )
-        },
-    )
+    AccessibilityBasicActionBarButtons(doc = doc, hasSelection = hasSelection, inSubEdit = inSubEdit)
+}
+
+@Composable
+private fun AccessibilityBasicActionBarButtons(doc: Ditto3dDocument, hasSelection: Boolean, inSubEdit: Boolean) {
+    val cfg = Ditto3dPreferencesPages.accessibilityPrefs.actionBar
+    val showDissolve = cfg.isEnabled(BasicQuickAction.Dissolve)
+    val showDelete = cfg.isEnabled(BasicQuickAction.Delete)
+    val showReset = cfg.isEnabled(BasicQuickAction.ResetView)
+    if (!showDissolve && !showDelete && !showReset) return
+    BarDivider()
+    if (showDissolve) {
+        BarIcon(
+            Ditto3dActionIcons.dissolve,
+            doc.tipWithShortcut(Ditto3dStrings.actionDissolve(), Ditto3dKeys.dissolve),
+            enabled = hasSelection && inSubEdit,
+        ) { doc.actions.dissolveActive() }
+    }
+    if (showDelete) {
+        BarIcon(
+            Icons.Trash,
+            "${Ditto3dDocument.stripMnemonic(Ditto3dStrings.actionDelete())} (Del)",
+            enabled = hasSelection,
+        ) { doc.actions.deleteInContext() }
+    }
+    if (showReset) {
+        BarIcon(
+            Icons.Orbit,
+            doc.tipWithShortcut(Ditto3dStrings.viewReset(), Ditto3dKeys.frameSelection),
+        ) { doc.view.frameSelection() }
+    }
 }
 
 @Composable
@@ -343,24 +346,6 @@ private fun PaintActionButtons(doc: Ditto3dDocument) {
             )
         },
     )
-    HoldMenuBarButton(
-        icon = Icons.Spline,
-        tooltip = Ditto3dStrings.paintToolParticle(),
-        selected = tool == PaintToolKind.Particle,
-        onClick = { doc.paint.updateBrush { it.copy(tool = PaintToolKind.Particle) } },
-        items = {
-            listOf(
-                ParticleBrushKind.RainDrips to Ditto3dStrings.particleRain(),
-                ParticleBrushKind.Leaks to Ditto3dStrings.particleLeaks(),
-                ParticleBrushKind.Dust to Ditto3dStrings.particleDust(),
-                ParticleBrushKind.Fracture to Ditto3dStrings.particleFracture(),
-            ).map { (kind, label) ->
-                MenuItem(label, checked = brush.particleKind == kind) {
-                    doc.paint.updateBrush { it.copy(tool = PaintToolKind.Particle, particleKind = kind) }
-                }
-            }
-        },
-    )
     BarDivider()
     BarIcon(Icons.Search, Ditto3dStrings.paintToolEyedropper(), selected = tool == PaintToolKind.Eyedropper) {
         doc.paint.updateBrush { it.copy(tool = PaintToolKind.Eyedropper) }
@@ -368,13 +353,13 @@ private fun PaintActionButtons(doc: Ditto3dDocument) {
     BarDivider()
     BarIcon(
         Icons.Grid,
-        "2D Texture Map View",
+        "Toggle 2D View",
         selected = doc.texture2dViewMode != Texture2dViewMode.Hidden,
     ) {
-        doc.texture2dViewMode = when (doc.texture2dViewMode) {
-            Texture2dViewMode.Hidden -> Texture2dViewMode.Docked
-            Texture2dViewMode.Docked -> Texture2dViewMode.Expanded
-            Texture2dViewMode.Expanded -> Texture2dViewMode.Hidden
+        doc.texture2dViewMode = if (doc.texture2dViewMode == Texture2dViewMode.Hidden) {
+            Texture2dViewMode.Docked
+        } else {
+            Texture2dViewMode.Hidden
         }
     }
 }

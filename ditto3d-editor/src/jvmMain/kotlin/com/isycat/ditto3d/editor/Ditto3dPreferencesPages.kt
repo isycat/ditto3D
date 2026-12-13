@@ -9,6 +9,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import com.isycat.ditto3d.core.AccessibilityPreferencesState
 import com.isycat.ditto3d.core.BrushGesturePreferences
 import com.isycat.ditto3d.core.BrushPreferencesState
 import com.isycat.ditto3d.core.InterchangePreferencesState
@@ -41,11 +42,13 @@ object Ditto3dPreferencesPages {
     var brushPrefs: BrushPreferencesState by mutableStateOf(BrushPreferencesState())
     var brushGesturePrefs: BrushGesturePreferences by mutableStateOf(BrushGesturePreferences())
     var penPrefs: PenTabletPreferences by mutableStateOf(PenTabletPreferences())
+    var accessibilityPrefs: AccessibilityPreferencesState by mutableStateOf(AccessibilityPreferencesState())
     var interchangePrefs: InterchangePreferencesState by mutableStateOf(InterchangePreferencesState())
 
     fun all(): List<PreferencesPage> = listOf(
         viewportPage(),
         createPenTabletPreferencesPage(),
+        createAccessibilityPreferencesPage(),
         interchangePage(),
     )
 

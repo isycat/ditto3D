@@ -107,7 +107,13 @@ private fun ActionMenuSurface(items: List<MenuItem>, onDismiss: () -> Unit) {
     ) {
         items.forEachIndexed { index, item ->
             if (item === MenuItem.SEPARATOR) {
-                Spacer(Modifier.height(5.dp))
+                Box(
+                    Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 8.dp, vertical = 4.dp)
+                        .height(1.dp)
+                        .background(colors.borderStrong.copy(alpha = 0.72f)),
+                )
             } else {
                 ActionMenuRow(
                     item = item,
@@ -192,7 +198,7 @@ private fun ActionMenuRow(item: MenuItem, submenuOpen: Boolean, onHoverEnter: ()
             val subGapPx = with(LocalDensity.current) { SUBMENU_GAP.roundToPx() }
             Popup(
                 popupPositionProvider = remember(subGapPx) { BesideRowPositionProvider(subGapPx) },
-                onDismissRequest = onDismiss,
+                onDismissRequest = {},
                 properties = PopupProperties(focusable = false),
             ) {
                 Ditto3dTheme {

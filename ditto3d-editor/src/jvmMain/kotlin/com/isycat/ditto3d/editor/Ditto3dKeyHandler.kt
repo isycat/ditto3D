@@ -153,6 +153,11 @@ private fun handleEditConnectKey(doc: Ditto3dDocument, key: Key): Boolean {
 private fun handleUvShortcut(doc: Ditto3dDocument, key: Key): Boolean {
     if (doc.state.macroMode != MacroMode.Uv) return false
     val uvTool = when (key) {
+        Key.Spacebar -> {
+            val cycle = listOf(UvToolKind.Select, UvToolKind.Move, UvToolKind.Rotate, UvToolKind.Scale)
+            val idx = cycle.indexOf(doc.state.uvPrefs.activeTool)
+            cycle[(idx + 1) % cycle.size]
+        }
         Key.G -> UvToolKind.Move
         Key.R -> UvToolKind.Rotate
         Key.S -> UvToolKind.Scale
@@ -186,6 +191,15 @@ private fun handleBrushRadiusShortcut(doc: Ditto3dDocument, key: Key): Boolean {
 private fun handleModelPlainShortcut(doc: Ditto3dDocument, key: Key): Boolean {
     val action: (() -> Unit)? = when (key) {
         Key.Delete -> doc.actions::deleteInContext
+        Key.Spacebar -> if (doc.state.toolMode == ModelToolMode.MeshEdit) {
+            {
+                val cycle = listOf(GizmoMode.Select, GizmoMode.Move, GizmoMode.Rotate, GizmoMode.Scale)
+                val next = cycle[(cycle.indexOf(doc.state.gizmoMode) + 1) % cycle.size]
+                doc.view.setGizmoMode(next)
+            }
+        } else {
+            null
+        }
         Key.Tab -> doc.studio::toggleEditSculptMode
         Key.G -> ({ doc.view.setGizmoMode(GizmoMode.Move) })
         Key.R -> ({ doc.view.setGizmoMode(GizmoMode.Rotate) })

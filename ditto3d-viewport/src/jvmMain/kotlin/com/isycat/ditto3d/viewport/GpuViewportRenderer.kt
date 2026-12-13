@@ -113,6 +113,7 @@ data class ViewportRenderRequest(
     val gizmoOrigin: Vec3? = null,
     val channelSolo: PbrChannelSolo = PbrChannelSolo.Lit,
     val showMaterialBumps: Boolean = true,
+    val bloom: Boolean = true,
     val sculptCursor: SculptCursorState? = null,
     val symmetryOverlay: SymmetryPlaneOverlay? = null,
     val elevateSelected: Boolean = false,
@@ -150,6 +151,7 @@ class GpuViewportRenderer : AutoCloseable {
     private var gridUniforms: GridUniforms? = null
     private var emptyVao: Int = 0
     private val outlines = GpuOutlineRenderer()
+    private val bloom = GpuBloomRenderer()
     private val overlays = GpuOverlayRenderer()
 
     private val meshCache = HashMap<Long, GpuMeshEntry>()
@@ -319,6 +321,9 @@ class GpuViewportRenderer : AutoCloseable {
             drawBackdrop()
             drawMeshes(req, viewProj, syncLock)
             if (req.showGrid) drawGroundGrid(req.camera, w, h, viewProj)
+            bloom.draw(req, BloomPass(w, h, viewProj, targetFbo), emptyVao) { bindUniforms ->
+                drawEmissivePass(req, syncLock, bindUniforms)
+            }
             if (!req.inSubEdit && req.shading != ShadingMode.Wireframe) {
                 outlines.draw(req, OutlinePass(w, h, viewProj, targetFbo), emptyVao) { mesh ->
                     val entry = syncMeshBuffers(mesh.id, mesh.surfaceView, syncLock)
@@ -357,6 +362,7 @@ class GpuViewportRenderer : AutoCloseable {
         gridUniforms = GridUniforms(gridProg)
         emptyVao = glGenVertexArrays()
         outlines.init()
+        bloom.init()
         overlays.init()
     }
 
@@ -501,6 +507,23 @@ class GpuViewportRenderer : AutoCloseable {
         glBindVertexArray(0)
         glDisable(GL_POLYGON_OFFSET_FILL)
         glDepthMask(true)
+    }
+
+    private fun drawEmissivePass(req: ViewportRenderRequest, syncLock: ReentrantLock?, bindUniforms: EmissiveBindCallback) {
+        val sync = TextureUploadSync(lock = syncLock, nonBlocking = nonBlockingSync)
+        for (mesh in req.meshes) {
+            val view = mesh.surfaceView
+            if (view.vertexCount <= 0 || view.triCount <= 0) continue
+            val entry = syncMeshBuffers(mesh.id, view, syncLock)
+            glBindVertexArray(entry.vao)
+            for (run in entry.meta.runs) {
+                val tex = mesh.textureForSlot(run.slot)
+                val multiTile = tex.udimCols > 1 || tex.udimRows > 1
+                val hasEm = textures.bindSingleTexture(tex.emissive, 0, clampEdge = multiTile, sync = sync)
+                bindUniforms(hasEm, tex.udimCols, tex.udimRows)
+                glDrawElements(GL_TRIANGLES, run.indexCount, GL_UNSIGNED_INT, run.byteOffset)
+            }
+        }
     }
 
     private fun drawMeshSubset(meshes: List<RenderMeshInput>, showBumps: Boolean, u: MeshUniforms, syncLock: ReentrantLock?) {
@@ -765,6 +788,7 @@ class GpuViewportRenderer : AutoCloseable {
         pboReadback.release(bridge)
         deleteMainFramebuffers()
         outlines.release()
+        bloom.release()
         glDeleteVertexArrays(emptyVao)
         overlays.release()
         glDeleteProgram(backdropProg)

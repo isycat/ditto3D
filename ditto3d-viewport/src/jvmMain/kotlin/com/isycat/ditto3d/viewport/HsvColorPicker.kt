@@ -53,9 +53,12 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Popup
 import androidx.compose.ui.window.PopupPositionProvider
 import androidx.compose.ui.window.PopupProperties
+import toolkit.ui.Icon
+import toolkit.ui.Icons
 import toolkit.ui.Label
 import toolkit.ui.LocalColors
 import toolkit.ui.LocalType
+import toolkit.ui.MenuItem
 import toolkit.ui.TextInput
 import toolkit.ui.rememberHover
 import kotlin.math.abs
@@ -87,11 +90,18 @@ private val SQUARE_HEIGHT = 120.dp
 /**
  * Unambiguous labeled PBR channel toggle chips (replaces cryptic single-letter `C R M H E` buttons).
  */
-data class ChannelChipItem(val label: String, val enabled: Boolean, val dotColor: Color, val onToggle: () -> Unit)
+data class ChannelChipItem(
+    val label: String,
+    val enabled: Boolean,
+    val dotColor: Color,
+    val onRemove: (() -> Unit)? = null,
+    val contextMenuItems: (() -> List<MenuItem>)? = null,
+    val onToggle: () -> Unit,
+)
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun ChannelToggleChips(items: List<ChannelChipItem>, modifier: Modifier = Modifier) {
+fun ChannelToggleChips(items: List<ChannelChipItem>, modifier: Modifier = Modifier, trailingContent: (@Composable () -> Unit)? = null) {
     val colors = LocalColors.current
     val type = LocalType.current
     val chipShape = RoundedCornerShape(5.dp)
@@ -102,6 +112,7 @@ fun ChannelToggleChips(items: List<ChannelChipItem>, modifier: Modifier = Modifi
     ) {
         for (item in items) {
             val hover = rememberHover()
+            var menuOpen by remember { mutableStateOf(false) }
             val bg = when {
                 item.enabled -> colors.selection
                 hover.hovered -> colors.hover
@@ -109,28 +120,65 @@ fun ChannelToggleChips(items: List<ChannelChipItem>, modifier: Modifier = Modifi
             }
             val borderCol = if (item.enabled) colors.accent else colors.border
             val textCol = if (item.enabled) colors.text else colors.textMuted
-            Row(
-                modifier = Modifier
-                    .height(22.dp)
-                    .clip(chipShape)
-                    .background(bg)
-                    .border(1.dp, borderCol, chipShape)
-                    .hoverable(hover.source)
-                    .clickable(hover.source, indication = null, onClick = item.onToggle)
-                    .pointerHoverIcon(PointerIcon.Hand)
-                    .padding(horizontal = 7.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(5.dp),
-            ) {
-                Box(
-                    Modifier
-                        .size(6.dp)
-                        .clip(CircleShape)
-                        .background(if (item.enabled) item.dotColor else colors.textDisabled),
-                )
-                Label(item.label, style = type.small, color = textCol)
+            val menuMod = if (item.contextMenuItems != null) {
+                Modifier.onSecondaryClick { menuOpen = true }
+            } else {
+                Modifier
+            }
+            Box {
+                Row(
+                    modifier = Modifier
+                        .height(22.dp)
+                        .clip(chipShape)
+                        .background(bg)
+                        .border(1.dp, borderCol, chipShape)
+                        .hoverable(hover.source)
+                        .then(menuMod)
+                        .clickable(hover.source, indication = null, onClick = item.onToggle)
+                        .pointerHoverIcon(PointerIcon.Hand)
+                        .padding(start = 7.dp, end = if (item.onRemove != null) 4.dp else 7.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                ) {
+                    Box(
+                        Modifier
+                            .size(6.dp)
+                            .clip(CircleShape)
+                            .background(if (item.enabled) item.dotColor else colors.textDisabled),
+                    )
+                    Label(item.label, style = type.small, color = textCol)
+                    val removeAction = item.onRemove
+                    if (removeAction != null) {
+                        val removeHover = rememberHover()
+                        Box(
+                            modifier = Modifier
+                                .size(14.dp)
+                                .clip(CircleShape)
+                                .background(if (removeHover.hovered) colors.error.copy(alpha = 0.25f) else Color.Transparent)
+                                .hoverable(removeHover.source)
+                                .clickable(removeHover.source, indication = null, onClick = removeAction)
+                                .pointerHoverIcon(PointerIcon.Hand),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(
+                                icon = Icons.Close,
+                                size = 9.dp,
+                                tint = if (removeHover.hovered) colors.error else colors.textMuted,
+                            )
+                        }
+                    }
+                }
+                if (menuOpen && item.contextMenuItems != null) {
+                    val menuItems = item.contextMenuItems.invoke()
+                    if (menuItems.isNotEmpty()) {
+                        ActionBarPopupMenu(items = menuItems, onDismiss = { menuOpen = false }, preferAbove = false)
+                    } else {
+                        menuOpen = false
+                    }
+                }
             }
         }
+        trailingContent?.invoke()
     }
 }
 

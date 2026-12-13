@@ -275,8 +275,8 @@ object InspectorPanel {
 }
 
 @Composable
-internal fun InspectorSection(title: String, icon: ImageVector, content: @Composable () -> Unit) {
-    var collapsed by remember { mutableStateOf(false) }
+internal fun InspectorSection(title: String, icon: ImageVector, defaultCollapsed: Boolean = false, content: @Composable () -> Unit) {
+    var collapsed by remember { mutableStateOf(defaultCollapsed) }
     Section(title = title, icon = icon, collapsed = collapsed, onToggle = { collapsed = !collapsed }) {
         Column(
             modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 4.dp),
@@ -415,38 +415,20 @@ private fun SculptBrushSection(doc: Ditto3dDocument) {
                 modifier = Modifier.weight(1f),
             )
         }
-        TippedFieldRow("Lazy Mouse", "Trails the brush smoothly behind your pointer to eliminate hand jitter on long curves.") {
-            Checkbox(prefs.lazyMouse, onChange = { on -> doc.updateBrushPrefs { it.copy(lazyMouse = on) } })
-        }
-        if (prefs.lazyMouse) {
-            TippedFieldRow(
-                "Stabilizer",
-                "Smoothing weight for Lazy Mouse. Higher values produce steadier strokes with more trailing lag.",
-            ) {
-                DpiMatchedSlider(
-                    value = prefs.lazyMouseSmoothing,
-                    range = 0.1..0.85,
-                    onChange = { v -> doc.updateBrushPrefs { it.copy(lazyMouseSmoothing = v) } },
-                    modifier = Modifier.weight(1f),
-                )
-            }
+        TippedFieldRow(
+            "Lazy Mouse",
+            "Trails the brush smoothly behind your pointer to eliminate hand jitter on long curves (0 = off).",
+        ) {
+            DpiMatchedSlider(
+                value = prefs.lazyMouseSmoothing,
+                range = 0.0..0.90,
+                onChange = { v -> doc.updateBrushPrefs { it.copy(lazyMouseSmoothing = v) } },
+                modifier = Modifier.weight(1f),
+            )
         }
     }
     FaceGroupsSection(doc, ModelToolMode.Sculpt)
     ZbrushSculptLayersSection(doc)
-    SymmetryInspectorSection(
-        doc = doc,
-        linkMode = prefs.symmetryLink,
-        onChangeLinkMode = { mode -> doc.updateBrushPrefs { it.copy(symmetryLink = mode) } },
-        activeSettings = prefs.effectiveSymmetry(doc.state.sceneSymmetry),
-        onUpdateSettings = { transform ->
-            if (prefs.symmetryLink == SymmetryLinkMode.Linked) {
-                doc.state = doc.state.copy(sceneSymmetry = transform(doc.state.sceneSymmetry))
-            } else {
-                doc.updateBrushPrefs { it.copy(customSymmetry = transform(it.customSymmetry)) }
-            }
-        },
-    )
 }
 
 @Composable
@@ -569,13 +551,6 @@ internal fun MeshEditToolSections(doc: Ditto3dDocument) {
             }
         }
     }
-    SymmetryInspectorSection(
-        doc = doc,
-        activeSettings = doc.state.sceneSymmetry,
-        onUpdateSettings = { transform ->
-            doc.state = doc.state.copy(sceneSymmetry = transform(doc.state.sceneSymmetry))
-        },
-    )
 }
 
 @Composable

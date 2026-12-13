@@ -30,6 +30,7 @@ data class ViewMenuLabels(
     val shadingXRay: String = "X-Ray",
     val grid: String = "Grid",
     val wireframeOverlay: String = "Wireframe Overlay",
+    val bloom: String = "Bloom",
     val channelTitle: String = "Channel",
     val channelLabels: Map<PbrChannelSolo, String> = emptyMap(),
     val resetLayout: String = "Reset Panel Layout",
@@ -45,6 +46,7 @@ data class ViewMenuActions(
     val channelSolo: PbrChannelSolo = PbrChannelSolo.Lit,
     val showGrid: Boolean,
     val showWireframeOverlay: Boolean,
+    val bloom: Boolean = true,
     val labels: ViewMenuLabels = ViewMenuLabels(),
     val onSetProjection: (ProjectionMode) -> Unit,
     val onToggleOrthoWhenFaceOn: () -> Unit,
@@ -53,6 +55,7 @@ data class ViewMenuActions(
     val onSetChannelSolo: ((PbrChannelSolo) -> Unit)? = null,
     val onToggleGrid: () -> Unit,
     val onToggleWireframeOverlay: () -> Unit,
+    val onToggleBloom: () -> Unit = {},
     val onResetLayout: (() -> Unit)? = null,
     val onResetView: () -> Unit,
 )
@@ -161,6 +164,7 @@ fun ViewportViewMenu(actions: ViewMenuActions, modifier: Modifier = Modifier) {
                 add(MenuItem.SEPARATOR)
                 add(MenuItem(l.grid, checked = actions.showGrid) { actions.onToggleGrid() })
                 add(MenuItem(l.wireframeOverlay, checked = actions.showWireframeOverlay) { actions.onToggleWireframeOverlay() })
+                add(MenuItem(l.bloom, checked = actions.bloom) { actions.onToggleBloom() })
                 add(MenuItem.SEPARATOR)
                 actions.onResetLayout?.let { reset ->
                     add(MenuItem(l.resetLayout) { reset() })

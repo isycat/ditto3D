@@ -4,6 +4,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -183,6 +184,17 @@ class Ditto3dDocument(
     var texture2dViewMode: Texture2dViewMode by mutableStateOf(Texture2dViewMode.Hidden)
         internal set
 
+    internal val brushPresets: Ditto3dBrushPresetStore = Ditto3dBrushPresetStore()
+    var activeBrushPresetName: String? by mutableStateOf("Soft Round")
+        internal set
+
+    internal var projectSettingsDialog: ProjectSettingsDialogState? by mutableStateOf(null)
+    internal var addChannelDialogOpen: Boolean by mutableStateOf(false)
+    internal var pendingDeleteChannel: String? by mutableStateOf(null)
+    internal var saveBrushDialogOpen: Boolean by mutableStateOf(false)
+    internal var transformDialog: Ditto3dTransformDialog? by mutableStateOf(null)
+    internal val openFloatyPanes = mutableStateListOf<String>()
+
     var liveHeadsUp: String by mutableStateOf("")
         internal set
 
@@ -231,13 +243,22 @@ class Ditto3dDocument(
     }
 
     internal fun activeGizmoOrigin(): Vec3? {
-        if (state.macroMode != MacroMode.Model || state.toolMode != ModelToolMode.MeshEdit) return null
-        if (state.gizmoMode == GizmoMode.Select) return null
-        liveGizmoOrigin?.let { return it }
-        if (state.editContext in setOf(EditContext.Vertex, EditContext.Edge, EditContext.Face)) {
-            subSelectionCentroid?.let { return it }
+        if (state.macroMode != MacroMode.Model || state.toolMode != ModelToolMode.MeshEdit || state.gizmoMode == GizmoMode.Select) {
+            return null
         }
-        return state.activeObject()?.bounds?.center
+        val subCent = subSelectionCentroid?.takeIf { state.editContext in setOf(EditContext.Vertex, EditContext.Edge, EditContext.Face) }
+        val selected = state.selectedIds.mapNotNull { state.objectById(it) }
+        val fallback = if (selected.isEmpty()) {
+            state.activeObject()?.bounds?.center
+        } else {
+            val n = selected.size.toFloat()
+            Vec3(
+                selected.sumOf { it.bounds.center.x.toDouble() }.toFloat() / n,
+                selected.sumOf { it.bounds.center.y.toDouble() }.toFloat() / n,
+                selected.sumOf { it.bounds.center.z.toDouble() }.toFloat() / n,
+            )
+        }
+        return liveGizmoOrigin ?: subCent ?: fallback
     }
 
     fun announce(text: String) {
@@ -355,6 +376,17 @@ class Ditto3dDocument(
             label = Ditto3dStrings.actionMenuMesh(),
             icon = Icons.Tools,
             children = listOf(
+                MenuItem(Ditto3dStrings.actionExtrude(), shortcut = shortcutHint(Ditto3dKeys.extrude)) { actions.extrudeActive() },
+                MenuItem(Ditto3dStrings.actionInset(), shortcut = shortcutHint(Ditto3dKeys.inset)) { actions.insetActive() },
+                MenuItem(Ditto3dStrings.actionBevel(), shortcut = shortcutHint(Ditto3dKeys.bevel)) { actions.bevelActive() },
+                MenuItem(stripMnemonic(Ditto3dStrings.actionSubdivide()), shortcut = shortcutHint(Ditto3dKeys.subdivide)) {
+                    actions.subdivideActive()
+                },
+                MenuItem(Ditto3dStrings.actionSmoothSubdivide()) { actions.smoothSubdivideActive() },
+                MenuItem(Ditto3dStrings.actionTrisToQuads(), shortcut = "Alt+J") {
+                    Ditto3dBlenderDispatcher.runTopologyAction(this, "tris-to-quads")
+                },
+                MenuItem.SEPARATOR,
                 Ditto3dBlenderMenus.normalsSubmenu(this),
                 Ditto3dBlenderMenus.shadingSubmenu(this),
                 Ditto3dBlenderMenus.vertexSubmenu(this),
@@ -373,21 +405,7 @@ class Ditto3dDocument(
             icon = Icons.Animation,
             children = Ditto3dModeMenus.rigMenus(this),
         ),
-        MenuItem(
-            label = "Previous Selection",
-            shortcut = shortcutHint(Ditto3dKeys.selectionBack),
-            enabled = navigation.canGoBack,
-        ) { navigation.back() },
-        MenuItem(
-            label = "Next Selection",
-            shortcut = shortcutHint(Ditto3dKeys.selectionForward),
-            enabled = navigation.canGoForward,
-        ) { navigation.forward() },
-        MenuItem(
-            label = "Toggle Show FPS",
-            checked = state.viewportPrefs.showFps,
-        ) { view.toggleShowFps() },
-    )
+    ) + documentUtilityMenuItems(this)
 
     override fun perform(command: Command): Boolean = when (command) {
         Command.COPY -> true.also { actions.copyActive() }
@@ -541,8 +559,10 @@ class Ditto3dDocumentActions internal constructor(internal val doc: Ditto3dDocum
     }
 
     fun selectObject(id: Long, additive: Boolean = false) {
-        val next = if (additive) doc.state.selectedIds + id else setOf(id)
+        val prev = doc.state.selectedIds
+        val next = if (additive) prev + id else setOf(id)
         doc.state = doc.state.withSelection(next, activeId = id)
+        doc.clearSubSelectionsForRemoved(prev - next)
         doc.navigation.recordCurrent()
         Ditto3dFaceGroupActions.refresh(doc)
         if (doc.state.toolMode == ModelToolMode.Paint) {
@@ -776,7 +796,8 @@ class Ditto3dViewActions internal constructor(internal val doc: Ditto3dDocument)
     }
 
     fun toggleGrid() {
-        doc.state = doc.state.copy(viewportPrefs = doc.state.viewportPrefs.copy(showGrid = !doc.state.viewportPrefs.showGrid))
+        val next = doc.state.viewportPrefs.withGridToggled(doc.state.macroMode, doc.state.toolMode)
+        doc.state = doc.state.copy(viewportPrefs = next)
         doc.requestFastRender()
     }
 
@@ -851,7 +872,7 @@ internal fun Ditto3dDocument.buildViewportRenderRequest(w: Int, h: Int): Viewpor
         camera = camera,
         meshes = directMeshInputs,
         shading = snap.viewportPrefs.shading,
-        showGrid = snap.viewportPrefs.showGrid,
+        showGrid = snap.viewportPrefs.showGridFor(snap.macroMode, snap.toolMode),
         showWireframeOverlay = snap.viewportPrefs.showWireframeOverlay || inSubEdit,
         editContext = effectiveEditCtx,
         inSubEdit = inSubEdit,
@@ -859,6 +880,7 @@ internal fun Ditto3dDocument.buildViewportRenderRequest(w: Int, h: Int): Viewpor
         sculptCursor = null,
         symmetryOverlay = symOverlay,
         showMaterialBumps = showMaterialBumps,
+        bloom = snap.viewportPrefs.bloom,
         elevateSelected = shouldElevateSelected(snap),
     )
 }

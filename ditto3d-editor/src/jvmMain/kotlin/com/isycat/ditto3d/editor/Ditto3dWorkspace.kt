@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -28,9 +29,12 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
+import com.isycat.ditto3d.core.BasicQuickAction
 import com.isycat.ditto3d.core.Ditto3dKeys
 import com.isycat.ditto3d.core.EditContext
 import com.isycat.ditto3d.core.GizmoMode
@@ -54,7 +58,9 @@ import com.isycat.ditto3d.viewport.FocusedInputRegistry
 import com.isycat.ditto3d.viewport.HintedScrollColumn
 import com.isycat.ditto3d.viewport.LeftDragMode
 import com.isycat.ditto3d.viewport.LocalFocusedInputRegistry
+import com.isycat.ditto3d.viewport.LocalTooltipDismissBus
 import com.isycat.ditto3d.viewport.PbrChannelSolo
+import com.isycat.ditto3d.viewport.TooltipDismissBus
 import com.isycat.ditto3d.viewport.ViewMenuActions
 import com.isycat.ditto3d.viewport.ViewMenuLabels
 import com.isycat.ditto3d.viewport.ViewportHudInsets
@@ -91,7 +97,13 @@ internal fun Ditto3dWorkspace(doc: Ditto3dDocument, modifier: Modifier = Modifie
     LaunchedEffect(doc.state.activeObjectId) { Ditto3dFaceGroupActions.refresh(doc) }
 
     val dock = remember { createDefaultPanelDock() }
+    val tooltipBus = remember { TooltipDismissBus() }
     var rootSize by remember { mutableStateOf(IntSize(960, 600)) }
+    val density = LocalDensity.current
+    var tex2dOffsetX by remember { mutableStateOf(0f) }
+    var tex2dOffsetY by remember { mutableStateOf(0f) }
+    var tex2dWidthDp by remember { mutableStateOf(280.dp) }
+    var tex2dHeightDp by remember { mutableStateOf(280.dp) }
 
     val activePanels = buildWorkspacePanels(doc)
     val leftInset = dockedEdgeInset(dock, activePanels, FloatingPanelSide.Left)
@@ -103,7 +115,10 @@ internal fun Ditto3dWorkspace(doc: Ditto3dDocument, modifier: Modifier = Modifie
         bottomEnd = rightInset,
     )
 
-    CompositionLocalProvider(LocalFocusedInputRegistry provides focusedInputs) {
+    CompositionLocalProvider(
+        LocalFocusedInputRegistry provides focusedInputs,
+        LocalTooltipDismissBus provides tooltipBus,
+    ) {
         Box(
             modifier = modifier
                 .fillMaxSize()
@@ -111,7 +126,9 @@ internal fun Ditto3dWorkspace(doc: Ditto3dDocument, modifier: Modifier = Modifie
                 .onSizeChanged { rootSize = it }
                 .onNavigationSideButtons(onBack = doc.navigation::back, onForward = doc.navigation::forward)
                 .onInitialPress { x, y ->
+                    tooltipBus.dismissAll()
                     if (!focusedInputs.contains(x, y)) {
+                        doc.transformDialog = null
                         focusManager.clearFocus(force = true)
                         runCatching { focusRequester.requestFocus() }
                     }
@@ -151,6 +168,7 @@ internal fun Ditto3dWorkspace(doc: Ditto3dDocument, modifier: Modifier = Modifie
             )
 
             PanelDockOverlay(dock = dock, panels = activePanels, rootSize = rootSize)
+            Ditto3dFloatyRail(doc = doc, rightInset = rightInset)
 
             if (doc.state.macroMode == MacroMode.Model &&
                 doc.state.toolMode == ModelToolMode.Paint &&
@@ -168,12 +186,33 @@ internal fun Ditto3dWorkspace(doc: Ditto3dDocument, modifier: Modifier = Modifie
                         )
                 } else {
                     Modifier
-                        .align(Alignment.TopEnd)
-                        .padding(top = HEADS_UP_BELOW_PILL, end = rightInset + FLOATING_PANEL_GAP)
-                        .size(width = 280.dp, height = 280.dp)
+                        .align(Alignment.BottomEnd)
+                        .padding(bottom = 54.dp, end = rightInset + FLOATING_PANEL_GAP)
+                        .offset { IntOffset(tex2dOffsetX.toInt(), tex2dOffsetY.toInt()) }
+                        .size(width = tex2dWidthDp, height = tex2dHeightDp)
                 }
-                Texture2dFloatingPane(doc = doc, expanded = isExpanded, modifier = paneMod)
+                Texture2dFloatingPane(
+                    doc = doc,
+                    expanded = isExpanded,
+                    modifier = paneMod,
+                    onMoveDelta = { dx, dy ->
+                        tex2dOffsetX += dx
+                        tex2dOffsetY += dy
+                    },
+                    onResizeDelta = { dw, dh ->
+                        tex2dWidthDp = (tex2dWidthDp + with(density) { dw.toDp() }).coerceIn(200.dp, 680.dp)
+                        tex2dHeightDp = (tex2dHeightDp + with(density) { dh.toDp() }).coerceIn(180.dp, 680.dp)
+                    },
+                )
             }
+            doc.transformDialog?.let { dlg ->
+                TransformNumericDialogPill(
+                    doc = doc,
+                    dialog = dlg,
+                    modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 64.dp),
+                )
+            }
+            Ditto3dModalDialogsOverlay(doc = doc)
         }
     }
 }
@@ -416,15 +455,16 @@ internal fun SharedViewportArea(
 
     val cameraProvider = remember(doc) { { doc.camera } }
     val viewMenuLabels = remember(doc) { buildViewMenuLabels(doc) }
-    val viewMenuActions = remember(prefs, doc.channelSolo, onResetLayout, viewMenuLabels) {
+    val viewMenuActions = remember(prefs, doc.state.macroMode, doc.state.toolMode, doc.channelSolo, onResetLayout, viewMenuLabels) {
         ViewMenuActions(
             projection = prefs.projection,
             orthoWhenFaceOn = prefs.orthoWhenFaceOn,
             orbitAbout = prefs.orbitAbout,
             shading = prefs.shading,
             channelSolo = doc.channelSolo,
-            showGrid = prefs.showGrid,
+            showGrid = prefs.showGridFor(doc.state.macroMode, doc.state.toolMode),
             showWireframeOverlay = prefs.showWireframeOverlay,
+            bloom = prefs.bloom,
             labels = viewMenuLabels,
             onSetProjection = doc.view::setProjection,
             onToggleOrthoWhenFaceOn = doc.view::toggleOrthoWhenFaceOn,
@@ -433,6 +473,7 @@ internal fun SharedViewportArea(
             onSetChannelSolo = doc.view::setChannelSolo,
             onToggleGrid = doc.view::toggleGrid,
             onToggleWireframeOverlay = doc.view::toggleWireframeOverlay,
+            onToggleBloom = doc::toggleViewportBloom,
             onResetLayout = onResetLayout,
             onResetView = doc.view::frameSelection,
         )
@@ -491,13 +532,15 @@ private fun buildViewMenuLabels(doc: Ditto3dDocument): ViewMenuLabels = ViewMenu
 )
 
 private fun viewportContextMenu(doc: Ditto3dDocument): List<MenuItem> {
+    val basic = Ditto3dPreferencesPages.accessibilityPrefs.contextMenu
     if (doc.state.macroMode != MacroMode.Model) {
         val extras = Ditto3dModeMenus.contextMenuExtras(doc)
+        val resetItem = MenuItem(Ditto3dStrings.viewReset(), shortcut = doc.shortcutHint(Ditto3dKeys.frameSelection)) {
+            doc.view.frameSelection()
+        }.takeIf { basic.isEnabled(BasicQuickAction.ResetView) }
         return extras + listOfNotNull(
-            MenuItem.SEPARATOR.takeIf { extras.isNotEmpty() },
-            MenuItem(Ditto3dStrings.viewReset(), shortcut = doc.shortcutHint(Ditto3dKeys.frameSelection)) {
-                doc.view.frameSelection()
-            },
+            MenuItem.SEPARATOR.takeIf { extras.isNotEmpty() && resetItem != null },
+            resetItem,
         )
     }
     return when (doc.state.toolMode) {
@@ -540,35 +583,60 @@ private fun formatViewportStatsHud(doc: Ditto3dDocument): String {
 
 private fun sculptContextMenu(doc: Ditto3dDocument): List<MenuItem> {
     val canEdit = doc.state.activeObject()?.let { !it.locked } == true
-    return listOf(
-        Ditto3dModeMenus.sculptMaskMenu(doc),
-        MenuItem.SEPARATOR,
-        MenuItem(Ditto3dStrings.brushMaskClear(), enabled = canEdit) { doc.actions.sculptMaskOp("clear") },
-        MenuItem(Ditto3dStrings.brushMaskInvert(), enabled = canEdit) { doc.actions.sculptMaskOp("invert") },
-        MenuItem.SEPARATOR,
-        MenuItem(Ditto3dStrings.toolModeEdit(), shortcut = "Tab") { doc.studio.setToolMode(ModelToolMode.MeshEdit) },
-        MenuItem(Ditto3dStrings.viewReset(), shortcut = doc.shortcutHint(Ditto3dKeys.frameSelection)) { doc.view.frameSelection() },
-    )
+    val basic = Ditto3dPreferencesPages.accessibilityPrefs.contextMenu
+    return buildList {
+        add(Ditto3dModeMenus.sculptMaskMenu(doc))
+        add(MenuItem.SEPARATOR)
+        add(MenuItem(Ditto3dStrings.brushMaskClear(), enabled = canEdit) { doc.actions.sculptMaskOp("clear") })
+        add(MenuItem(Ditto3dStrings.brushMaskInvert(), enabled = canEdit) { doc.actions.sculptMaskOp("invert") })
+        add(MenuItem.SEPARATOR)
+        add(MenuItem(Ditto3dStrings.toolModeEdit(), shortcut = "Tab") { doc.studio.setToolMode(ModelToolMode.MeshEdit) })
+        if (basic.isEnabled(BasicQuickAction.ResetView)) {
+            add(
+                MenuItem(Ditto3dStrings.viewReset(), shortcut = doc.shortcutHint(Ditto3dKeys.frameSelection)) {
+                    doc.view.frameSelection()
+                },
+            )
+        }
+    }
 }
 
-private fun paintContextMenu(doc: Ditto3dDocument): List<MenuItem> = listOf(
-    MenuItem(Ditto3dStrings.materialBakeMaps()) { doc.studio.bakeMaterialMaps() },
-    MenuItem(Ditto3dStrings.paintEditMaterial()) { doc.studio.openActiveMaterialInEditor() },
-    MenuItem.SEPARATOR,
-    MenuItem(Ditto3dStrings.viewReset(), shortcut = doc.shortcutHint(Ditto3dKeys.frameSelection)) { doc.view.frameSelection() },
-)
+private fun paintContextMenu(doc: Ditto3dDocument): List<MenuItem> {
+    val basic = Ditto3dPreferencesPages.accessibilityPrefs.contextMenu
+    return buildList {
+        add(MenuItem(Ditto3dStrings.materialBakeMaps()) { doc.studio.bakeMaterialMaps() })
+        add(MenuItem(Ditto3dStrings.paintEditMaterial()) { doc.studio.openActiveMaterialInEditor() })
+        if (basic.isEnabled(BasicQuickAction.ResetView)) {
+            add(MenuItem.SEPARATOR)
+            add(
+                MenuItem(Ditto3dStrings.viewReset(), shortcut = doc.shortcutHint(Ditto3dKeys.frameSelection)) {
+                    doc.view.frameSelection()
+                },
+            )
+        }
+    }
+}
 
 private fun meshEditContextMenu(doc: Ditto3dDocument): List<MenuItem> {
     val hasActive = doc.state.activeObject() != null
     val inSubEdit = doc.state.editContext in setOf(EditContext.Vertex, EditContext.Edge, EditContext.Face)
+    val basic = Ditto3dPreferencesPages.accessibilityPrefs.contextMenu
     return buildList {
         if (hasActive && inSubEdit) {
             add(MenuItem(Ditto3dStrings.actionExtrude(), shortcut = doc.shortcutHint(Ditto3dKeys.extrude)) { doc.actions.extrudeActive() })
             add(MenuItem(Ditto3dStrings.actionInset(), shortcut = doc.shortcutHint(Ditto3dKeys.inset)) { doc.actions.insetActive() })
             add(MenuItem(Ditto3dStrings.actionBevel(), shortcut = doc.shortcutHint(Ditto3dKeys.bevel)) { doc.actions.bevelActive() })
             add(MenuItem.SEPARATOR)
-            add(MenuItem(Ditto3dStrings.actionDissolve(), shortcut = "Ctrl+X") { doc.actions.dissolveActive() })
-            add(MenuItem(Ditto3dDocument.stripMnemonic(Ditto3dStrings.actionDelete()), shortcut = "Del") { doc.actions.deleteInContext() })
+            if (basic.isEnabled(BasicQuickAction.Dissolve)) {
+                add(MenuItem(Ditto3dStrings.actionDissolve(), shortcut = "Ctrl+X") { doc.actions.dissolveActive() })
+            }
+            if (basic.isEnabled(BasicQuickAction.Delete)) {
+                add(
+                    MenuItem(Ditto3dDocument.stripMnemonic(Ditto3dStrings.actionDelete()), shortcut = "Del") {
+                        doc.actions.deleteInContext()
+                    },
+                )
+            }
             add(MenuItem(Ditto3dStrings.actionSelectInvert(), shortcut = "Ctrl+I") { doc.actions.invertSelection() })
             add(MenuItem.SEPARATOR)
         } else if (hasActive) {
@@ -579,37 +647,26 @@ private fun meshEditContextMenu(doc: Ditto3dDocument): List<MenuItem> {
                     doc.actions.duplicateActive()
                 },
             )
-            add(MenuItem(Ditto3dDocument.stripMnemonic(Ditto3dStrings.actionDelete()), shortcut = "Del") { doc.actions.deleteInContext() })
+            if (basic.isEnabled(BasicQuickAction.Delete)) {
+                add(
+                    MenuItem(Ditto3dDocument.stripMnemonic(Ditto3dStrings.actionDelete()), shortcut = "Del") {
+                        doc.actions.deleteInContext()
+                    },
+                )
+            }
             add(MenuItem.SEPARATOR)
         }
         if (hasActive) {
-            add(Ditto3dBlenderMenus.normalsSubmenu(doc))
-            add(Ditto3dBlenderMenus.shadingSubmenu(doc))
-            add(Ditto3dBlenderMenus.vertexSubmenu(doc))
-            add(Ditto3dBlenderMenus.edgeSubmenu(doc))
-            add(Ditto3dBlenderMenus.faceSubmenu(doc))
-            add(Ditto3dBlenderMenus.cleanUpSubmenu(doc))
-            add(Ditto3dBlenderMenus.meshExtraSubmenu(doc))
-            add(Ditto3dBlenderMenus.remeshSubmenu(doc))
-            add(Ditto3dBlenderMenus.deformSubmenu(doc))
-            add(Ditto3dBlenderMenus.selectSubmenu(doc))
+            addAll(meshContextSubmenus(doc))
             add(MenuItem.SEPARATOR)
         }
-        add(
-            MenuItem(
-                label = Ditto3dStrings.actionMenuAdd(),
-                children = listOf(
-                    MenuItem(Ditto3dDocument.stripMnemonic(Ditto3dStrings.actionAddCube())) { doc.actions.addPrimitive("cube") },
-                    MenuItem(Ditto3dDocument.stripMnemonic(Ditto3dStrings.actionAddQuadSphere())) {
-                        doc.actions.addPrimitive("quadsphere")
-                    },
-                    MenuItem(Ditto3dDocument.stripMnemonic(Ditto3dStrings.actionAddSphere())) { doc.actions.addPrimitive("sphere") },
-                    MenuItem(Ditto3dDocument.stripMnemonic(Ditto3dStrings.actionAddCylinder())) { doc.actions.addPrimitive("cylinder") },
-                    MenuItem(Ditto3dDocument.stripMnemonic(Ditto3dStrings.actionAddTorus())) { doc.actions.addPrimitive("torus") },
-                    MenuItem(Ditto3dDocument.stripMnemonic(Ditto3dStrings.actionAddSculptGrid())) { doc.actions.addPrimitive("grid") },
-                ),
-            ),
-        )
-        add(MenuItem(Ditto3dStrings.viewReset(), shortcut = doc.shortcutHint(Ditto3dKeys.frameSelection)) { doc.view.frameSelection() })
+        add(addPrimitivesSubmenu(doc))
+        if (basic.isEnabled(BasicQuickAction.ResetView)) {
+            add(
+                MenuItem(Ditto3dStrings.viewReset(), shortcut = doc.shortcutHint(Ditto3dKeys.frameSelection)) {
+                    doc.view.frameSelection()
+                },
+            )
+        }
     }
 }

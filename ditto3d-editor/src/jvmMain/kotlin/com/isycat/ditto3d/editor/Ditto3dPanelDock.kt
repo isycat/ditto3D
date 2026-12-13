@@ -2,11 +2,13 @@ package com.isycat.ditto3d.editor
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.hoverable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -20,13 +22,18 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.PointerIcon
+import androidx.compose.ui.input.pointer.pointerHoverIcon
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
@@ -39,9 +46,12 @@ import com.isycat.ditto3d.viewport.HintedScrollColumn
 import com.isycat.ditto3d.viewport.PanelDockState
 import com.isycat.ditto3d.viewport.PanelDragPreview
 import com.isycat.ditto3d.viewport.PanelPlacement
+import com.isycat.ditto3d.viewport.canvasPointerDrag
 import toolkit.ui.LabelColumn
 import toolkit.ui.LocalColors
 import toolkit.ui.LocalLabelColumn
+import toolkit.ui.rememberHover
+import java.awt.Cursor
 import kotlin.math.roundToInt
 
 internal const val PANEL_KEY_HIERARCHY = "hierarchy"
@@ -140,13 +150,67 @@ internal fun BoxScope.PanelDockOverlay(dock: PanelDockState, panels: List<Dockab
 @Composable
 private fun DockedSideColumn(dock: PanelDockState, panels: List<DockablePanelSpec>, rootSize: IntSize, modifier: Modifier) {
     val unifiedWidth = panels.maxOf { dock.placement(it.key).width }
-    Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(FLOATING_PANEL_GAP)) {
-        for (spec in panels) {
+    var colHeightPx by remember { mutableFloatStateOf(1f) }
+    Column(
+        modifier = modifier.onSizeChanged { colHeightPx = it.height.toFloat().coerceAtLeast(1f) },
+        verticalArrangement = Arrangement.Top,
+    ) {
+        panels.forEachIndexed { idx, spec ->
+            val p = dock.placement(spec.key).copy(width = unifiedWidth)
             key(spec.key) {
-                val p = dock.placement(spec.key).copy(width = unifiedWidth)
-                val panelMod = if (p.collapsed) Modifier else Modifier.weight(1f)
+                val panelMod = if (p.collapsed) Modifier else Modifier.weight(p.splitWeight.coerceAtLeast(0.15f))
                 DraggableDockPanel(dock = dock, spec = spec, placement = p, rootSize = rootSize, modifier = panelMod)
             }
+            if (idx < panels.lastIndex) {
+                val nextSpec = panels[idx + 1]
+                val nextP = dock.placement(nextSpec.key)
+                if (!p.collapsed && !nextP.collapsed) {
+                    DockedSplitResizeHandle(
+                        width = unifiedWidth,
+                        onDragPx = { dy -> dock.resizeSplit(spec.key, nextSpec.key, dy / colHeightPx) },
+                    )
+                } else {
+                    Spacer(Modifier.height(FLOATING_PANEL_GAP))
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun DockedSplitResizeHandle(width: Dp, onDragPx: (Float) -> Unit) {
+    val colors = LocalColors.current
+    val hover = rememberHover()
+    var lastY by remember { mutableFloatStateOf(0f) }
+    var dragging by remember { mutableStateOf(false) }
+    Box(
+        modifier = Modifier
+            .width(width)
+            .height(FLOATING_PANEL_GAP)
+            .hoverable(hover.source)
+            .pointerHoverIcon(PointerIcon(Cursor.getPredefinedCursor(Cursor.N_RESIZE_CURSOR)))
+            .canvasPointerDrag(
+                onPress = { s ->
+                    lastY = s.y
+                    dragging = true
+                },
+                onDrag = { s ->
+                    val dy = s.y - lastY
+                    lastY = s.y
+                    if (dy != 0f) onDragPx(dy)
+                },
+                onRelease = { dragging = false },
+            ),
+        contentAlignment = Alignment.Center,
+    ) {
+        if (hover.hovered || dragging) {
+            Box(
+                Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 10.dp)
+                    .height(2.dp)
+                    .background(colors.accent.copy(alpha = if (dragging) 0.95f else 0.72f), RoundedCornerShape(1.dp)),
+            )
         }
     }
 }

@@ -13,8 +13,11 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -23,8 +26,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntRect
+import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Popup
+import androidx.compose.ui.window.PopupPositionProvider
 import androidx.compose.ui.window.PopupProperties
 import kotlinx.coroutines.delay
 import toolkit.ui.Label
@@ -34,15 +41,53 @@ import toolkit.ui.LocalType
 import toolkit.ui.Metrics
 import toolkit.ui.rememberHover
 
-private const val TOOLTIP_DELAY_MS = 280L
+private const val TOOLTIP_DELAY_MS = 320L
+private const val TOOLTIP_MAX_LIFETIME_MS = 8_000L
 private val DEFAULT_LABEL_WIDTH = 112.dp
 private val TOOLTIP_CORNER = 6.dp
 private val TOOLTIP_MAX_WIDTH = 248.dp
-private val TOOLTIP_OFFSET_Y = 26.dp
+private val TOOLTIP_GAP = 8.dp
+private val TOOLTIP_EDGE_MARGIN = 6.dp
+
+/** Shared counter incremented on any pointer press or scroll so tooltips never stick on screen. */
+class TooltipDismissBus {
+    var epoch by mutableIntStateOf(0)
+        private set
+
+    fun dismissAll() {
+        epoch++
+    }
+}
+
+val LocalTooltipDismissBus = compositionLocalOf<TooltipDismissBus?> { null }
+
+/**
+ * Places a tooltip strictly OUTSIDE [anchorBounds] (above when space permits, otherwise below)
+ * so the popup NEVER spawns under the cursor and can NEVER trigger an enter/exit flicker loop.
+ */
+private class NonOverlappingTooltipPositionProvider(private val gapPx: Int, private val edgeMarginPx: Int) : PopupPositionProvider {
+    override fun calculatePosition(
+        anchorBounds: IntRect,
+        windowSize: IntSize,
+        layoutDirection: LayoutDirection,
+        popupContentSize: IntSize,
+    ): IntOffset {
+        val aboveY = anchorBounds.top - popupContentSize.height - gapPx
+        val belowY = anchorBounds.bottom + gapPx
+        val y = when {
+            aboveY >= edgeMarginPx -> aboveY
+            belowY + popupContentSize.height <= windowSize.height - edgeMarginPx -> belowY
+            else -> aboveY.coerceIn(edgeMarginPx, (windowSize.height - popupContentSize.height - edgeMarginPx).coerceAtLeast(edgeMarginPx))
+        }
+        val maxX = (windowSize.width - popupContentSize.width - edgeMarginPx).coerceAtLeast(edgeMarginPx)
+        val x = anchorBounds.left.coerceIn(edgeMarginPx, maxX)
+        return IntOffset(x, y)
+    }
+}
 
 /**
  * Wraps any label or control in a themed hover tooltip popup (`Ditto3dTheme`, non-focusable)
- * that appears after hovering briefly and never steals keyboard focus.
+ * positioned strictly clear of the anchor so it never flickers under the pointer or sticks open.
  */
 @Composable
 fun DittoHoverTooltip(tooltip: String?, modifier: Modifier = Modifier, content: @Composable () -> Unit) {
@@ -52,25 +97,46 @@ fun DittoHoverTooltip(tooltip: String?, modifier: Modifier = Modifier, content: 
     }
     val hover = rememberHover()
     val isHovered = hover.hovered
+    val dismissBus = LocalTooltipDismissBus.current
+    val dismissEpoch = dismissBus?.epoch ?: 0
     var visible by remember { mutableStateOf(false) }
+    var dismissedAtEpoch by remember { mutableIntStateOf(-1) }
     val density = LocalDensity.current
-    val yOffsetPx = with(density) { TOOLTIP_OFFSET_Y.roundToPx() }
+    val posProvider = remember(density) {
+        with(density) {
+            NonOverlappingTooltipPositionProvider(TOOLTIP_GAP.roundToPx(), TOOLTIP_EDGE_MARGIN.roundToPx())
+        }
+    }
 
-    LaunchedEffect(isHovered) {
-        if (isHovered) {
+    LaunchedEffect(dismissEpoch) {
+        if (visible) {
+            visible = false
+            dismissedAtEpoch = dismissEpoch
+        }
+    }
+
+    LaunchedEffect(isHovered, dismissEpoch) {
+        if (isHovered && dismissedAtEpoch != dismissEpoch) {
             delay(TOOLTIP_DELAY_MS)
             visible = true
+            delay(TOOLTIP_MAX_LIFETIME_MS)
+            visible = false
         } else {
             visible = false
+            if (!isHovered) dismissedAtEpoch = -1
         }
+    }
+
+    DisposableEffect(Unit) {
+        onDispose { visible = false }
     }
 
     Box(modifier.hoverable(hover.source)) {
         content()
         if (visible) {
             Popup(
-                alignment = Alignment.TopStart,
-                offset = IntOffset(0, -yOffsetPx),
+                popupPositionProvider = posProvider,
+                onDismissRequest = { visible = false },
                 properties = PopupProperties(focusable = false),
             ) {
                 Ditto3dTheme {

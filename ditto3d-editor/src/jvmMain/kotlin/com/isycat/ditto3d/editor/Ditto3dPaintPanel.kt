@@ -35,17 +35,20 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
 import com.isycat.ditto3d.core.BrushAlignmentMode
+import com.isycat.ditto3d.core.CHANNEL_ID_BASE_COLOR
+import com.isycat.ditto3d.core.CHANNEL_ID_EMISSIVE
+import com.isycat.ditto3d.core.CHANNEL_ID_HEIGHT
+import com.isycat.ditto3d.core.CHANNEL_ID_METALLIC
+import com.isycat.ditto3d.core.CHANNEL_ID_ROUGHNESS
 import com.isycat.ditto3d.core.FillProjectionKind
 import com.isycat.ditto3d.core.ModelToolMode
 import com.isycat.ditto3d.core.PaintAlphaPreset
 import com.isycat.ditto3d.core.PaintBlendMode
 import com.isycat.ditto3d.core.PaintBrushState
 import com.isycat.ditto3d.core.PaintToolKind
-import com.isycat.ditto3d.core.ParticleBrushKind
 import com.isycat.ditto3d.core.PbrExportPreset
 import com.isycat.ditto3d.core.PolygonFillModeKind
 import com.isycat.ditto3d.core.SmartMaterialPreset
-import com.isycat.ditto3d.core.SymmetryLinkMode
 import com.isycat.ditto3d.i18n.Ditto3dStrings
 import com.isycat.ditto3d.kernel.FalloffCurve
 import com.isycat.ditto3d.viewport.ActionBarPopupMenu
@@ -55,6 +58,7 @@ import com.isycat.ditto3d.viewport.DittoDropdown
 import com.isycat.ditto3d.viewport.FlatSegmentItem
 import com.isycat.ditto3d.viewport.FlatSegmentedRail
 import com.isycat.ditto3d.viewport.HsvColorFieldRow
+import com.isycat.ditto3d.viewport.PbrChannelSolo
 import com.isycat.ditto3d.viewport.TippedFieldRow
 import com.isycat.ditto3d.viewport.canvasPointerDrag
 import com.isycat.ditto3d.viewport.onSecondaryClick
@@ -62,6 +66,7 @@ import com.isycat.ditto3d.viewport.trackFocusedInput
 import com.isycat.dittomat.DittoMatRegistry
 import toolkit.ui.Button
 import toolkit.ui.Checkbox
+import toolkit.ui.Icon
 import toolkit.ui.IconButton
 import toolkit.ui.Icons
 import toolkit.ui.Label
@@ -94,8 +99,14 @@ private const val LAYER_DRAG_ALPHA = 0.88f
  */
 @Composable
 internal fun PaintBrushPanelSections(doc: Ditto3dDocument) {
+    InspectorSection(title = "Presets", icon = Icons.Tools) {
+        PaintBrushPresetsSection(doc)
+    }
     PaintBrushSection(doc)
-    PaintSymmetrySection(doc)
+    InspectorSection(title = "Jitter", icon = Icons.Smooth, defaultCollapsed = true) {
+        PaintBrushJitterRows(doc)
+    }
+    PaintBrushMaterialSection(doc)
 }
 
 @Composable
@@ -116,12 +127,12 @@ private fun TextureSetAndSeamlessSection(doc: Ditto3dDocument) {
     val brush = doc.state.paintBrush
     val activeId = doc.state.activeObjectId
     val texSet = activeId?.let { doc.texturesByMesh[it]?.firstOrNull() }
-    val udimLabel = if ((texSet?.udimCols ?: 1) * (texSet?.udimRows ?: 1) > 1) {
-        "${texSet?.udimCols}x${texSet?.udimRows} UDIM"
+    val sectionTitle = if ((texSet?.udimCols ?: 1) * (texSet?.udimRows ?: 1) > 1) {
+        "Texture Set · ${texSet?.udimCols}x${texSet?.udimRows} UDIM"
     } else {
-        "1001"
+        "Texture Set"
     }
-    InspectorSection(title = "Texture Set · $udimLabel", icon = Icons.Grid) {
+    InspectorSection(title = sectionTitle, icon = Icons.Grid) {
         TippedFieldRow(
             "Resolution",
             "Pixel dimensions of each UDIM texture tile. Changing resolution re-projects all recorded paint strokes non-destructively.",
@@ -179,7 +190,6 @@ internal fun PaintStudioSections(doc: Ditto3dDocument) {
 
 @Composable
 private fun PaintLayersSection(doc: Ditto3dDocument) {
-    var newChannelName by remember { mutableStateOf("") }
     val selectedLayer = doc.materialLayers.firstOrNull { it.id == doc.activePaintLayerId }
 
     Column(
@@ -208,63 +218,6 @@ private fun PaintLayersSection(doc: Ditto3dDocument) {
             }
             LayerChannelToggleRow(doc, selectedLayer)
         }
-        Spacer(Modifier.height(4.dp))
-        TippedFieldRow(
-            Ditto3dStrings.paintCustomChannels(),
-            "Add extra user-defined texture channels (such as Subsurface, Clearcoat, or Opacity) to this material stack.",
-        ) {
-            Row(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
-                TextInput(
-                    value = newChannelName,
-                    onCommit = { name ->
-                        if (name.isNotBlank()) {
-                            doc.paint.registerCustomChannel(name)
-                            newChannelName = ""
-                        }
-                    },
-                    placeholder = "Subsurface, Coat...",
-                    modifier = Modifier.weight(1f).trackFocusedInput(),
-                )
-                IconButton(Icons.Plus, Ditto3dStrings.paintAddCustomChannel(), size = 22.dp) {
-                    val chosen = newChannelName.ifBlank { "Custom ${doc.paint.customChannels.size + 1}" }
-                    doc.paint.registerCustomChannel(chosen)
-                    newChannelName = ""
-                }
-            }
-        }
-        if (doc.paint.customChannels.isNotEmpty()) {
-            Column(Modifier.fillMaxWidth().padding(top = 2.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                for (channelName in doc.paint.customChannels.toList()) {
-                    CustomChannelRow(
-                        name = channelName,
-                        onRename = { next -> doc.paint.renameCustomChannel(channelName, next) },
-                        onDelete = { doc.paint.removeCustomChannel(channelName) },
-                    )
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun CustomChannelRow(name: String, onRename: (String) -> Unit, onDelete: () -> Unit) {
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(4.dp),
-    ) {
-        TextInput(
-            value = name,
-            onCommit = onRename,
-            modifier = Modifier.weight(1f).trackFocusedInput(),
-        )
-        IconButton(
-            icon = Icons.Trash,
-            tooltip = Ditto3dDocument.stripMnemonic(Ditto3dStrings.actionDelete()),
-            size = 20.dp,
-            iconSize = 12.dp,
-            onClick = onDelete,
-        )
     }
 }
 
@@ -721,10 +674,7 @@ private fun PaintLayerSwatch(doc: Ditto3dDocument, layer: MaterialLayerItem) {
 private fun PaintBrushSection(doc: Ditto3dDocument) {
     val brush = doc.state.paintBrush
 
-    Column(
-        modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 4.dp),
-        verticalArrangement = Arrangement.spacedBy(6.dp),
-    ) {
+    InspectorSection(title = "Brush", icon = Icons.Paint) {
         if (brush.tool == PaintToolKind.PolygonFill) {
             TippedFieldRow(
                 "Fill Scope",
@@ -749,27 +699,6 @@ private fun PaintBrushSection(doc: Ditto3dDocument) {
                         doc.paint.updateBrush { it.copy(maskPaintWhite = false) }
                     }
                 }
-            }
-        }
-        if (brush.tool == PaintToolKind.Particle) {
-            TippedFieldRow(
-                Ditto3dStrings.paintToolParticle(),
-                "Physics particle emitter used to paint drips, leaks, dust, or fractures along the mesh surface.",
-            ) {
-                DittoDropdown(
-                    selected = brush.particleKind,
-                    options = ParticleBrushKind.entries,
-                    label = { kind ->
-                        when (kind) {
-                            ParticleBrushKind.RainDrips -> Ditto3dStrings.particleRain()
-                            ParticleBrushKind.Leaks -> Ditto3dStrings.particleLeaks()
-                            ParticleBrushKind.Dust -> Ditto3dStrings.particleDust()
-                            ParticleBrushKind.Fracture -> Ditto3dStrings.particleFracture()
-                        }
-                    },
-                    onSelect = { kind -> doc.paint.updateBrush { it.copy(particleKind = kind) } },
-                    modifier = Modifier.weight(1f),
-                )
             }
         }
         TippedFieldRow(Ditto3dStrings.brushRadius(), "World-space radius of the paint brush ([ / ] or Ctrl+Alt drag).") {
@@ -817,21 +746,16 @@ private fun PaintBrushSection(doc: Ditto3dDocument) {
                 )
             }
         }
-        TippedFieldRow("Lazy Mouse", "Trails the brush smoothly behind your pointer to remove hand wobble on crisp lines and curves.") {
-            Checkbox(brush.lazyMouse, onChange = { on -> doc.paint.updateBrush { it.copy(lazyMouse = on) } })
-        }
-        if (brush.lazyMouse) {
-            TippedFieldRow(
-                "Stabilizer",
-                "Smoothing strength for Lazy Mouse. Higher values steady long strokes with more trailing distance.",
-            ) {
-                DpiMatchedSlider(
-                    value = brush.lazySmoothing,
-                    range = 0.1..0.85,
-                    onChange = { v -> doc.paint.updateBrush { it.copy(lazySmoothing = v) } },
-                    modifier = Modifier.weight(1f),
-                )
-            }
+        TippedFieldRow(
+            "Lazy Mouse",
+            "Trails the brush smoothly behind your pointer to remove hand wobble on crisp lines and curves (0 = off).",
+        ) {
+            DpiMatchedSlider(
+                value = brush.lazySmoothing,
+                range = 0.0..0.90,
+                onChange = { v -> doc.paint.updateBrush { it.copy(lazySmoothing = v) } },
+                modifier = Modifier.weight(1f),
+            )
         }
         TippedFieldRow(
             Ditto3dStrings.brushFrontFaces(),
@@ -839,6 +763,14 @@ private fun PaintBrushSection(doc: Ditto3dDocument) {
         ) {
             Checkbox(brush.frontFacesOnly, onChange = { on -> doc.paint.updateBrush { it.copy(frontFacesOnly = on) } })
         }
+    }
+}
+
+@Composable
+private fun PaintBrushMaterialSection(doc: Ditto3dDocument) {
+    val brush = doc.state.paintBrush
+
+    InspectorSection(title = "Material", icon = Icons.Layers) {
         MaterialShelfFieldRow(
             selectedName = brush.materialPresetName,
             uniformColor = Color(brush.baseR.coerceIn(0f, 1f), brush.baseG.coerceIn(0f, 1f), brush.baseB.coerceIn(0f, 1f)),
@@ -930,28 +862,9 @@ private fun PaintBrushSection(doc: Ditto3dDocument) {
         }
         Column(Modifier.fillMaxWidth().padding(vertical = 2.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Label(Ditto3dStrings.paintChannels(), style = LocalType.current.small, color = LocalColors.current.textSecondary)
-            ChannelToggleRow(brush) { next -> doc.paint.updateBrush { next } }
+            ChannelToggleRow(doc, brush) { next -> doc.paint.updateBrush { next } }
         }
     }
-}
-
-@Composable
-private fun PaintSymmetrySection(doc: Ditto3dDocument) {
-    val brush = doc.state.paintBrush
-    val active = brush.effectiveSymmetry(doc.state.sceneSymmetry)
-    SymmetryInspectorSection(
-        doc = doc,
-        linkMode = brush.symmetryLink,
-        onChangeLinkMode = { mode -> doc.paint.updateBrush { it.copy(symmetryLink = mode) } },
-        activeSettings = active,
-        onUpdateSettings = { transform ->
-            if (brush.symmetryLink == SymmetryLinkMode.Linked) {
-                doc.state = doc.state.copy(sceneSymmetry = transform(doc.state.sceneSymmetry))
-            } else {
-                doc.paint.updateBrush { it.copy(customSymmetry = transform(it.customSymmetry)) }
-            }
-        },
-    )
 }
 
 private const val BIT_BASE = 1 shl 0
@@ -967,40 +880,135 @@ private fun LayerChannelToggleRow(doc: Ditto3dDocument, layer: MaterialLayerItem
     fun toggle(bit: Int) {
         doc.paint.toggleLayerChannel(layer.id, bit)
     }
+    fun builtInMenu(channelId: String, solo: PbrChannelSolo?): () -> List<MenuItem> = {
+        buildList {
+            add(MenuItem("Channel Settings...") { doc.openChannelSettings(channelId) })
+            if (solo != null) {
+                add(MenuItem("Solo in Viewport", checked = doc.channelSolo == solo) { doc.view.setChannelSolo(solo) })
+            }
+        }
+    }
+    val customItems = doc.state.projectSettings.customChannels().map { ch ->
+        ChannelChipItem(
+            label = ch.name,
+            enabled = true,
+            dotColor = colors.accent,
+            onToggle = { doc.openChannelSettings(ch.id) },
+            onRemove = { doc.pendingDeleteChannel = ch.name },
+            contextMenuItems = {
+                listOf(
+                    MenuItem("Channel Settings...") { doc.openChannelSettings(ch.id) },
+                    MenuItem.SEPARATOR,
+                    MenuItem("Delete Channel...") { doc.pendingDeleteChannel = ch.name },
+                )
+            },
+        )
+    }
+    val items = listOf(
+        ChannelChipItem(
+            Ditto3dStrings.channelBaseColor(),
+            (mask and BIT_BASE) != 0,
+            colors.accent,
+            onToggle = { toggle(BIT_BASE) },
+            contextMenuItems = builtInMenu(CHANNEL_ID_BASE_COLOR, PbrChannelSolo.BaseColor),
+        ),
+        ChannelChipItem(
+            Ditto3dStrings.channelRoughness(),
+            (mask and BIT_ROUGHNESS) != 0,
+            colors.axisY,
+            onToggle = { toggle(BIT_ROUGHNESS) },
+            contextMenuItems = builtInMenu(CHANNEL_ID_ROUGHNESS, PbrChannelSolo.Roughness),
+        ),
+        ChannelChipItem(
+            Ditto3dStrings.channelMetallic(),
+            (mask and BIT_METALLIC) != 0,
+            colors.axisZ,
+            onToggle = { toggle(BIT_METALLIC) },
+            contextMenuItems = builtInMenu(CHANNEL_ID_METALLIC, PbrChannelSolo.Metallic),
+        ),
+        ChannelChipItem(
+            Ditto3dStrings.channelHeight(),
+            (mask and BIT_HEIGHT) != 0,
+            colors.warning,
+            onToggle = { toggle(BIT_HEIGHT) },
+            contextMenuItems = builtInMenu(CHANNEL_ID_HEIGHT, PbrChannelSolo.Normal),
+        ),
+        ChannelChipItem(
+            Ditto3dStrings.channelEmissive(),
+            (mask and BIT_EMISSIVE) != 0,
+            colors.axisX,
+            onToggle = { toggle(BIT_EMISSIVE) },
+            contextMenuItems = builtInMenu(CHANNEL_ID_EMISSIVE, PbrChannelSolo.Emissive),
+        ),
+    ) + customItems
     Column(Modifier.fillMaxWidth().padding(vertical = 2.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Label(Ditto3dStrings.paintLayerChannels(), style = LocalType.current.small, color = colors.textSecondary)
         ChannelToggleChips(
-            items = listOf(
-                ChannelChipItem(Ditto3dStrings.channelBaseColor(), (mask and BIT_BASE) != 0, colors.accent) { toggle(BIT_BASE) },
-                ChannelChipItem(Ditto3dStrings.channelRoughness(), (mask and BIT_ROUGHNESS) != 0, colors.axisY) { toggle(BIT_ROUGHNESS) },
-                ChannelChipItem(Ditto3dStrings.channelMetallic(), (mask and BIT_METALLIC) != 0, colors.axisZ) { toggle(BIT_METALLIC) },
-                ChannelChipItem(Ditto3dStrings.channelHeight(), (mask and BIT_HEIGHT) != 0, colors.warning) { toggle(BIT_HEIGHT) },
-                ChannelChipItem(Ditto3dStrings.channelEmissive(), (mask and BIT_EMISSIVE) != 0, colors.axisX) { toggle(BIT_EMISSIVE) },
-            ),
+            items = items,
+            trailingContent = {
+                val addHover = rememberHover()
+                val shape = RoundedCornerShape(5.dp)
+                Box(
+                    modifier = Modifier
+                        .size(22.dp)
+                        .clip(shape)
+                        .background(if (addHover.hovered) colors.hover else colors.field)
+                        .border(1.dp, if (addHover.hovered) colors.accent else colors.border, shape)
+                        .hoverable(addHover.source)
+                        .clickable(addHover.source, indication = null) { doc.addChannelDialogOpen = true }
+                        .pointerHoverIcon(PointerIcon.Hand),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(Icons.Plus, size = 11.dp, tint = colors.accent)
+                }
+            },
         )
     }
 }
 
 @Composable
-private fun ChannelToggleRow(brush: PaintBrushState, onUpdate: (PaintBrushState) -> Unit) {
+private fun ChannelToggleRow(doc: Ditto3dDocument, brush: PaintBrushState, onUpdate: (PaintBrushState) -> Unit) {
     val colors = LocalColors.current
+    fun settingsMenu(channelId: String): () -> List<MenuItem> = {
+        listOf(MenuItem("Channel Settings...") { doc.openChannelSettings(channelId) })
+    }
     ChannelToggleChips(
         items = listOf(
-            ChannelChipItem(Ditto3dStrings.channelBaseColor(), brush.paintBaseColor, colors.accent) {
-                onUpdate(brush.copy(paintBaseColor = !brush.paintBaseColor))
-            },
-            ChannelChipItem(Ditto3dStrings.channelRoughness(), brush.paintRoughness, colors.axisY) {
-                onUpdate(brush.copy(paintRoughness = !brush.paintRoughness))
-            },
-            ChannelChipItem(Ditto3dStrings.channelMetallic(), brush.paintMetallic, colors.axisZ) {
-                onUpdate(brush.copy(paintMetallic = !brush.paintMetallic))
-            },
-            ChannelChipItem(Ditto3dStrings.channelHeight(), brush.paintHeight, colors.warning) {
-                onUpdate(brush.copy(paintHeight = !brush.paintHeight))
-            },
-            ChannelChipItem(Ditto3dStrings.channelEmissive(), brush.paintEmissive, colors.axisX) {
-                onUpdate(brush.copy(paintEmissive = !brush.paintEmissive))
-            },
+            ChannelChipItem(
+                Ditto3dStrings.channelBaseColor(),
+                brush.paintBaseColor,
+                colors.accent,
+                onToggle = { onUpdate(brush.copy(paintBaseColor = !brush.paintBaseColor)) },
+                contextMenuItems = settingsMenu(CHANNEL_ID_BASE_COLOR),
+            ),
+            ChannelChipItem(
+                Ditto3dStrings.channelRoughness(),
+                brush.paintRoughness,
+                colors.axisY,
+                onToggle = { onUpdate(brush.copy(paintRoughness = !brush.paintRoughness)) },
+                contextMenuItems = settingsMenu(CHANNEL_ID_ROUGHNESS),
+            ),
+            ChannelChipItem(
+                Ditto3dStrings.channelMetallic(),
+                brush.paintMetallic,
+                colors.axisZ,
+                onToggle = { onUpdate(brush.copy(paintMetallic = !brush.paintMetallic)) },
+                contextMenuItems = settingsMenu(CHANNEL_ID_METALLIC),
+            ),
+            ChannelChipItem(
+                Ditto3dStrings.channelHeight(),
+                brush.paintHeight,
+                colors.warning,
+                onToggle = { onUpdate(brush.copy(paintHeight = !brush.paintHeight)) },
+                contextMenuItems = settingsMenu(CHANNEL_ID_HEIGHT),
+            ),
+            ChannelChipItem(
+                Ditto3dStrings.channelEmissive(),
+                brush.paintEmissive,
+                colors.axisX,
+                onToggle = { onUpdate(brush.copy(paintEmissive = !brush.paintEmissive)) },
+                contextMenuItems = settingsMenu(CHANNEL_ID_EMISSIVE),
+            ),
         ),
     )
 }

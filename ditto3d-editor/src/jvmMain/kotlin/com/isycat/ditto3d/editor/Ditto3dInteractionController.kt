@@ -884,8 +884,10 @@ private fun pickObjectByRay(controller: Ditto3dInteractionController, normX: Flo
         if (hit != null && hit.meshId in doc.state.objectsById) {
             applyObjectPick(controller, hit.meshId, shift, ctrl)
         } else if (!shift && !ctrl) {
+            val prev = doc.state.selectedIds
             controller.lastObjectPickAnchor = null
             doc.state = doc.state.withSelection(emptySet())
+            doc.clearSubSelectionsForRemoved(prev)
             doc.navigation.recordCurrent()
             doc.requestRender()
         }
@@ -898,6 +900,7 @@ private fun applyObjectPick(controller: Ditto3dInteractionController, hitId: Lon
         ctrl -> {
             if (hitId in doc.state.selectedIds) {
                 doc.state = doc.state.withSelection(doc.state.selectedIds - hitId)
+                doc.clearSubSelectionsForRemoved(setOf(hitId))
                 doc.navigation.recordCurrent()
                 doc.requestRender()
             } else {
@@ -1169,12 +1172,14 @@ private fun selectObjectsByScreenPredicate(doc: Ditto3dDocument, op: SelectionOp
             pred(px.first * invW, px.second * invH)
         }
     }.toSet()
+    val prev = doc.state.selectedIds
     val next = when (op) {
         SelectionOp.Replace -> hitIds
-        SelectionOp.Add -> doc.state.selectedIds + hitIds
-        SelectionOp.Subtract -> doc.state.selectedIds - hitIds
+        SelectionOp.Add -> prev + hitIds
+        SelectionOp.Subtract -> prev - hitIds
     }
     doc.state = doc.state.withSelection(next)
+    doc.clearSubSelectionsForRemoved(prev - next)
     doc.navigation.recordCurrent()
     doc.requestRender()
 }
