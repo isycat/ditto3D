@@ -5,15 +5,17 @@ import com.isycat.ditto3d.core.MeshSummary
 import com.isycat.ditto3d.core.SceneObjectInfo
 import com.isycat.ditto3d.kernel.DittoScene
 import kotlinx.coroutines.launch
-import org.w3c.dom.Element
-import java.io.ByteArrayInputStream
+import java.io.BufferedInputStream
+import java.io.InputStream
+import java.nio.file.Files
 import java.nio.file.Path
-import java.util.zip.ZipInputStream
-import javax.xml.XMLConstants
-import javax.xml.parsers.DocumentBuilderFactory
-import kotlin.math.sqrt
+import java.util.zip.ZipEntry
+import java.util.zip.ZipFile
+import javax.xml.stream.XMLInputFactory
+import javax.xml.stream.XMLStreamConstants
+import javax.xml.stream.XMLStreamReader
 
-internal class Parsed3mfMesh(val name: String, val positionsXyz: FloatArray, val normalsXyz: FloatArray, val triIndices: IntArray)
+internal class Parsed3mfMesh(val name: String, val positionsXyz: FloatArray, val triIndices: IntArray)
 
 private class Raw3mfObject(
     val id: String,
@@ -36,13 +38,65 @@ private class Emit3mfContext(val models: Map<String, Raw3mfModel>, val out: Muta
 
 private class Emit3mfFrame(val currentModelPath: String, val parentTransform: FloatArray, val depth: Int, val fallbackName: String)
 
+private const val BUF_INIT_CAP = 1024
+private const val VEC3_STEP = 3
+
+private class FloatBuf(initialCapacity: Int = BUF_INIT_CAP) {
+    private var data = FloatArray(initialCapacity)
+    var size: Int = 0
+        private set
+
+    fun add3(a: Float, b: Float, c: Float) {
+        if (size + VEC3_STEP > data.size) data = data.copyOf(data.size * 2)
+        data[size++] = a
+        data[size++] = b
+        data[size++] = c
+    }
+
+    fun toArray(): FloatArray = if (size == data.size) data else data.copyOf(size)
+}
+
+private class IntBuf(initialCapacity: Int = BUF_INIT_CAP) {
+    private var data = IntArray(initialCapacity)
+    var size: Int = 0
+        private set
+
+    fun add3(a: Int, b: Int, c: Int) {
+        if (size + VEC3_STEP > data.size) data = data.copyOf(data.size * 2)
+        data[size++] = a
+        data[size++] = b
+        data[size++] = c
+    }
+
+    fun toArray(): IntArray = if (size == data.size) data else data.copyOf(size)
+}
+
+private class ModelParseState {
+    var unitScale: Float = MM_SCALE
+    var inBuild: Boolean = false
+    var currentObjId: String? = null
+    var currentObjName: String = ""
+    var curVerts: FloatBuf? = null
+    var curTris: IntBuf? = null
+    var curComps: ArrayList<Raw3mfComponent>? = null
+    val objects = LinkedHashMap<String, Raw3mfObject>()
+    val buildItems = ArrayList<Raw3mfComponent>()
+
+    companion object {
+        const val MM_SCALE = 0.001f
+    }
+}
+
 /**
- * Pure-JVM 3MF archive importer supporting core 3MF + Production Extension (`p:path` sub-models
- * exported by Bambu Studio, PrusaSlicer, OrcaSlicer, Fusion 360, SolidWorks, and 3D Builder),
- * multi-part builds, recursive `<components>` transforms, and `<model unit="...">` scaling.
+ * Streaming Central-Directory 3MF archive importer supporting core 3MF + Production Extension
+ * (`p:path` sub-models from Bambu Studio, PrusaSlicer, OrcaSlicer, Fusion 360, SolidWorks, and
+ * Microsoft 3D Builder). Uses [ZipFile] (avoiding `ZipInputStream`'s failure on STORED entries
+ * with EXT data descriptors) and StAX [XMLStreamReader] so multi-hundred-megabyte `.model` XML
+ * meshes stream with zero DOM tree allocation.
  */
 internal object ThreeMfImporter {
-    private const val PRIMARY_MODEL_SUFFIX = ".model"
+    private const val MODEL_SUFFIX = ".model"
+    private const val STREAM_BUF_BYTES = 65_536
     private const val MATRIX_LEN = 12
     private const val ROW_COUNT = 3
     private const val COL_COUNT = 3
@@ -52,7 +106,6 @@ internal object ThreeMfImporter {
     private const val TY_IDX = 10
     private const val TZ_IDX = 11
     private const val TRI_STRIDE = 3
-    private const val NORMAL_EPS = 1e-10f
     private const val MAX_COMPONENT_DEPTH = 32
     private const val MM_SCALE = 0.001f
     private const val CM_SCALE = 0.01f
@@ -67,19 +120,42 @@ internal object ThreeMfImporter {
         0f, 0f, 0f,
     )
 
+    fun parseFile(fallbackName: String, path: Path): List<Parsed3mfMesh> = ZipFile(path.toFile()).use { zip -> parseZip(fallbackName, zip) }
+
     fun parse(fallbackName: String, bytes: ByteArray): List<Parsed3mfMesh> {
-        val modelBytesByPath = readZipModels(bytes)
-        val models = LinkedHashMap<String, Raw3mfModel>()
-        for ((path, xmlBytes) in modelBytesByPath) {
-            parseModelXml(path, xmlBytes)?.let { models[path] = it }
+        val tmp = Files.createTempFile("ditto3d-3mf-", ".3mf")
+        return try {
+            Files.write(tmp, bytes)
+            ZipFile(tmp.toFile()).use { zip -> parseZip(fallbackName, zip) }
+        } finally {
+            runCatching { Files.deleteIfExists(tmp) }
         }
-        val rootPath = findPrimaryModelPath(models.keys) ?: return emptyList()
+    }
+
+    private fun parseZip(fallbackName: String, zip: ZipFile): List<Parsed3mfMesh> {
+        val modelEntries = LinkedHashMap<String, ZipEntry>()
+        val entries = zip.entries()
+        while (entries.hasMoreElements()) {
+            val entry = entries.nextElement()
+            if (!entry.isDirectory && entry.name.lowercase().endsWith(MODEL_SUFFIX)) {
+                modelEntries[normalizeZipPath(entry.name)] = entry
+            }
+        }
+        val rootPath = findPrimaryModelPath(modelEntries.keys) ?: return emptyList()
+        val models = LinkedHashMap<String, Raw3mfModel>()
+        for ((normPath, entry) in modelEntries) {
+            zip.getInputStream(entry).use { raw ->
+                models[normPath] = parseModelStream(normPath, BufferedInputStream(raw, STREAM_BUF_BYTES))
+            }
+        }
         val rootModel = models[rootPath] ?: return emptyList()
         val results = ArrayList<Parsed3mfMesh>()
         val ctx = Emit3mfContext(models, results)
         if (rootModel.buildItems.isNotEmpty()) {
+            val multiItems = rootModel.buildItems.size > 1
             rootModel.buildItems.forEachIndexed { idx, item ->
-                emitComponent(ctx, item, Emit3mfFrame(rootPath, IDENTITY, depth = 0, fallbackName = "$fallbackName ${idx + 1}"))
+                val itemLabel = if (multiItems) "$fallbackName ${idx + 1}" else fallbackName
+                emitComponent(ctx, item, Emit3mfFrame(rootPath, IDENTITY, depth = 0, fallbackName = itemLabel))
             }
         } else {
             emitFallbackObjects(rootModel, fallbackName, results)
@@ -98,135 +174,104 @@ internal object ThreeMfImporter {
         }
     }
 
-    private fun readZipModels(bytes: ByteArray): Map<String, ByteArray> {
-        val map = LinkedHashMap<String, ByteArray>()
-        ZipInputStream(ByteArrayInputStream(bytes)).use { zis ->
-            var entry = zis.nextEntry
-            while (entry != null) {
-                if (!entry.isDirectory && entry.name.lowercase().endsWith(PRIMARY_MODEL_SUFFIX)) {
-                    map[normalizeZipPath(entry.name)] = zis.readBytes()
-                }
-                entry = zis.nextEntry
-            }
-        }
-        return map
-    }
-
     private fun normalizeZipPath(path: String): String = path.replace('\\', '/').trimStart('/').lowercase()
 
     private fun findPrimaryModelPath(keys: Set<String>): String? = keys.firstOrNull { it == "3d/3dmodel.model" }
         ?: keys.firstOrNull { it.endsWith("/3dmodel.model") }
         ?: keys.firstOrNull()
 
-    private fun parseModelXml(path: String, xmlBytes: ByteArray): Raw3mfModel? {
-        val factory = DocumentBuilderFactory.newInstance().apply {
-            isNamespaceAware = true
-            runCatching { setFeature(XMLConstants.FEATURE_SECURE_PROCESSING, true) }
-            runCatching { setFeature("http://apache.org/xml/features/disallow-doctype-decl", true) }
-            runCatching { setFeature("http://xml.org/sax/features/external-general-entities", false) }
-            runCatching { setFeature("http://xml.org/sax/features/external-parameter-entities", false) }
+    private fun parseModelStream(path: String, stream: InputStream): Raw3mfModel {
+        val factory = XMLInputFactory.newInstance().apply {
+            runCatching { setProperty(XMLInputFactory.SUPPORT_DTD, false) }
+            runCatching { setProperty(XMLInputFactory.IS_SUPPORTING_EXTERNAL_ENTITIES, false) }
+            runCatching { setProperty(XMLInputFactory.IS_NAMESPACE_AWARE, true) }
         }
-        val doc = factory.newDocumentBuilder().parse(ByteArrayInputStream(xmlBytes))
-        val root = doc.documentElement ?: return null
-        val unitScale = unitToMeters(root.getAttribute("unit"))
-        return Raw3mfModel(
-            path = path,
-            unitScale = unitScale,
-            objects = parseObjects(root),
-            buildItems = parseBuildItems(root),
-        )
+        val reader = factory.createXMLStreamReader(stream)
+        val state = ModelParseState()
+        try {
+            while (reader.hasNext()) {
+                when (reader.next()) {
+                    XMLStreamConstants.START_ELEMENT -> handleStartElement(reader, state)
+                    XMLStreamConstants.END_ELEMENT -> handleEndElement(reader.localName, state)
+                }
+            }
+        } finally {
+            runCatching { reader.close() }
+        }
+        return Raw3mfModel(path, state.unitScale, state.objects, state.buildItems)
     }
 
-    private fun parseObjects(root: Element): Map<String, Raw3mfObject> {
-        val objects = LinkedHashMap<String, Raw3mfObject>()
-        val objNodes = root.getElementsByTagNameNS("*", "object")
-        for (i in 0 until objNodes.length) {
-            val el = objNodes.item(i) as? Element
-            val parsed = el?.let(::parseObjectElement)
-            if (parsed != null) objects[parsed.id] = parsed
+    private fun handleStartElement(r: XMLStreamReader, s: ModelParseState) {
+        when (r.localName) {
+            "vertex" -> {
+                val x = attrValue(r, "x")?.toFloatOrNull() ?: 0f
+                val y = attrValue(r, "y")?.toFloatOrNull() ?: 0f
+                val z = attrValue(r, "z")?.toFloatOrNull() ?: 0f
+                s.curVerts?.add3(x, y, z)
+            }
+            "triangle" -> {
+                val v1 = attrValue(r, "v1")?.toIntOrNull()
+                val v2 = attrValue(r, "v2")?.toIntOrNull()
+                val v3 = attrValue(r, "v3")?.toIntOrNull()
+                if (v1 != null && v2 != null && v3 != null) s.curTris?.add3(v1, v2, v3)
+            }
+            "model" -> attrValue(r, "unit")?.let { s.unitScale = unitToMeters(it) }
+            "object" -> beginObject(r, s)
+            "mesh" -> {
+                s.curVerts = FloatBuf()
+                s.curTris = IntBuf()
+            }
+            "component" -> parseComponentRef(r)?.let { s.curComps?.add(it) }
+            "build" -> s.inBuild = true
+            "item" -> if (s.inBuild) parseComponentRef(r)?.let(s.buildItems::add)
         }
-        return objects
     }
 
-    private fun parseBuildItems(root: Element): List<Raw3mfComponent> {
-        val buildItems = ArrayList<Raw3mfComponent>()
-        val buildNodes = root.getElementsByTagNameNS("*", "build")
-        for (b in 0 until buildNodes.length) {
-            val buildEl = buildNodes.item(b) as? Element ?: continue
-            val itemNodes = buildEl.getElementsByTagNameNS("*", "item")
-            for (i in 0 until itemNodes.length) {
-                (itemNodes.item(i) as? Element)?.let(::parseComponentRef)?.let(buildItems::add)
+    private fun beginObject(r: XMLStreamReader, s: ModelParseState) {
+        val id = attrValue(r, "id")?.trim().orEmpty()
+        if (id.isEmpty()) return
+        s.currentObjId = id
+        s.currentObjName = attrValue(r, "name")?.trim().orEmpty()
+        s.curVerts = null
+        s.curTris = null
+        s.curComps = ArrayList()
+    }
+
+    private fun handleEndElement(localName: String, s: ModelParseState) {
+        when (localName) {
+            "build" -> s.inBuild = false
+            "object" -> {
+                val id = s.currentObjId ?: return
+                s.objects[id] = Raw3mfObject(
+                    id = id,
+                    name = s.currentObjName,
+                    vertices = s.curVerts?.toArray(),
+                    triangles = s.curTris?.toArray(),
+                    components = s.curComps.orEmpty(),
+                )
+                s.currentObjId = null
+                s.curVerts = null
+                s.curTris = null
+                s.curComps = null
             }
         }
-        return buildItems
     }
 
-    private fun parseComponentRef(el: Element): Raw3mfComponent? {
-        val objectId = el.getAttribute("objectid").trim()
-        if (objectId.isEmpty()) return null
-        return Raw3mfComponent(objectId, extractPathAttribute(el), parseTransform(el.getAttribute("transform")))
-    }
-
-    private fun parseObjectElement(el: Element): Raw3mfObject? {
-        val id = el.getAttribute("id").trim()
-        if (id.isEmpty()) return null
-        val name = el.getAttribute("name").trim()
-        val meshEl = el.getElementsByTagNameNS("*", "mesh").let { if (it.length > 0) it.item(0) as? Element else null }
-        val vertices = meshEl?.let(::parseVertices)
-        val triangles = meshEl?.let(::parseTriangles)
-        val components = ArrayList<Raw3mfComponent>()
-        val compNodes = el.getElementsByTagNameNS("*", "component")
-        for (c in 0 until compNodes.length) {
-            (compNodes.item(c) as? Element)?.let(::parseComponentRef)?.let(components::add)
-        }
-        return Raw3mfObject(id, name, vertices, triangles, components)
-    }
-
-    private fun parseVertices(meshEl: Element): FloatArray {
-        val nodes = meshEl.getElementsByTagNameNS("*", "vertex")
-        val out = FloatArray(nodes.length * TRI_STRIDE)
-        for (i in 0 until nodes.length) {
-            val v = nodes.item(i) as? Element
-            if (v != null) {
-                val base = i * TRI_STRIDE
-                out[base] = v.getAttribute("x").toFloatOrNull() ?: 0f
-                out[base + 1] = v.getAttribute("y").toFloatOrNull() ?: 0f
-                out[base + 2] = v.getAttribute("z").toFloatOrNull() ?: 0f
-            }
-        }
-        return out
-    }
-
-    private fun parseTriangles(meshEl: Element): IntArray {
-        val nodes = meshEl.getElementsByTagNameNS("*", "triangle")
-        val out = IntArray(nodes.length * TRI_STRIDE)
-        var count = 0
-        for (i in 0 until nodes.length) {
-            val t = nodes.item(i) as? Element
-            val v1 = t?.getAttribute("v1")?.toIntOrNull()
-            val v2 = t?.getAttribute("v2")?.toIntOrNull()
-            val v3 = t?.getAttribute("v3")?.toIntOrNull()
-            if (v1 != null && v2 != null && v3 != null) {
-                val base = count * TRI_STRIDE
-                out[base] = v1
-                out[base + 1] = v2
-                out[base + 2] = v3
-                count++
-            }
-        }
-        return if (count == nodes.length) out else out.copyOf(count * TRI_STRIDE)
-    }
-
-    private fun extractPathAttribute(el: Element): String? {
-        val attrs = el.attributes
-        for (i in 0 until attrs.length) {
-            val attr = attrs.item(i)
-            val local = attr.localName ?: attr.nodeName.substringAfter(':')
-            if (local.equals("path", ignoreCase = true) && attr.nodeValue.isNotBlank()) {
-                return normalizeZipPath(attr.nodeValue)
+    private fun attrValue(r: XMLStreamReader, localName: String): String? {
+        for (i in 0 until r.attributeCount) {
+            if (r.getAttributeLocalName(i).equals(localName, ignoreCase = true)) {
+                return r.getAttributeValue(i)
             }
         }
         return null
+    }
+
+    private fun parseComponentRef(r: XMLStreamReader): Raw3mfComponent? {
+        val objectId = attrValue(r, "objectid")?.trim().orEmpty()
+        if (objectId.isEmpty()) return null
+        val targetPath = attrValue(r, "path")?.takeIf { it.isNotBlank() }?.let(::normalizeZipPath)
+        val transform = parseTransform(attrValue(r, "transform").orEmpty())
+        return Raw3mfComponent(objectId, targetPath, transform)
     }
 
     private fun parseTransform(raw: String): FloatArray {
@@ -250,8 +295,10 @@ internal object ThreeMfImporter {
         if (obj.vertices != null && obj.triangles != null && obj.triangles.isNotEmpty()) {
             buildTransformedMesh(name, obj.vertices, obj.triangles, combined, model.unitScale)?.let(ctx.out::add)
         }
+        val multiChildren = obj.components.size > 1
         obj.components.forEachIndexed { idx, child ->
-            emitComponent(ctx, child, Emit3mfFrame(targetPath, combined, frame.depth + 1, "$name ${idx + 1}"))
+            val childLabel = if (multiChildren) "$name ${idx + 1}" else name
+            emitComponent(ctx, child, Emit3mfFrame(targetPath, combined, frame.depth + 1, childLabel))
         }
     }
 
@@ -288,7 +335,7 @@ internal object ThreeMfImporter {
         val pos = transformPositionsToYUp(srcVerts, vertCount, m, unitScale)
         val tris = filterValidTriangles(srcTris, vertCount)
         if (tris.isEmpty()) return null
-        return Parsed3mfMesh(name, pos, computeSmoothNormals(pos, tris), tris)
+        return Parsed3mfMesh(name, pos, tris)
     }
 
     private fun transformPositionsToYUp(srcVerts: FloatArray, vertCount: Int, m: FloatArray, unitScale: Float): FloatArray {
@@ -333,43 +380,6 @@ internal object ThreeMfImporter {
         return inBounds && i0 != i1 && i1 != i2 && i2 != i0
     }
 
-    private fun computeSmoothNormals(pos: FloatArray, tris: IntArray): FloatArray {
-        val nrm = FloatArray(pos.size)
-        for (t in 0 until tris.size / TRI_STRIDE) {
-            val b = t * TRI_STRIDE
-            val a = tris[b] * TRI_STRIDE
-            val c = tris[b + 1] * TRI_STRIDE
-            val d = tris[b + 2] * TRI_STRIDE
-            val e1x = pos[c] - pos[a]
-            val e1y = pos[c + 1] - pos[a + 1]
-            val e1z = pos[c + 2] - pos[a + 2]
-            val e2x = pos[d] - pos[a]
-            val e2y = pos[d + 1] - pos[a + 1]
-            val e2z = pos[d + 2] - pos[a + 2]
-            val nx = e1y * e2z - e1z * e2y
-            val ny = e1z * e2x - e1x * e2z
-            val nz = e1x * e2y - e1y * e2x
-            for (v in intArrayOf(a, c, d)) {
-                nrm[v] += nx
-                nrm[v + 1] += ny
-                nrm[v + 2] += nz
-            }
-        }
-        for (v in 0 until pos.size / TRI_STRIDE) {
-            val b = v * TRI_STRIDE
-            val lenSq = nrm[b] * nrm[b] + nrm[b + 1] * nrm[b + 1] + nrm[b + 2] * nrm[b + 2]
-            if (lenSq > NORMAL_EPS) {
-                val inv = 1f / sqrt(lenSq)
-                nrm[b] *= inv
-                nrm[b + 1] *= inv
-                nrm[b + 2] *= inv
-            } else {
-                nrm[b + 1] = 1f
-            }
-        }
-        return nrm
-    }
-
     private fun unitToMeters(unit: String): Float = when (unit.trim().lowercase()) {
         "micron" -> MICRON_SCALE
         "centimeter" -> CM_SCALE
@@ -384,8 +394,13 @@ fun Ditto3dDocumentActions.importMeshFile() {
     val picked = Ditto3dHostHooks.onPickImportFile?.invoke() ?: return
     doc.context.scope.launch {
         runCatching {
-            val bytes = doc.context.files.read(picked)
-            doc.loadBytesSync(picked.extension, picked.nameWithoutExtension, bytes, sourcePath = Path.of(picked.text))
+            val srcPath = Path.of(picked.text)
+            val bytes = if (picked.extension.equals("3mf", ignoreCase = true) && Files.isRegularFile(srcPath)) {
+                ByteArray(0)
+            } else {
+                doc.context.files.read(picked)
+            }
+            doc.loadBytesSync(picked.extension, picked.nameWithoutExtension, bytes, sourcePath = srcPath)
             doc.announce("Imported ${picked.name}")
         }.onFailure { err ->
             doc.liveHeadsUp = ""
@@ -394,27 +409,32 @@ fun Ditto3dDocumentActions.importMeshFile() {
     }
 }
 
+internal class KernelImportSpec(val ext: String, val name: String, val bytes: ByteArray, val sourcePath: Path?)
+
 internal fun importBytesOnKernel(
     actor: JvmSceneActor,
     scene: DittoScene,
-    ext: String,
-    name: String,
-    bytes: ByteArray,
-): List<Pair<SceneObjectInfo, List<String>>> = when (ext) {
-    "d3d" -> scene.interchange.importD3d(bytes).meshIds.mapIndexed { idx, id ->
+    spec: KernelImportSpec,
+): List<Pair<SceneObjectInfo, List<String>>> = when (spec.ext) {
+    "ditto3d" -> scene.interchange.importD3d(spec.bytes).meshIds.mapIndexed { idx, id ->
         val summary = actor.summarizeSync(scene, id)
-        val meshName = scene.surface.meshName(id).ifBlank { "$name ${idx + 1}" }
+        val meshName = scene.surface.meshName(id).ifBlank { "${spec.name} ${idx + 1}" }
         sceneObjectFromSummary(id, meshName, summary) to summary.materialNames
     }
     "3mf" -> {
-        val parsed = ThreeMfImporter.parse(name, bytes)
-        check(parsed.isNotEmpty()) { "Failed to import .3mf file: $name (no mesh geometry found)" }
+        val src = spec.sourcePath
+        val parsed = if (src != null && Files.isRegularFile(src)) {
+            ThreeMfImporter.parseFile(spec.name, src)
+        } else {
+            ThreeMfImporter.parse(spec.name, spec.bytes)
+        }
+        check(parsed.isNotEmpty()) { "Failed to import .3mf file: ${spec.name} (no mesh geometry found)" }
         parsed.mapIndexed { idx, mesh ->
             val faceIds = IntArray(mesh.triIndices.size / 3) { it }
             val id = scene.primitives.ingestCadTessellation(
                 bodyId = (idx + 1).toLong(),
                 positionsXyz = mesh.positionsXyz,
-                normalsXyz = mesh.normalsXyz,
+                normalsXyz = null,
                 triIndices = mesh.triIndices,
                 triCadFaceIds = faceIds,
             )
@@ -423,10 +443,10 @@ internal fun importBytesOnKernel(
         }
     }
     else -> {
-        val id = scene.interchange.importBytes(ext, bytes)
-        check(id > 0L) { "Failed to import .$ext file: $name (${scene.surface.lastError()})" }
+        val id = scene.interchange.importBytes(spec.ext, spec.bytes)
+        check(id > 0L) { "Failed to import .${spec.ext} file: ${spec.name} (${scene.surface.lastError()})" }
         val summary = actor.summarizeSync(scene, id)
-        listOf(sceneObjectFromSummary(id, name, summary) to summary.materialNames)
+        listOf(sceneObjectFromSummary(id, spec.name, summary) to summary.materialNames)
     }
 }
 

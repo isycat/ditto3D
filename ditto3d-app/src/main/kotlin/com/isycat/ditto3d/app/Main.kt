@@ -278,11 +278,11 @@ private fun showOpeningSplash(): OpeningCard {
     return card
 }
 
-private val IMPORT_EXTENSIONS = setOf("3mf", "stl", "obj", "fbx", "glb", "gltf", "usd", "usda", "d3d")
+private val IMPORT_EXTENSIONS = setOf("ditto3d", "glb", "gltf", "usd", "usda", "fbx", "obj", "3mf", "stl")
 
 private fun pickImportMeshFile(): toolkit.files.FilePath? {
     val dialog = FileDialog(null as Frame?, "Import 3D Mesh", FileDialog.LOAD)
-    dialog.file = "*.3mf;*.stl;*.obj;*.fbx;*.glb;*.gltf;*.usd;*.usda;*.d3d"
+    dialog.file = "*.ditto3d;*.glb;*.gltf;*.usd;*.usda;*.fbx;*.obj;*.3mf;*.stl"
     dialog.setFilenameFilter { _, name ->
         val ext = name.substringAfterLast('.', "").lowercase()
         ext in IMPORT_EXTENSIONS

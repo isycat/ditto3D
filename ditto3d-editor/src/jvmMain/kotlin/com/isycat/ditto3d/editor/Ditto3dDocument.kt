@@ -238,7 +238,7 @@ class Ditto3dDocument(
             override suspend fun write(files: FileStore, file: FilePath) {
                 val bytes = actor.runOnKernel { scene ->
                     when (file.extension.lowercase()) {
-                        "d3d" -> scene.interchange.exportD3d(rig)
+                        "ditto3d" -> scene.interchange.exportD3d(rig)
                         "fbx" -> scene.interchange.exportFbxBinary(primaryId)
                         "stl" -> scene.interchange.exportStl(primaryId)
                         "usd", "usda" -> scene.interchange.exportUsda(primaryId)
@@ -265,7 +265,9 @@ class Ditto3dDocument(
     suspend fun loadBytesSync(extension: String, name: String, bytes: ByteArray, sourcePath: Path? = null) {
         liveHeadsUp = Ditto3dStrings.statusLoading()
         val ext = extension.lowercase().trimStart('.')
-        val importedPairs = actor.runOnKernel { scene -> importBytesOnKernel(actor, scene, ext, name, bytes) }
+        val importedPairs = actor.runOnKernel { scene ->
+            importBytesOnKernel(actor, scene, KernelImportSpec(ext, name, bytes, sourcePath))
+        }
         var nextState = state
         for ((obj, materialNames) in importedPairs) {
             val slotTextures = sourcePath?.let { PbrTextureSet.discoverMaterialSlots(it, materialNames) }.orEmpty()
@@ -340,7 +342,7 @@ class Ditto3dDocument(
                 MenuItem(stripMnemonic(Ditto3dStrings.actionAddTorus()), icon = Icons.Orbit) { actions.addPrimitive("torus") },
                 MenuItem(stripMnemonic(Ditto3dStrings.actionAddSculptGrid()), icon = Icons.Grid) { actions.addPrimitive("grid") },
                 MenuItem.SEPARATOR,
-                MenuItem("Import File (3MF, STL, OBJ, FBX, GLB, USD)...", icon = Icons.Directory) { actions.importMeshFile() },
+                MenuItem("Import File (glTF, USD, FBX, OBJ, 3MF, STL)...", icon = Icons.Directory) { actions.importMeshFile() },
             ),
         ),
         MenuItem(
@@ -462,7 +464,7 @@ class Ditto3dDocument(
 
         fun createEmpty(context: DocumentContext, titleOverride: String? = null): Ditto3dDocument = Ditto3dDocument(
             context = context,
-            initialFile = FilePath.of("Untitled.d3d"),
+            initialFile = FilePath.of("Untitled.ditto3d"),
             isUntitled = true,
             titleOverride = titleOverride,
         )

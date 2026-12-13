@@ -29,9 +29,8 @@ class Ditto3dEditorTests {
         ext.install(host)
 
         assertEquals(1, host.fileTypes.size)
-        assertTrue("d3d" in host.fileTypes.first().extensions)
-        assertTrue("fbx" in host.fileTypes.first().imports)
-        assertTrue("glb" in host.fileTypes.first().imports)
+        assertEquals(listOf("ditto3d"), host.fileTypes.first().extensions)
+        assertEquals(listOf("glb", "gltf", "usd", "usda", "fbx", "obj", "3mf", "stl"), host.fileTypes.first().imports)
         assertTrue(host.panels.isEmpty(), "Ditto3dExtension must not leak empty panels onto the Home Page")
         assertTrue(host.keys.isNotEmpty())
         assertEquals(3, host.preferences.size)

@@ -15,18 +15,23 @@ class Ditto3dDocumentType : FileDocumentType {
 
     override val icon: ImageVector get() = Ditto3dActionIcons.brandMark
 
-    override val extensions: List<String> = listOf("d3d")
+    override val extensions: List<String> = listOf("ditto3d")
 
-    override val imports: List<String> = listOf("3mf", "stl", "fbx", "glb", "gltf", "obj", "usd", "usda")
+    override val imports: List<String> = listOf("glb", "gltf", "usd", "usda", "fbx", "obj", "3mf", "stl")
 
     override suspend fun open(context: DocumentContext, file: FilePath): EditorDocument {
-        val bytes = context.files.read(file)
+        val srcPath = java.nio.file.Path.of(file.text)
+        val bytes = if (file.extension.equals("3mf", ignoreCase = true) && java.nio.file.Files.isRegularFile(srcPath)) {
+            ByteArray(0)
+        } else {
+            context.files.read(file)
+        }
         val doc = Ditto3dDocument(
             context = context,
             initialFile = file,
             isUntitled = false,
         )
-        doc.loadBytesSync(file.extension, file.nameWithoutExtension, bytes, sourcePath = java.nio.file.Path.of(file.text))
+        doc.loadBytesSync(file.extension, file.nameWithoutExtension, bytes, sourcePath = srcPath)
         return doc
     }
 

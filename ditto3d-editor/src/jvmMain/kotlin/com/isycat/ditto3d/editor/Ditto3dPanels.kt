@@ -141,7 +141,7 @@ private fun HierarchyAddButton(doc: Ditto3dDocument) {
                         doc.actions.addPrimitive("grid")
                     },
                     MenuItem.SEPARATOR,
-                    MenuItem("Import File (3MF, STL, OBJ, FBX, GLB, USD)...", icon = Icons.Directory) {
+                    MenuItem("Import File (glTF, USD, FBX, OBJ, 3MF, STL)...", icon = Icons.Directory) {
                         doc.actions.importMeshFile()
                     },
                 ),

@@ -556,7 +556,7 @@ class DittoSceneInterchange internal constructor(private val scene: DittoScene) 
         outSkelBuf.set(ValueLayout.ADDRESS, 0L, MemorySegment.NULL)
         when (extension.lowercase().trimStart('.')) {
             "fbx" -> scene.native.dmIoImportFbxAuto.invokeExact(scene.scenePtr, seg, bytes.size.toLong(), outSkelBuf) as Long
-            "glb", "gltf", "d3d" -> scene.native.dmIoImportGlbScene.invokeExact(
+            "glb", "gltf", "ditto3d" -> scene.native.dmIoImportGlbScene.invokeExact(
                 scene.scenePtr,
                 seg,
                 bytes.size.toLong(),
