@@ -184,6 +184,53 @@ class Ditto3dRound5FixesTest {
     }
 
     @Test
+    fun subSelectionCountsMatchSelectedVerticesAndFaces() {
+        DittoScene.open().use { scene ->
+            val id = scene.primitives.createCube(size = 2.0f)
+            scene.setMode(id, com.isycat.ditto3d.kernel.MeshMode.Edit)
+            scene.edit.setSelected(id, com.isycat.ditto3d.kernel.SelectionDomain.Vertex, 0, true)
+            scene.edit.setSelected(id, com.isycat.ditto3d.kernel.SelectionDomain.Vertex, 3, true)
+            scene.edit.setSelected(id, com.isycat.ditto3d.kernel.SelectionDomain.Face, 1, true)
+            val counts = countSubSelection(scene.views.syncEditOverlay(id))
+            assertEquals(2, counts.vertices)
+            assertEquals(1, counts.faces)
+        }
+    }
+
+    @Test
+    fun elevateSelectedPreventsOverlappingUnselectedMeshPokeThrough() {
+        DittoScene.open().use { scene ->
+            val bgId = scene.primitives.createUvSphere()
+            val fgId = scene.primitives.createUvSphere()
+            val bgSrv = scene.surface.syncSurfaceRenderView(bgId)
+            val fgSrv = scene.surface.syncSurfaceRenderView(fgId)
+            val redTex = Texture2D(16, 16, IntArray(256) { 0xFFFF_2020.toInt() })
+            val blueTex = Texture2D(16, 16, IntArray(256) { 0xFF20_20FF.toInt() })
+            GpuViewportRenderer().use { gpu ->
+                val px = gpu.renderToImageBitmap(
+                    ViewportRenderRequest(
+                        width = 160,
+                        height = 160,
+                        camera = OrbitCamera(target = Vec3.ZERO, distance = 2.8f, yawRad = 0f, pitchRad = 0f),
+                        meshes = listOf(
+                            RenderMeshInput(bgId, bgSrv, selected = false, materialTextures = listOf(PbrTextureSet(baseColor = blueTex))),
+                            RenderMeshInput(fgId, fgSrv, selected = true, materialTextures = listOf(PbrTextureSet(baseColor = redTex))),
+                        ),
+                        shading = ShadingMode.StudioPbr,
+                        showGrid = false,
+                        elevateSelected = true,
+                    ),
+                ).toPixelMap()
+                val c = px[80, 80]
+                assertTrue(
+                    c.red > c.blue * 2f,
+                    "Elevated active mesh must render cleanly above overlapping inactive mesh (r=${c.red}, b=${c.blue})",
+                )
+            }
+        }
+    }
+
+    @Test
     fun viewportPrefsShowFpsDefaultsOnAndToggles() {
         val prefs = com.isycat.ditto3d.core.ViewportPreferencesState()
         assertTrue(prefs.showFps)

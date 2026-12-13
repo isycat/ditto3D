@@ -19,6 +19,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -115,19 +116,21 @@ internal fun BoxScope.PanelDockOverlay(dock: PanelDockState, panels: List<Dockab
         )
     }
     for (spec in floatingPanels) {
-        val p = dock.placement(spec.key)
-        val pos = p.floatingAt ?: Offset.Zero
-        val panelZ = if (spec.key == draggedKey) DRAG_Z else FLOAT_Z
-        DraggableDockPanel(
-            dock = dock,
-            spec = spec,
-            placement = p,
-            rootSize = rootSize,
-            modifier = Modifier
-                .zIndex(panelZ)
-                .offset { IntOffset(pos.x.roundToInt(), pos.y.roundToInt()) }
-                .then(if (p.collapsed) Modifier else Modifier.heightIn(max = MAX_FLOAT_HEIGHT)),
-        )
+        key(spec.key) {
+            val p = dock.placement(spec.key)
+            val pos = p.floatingAt ?: Offset.Zero
+            val panelZ = if (spec.key == draggedKey) DRAG_Z else FLOAT_Z
+            DraggableDockPanel(
+                dock = dock,
+                spec = spec,
+                placement = p,
+                rootSize = rootSize,
+                modifier = Modifier
+                    .zIndex(panelZ)
+                    .offset { IntOffset(pos.x.roundToInt(), pos.y.roundToInt()) }
+                    .then(if (p.collapsed) Modifier else Modifier.heightIn(max = MAX_FLOAT_HEIGHT)),
+            )
+        }
     }
     dock.dragPreview?.let { preview ->
         DockDropZoneOverlay(preview = preview, rootSize = rootSize)
@@ -139,9 +142,11 @@ private fun DockedSideColumn(dock: PanelDockState, panels: List<DockablePanelSpe
     val unifiedWidth = panels.maxOf { dock.placement(it.key).width }
     Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(FLOATING_PANEL_GAP)) {
         for (spec in panels) {
-            val p = dock.placement(spec.key).copy(width = unifiedWidth)
-            val panelMod = if (p.collapsed) Modifier else Modifier.weight(1f)
-            DraggableDockPanel(dock = dock, spec = spec, placement = p, rootSize = rootSize, modifier = panelMod)
+            key(spec.key) {
+                val p = dock.placement(spec.key).copy(width = unifiedWidth)
+                val panelMod = if (p.collapsed) Modifier else Modifier.weight(1f)
+                DraggableDockPanel(dock = dock, spec = spec, placement = p, rootSize = rootSize, modifier = panelMod)
+            }
         }
     }
 }

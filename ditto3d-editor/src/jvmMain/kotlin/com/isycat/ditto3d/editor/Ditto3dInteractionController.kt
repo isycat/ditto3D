@@ -28,6 +28,7 @@ import com.isycat.ditto3d.kernel.SelectionOp
 import com.isycat.ditto3d.kernel.TopologyRakeParams
 import com.isycat.ditto3d.kernel.selectCircleNdc
 import com.isycat.ditto3d.kernel.selectLassoNdc
+import com.isycat.ditto3d.kernel.selectShortestPath
 import com.isycat.ditto3d.kernel.strokeCount
 import com.isycat.ditto3d.kernel.topologyRake
 import com.isycat.ditto3d.viewport.SculptCursorState
@@ -52,7 +53,12 @@ internal data class BoxSelectRect(
 
 internal data class CircleSelectSpec(val normX: Float, val normY: Float, val radiusNdc: Float, val shift: Boolean, val ctrl: Boolean)
 
-private data class SubPickSpec(val meshId: Long, val domain: SelectionDomain, val label: String, val additive: Boolean)
+internal data class SubPickAnchor(val meshId: Long, val domain: SelectionDomain, val index: Int) {
+    fun canChainTo(meshId: Long, domain: SelectionDomain, idx: Int): Boolean =
+        this.meshId == meshId && this.domain == domain && this.index != idx
+}
+
+private data class SubPickSpec(val meshId: Long, val domain: SelectionDomain, val shift: Boolean, val ctrl: Boolean)
 
 private data class PendingStrokeStep(
     val normX: Float,
@@ -123,6 +129,10 @@ internal class Ditto3dInteractionController(internal val doc: Ditto3dDocument) {
     private val pendingHover = java.util.concurrent.atomic.AtomicReference<Pair<Float, Float>?>(null)
 
     @Volatile private var warmHoverBvhKey: Long = Long.MIN_VALUE
+
+    @Volatile internal var lastSubPickAnchor: SubPickAnchor? = null
+
+    @Volatile internal var lastObjectPickAnchor: Long? = null
 
     fun clearHoverCursor() {
         hoverGen.incrementAndGet()
@@ -313,11 +323,11 @@ internal class Ditto3dInteractionController(internal val doc: Ditto3dDocument) {
         }
     }
 
-    fun onPrimaryClick(normX: Float, normY: Float, additive: Boolean) {
+    fun onPrimaryClick(normX: Float, normY: Float, shift: Boolean, ctrl: Boolean) {
         if (doc.state.macroMode == MacroMode.Uv) {
             val activeId = doc.state.activeObjectId ?: return
             val uvCtx = doc.state.editContext.takeIf(::isSubElementCtx) ?: EditContext.Face
-            pickSubElement(doc, SubPickRequest(activeId, uvCtx, normX, normY, additive))
+            pickSubElement(this, SubPickRequest(activeId, uvCtx, normX, normY, shift, ctrl))
             return
         }
         if (doc.state.macroMode != MacroMode.Model) return
@@ -325,10 +335,10 @@ internal class Ditto3dInteractionController(internal val doc: Ditto3dDocument) {
         val editCtx = doc.state.editContext
         val activeId = doc.state.activeObjectId
         if (doc.state.toolMode == ModelToolMode.MeshEdit && activeId != null && isSubElementCtx(editCtx)) {
-            pickSubElement(doc, SubPickRequest(activeId, editCtx, normX, normY, additive))
+            pickSubElement(this, SubPickRequest(activeId, editCtx, normX, normY, shift, ctrl))
             return
         }
-        pickObjectByRay(doc, normX, normY, additive)
+        pickObjectByRay(this, normX, normY, shift, ctrl)
     }
 
     private fun editableBrushMeshIds(): Set<Long> = doc.state.selectedIds.filterTo(HashSet()) { id ->
@@ -862,7 +872,8 @@ private fun refineSculptRegion(scene: DittoScene, meshId: Long, spec: DyntopoRef
     }
 }
 
-private fun pickObjectByRay(doc: Ditto3dDocument, normX: Float, normY: Float, additive: Boolean) {
+private fun pickObjectByRay(controller: Ditto3dInteractionController, normX: Float, normY: Float, shift: Boolean, ctrl: Boolean) {
+    val doc = controller.doc
     val ray = doc.camera.screenRay(normX, normY, doc.viewportAspect())
     doc.context.scope.launch {
         val hit = doc.actor.runOnKernel { scene ->
@@ -871,15 +882,47 @@ private fun pickObjectByRay(doc: Ditto3dDocument, normX: Float, normY: Float, ad
             )
         }
         if (hit != null && hit.meshId in doc.state.objectsById) {
-            if (additive && hit.meshId in doc.state.selectedIds) {
-                doc.state = doc.state.withSelection(doc.state.selectedIds - hit.meshId)
+            applyObjectPick(controller, hit.meshId, shift, ctrl)
+        } else if (!shift && !ctrl) {
+            controller.lastObjectPickAnchor = null
+            doc.state = doc.state.withSelection(emptySet())
+            doc.navigation.recordCurrent()
+            doc.requestRender()
+        }
+    }
+}
+
+private fun applyObjectPick(controller: Ditto3dInteractionController, hitId: Long, shift: Boolean, ctrl: Boolean) {
+    val doc = controller.doc
+    when {
+        ctrl -> {
+            if (hitId in doc.state.selectedIds) {
+                doc.state = doc.state.withSelection(doc.state.selectedIds - hitId)
+                doc.navigation.recordCurrent()
                 doc.requestRender()
             } else {
-                doc.actions.selectObject(hit.meshId, additive = additive)
+                controller.lastObjectPickAnchor = hitId
+                doc.actions.selectObject(hitId, additive = true)
             }
-        } else if (!additive) {
-            doc.state = doc.state.withSelection(emptySet())
+        }
+        shift -> {
+            val anchor = controller.lastObjectPickAnchor
+            val order = doc.state.order.filter { doc.state.objectById(it)?.visible == true }
+            val iA = anchor?.let(order::indexOf) ?: -1
+            val iB = order.indexOf(hitId)
+            val range = if (iA >= 0 && iB >= 0) {
+                order.subList(min(iA, iB), max(iA, iB) + 1).toSet()
+            } else {
+                setOf(hitId)
+            }
+            controller.lastObjectPickAnchor = hitId
+            doc.state = doc.state.withSelection(doc.state.selectedIds + range, activeId = hitId)
+            doc.navigation.recordCurrent()
             doc.requestRender()
+        }
+        else -> {
+            controller.lastObjectPickAnchor = hitId
+            doc.actions.selectObject(hitId, additive = false)
         }
     }
 }
@@ -891,22 +934,55 @@ private fun isSelectionBitSet(words: MemorySegment, wordCount: Int, idx: Int): B
     return (word and (1L shl (idx and WORD_MASK))) != 0L
 }
 
-private fun toggleSubPick(scene: DittoScene, spec: SubPickSpec, find: () -> Pair<Int, Boolean>) {
+private fun applySubPick(controller: Ditto3dInteractionController, scene: DittoScene, spec: SubPickSpec, find: () -> Pair<Int, Boolean>) {
     val (idx, wasSelected) = find()
-    if (!spec.additive) {
-        // Void click or fresh pick clears all three sub-element domains so stale edges/verts never linger across domain switches.
+    val keepExisting = spec.ctrl || spec.shift
+    if (!keepExisting) {
+        // Plain click clears all three sub-element domains so stale edges/verts never linger across domain switches.
         scene.edit.clearSelection(spec.meshId, SelectionDomain.Vertex)
         scene.edit.clearSelection(spec.meshId, SelectionDomain.Edge)
         scene.edit.clearSelection(spec.meshId, SelectionDomain.Face)
     }
-    if (idx < 0) return
-    val selectNow = if (spec.additive) !wasSelected else true
-    scene.edit.setSelected(spec.meshId, spec.domain, idx, selectNow)
+    if (idx < 0) {
+        if (!keepExisting) controller.lastSubPickAnchor = null
+        return
+    }
+    when {
+        spec.ctrl -> {
+            val selectNow = !wasSelected
+            scene.edit.setSelected(spec.meshId, spec.domain, idx, selectNow)
+            if (selectNow) controller.lastSubPickAnchor = SubPickAnchor(spec.meshId, spec.domain, idx)
+        }
+        spec.shift -> {
+            val anchor = controller.lastSubPickAnchor
+            val chained = if (anchor != null && anchor.canChainTo(spec.meshId, spec.domain, idx)) {
+                scene.edit.selectShortestPath(spec.meshId, spec.domain, anchor.index, idx)
+            } else {
+                0
+            }
+            if (chained <= 0) {
+                scene.edit.setSelected(spec.meshId, spec.domain, idx, true)
+            }
+            controller.lastSubPickAnchor = SubPickAnchor(spec.meshId, spec.domain, idx)
+        }
+        else -> {
+            scene.edit.setSelected(spec.meshId, spec.domain, idx, true)
+            controller.lastSubPickAnchor = SubPickAnchor(spec.meshId, spec.domain, idx)
+        }
+    }
 }
 
-private data class SubPickRequest(val meshId: Long, val ctx: EditContext, val normX: Float, val normY: Float, val additive: Boolean)
+private data class SubPickRequest(
+    val meshId: Long,
+    val ctx: EditContext,
+    val normX: Float,
+    val normY: Float,
+    val shift: Boolean,
+    val ctrl: Boolean,
+)
 
-private fun pickSubElement(doc: Ditto3dDocument, req: SubPickRequest) {
+private fun pickSubElement(controller: Ditto3dInteractionController, req: SubPickRequest) {
+    val doc = controller.doc
     val cam = doc.camera
     val aspect = doc.viewportAspect()
     val ndcX = req.normX * 2f - 1f
@@ -918,17 +994,21 @@ private fun pickSubElement(doc: Ditto3dDocument, req: SubPickRequest) {
             scene.setMode(req.meshId, MeshMode.Edit)
             val ov = scene.views.syncEditOverlay(req.meshId)
             when (req.ctx) {
-                EditContext.Vertex -> toggleSubPick(scene, SubPickSpec(req.meshId, SelectionDomain.Vertex, "Vertex", req.additive)) {
+                EditContext.Vertex -> applySubPick(
+                    controller,
+                    scene,
+                    SubPickSpec(req.meshId, SelectionDomain.Vertex, req.shift, req.ctrl),
+                ) {
                     val idx = scene.surface.pickElementNdc(req.meshId, vp, ndcX, ndcY, PICK_NDC_DIST, edge = false)
                     idx to (idx >= 0 && isSelectionBitSet(ov.selection.vertSelectWords, ov.selection.vertSelectWordCount, idx))
                 }
-                EditContext.Edge -> toggleSubPick(scene, SubPickSpec(req.meshId, SelectionDomain.Edge, "Edge", req.additive)) {
+                EditContext.Edge -> applySubPick(controller, scene, SubPickSpec(req.meshId, SelectionDomain.Edge, req.shift, req.ctrl)) {
                     val idx = scene.surface.pickElementNdc(req.meshId, vp, ndcX, ndcY, PICK_NDC_DIST, edge = true)
                     val already = idx in 0 until ov.edges.edgeCount &&
                         (ov.edges.edgeFlags.get(ValueLayout.JAVA_BYTE, idx.toLong()).toInt() and 1) != 0
                     idx to already
                 }
-                EditContext.Face -> toggleSubPick(scene, SubPickSpec(req.meshId, SelectionDomain.Face, "Face", req.additive)) {
+                EditContext.Face -> applySubPick(controller, scene, SubPickSpec(req.meshId, SelectionDomain.Face, req.shift, req.ctrl)) {
                     val hit = scene.views.raycastScene(
                         RayQuery(ray.origin.x, ray.origin.y, ray.origin.z, ray.direction.x, ray.direction.y, ray.direction.z),
                     )
@@ -938,6 +1018,7 @@ private fun pickSubElement(doc: Ditto3dDocument, req: SubPickRequest) {
                 else -> Unit
             }
         }
+        if (doc.state.macroMode == MacroMode.Uv) doc.studio.refreshUvPreview()
         doc.requestRender()
     }
 }
@@ -945,6 +1026,13 @@ private fun pickSubElement(doc: Ditto3dDocument, req: SubPickRequest) {
 private const val MIN_BRUSH_STRENGTH = 0.05f
 private const val MIN_LASSO_FLOATS = 6
 private const val MIN_POLY_VERTS = 3
+
+internal fun Ditto3dInteractionController.clearSubPickAnchor() {
+    lastSubPickAnchor = null
+}
+
+internal fun Ditto3dInteractionController.selectObjectWithModifiers(id: Long, shift: Boolean, ctrl: Boolean) =
+    applyObjectPick(this, id, shift, ctrl)
 
 internal fun Ditto3dInteractionController.boxSelect(rect: BoxSelectRect) = performBoxSelect(doc, rect)
 
@@ -965,17 +1053,20 @@ private fun performBoxSelect(doc: Ditto3dDocument, rect: BoxSelectRect) {
     } else {
         doc.state.editContext
     }
-    val activeId = doc.state.activeObjectId
-    if (activeId != null && isSubElementCtx(editCtx)) {
+    val selectedMeshes = doc.state.selectedIds.ifEmpty { listOfNotNull(doc.state.activeObjectId) }
+    if (selectedMeshes.isNotEmpty() && isSubElementCtx(editCtx)) {
         val domain = domainForEditCtx(editCtx)
         val vp = doc.camera.viewProjectionMatrix(doc.viewportAspect())
         val xray = doc.state.viewportPrefs.xraySelection || doc.state.viewportPrefs.shading == ShadingMode.XRay
         val query = BoxSelectQuery(vp, domain, minNx * 2f - 1f, 1f - maxNy * 2f, maxNx * 2f - 1f, 1f - minNy * 2f, op, xray)
         doc.context.scope.launch {
             doc.actor.runOnKernel { scene ->
-                scene.setMode(activeId, MeshMode.Edit)
-                scene.edit.selectBoxNdc(activeId, query)
+                for (id in selectedMeshes) {
+                    scene.setMode(id, MeshMode.Edit)
+                    scene.edit.selectBoxNdc(id, query)
+                }
             }
+            if (doc.state.macroMode == MacroMode.Uv) doc.studio.refreshUvPreview()
             doc.requestRender()
         }
         return
@@ -987,19 +1078,21 @@ private fun performCircleSelect(doc: Ditto3dDocument, spec: CircleSelectSpec) {
     if (doc.state.macroMode != MacroMode.Model) return
     val op = if (spec.ctrl) SelectionOp.Subtract else SelectionOp.Add
     val editCtx = doc.state.editContext
-    val activeId = doc.state.activeObjectId
+    val selectedMeshes = doc.state.selectedIds.ifEmpty { listOfNotNull(doc.state.activeObjectId) }
     val aspect = doc.viewportAspect()
     val cx = spec.normX * 2f - 1f
     val cy = 1f - spec.normY * 2f
-    if (activeId != null && isSubElementCtx(editCtx)) {
+    if (selectedMeshes.isNotEmpty() && isSubElementCtx(editCtx)) {
         val domain = domainForEditCtx(editCtx)
         val vp = doc.camera.viewProjectionMatrix(aspect)
         val xray = doc.state.viewportPrefs.xraySelection || doc.state.viewportPrefs.shading == ShadingMode.XRay
         val query = CircleSelectQuery(vp, domain, cx, cy, spec.radiusNdc, aspect, op, xray)
         doc.context.scope.launch {
             doc.actor.runOnKernel { scene ->
-                scene.setMode(activeId, MeshMode.Edit)
-                scene.edit.selectCircleNdc(activeId, query)
+                for (id in selectedMeshes) {
+                    scene.setMode(id, MeshMode.Edit)
+                    scene.edit.selectCircleNdc(id, query)
+                }
             }
             doc.requestRender()
         }
@@ -1024,16 +1117,18 @@ private fun performLassoSelect(doc: Ditto3dDocument, polyNormXY: FloatArray, shi
         i += 2
     }
     val editCtx = doc.state.editContext
-    val activeId = doc.state.activeObjectId
-    if (activeId != null && isSubElementCtx(editCtx)) {
+    val selectedMeshes = doc.state.selectedIds.ifEmpty { listOfNotNull(doc.state.activeObjectId) }
+    if (selectedMeshes.isNotEmpty() && isSubElementCtx(editCtx)) {
         val domain = domainForEditCtx(editCtx)
         val vp = doc.camera.viewProjectionMatrix(doc.viewportAspect())
         val xray = doc.state.viewportPrefs.xraySelection || doc.state.viewportPrefs.shading == ShadingMode.XRay
         val query = LassoSelectQuery(vp, domain, polyNdc, op, xray)
         doc.context.scope.launch {
             doc.actor.runOnKernel { scene ->
-                scene.setMode(activeId, MeshMode.Edit)
-                scene.edit.selectLassoNdc(activeId, query)
+                for (id in selectedMeshes) {
+                    scene.setMode(id, MeshMode.Edit)
+                    scene.edit.selectLassoNdc(id, query)
+                }
             }
             doc.requestRender()
         }
@@ -1080,6 +1175,7 @@ private fun selectObjectsByScreenPredicate(doc: Ditto3dDocument, op: SelectionOp
         SelectionOp.Subtract -> doc.state.selectedIds - hitIds
     }
     doc.state = doc.state.withSelection(next)
+    doc.navigation.recordCurrent()
     doc.requestRender()
 }
 

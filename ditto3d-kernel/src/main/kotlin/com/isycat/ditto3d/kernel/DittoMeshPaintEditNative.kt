@@ -61,6 +61,49 @@ class DittoMeshPaintEditNative internal constructor(private val linker: Linker, 
             ValueLayout.JAVA_INT,
         ),
     )
+    val dmSelectConvert: MethodHandle = downcall(
+        "dm_select_convert",
+        FunctionDescriptor.of(
+            ValueLayout.JAVA_INT,
+            ValueLayout.ADDRESS,
+            ValueLayout.JAVA_LONG,
+            ValueLayout.JAVA_INT,
+            ValueLayout.JAVA_INT,
+            ValueLayout.JAVA_INT,
+        ),
+    )
+    val dmEditSelectShortestPath: MethodHandle = downcall(
+        "dm_edit_select_shortest_path",
+        FunctionDescriptor.of(
+            ValueLayout.JAVA_INT,
+            ValueLayout.ADDRESS,
+            ValueLayout.JAVA_LONG,
+            ValueLayout.JAVA_INT,
+            ValueLayout.JAVA_INT,
+        ),
+    )
+    val dmSelectShortestPathEdge: MethodHandle = downcall(
+        "dm_select_shortest_path_edge",
+        FunctionDescriptor.of(
+            ValueLayout.JAVA_INT,
+            ValueLayout.ADDRESS,
+            ValueLayout.JAVA_LONG,
+            ValueLayout.JAVA_INT,
+            ValueLayout.JAVA_INT,
+            ValueLayout.JAVA_INT,
+        ),
+    )
+    val dmSelectShortestPathFace: MethodHandle = downcall(
+        "dm_select_shortest_path_face",
+        FunctionDescriptor.of(
+            ValueLayout.JAVA_INT,
+            ValueLayout.ADDRESS,
+            ValueLayout.JAVA_LONG,
+            ValueLayout.JAVA_INT,
+            ValueLayout.JAVA_INT,
+            ValueLayout.JAVA_INT,
+        ),
+    )
 
     // Sculpt dyntopo flood fill, fairing & masks
     val dmSculptDyntopoFloodFill: MethodHandle = downcall(

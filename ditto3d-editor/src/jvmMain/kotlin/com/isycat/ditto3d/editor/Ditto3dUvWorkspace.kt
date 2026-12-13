@@ -276,7 +276,11 @@ internal fun UvInspectorSections(doc: Ditto3dDocument) {
             DpiMatchedSlider(
                 value = prefs.udimTiles.toFloat(),
                 range = 1.0..4.0,
-                onChange = { v -> doc.studio.updateUvPrefs { it.copy(udimTiles = v.toInt().coerceIn(1, 4)) } },
+                onChange = { v ->
+                    val nextTiles = v.toInt().coerceIn(1, 4)
+                    doc.studio.updateUvPrefs { it.copy(udimTiles = nextTiles) }
+                    doc.studio.syncPaintUdimGrid()
+                },
                 modifier = Modifier.weight(1f),
                 decimals = 0,
             )
@@ -297,6 +301,15 @@ internal fun Ditto3dStudioActions.updateUvPrefs(transform: (UvPreferencesState) 
     doc.state = doc.state.copy(uvPrefs = transform(doc.state.uvPrefs))
 }
 
+internal fun Ditto3dStudioActions.syncPaintUdimGrid() {
+    val id = doc.state.activeObjectId ?: return
+    doc.context.scope.launch {
+        val tex = doc.actor.runOnKernel { scene -> doc.paint.syncAfterUvChangeSync(scene, id) }
+        if (tex != null) doc.attachMeshTexture(id, tex)
+        doc.requestRender()
+    }
+}
+
 internal fun Ditto3dStudioActions.selectUvIslandAt(u: Float, v: Float, additive: Boolean) {
     val id = doc.state.activeObjectId ?: return
     doc.context.scope.launch {
@@ -305,6 +318,7 @@ internal fun Ditto3dStudioActions.selectUvIslandAt(u: Float, v: Float, additive:
             scene.surface.syncUvOverlay(id).toSnapshot()
         }
         doc.uvOverlaySnapshot = snap
+        doc.requestRender()
     }
 }
 
@@ -316,6 +330,7 @@ internal fun Ditto3dStudioActions.selectUvBox(minU: Float, minV: Float, maxU: Fl
             scene.surface.syncUvOverlay(id).toSnapshot()
         }
         doc.uvOverlaySnapshot = snap
+        doc.requestRender()
     }
 }
 
@@ -333,7 +348,11 @@ internal fun Ditto3dStudioActions.transformSelectedUvs(step: UvTransformStep) {
 
 internal fun Ditto3dStudioActions.finishUvTransform() {
     val id = doc.state.activeObjectId ?: return
-    doc.actions.recordKernelUndo(Ditto3dStrings.uvTransform(), id)
-    refreshUvPreview()
-    doc.requestRender()
+    doc.context.scope.launch {
+        val tex = doc.actor.runOnKernel { scene -> doc.paint.syncAfterUvChangeSync(scene, id) }
+        if (tex != null) doc.attachMeshTexture(id, tex)
+        doc.actions.recordKernelUndo(Ditto3dStrings.uvTransform(), id)
+        refreshUvPreview()
+        doc.requestRender()
+    }
 }

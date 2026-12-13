@@ -88,7 +88,7 @@ private val UV_CHECKER_B = Color(0xFF2B2A3E)
 private val UV_GRID_MINOR = Color(0xFF312F46)
 private val UV_GRID_MAJOR = Color(0xFF494668)
 private val UV_EDGE_COLOR = Color(0xFF9C95C9)
-private val UV_SELECTED_EDGE_COLOR = Color(0xFFF6C56B)
+private val UV_SELECTED_EDGE_COLOR = Color(0xFFFF38D6)
 private val UV_SEAM_EDGE_COLOR = Color(0xFFEA5455)
 private val UV_MARQUEE_FILL = Color(0x30BCB1F1)
 private val UV_MARQUEE_BORDER = Color(0xFFBCB1F1)
@@ -187,12 +187,12 @@ fun UvEditorCanvas(
                         transformUndoSent = false
                     }
                 },
-                onPrimaryClick = { x, y, shift ->
+                onPrimaryClick = { x, y, shift, ctrl ->
                     contextMenuPos = null
                     marqueeStart = null
                     marqueeEnd = null
                     val uv = screenToUv(x, y)
-                    interactions.onClickSelect(uv.x, uv.y, shift)
+                    interactions.onClickSelect(uv.x, uv.y, shift || ctrl)
                 },
                 onSecondaryClick = { x, y ->
                     if (contextMenuItems != null) {
@@ -274,7 +274,7 @@ fun UvEditorCanvas(
     ) {
         Canvas(Modifier.fillMaxSize()) {
             val sc = effectiveScale()
-            val tiles = max(udimTiles.coerceAtLeast(1), texUdimCols.coerceAtLeast(1))
+            val tiles = udimTiles.coerceAtLeast(1)
             val ox = originX(sc)
             val oy = originY(sc)
             val cols = texUdimCols.coerceAtLeast(1)

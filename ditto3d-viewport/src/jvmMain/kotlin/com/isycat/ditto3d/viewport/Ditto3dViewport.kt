@@ -111,6 +111,7 @@ fun Ditto3dViewport(
     gizmoMode: GizmoMode = GizmoMode.Select,
     gizmoOrigin: Vec3? = null,
     gizmoLitPart: GizmoPartId? = null,
+    gizmoRotatePreview: GizmoRotatePreview? = null,
     viewMenu: ViewMenuActions? = null,
     contextMenuItems: (() -> List<MenuItem>)? = null,
     hudInsets: ViewportHudInsets = ViewportHudInsets(),
@@ -172,9 +173,9 @@ fun Ditto3dViewport(
                 .then(if (hideOsPointer) Modifier.pointerHoverIcon(INVISIBLE_CURSOR_ICON) else Modifier)
                 .viewportPointerSteps(
                     onStep = stepHandler,
-                    onPrimaryClick = { px, py, shift ->
+                    onPrimaryClick = { px, py, shift, ctrl ->
                         contextMenuPos = null
-                        interactions.onPrimaryPick(px * invW, py * invH, shift)
+                        interactions.onPrimaryPick(px * invW, py * invH, shift, ctrl)
                     },
                     onSecondaryClick = { px, py ->
                         interactions.onSecondaryClick(px, py)
@@ -246,6 +247,7 @@ fun Ditto3dViewport(
                 origin = gizmoOrigin,
                 cameraProvider = latestCameraProvider,
                 litPart = gizmoLitPart,
+                rotatePreview = gizmoRotatePreview,
                 modifier = Modifier.fillMaxSize(),
             )
 

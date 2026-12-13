@@ -77,7 +77,10 @@ internal class Ditto3dPaintController(internal val doc: Ditto3dDocument) {
             }
         }
         return stacks.getOrPut(meshId) {
-            val (cols, rows) = scene.detectUdimGrid(meshId)
+            val allowedCols = doc.state.uvPrefs.udimTiles.coerceAtLeast(1)
+            val (detectedCols, _) = scene.detectUdimGrid(meshId)
+            val cols = detectedCols.coerceIn(1, allowedCols)
+            val rows = 1
             val baseRes = doc.state.paintBrush.textureResolution.coerceIn(MIN_TILE_RES, MAX_TILE_RES)
             val tileRes = if (cols * rows > LARGE_UDIM_THRESHOLD) baseRes.coerceAtMost(LARGE_UDIM_TILE_RES) else baseRes
             val stack = scene.studio.createMaterialStackUdim(tileRes, tileRes, cols, rows)

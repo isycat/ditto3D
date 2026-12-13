@@ -188,16 +188,6 @@ private fun MeshEditActionButtons(doc: Ditto3dDocument) {
         },
     )
     BarIcon(
-        Icons.Eye,
-        "Select Through (X-Ray Selection)",
-        selected = doc.state.viewportPrefs.xraySelection,
-    ) {
-        val next = !doc.state.viewportPrefs.xraySelection
-        doc.state = doc.state.copy(viewportPrefs = doc.state.viewportPrefs.copy(xraySelection = next))
-        doc.announce(if (next) "Select Through: ON" else "Select Through: OFF")
-        doc.requestRender()
-    }
-    BarIcon(
         Icons.Move,
         doc.tipWithShortcut(Ditto3dStrings.toolMove(), Ditto3dKeys.toolMove),
         selected = doc.state.gizmoMode == GizmoMode.Move,
@@ -227,17 +217,20 @@ private fun MeshEditActionButtons(doc: Ditto3dDocument) {
     BarIcon(
         Ditto3dActionIcons.domainVertex,
         doc.tipWithShortcut(Ditto3dStrings.editDomainVertex(), Ditto3dKeys.domainVertex),
-        selected = doc.state.editContext == EditContext.Vertex,
+        selected = hasSelection && doc.state.editContext == EditContext.Vertex,
+        enabled = hasSelection,
     ) { doc.view.setEditContext(EditContext.Vertex) }
     BarIcon(
         Ditto3dActionIcons.domainEdge,
         doc.tipWithShortcut(Ditto3dStrings.editDomainEdge(), Ditto3dKeys.domainEdge),
-        selected = doc.state.editContext == EditContext.Edge,
+        selected = hasSelection && doc.state.editContext == EditContext.Edge,
+        enabled = hasSelection,
     ) { doc.view.setEditContext(EditContext.Edge) }
     BarIcon(
         Ditto3dActionIcons.domainFace,
         doc.tipWithShortcut(Ditto3dStrings.editDomainFace(), Ditto3dKeys.domainFace),
-        selected = doc.state.editContext == EditContext.Face,
+        selected = hasSelection && doc.state.editContext == EditContext.Face,
+        enabled = hasSelection,
     ) { doc.view.setEditContext(EditContext.Face) }
     BarDivider()
     BarIcon(

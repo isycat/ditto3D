@@ -1,7 +1,6 @@
 package com.isycat.ditto3d.editor
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.hoverable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -40,6 +39,7 @@ import com.isycat.ditto3d.viewport.DittoNumberField
 import com.isycat.ditto3d.viewport.DittoSliderField
 import com.isycat.ditto3d.viewport.HintedScrollColumn
 import com.isycat.ditto3d.viewport.TippedFieldRow
+import com.isycat.ditto3d.viewport.onModifiedPrimaryClick
 import com.isycat.ditto3d.viewport.onSecondaryClick
 import com.isycat.ditto3d.viewport.trackFocusedInput
 import toolkit.ui.Checkbox
@@ -169,10 +169,12 @@ private fun HierarchyObjectRow(doc: Ditto3dDocument, id: Long, name: String, sel
                 .background(bg)
                 .hoverable(hover.source)
                 .onSecondaryClick {
-                    doc.actions.selectObject(id)
+                    if (id !in doc.state.selectedIds) doc.actions.selectObject(id)
                     menuOpen = true
                 }
-                .clickable(hover.source, indication = null) { doc.actions.selectObject(id) }
+                .onModifiedPrimaryClick { shift, ctrl ->
+                    doc.interaction.selectObjectWithModifiers(id, shift = shift, ctrl = ctrl)
+                }
                 .padding(start = 10.dp, end = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {

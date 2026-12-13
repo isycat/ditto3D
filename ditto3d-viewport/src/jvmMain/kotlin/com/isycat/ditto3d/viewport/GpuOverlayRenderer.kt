@@ -10,14 +10,17 @@ import org.lwjgl.opengl.GL11.GL_FLOAT
 import org.lwjgl.opengl.GL11.GL_LINES
 import org.lwjgl.opengl.GL11.GL_ONE_MINUS_SRC_ALPHA
 import org.lwjgl.opengl.GL11.GL_POINTS
+import org.lwjgl.opengl.GL11.GL_POLYGON_OFFSET_FILL
 import org.lwjgl.opengl.GL11.GL_SRC_ALPHA
 import org.lwjgl.opengl.GL11.GL_TRIANGLES
 import org.lwjgl.opengl.GL11.glBlendFunc
 import org.lwjgl.opengl.GL11.glDepthMask
+import org.lwjgl.opengl.GL11.glDepthRange
 import org.lwjgl.opengl.GL11.glDisable
 import org.lwjgl.opengl.GL11.glDrawArrays
 import org.lwjgl.opengl.GL11.glEnable
 import org.lwjgl.opengl.GL11.glLineWidth
+import org.lwjgl.opengl.GL11.glPolygonOffset
 import org.lwjgl.opengl.GL15.GL_ARRAY_BUFFER
 import org.lwjgl.opengl.GL15.GL_DYNAMIC_DRAW
 import org.lwjgl.opengl.GL15.GL_STATIC_DRAW
@@ -125,7 +128,7 @@ internal class GpuOverlayRenderer {
             if (req.editContext == EditContext.Vertex) {
                 drawCachedIdleVertexPoints(req.meshes, req.editContext, ctx)
             }
-            drawCachedSelectedEdges(req.meshes, viewProj, syncLock)
+            drawCachedSelectedEdges(req.meshes, viewProj, syncLock, depthTest = cullBackfaces)
             drawCachedSelectedPoints(req.meshes, ctx)
         }
         val fg = GpuOverlayBatch.buildForeground(req.sculptCursor, req.symmetryOverlay)
@@ -232,13 +235,15 @@ internal class GpuOverlayRenderer {
     }
 
     private fun drawCachedIdleVertexPoints(meshes: List<RenderMeshInput>, editContext: EditContext, ctx: OverlayPassCtx) {
-        var key = CACHE_KEY_SEED
+        var key = CACHE_KEY_SEED * CACHE_KEY_PRIME + editContext.ordinal
         for (m in meshes) {
             if (!m.selected) continue
             val g = m.surfaceView.generations
+            val rv = m.overlayRenderView
             key = key * CACHE_KEY_PRIME + m.id
             key = key * CACHE_KEY_PRIME + g.geometry
             key = key * CACHE_KEY_PRIME + g.topology
+            key = key * CACHE_KEY_PRIME + (rv?.vertexCount ?: -1)
         }
         if (idlePointVao == 0) {
             idlePointVao = glGenVertexArrays()
@@ -265,11 +270,17 @@ internal class GpuOverlayRenderer {
         var key = CACHE_KEY_SEED
         for (m in meshes) {
             val g = m.surfaceView.generations
+            val ov = m.overlayView
+            val rv = m.overlayRenderView
             key = key * CACHE_KEY_PRIME + m.id
             key = key * CACHE_KEY_PRIME + g.geometry
             key = key * CACHE_KEY_PRIME + g.topology
             key = key * CACHE_KEY_PRIME + g.attribute
             key = key * CACHE_KEY_PRIME + m.triToFaceCount
+            key = key * CACHE_KEY_PRIME + (rv?.vertexCount ?: -1)
+            key = key * CACHE_KEY_PRIME + (ov?.edges?.edgeCount ?: -1)
+            key = key * CACHE_KEY_PRIME + (ov?.selection?.vertSelectWordCount ?: -1)
+            key = key * CACHE_KEY_PRIME + (ov?.selection?.faceSelectWordCount ?: -1)
         }
         return key
     }
@@ -293,10 +304,20 @@ internal class GpuOverlayRenderer {
             glBufferData(GL_ARRAY_BUFFER, verts, GL_STATIC_DRAW)
             selFacesCacheKey = key
         }
-        if (selFacesCount > 0) drawLineVao(selFacesVao, selFacesCount, viewProj, depthTest = true, mode = GL_TRIANGLES)
+        if (selFacesCount > 0) {
+            glEnable(GL_POLYGON_OFFSET_FILL)
+            glPolygonOffset(SEL_FACE_POLY_OFFSET, SEL_FACE_POLY_OFFSET)
+            drawLineVao(selFacesVao, selFacesCount, viewProj, depthTest = true, mode = GL_TRIANGLES)
+            glDisable(GL_POLYGON_OFFSET_FILL)
+        }
     }
 
-    private fun drawCachedSelectedEdges(meshes: List<RenderMeshInput>, viewProj: FloatArray, syncLock: ReentrantLock?) {
+    private fun drawCachedSelectedEdges(
+        meshes: List<RenderMeshInput>,
+        viewProj: FloatArray,
+        syncLock: ReentrantLock?,
+        depthTest: Boolean,
+    ) {
         val key = selectionCacheKey(meshes)
         if (selEdgesVao == 0) {
             selEdgesVao = glGenVertexArrays()
@@ -315,7 +336,11 @@ internal class GpuOverlayRenderer {
             glBufferData(GL_ARRAY_BUFFER, verts, GL_STATIC_DRAW)
             selEdgesCacheKey = key
         }
-        if (selEdgesCount > 0) drawLineVao(selEdgesVao, selEdgesCount, viewProj, depthTest = false, mode = GL_LINES)
+        if (selEdgesCount > 0) {
+            if (depthTest) glDepthRange(0.0, SEL_EDGE_DEPTH_FAR)
+            drawLineVao(selEdgesVao, selEdgesCount, viewProj, depthTest = depthTest, mode = GL_LINES, lineWidth = SEL_EDGE_LINE_WIDTH)
+            if (depthTest) glDepthRange(0.0, 1.0)
+        }
     }
 
     private fun drawCachedSelectedPoints(meshes: List<RenderMeshInput>, ctx: OverlayPassCtx) {
@@ -366,12 +391,19 @@ internal class GpuOverlayRenderer {
         drawLineVao(lineVao, count, viewProj, depthTest, mode)
     }
 
-    private fun drawLineVao(vao: Int, count: Int, viewProj: FloatArray, depthTest: Boolean, mode: Int) {
+    private fun drawLineVao(
+        vao: Int,
+        count: Int,
+        viewProj: FloatArray,
+        depthTest: Boolean,
+        mode: Int,
+        lineWidth: Float = OVERLAY_LINE_WIDTH,
+    ) {
         if (depthTest) glEnable(GL_DEPTH_TEST) else glDisable(GL_DEPTH_TEST)
         glDepthMask(false)
         glEnable(GL_BLEND)
         glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA)
-        if (mode == GL_LINES) glLineWidth(OVERLAY_LINE_WIDTH)
+        if (mode == GL_LINES) glLineWidth(lineWidth)
         glUseProgram(lineProg)
         glUniformMatrix4fv(lineViewProjLoc, false, viewProj)
         glBindVertexArray(vao)
@@ -440,5 +472,8 @@ internal class GpuOverlayRenderer {
         const val CACHE_KEY_SEED = 17L
         const val CACHE_KEY_PRIME = 31L
         const val OVERLAY_LINE_WIDTH = 1.25f
+        const val SEL_EDGE_LINE_WIDTH = 2.25f
+        const val SEL_FACE_POLY_OFFSET = -2f
+        const val SEL_EDGE_DEPTH_FAR = 0.9996
     }
 }

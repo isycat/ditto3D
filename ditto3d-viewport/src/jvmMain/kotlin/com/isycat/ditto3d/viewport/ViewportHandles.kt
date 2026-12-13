@@ -35,6 +35,9 @@ enum class GizmoPartId {
     Center,
 }
 
+/** Live angular sweep feedback drawn on the active Rotate ring while dragging. */
+data class GizmoRotatePreview(val part: GizmoPartId, val axis: Vec3, val startDir: Vec3, val angleRad: Float)
+
 /** Hit-test query bundle for [ViewportHandles.hitTest]. */
 data class GizmoHitQuery(
     val mode: GizmoMode,
@@ -209,7 +212,14 @@ object ViewportHandles {
     }
 
     @Composable
-    fun Overlay(mode: GizmoMode, origin: Vec3?, cameraProvider: () -> OrbitCamera, litPart: GizmoPartId?, modifier: Modifier = Modifier) {
+    fun Overlay(
+        mode: GizmoMode,
+        origin: Vec3?,
+        cameraProvider: () -> OrbitCamera,
+        litPart: GizmoPartId?,
+        modifier: Modifier = Modifier,
+        rotatePreview: GizmoRotatePreview? = null,
+    ) {
         if (mode == GizmoMode.Select || origin == null) return
         val colors = LocalColors.current
         Canvas(modifier.fillMaxSize()) {
@@ -217,7 +227,7 @@ object ViewportHandles {
             val frame = buildFrame(origin, cameraProvider(), size.width, size.height) ?: return@Canvas
             when (mode) {
                 GizmoMode.Move -> drawMoveGizmo(frame, litPart, colors)
-                GizmoMode.Rotate -> drawRotateGizmo(frame, litPart, colors)
+                GizmoMode.Rotate -> drawRotateGizmo(frame, litPart, colors, rotatePreview)
                 GizmoMode.Scale -> drawAxisArrows(frame, litPart, colors, cubeTip = true)
                 GizmoMode.Select -> Unit
             }
@@ -317,7 +327,12 @@ object ViewportHandles {
         drawPath(head, col)
     }
 
-    private fun DrawScope.drawRotateGizmo(frame: ScreenFrame, litPart: GizmoPartId?, colors: EditorColors) {
+    private fun DrawScope.drawRotateGizmo(
+        frame: ScreenFrame,
+        litPart: GizmoPartId?,
+        colors: EditorColors,
+        rotatePreview: GizmoRotatePreview? = null,
+    ) {
         val radius = frame.scale * RING_SCALE
         val rings = listOf(
             Triple(GizmoPartId.AxisX, Vec3.UNIT_Y to Vec3.UNIT_Z, colors.axisX),
@@ -336,6 +351,32 @@ object ViewportHandles {
             drawPath(path, Color.Black.copy(alpha = RING_OUTLINE_ALPHA), style = Stroke(RING_STROKE_PX + 2f))
             drawPath(path, col, style = Stroke(RING_STROKE_PX))
         }
+        if (rotatePreview != null) {
+            drawRotateSweep(frame, rotatePreview, radius)
+        }
+    }
+
+    private fun DrawScope.drawRotateSweep(frame: ScreenFrame, preview: GizmoRotatePreview, radius: Float) {
+        val axis = preview.axis.normalized()
+        val u = preview.startDir.normalized()
+        val v = axis.cross(u).normalized()
+        val startTip = frame.project(frame.origin + u * radius) ?: return
+        val curDir = u * cos(preview.angleRad) + v * sin(preview.angleRad)
+        val curTip = frame.project(frame.origin + curDir * radius) ?: return
+        val steps = (abs(preview.angleRad) / (PI.toFloat() / RING_SEGMENTS)).toInt().coerceIn(2, RING_SEGMENTS)
+        val wedge = Path().apply {
+            moveTo(frame.o2.x, frame.o2.y)
+            for (i in 0..steps) {
+                val a = preview.angleRad * (i.toFloat() / steps.toFloat())
+                val p = frame.project(frame.origin + (u * cos(a) + v * sin(a)) * radius) ?: continue
+                lineTo(p.x, p.y)
+            }
+            close()
+        }
+        drawPath(wedge, HANDLE_LIT.copy(alpha = PLANE_FILL_ALPHA))
+        drawLine(HANDLE_LIT.copy(alpha = PLANE_LIT_ALPHA), frame.o2, startTip, strokeWidth = PLANE_EDGE_STROKE)
+        drawLine(HANDLE_LIT, frame.o2, curTip, strokeWidth = SHAFT_STROKE_PX, cap = StrokeCap.Round)
+        drawCircle(HANDLE_LIT, radius = SCALE_CUBE_HALF, center = curTip)
     }
 
     private fun planeQuad(frame: ScreenFrame, a: Vec3, b: Vec3): List<Offset>? {

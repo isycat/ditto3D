@@ -138,7 +138,7 @@ fun ViewCube(
                     }
                 }
             },
-            onPrimaryClick = { px, py, _ ->
+            onPrimaryClick = { px, py, _, _ ->
                 val w = canvasSize.width.toFloat()
                 val h = canvasSize.height.toFloat()
                 if (w > 0f && h > 0f) {

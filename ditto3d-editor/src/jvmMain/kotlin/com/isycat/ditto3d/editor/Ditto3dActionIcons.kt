@@ -78,8 +78,7 @@ object Ditto3dActionIcons {
     )
 
     val domainFace: ImageVector = Icons.line(
-        "M4.2,4.2 L19.8,4.2 L19.8,19.8 L4.2,19.8 Z",
-        "M8.5,8.5 L15.5,8.5 L15.5,15.5 L8.5,15.5 Z",
+        "M4.8,4.8 L19.2,4.8 L19.2,19.2 L4.8,19.2 Z",
     )
 
     val subdivide: ImageVector = Icons.line(

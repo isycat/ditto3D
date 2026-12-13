@@ -112,7 +112,7 @@ private fun ActionMenuSurface(items: List<MenuItem>, onDismiss: () -> Unit) {
                 ActionMenuRow(
                     item = item,
                     submenuOpen = openSubmenuIndex == index,
-                    onHoverEnter = { openSubmenuIndex = if (!item.children.isNullOrEmpty()) index else null },
+                    onHoverEnter = { openSubmenuIndex = if (item.enabled && !item.children.isNullOrEmpty()) index else null },
                     onDismiss = onDismiss,
                 )
             }

@@ -224,7 +224,7 @@ private fun Texture2dInteractiveCanvas(
             }
             .viewportPointerSteps(
                 onPrimaryPress = { info -> paintAtScreen(info.x, info.y) },
-                onPrimaryClick = { x, y, _ -> paintAtScreen(x, y) },
+                onPrimaryClick = { x, y, _, _ -> paintAtScreen(x, y) },
                 onStep = { step ->
                     if (step.wheelDeltaY != 0f) {
                         val oldSc = effectiveScale()

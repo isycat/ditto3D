@@ -6,8 +6,10 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.withFrameNanos
+import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
+import androidx.compose.ui.input.pointer.PointerButton
 import androidx.compose.ui.input.pointer.PointerEvent
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.PointerEventType
@@ -83,7 +85,7 @@ private class ButtonCallbacks(
 )
 
 private class GestureCallbacks(
-    val onPrimaryClick: (Float, Float, Boolean) -> Unit,
+    val onPrimaryClick: (Float, Float, Boolean, Boolean) -> Unit,
     val onSecondaryClick: (Float, Float) -> Unit,
     val onPrimaryPress: (PointerPressInfo) -> Unit,
     val onPrimaryRelease: (x: Float, y: Float, wasDrag: Boolean, shift: Boolean) -> Unit,
@@ -197,7 +199,7 @@ private class GestureTracker(private val dragThresholdPx: Float, private val cal
         callbacks.buttons.onRelease(x, y, releasedButtons, wasDrag, shift, ctrl)
         if (wasPrimary) {
             callbacks.onPrimaryRelease(x, y, wasDrag, shift)
-            if (!wasDrag) callbacks.onPrimaryClick(x, y, shift)
+            if (!wasDrag) callbacks.onPrimaryClick(x, y, shift, ctrl)
         } else if (wasSecondary && !wasDrag) {
             callbacks.onSecondaryClick(x, y)
         }
@@ -226,7 +228,7 @@ private class GestureTracker(private val dragThresholdPx: Float, private val cal
  */
 fun Modifier.viewportPointerSteps(
     onStep: (PointerFrameStep) -> Unit,
-    onPrimaryClick: (x: Float, y: Float, shift: Boolean) -> Unit,
+    onPrimaryClick: (x: Float, y: Float, shift: Boolean, ctrl: Boolean) -> Unit,
     onSecondaryClick: (x: Float, y: Float) -> Unit = { _, _ -> },
     onPrimaryPress: (PointerPressInfo) -> Unit = {},
     onPrimaryRelease: (x: Float, y: Float, wasDrag: Boolean, shift: Boolean) -> Unit = { _, _, _, _ -> },
@@ -260,7 +262,7 @@ fun Modifier.viewportPointerSteps(
         val tracker = GestureTracker(
             dragThresholdPx = dragThresholdPx,
             callbacks = GestureCallbacks(
-                onPrimaryClick = { x, y, shift -> currentClick(x, y, shift) },
+                onPrimaryClick = { x, y, shift, ctrl -> currentClick(x, y, shift, ctrl) },
                 onSecondaryClick = { x, y -> currentSecondary(x, y) },
                 onPrimaryPress = { info -> currentPress(info) },
                 onPrimaryRelease = { x, y, wasDrag, shift -> currentRelease(x, y, wasDrag, shift) },
@@ -502,6 +504,58 @@ fun Modifier.onInitialPress(onPress: (x: Float, y: Float) -> Unit): Modifier = c
                 if (ev.type == PointerEventType.Press) {
                     val pos = ev.changes.firstOrNull()?.position
                     if (pos != null) currentPress(pos.x, pos.y)
+                }
+            }
+        }
+    }
+}
+
+/**
+ * Intercepts mouse Back / Forward side buttons anywhere in the workspace (`PointerEventPass.Initial`,
+ * matching dittoCAD's `stepOnSideButtons`) and consumes the press so nothing underneath reacts.
+ */
+@OptIn(ExperimentalComposeUiApi::class)
+fun Modifier.onNavigationSideButtons(onBack: () -> Unit, onForward: () -> Unit): Modifier = composed {
+    val currentBack by rememberUpdatedState(onBack)
+    val currentForward by rememberUpdatedState(onForward)
+    pointerInput(Unit) {
+        awaitPointerEventScope {
+            while (true) {
+                val ev = awaitPointerEvent(PointerEventPass.Initial)
+                if (ev.type == PointerEventType.Press) {
+                    when (ev.button) {
+                        PointerButton.Back -> {
+                            currentBack()
+                            ev.changes.forEach { it.consume() }
+                        }
+                        PointerButton.Forward -> {
+                            currentForward()
+                            ev.changes.forEach { it.consume() }
+                        }
+                        else -> Unit
+                    }
+                }
+            }
+        }
+    }
+}
+
+/**
+ * Primary click handler delivering live `Shift` and `Ctrl` keyboard modifiers (kept inside
+ * `PointerSteps.kt` per `PointerInputRuleTest`) for Hierarchy Shift-chain and Ctrl-toggle multi-select.
+ */
+fun Modifier.onModifiedPrimaryClick(onClick: (shift: Boolean, ctrl: Boolean) -> Unit): Modifier = composed {
+    val currentClick by rememberUpdatedState(onClick)
+    pointerInput(Unit) {
+        awaitPointerEventScope {
+            while (true) {
+                val ev = awaitPointerEvent()
+                if (ev.type == PointerEventType.Press && ev.buttons.isPrimaryPressed) {
+                    val ch = ev.changes.firstOrNull()
+                    if (ch != null && !ch.isConsumed) {
+                        val mods = ev.keyboardModifiers
+                        currentClick(mods.isShiftPressed, mods.isCtrlPressed)
+                    }
                 }
             }
         }

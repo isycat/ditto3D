@@ -115,6 +115,7 @@ data class ViewportRenderRequest(
     val showMaterialBumps: Boolean = true,
     val sculptCursor: SculptCursorState? = null,
     val symmetryOverlay: SymmetryPlaneOverlay? = null,
+    val elevateSelected: Boolean = false,
 )
 
 /**
@@ -487,20 +488,33 @@ class GpuViewportRenderer : AutoCloseable {
         glUniform1i(u.emissiveTex, 2)
         glUniform1i(u.normalTex, NORMAL_TEX_UNIT)
 
-        for (mesh in req.meshes) {
+        val splitElevation = req.elevateSelected &&
+            req.meshes.any { it.selected } &&
+            req.meshes.any { !it.selected }
+        if (splitElevation) {
+            drawMeshSubset(req.meshes.filter { !it.selected }, req.showMaterialBumps, u, syncLock)
+            glClear(GL_DEPTH_BUFFER_BIT)
+            drawMeshSubset(req.meshes.filter { it.selected }, req.showMaterialBumps, u, syncLock)
+        } else {
+            drawMeshSubset(req.meshes, req.showMaterialBumps, u, syncLock)
+        }
+        glBindVertexArray(0)
+        glDisable(GL_POLYGON_OFFSET_FILL)
+        glDepthMask(true)
+    }
+
+    private fun drawMeshSubset(meshes: List<RenderMeshInput>, showBumps: Boolean, u: MeshUniforms, syncLock: ReentrantLock?) {
+        for (mesh in meshes) {
             val view = mesh.surfaceView
             if (view.vertexCount <= 0 || view.triCount <= 0) continue
             val entry = syncMeshBuffers(mesh.id, view, syncLock)
             glBindVertexArray(entry.vao)
             for (run in entry.meta.runs) {
                 val tex = mesh.textureForSlot(run.slot)
-                bindSlotTextures(tex, req.showMaterialBumps, u, syncLock)
+                bindSlotTextures(tex, showBumps, u, syncLock)
                 glDrawElements(GL_TRIANGLES, run.indexCount, GL_UNSIGNED_INT, run.byteOffset)
             }
         }
-        glBindVertexArray(0)
-        glDisable(GL_POLYGON_OFFSET_FILL)
-        glDepthMask(true)
     }
 
     private fun bindSlotTextures(tex: PbrTextureSet, showBumps: Boolean, u: MeshUniforms, syncLock: ReentrantLock?) {

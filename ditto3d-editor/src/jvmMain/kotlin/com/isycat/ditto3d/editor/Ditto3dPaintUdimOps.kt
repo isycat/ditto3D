@@ -26,7 +26,10 @@ private const val DISPLACE_MIDLEVEL = 0.5f
 
 internal fun Ditto3dPaintController.syncAfterUvChangeSync(scene: DittoScene, meshId: Long): PbrTextureSet? {
     val stack = stacks[meshId] ?: return null
-    val (cols, rows) = scene.detectUdimGrid(meshId)
+    val allowedCols = doc.state.uvPrefs.udimTiles.coerceAtLeast(1)
+    val (detectedCols, _) = scene.detectUdimGrid(meshId)
+    val cols = detectedCols.coerceIn(1, allowedCols)
+    val rows = 1
     val baseRes = doc.state.paintBrush.textureResolution.coerceIn(
         Ditto3dPaintController.MIN_TILE_RES,
         Ditto3dPaintController.MAX_TILE_RES,

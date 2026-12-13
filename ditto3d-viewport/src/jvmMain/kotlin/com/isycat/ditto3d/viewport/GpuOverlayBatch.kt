@@ -66,7 +66,12 @@ internal object GpuOverlayBatch {
     private const val IDLE_VERT_ALPHA = 0.80f
     private const val CURSOR_INNER_ALPHA = 0.55f
     private const val CURSOR_STROKE_ALPHA = 0.92f
-    private const val FACE_SEL_ALPHA = 0.36f
+    private const val FACE_SEL_ALPHA = 0.50f
+    private const val SELECTION_MAGENTA_R = 1.0f
+    private const val SELECTION_MAGENTA_G = 0.22f
+    private const val SELECTION_MAGENTA_B = 0.84f
+    private const val EDGE_KEY_SHIFT = 32
+    private const val EDGE_KEY_MASK = 0xFFFFFFFFL
     private const val WIRE_DARK_SCALE = 0.5f
     private const val WIRE_SHADED_ALPHA = 0.78f
     private const val WIRE_SHADED_UNSEL_ALPHA = 0.48f
@@ -102,7 +107,7 @@ internal object GpuOverlayBatch {
     }
 
     private fun accentRgba(alpha: Float = 1f): Rgba = Ditto3dTheme.colors.accent.let { Rgba(it.red, it.green, it.blue, alpha) }
-    private fun warningRgba(alpha: Float = 1f): Rgba = Ditto3dTheme.colors.warning.let { Rgba(it.red, it.green, it.blue, alpha) }
+    private fun selectionMagentaRgba(alpha: Float = 1f): Rgba = Rgba(SELECTION_MAGENTA_R, SELECTION_MAGENTA_G, SELECTION_MAGENTA_B, alpha)
     private fun errorRgba(alpha: Float = 1f): Rgba = Ditto3dTheme.colors.error.let { Rgba(it.red, it.green, it.blue, alpha) }
     private fun wireDefaultRgba(): Rgba = Ditto3dTheme.colors.textMuted.let { Rgba(it.red, it.green, it.blue, WIRE_UNSEL_ALPHA) }
     private fun wireDarkRgba(alpha: Float): Rgba = Ditto3dTheme.colors.window.let {
@@ -122,7 +127,7 @@ internal object GpuOverlayBatch {
         // High-contrast dark charcoal edges over shaded surfaces (like Blender) so lines never fade
         // into mid-grey highlights; bright lavender wires when viewing pure Wireframe over dark void.
         val (selWire, idleWire) = wireEdgeColors(onSolidMesh)
-        val pickedEdge = warningRgba(1f)
+        val pickedEdge = selectionMagentaRgba(1f)
         for (mesh in meshes) {
             val ov = mesh.overlayView ?: continue
             val rv = mesh.overlayRenderView ?: continue
@@ -148,7 +153,7 @@ internal object GpuOverlayBatch {
     /** Builds translucent filled triangles for every selected face mapped strictly through `triToFace`. */
     fun buildSelectedFaces(meshes: List<RenderMeshInput>): FloatArray {
         val out = FloatBatch(512)
-        val fillCol = accentRgba(FACE_SEL_ALPHA)
+        val fillCol = selectionMagentaRgba(FACE_SEL_ALPHA)
         for (mesh in meshes) {
             val ov = mesh.overlayView
             val rv = mesh.overlayRenderView
@@ -201,9 +206,12 @@ internal object GpuOverlayBatch {
             val rv = mesh.overlayRenderView ?: continue
             val stride = DittoMeshNative.MOONSHINE_VERTEX_BYTES
             val vSeg = rv.moonshineVertices
-            val limit = minOf(rv.vertexCount, MAX_IDLE_VERTEX_MARKERS)
-            for (vIdx in 0 until limit) {
+            val vCount = rv.vertexCount
+            val step = ((vCount + MAX_IDLE_VERTEX_MARKERS - 1) / MAX_IDLE_VERTEX_MARKERS).coerceAtLeast(1)
+            var vIdx = 0
+            while (vIdx < vCount) {
                 pushPoint(out, readPos(vSeg, vIdx, stride), readOctNormal(vSeg, vIdx, stride), idleCol, IDLE_DOT_SIZE_PX)
+                vIdx += step
             }
         }
         return out.toArray()
@@ -212,7 +220,7 @@ internal object GpuOverlayBatch {
     /** Builds bright circular vertex dots (`GL_POINTS`) for selected vertices. */
     fun buildSelectedVertexPoints(meshes: List<RenderMeshInput>): FloatArray {
         val out = FloatBatch(256)
-        val selVertCol = warningRgba(1f)
+        val selVertCol = selectionMagentaRgba(1f)
         for (mesh in meshes) {
             val ov = mesh.overlayView ?: continue
             val rv = mesh.overlayRenderView ?: continue
@@ -239,7 +247,7 @@ internal object GpuOverlayBatch {
 
     fun buildSelectedEdges(meshes: List<RenderMeshInput>): FloatArray {
         val out = FloatBatch(512)
-        val selEdgeCol = warningRgba(1f)
+        val selEdgeCol = selectionMagentaRgba(1f)
         for (mesh in meshes) {
             val ov = mesh.overlayView ?: continue
             val rv = mesh.overlayRenderView ?: continue
@@ -256,8 +264,84 @@ internal object GpuOverlayBatch {
                     pushLine(out, readPos(vSeg, a, stride), readPos(vSeg, c, stride), selEdgeCol)
                 }
             }
+            if (ov.selection.faceSelectWordCount > 0) {
+                appendSelectedFaceBoundaryEdges(out, mesh, ov, rv, selEdgeCol)
+            }
         }
         return out.toArray()
+    }
+
+    /**
+     * Emits only the outer boundary edges of selected face regions (edges touched by exactly one
+     * selected triangle), skipping both internal quad/n-gon diagonals and shared interior seams.
+     */
+    fun buildSelectedFaceBoundaryEdges(meshes: List<RenderMeshInput>): FloatArray {
+        val out = FloatBatch(256)
+        val selEdgeCol = selectionMagentaRgba(1f)
+        for (mesh in meshes) {
+            val ov = mesh.overlayView ?: continue
+            val rv = mesh.overlayRenderView ?: continue
+            if (ov.selection.faceSelectWordCount > 0) {
+                appendSelectedFaceBoundaryEdges(out, mesh, ov, rv, selEdgeCol)
+            }
+        }
+        return out.toArray()
+    }
+
+    private fun appendSelectedFaceBoundaryEdges(
+        out: FloatBatch,
+        mesh: RenderMeshInput,
+        ov: EditOverlayView,
+        rv: ZeroCopyRenderView,
+        col: Rgba,
+    ) {
+        val edgeCounts = countSelectedFaceTriEdges(mesh, ov, rv)
+        if (edgeCounts.isEmpty()) return
+        val stride = DittoMeshNative.MOONSHINE_VERTEX_BYTES
+        val vSeg = rv.moonshineVertices
+        for ((key, count) in edgeCounts) {
+            if (count != 1) continue
+            val a = (key ushr EDGE_KEY_SHIFT).toInt()
+            val b = (key and EDGE_KEY_MASK).toInt()
+            pushLine(out, readPos(vSeg, a, stride), readPos(vSeg, b, stride), col)
+        }
+    }
+
+    private fun countSelectedFaceTriEdges(mesh: RenderMeshInput, ov: EditOverlayView, rv: ZeroCopyRenderView): HashMap<Long, Int> {
+        val tris = rv.triIndices
+        val words = ov.selection.faceSelectWords
+        val wordCount = ov.selection.faceSelectWordCount
+        val t2f = mesh.triToFace
+        val t2fCount = mesh.triToFaceCount
+        val edgeCounts = HashMap<Long, Int>()
+        for (t in 0 until rv.triCount) {
+            val faceIdx = if (t2f != null && t < t2fCount) t2f.get(ValueLayout.JAVA_INT, t.toLong() * INT_BYTES) else t
+            if (!isFaceBitSelected(words, wordCount, faceIdx)) continue
+            val base = t.toLong() * TRI_STRIDE_BYTES
+            val i0 = tris.get(ValueLayout.JAVA_INT, base)
+            val i1 = tris.get(ValueLayout.JAVA_INT, base + INT_BYTES)
+            val i2 = tris.get(ValueLayout.JAVA_INT, base + INT_BYTES * 2L)
+            if (i0 in 0 until rv.vertexCount && i1 in 0 until rv.vertexCount && i2 in 0 until rv.vertexCount) {
+                bumpUndirectedEdge(edgeCounts, i0, i1)
+                bumpUndirectedEdge(edgeCounts, i1, i2)
+                bumpUndirectedEdge(edgeCounts, i2, i0)
+            }
+        }
+        return edgeCounts
+    }
+
+    private fun isFaceBitSelected(words: MemorySegment, wordCount: Int, faceIdx: Int): Boolean {
+        val wIdx = faceIdx ushr WORD_SHIFT
+        if (wIdx !in 0 until wordCount) return false
+        val word = words.get(ValueLayout.JAVA_LONG, wIdx.toLong() * LONG_BYTES)
+        return (word and (1L shl (faceIdx and WORD_MASK))) != 0L
+    }
+
+    private fun bumpUndirectedEdge(counts: HashMap<Long, Int>, u: Int, v: Int) {
+        val lo = minOf(u, v).toLong()
+        val hi = maxOf(u, v).toLong()
+        val key = (lo shl EDGE_KEY_SHIFT) or (hi and EDGE_KEY_MASK)
+        counts[key] = (counts[key] ?: 0) + 1
     }
 
     fun buildForeground(cursor: SculptCursorState?, symmetry: SymmetryPlaneOverlay? = null): FloatArray {

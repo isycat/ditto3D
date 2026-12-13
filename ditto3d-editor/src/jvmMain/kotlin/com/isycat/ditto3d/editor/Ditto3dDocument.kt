@@ -38,8 +38,10 @@ import com.isycat.ditto3d.kernel.DittoSceneMaterialStack
 import com.isycat.ditto3d.kernel.DittoSceneRig
 import com.isycat.ditto3d.kernel.FaceGroupInfo
 import com.isycat.ditto3d.kernel.MeshMode
+import com.isycat.ditto3d.kernel.SelectConvertMode
 import com.isycat.ditto3d.kernel.SelectionDomain
 import com.isycat.ditto3d.kernel.averageIslandsScale
+import com.isycat.ditto3d.kernel.convertSelection
 import com.isycat.ditto3d.kernel.markSelectedSeams
 import com.isycat.ditto3d.kernel.orientSelected
 import com.isycat.ditto3d.kernel.projectBox
@@ -54,6 +56,7 @@ import com.isycat.ditto3d.kernel.unwrapLscm
 import com.isycat.ditto3d.viewport.DirectViewportBridge
 import com.isycat.ditto3d.viewport.Ditto3dTheme
 import com.isycat.ditto3d.viewport.GizmoPartId
+import com.isycat.ditto3d.viewport.GizmoRotatePreview
 import com.isycat.ditto3d.viewport.GpuViewportThread
 import com.isycat.ditto3d.viewport.HeadsUpAnnouncement
 import com.isycat.ditto3d.viewport.PbrChannelSolo
@@ -92,6 +95,8 @@ data class MaterialLayerItem(
 )
 
 data class SkeletonBoneItem(val id: Int, val name: String, val parentId: Int)
+
+data class SubSelectionCounts(val vertices: Int = 0, val edges: Int = 0, val faces: Int = 0)
 
 /**
  * Standard [EditorDocument] backed by a dedicated [JvmSceneActor] (`dittomesh` off-heap scene) and
@@ -158,6 +163,18 @@ class Ditto3dDocument(
     var faceGroups: List<FaceGroupInfo> by mutableStateOf(emptyList())
         internal set
 
+    var subSelectionCounts: SubSelectionCounts by mutableStateOf(SubSelectionCounts())
+        internal set
+
+    var subSelectionCentroid: Vec3? by mutableStateOf(null)
+        internal set
+
+    var liveGizmoOrigin: Vec3? by mutableStateOf(null)
+        internal set
+
+    var gizmoRotatePreview: GizmoRotatePreview? by mutableStateOf(null)
+        internal set
+
     val faceGroupNames: MutableMap<Pair<Long, Int>, String> = mutableStateMapOf()
 
     var paintStrokeCount: Int by mutableIntStateOf(0)
@@ -196,6 +213,7 @@ class Ditto3dDocument(
 
     internal val paint: Ditto3dPaintController = Ditto3dPaintController(this)
     internal val interaction: Ditto3dInteractionController = Ditto3dInteractionController(this)
+    internal val navigation: Ditto3dNavigationHistory = Ditto3dNavigationHistory(this)
     val actions: Ditto3dDocumentActions = Ditto3dDocumentActions(this)
     val view: Ditto3dViewActions = Ditto3dViewActions(this)
     val studio: Ditto3dStudioActions = Ditto3dStudioActions(this)
@@ -215,6 +233,10 @@ class Ditto3dDocument(
     internal fun activeGizmoOrigin(): Vec3? {
         if (state.macroMode != MacroMode.Model || state.toolMode != ModelToolMode.MeshEdit) return null
         if (state.gizmoMode == GizmoMode.Select) return null
+        liveGizmoOrigin?.let { return it }
+        if (state.editContext in setOf(EditContext.Vertex, EditContext.Edge, EditContext.Face)) {
+            subSelectionCentroid?.let { return it }
+        }
         return state.activeObject()?.bounds?.center
     }
 
@@ -298,31 +320,13 @@ class Ditto3dDocument(
                 snapshotState.editContext in setOf(EditContext.Vertex, EditContext.Edge, EditContext.Face)
             )
         context.scope.launch {
-            val inputs = actor.runLatest(ticket) { scene ->
-                val needOverlay = snapshotState.viewportPrefs.showWireframeOverlay ||
-                    snapshotState.viewportPrefs.shading == ShadingMode.Wireframe ||
-                    inSubEdit
-                snapshotState.order.mapNotNull { id ->
-                    val info = snapshotState.objectById(id) ?: return@mapNotNull null
-                    if (!info.visible) return@mapNotNull null
-                    val srv = scene.surface.syncSurfaceRenderView(id)
-                    val ov = if (needOverlay) scene.views.syncEditOverlay(id) else null
-                    val topoRv = if (needOverlay) scene.views.syncRenderView(id) else null
-                    val t2f = if (inSubEdit) scene.surface.triToFace(id) else null
-                    RenderMeshInput(
-                        id = id,
-                        surfaceView = srv,
-                        overlayView = ov,
-                        overlayRenderView = topoRv,
-                        triToFace = t2f?.triToFace,
-                        triToFaceCount = t2f?.count ?: 0,
-                        selected = id in snapshotState.selectedIds,
-                        materialTextures = texMap[id].orEmpty(),
-                    )
-                }
+            val synced = actor.runLatest(ticket) { scene ->
+                syncRenderMeshInputs(scene, snapshotState, texMap, inSubEdit)
             } ?: return@launch
+            subSelectionCounts = if (inSubEdit) synced.subCounts else SubSelectionCounts()
+            subSelectionCentroid = if (inSubEdit) synced.subCentroid else null
             val latestTexMap = texturesByMesh
-            directMeshInputs = inputs.map { input ->
+            directMeshInputs = synced.meshes.map { input ->
                 val latest = latestTexMap[input.id]
                 if (!latest.isNullOrEmpty() && input.materialTextures.isEmpty()) input.copy(materialTextures = latest) else input
             }
@@ -330,7 +334,7 @@ class Ditto3dDocument(
         }
     }
 
-    // Clean submenus — no duplicate Undo/Redo (already on title bar), no flat dump, no Frame Selection.
+    // Clean reactive domain submenus — no duplicate mode menus (Remesh/Deform live under Mesh; Sculpt Mask lives in Sculpt context).
     override fun commands(): List<MenuItem> = listOf(
         MenuItem(
             label = Ditto3dStrings.actionMenuAdd(),
@@ -346,6 +350,7 @@ class Ditto3dDocument(
                 MenuItem("Import File (glTF, USD, FBX, OBJ, 3MF, STL)...", icon = Icons.Directory) { actions.importMeshFile() },
             ),
         ),
+        Ditto3dBlenderMenus.selectSubmenu(this),
         MenuItem(
             label = Ditto3dStrings.actionMenuMesh(),
             icon = Icons.Tools,
@@ -357,19 +362,10 @@ class Ditto3dDocument(
                 Ditto3dBlenderMenus.faceSubmenu(this),
                 Ditto3dBlenderMenus.cleanUpSubmenu(this),
                 Ditto3dBlenderMenus.meshExtraSubmenu(this),
-                Ditto3dBlenderMenus.selectSubmenu(this),
                 MenuItem.SEPARATOR,
-                MenuItem(Ditto3dStrings.modVoxelRemesh()) { actions.applyModifier("voxel") },
-                MenuItem(Ditto3dStrings.modDecimate()) { actions.applyModifier("decimate") },
-                MenuItem(Ditto3dStrings.modSolidify()) { actions.applyModifier("solidify") },
-                MenuItem(Ditto3dStrings.modMirror()) { actions.applyModifier("mirror") },
-                MenuItem(Ditto3dStrings.modSmooth()) { actions.applyModifier("smooth") },
+                Ditto3dBlenderMenus.remeshSubmenu(this),
+                Ditto3dBlenderMenus.deformSubmenu(this),
             ),
-        ),
-        MenuItem(
-            label = Ditto3dStrings.toolModeSculpt(),
-            icon = Icons.Raise,
-            children = Ditto3dModeMenus.sculptMenus(this),
         ),
         Ditto3dModeMenus.uvMenu(this),
         MenuItem(
@@ -377,6 +373,16 @@ class Ditto3dDocument(
             icon = Icons.Animation,
             children = Ditto3dModeMenus.rigMenus(this),
         ),
+        MenuItem(
+            label = "Previous Selection",
+            shortcut = shortcutHint(Ditto3dKeys.selectionBack),
+            enabled = navigation.canGoBack,
+        ) { navigation.back() },
+        MenuItem(
+            label = "Next Selection",
+            shortcut = shortcutHint(Ditto3dKeys.selectionForward),
+            enabled = navigation.canGoForward,
+        ) { navigation.forward() },
         MenuItem(
             label = "Toggle Show FPS",
             checked = state.viewportPrefs.showFps,
@@ -431,14 +437,8 @@ class Ditto3dDocument(
             KeyAction(Ditto3dKeys.viewRight) { view.snapCamera(ViewPreset.Right) },
             KeyAction(Ditto3dKeys.viewTop) { view.snapCamera(ViewPreset.Top) },
             KeyAction(Ditto3dKeys.toggleProjection) { view.toggleProjection() },
-            KeyAction(Ditto3dKeys.selectionBack) {
-                state = state.withSelectionBack()
-                requestRender()
-            },
-            KeyAction(Ditto3dKeys.selectionForward) {
-                state = state.withSelectionForward()
-                requestRender()
-            },
+            KeyAction(Ditto3dKeys.selectionBack) { navigation.back() },
+            KeyAction(Ditto3dKeys.selectionForward) { navigation.forward() },
         )
 
     @Composable
@@ -483,6 +483,7 @@ class Ditto3dDocumentActions internal constructor(internal val doc: Ditto3dDocum
             val framed = doc.camera.frameBounds(info.bounds)
             doc.camera = framed
             doc.state = doc.state.withAddedObject(info, select = true).copy(camera = framed)
+            doc.navigation.recordCurrent()
             doc.requestRender()
             doc.studio.refreshUvPreview()
         }
@@ -542,6 +543,7 @@ class Ditto3dDocumentActions internal constructor(internal val doc: Ditto3dDocum
     fun selectObject(id: Long, additive: Boolean = false) {
         val next = if (additive) doc.state.selectedIds + id else setOf(id)
         doc.state = doc.state.withSelection(next, activeId = id)
+        doc.navigation.recordCurrent()
         Ditto3dFaceGroupActions.refresh(doc)
         if (doc.state.toolMode == ModelToolMode.Paint) {
             doc.paint.syncActiveMeshLayers()
@@ -715,21 +717,38 @@ class Ditto3dViewActions internal constructor(internal val doc: Ditto3dDocument)
     }
 
     fun setEditContext(ctx: EditContext) {
+        val prevCtx = doc.state.editContext
+        doc.interaction.clearSubPickAnchor()
         doc.state = doc.state.copy(editContext = ctx)
-        val id = doc.state.activeObjectId
-        if (id != null) {
+        doc.navigation.recordCurrent()
+        val ids = doc.state.selectedIds.ifEmpty { listOfNotNull(doc.state.activeObjectId) }
+        if (ids.isNotEmpty()) {
+            val prevDomain = domainOrNull(prevCtx)
+            val nextDomain = domainOrNull(ctx)
             doc.context.scope.launch {
                 doc.actor.runOnKernel { scene ->
-                    val meshMode = if (ctx in setOf(EditContext.Vertex, EditContext.Edge, EditContext.Face)) {
-                        MeshMode.Edit
-                    } else {
-                        MeshMode.Object
+                    val meshMode = if (nextDomain != null) MeshMode.Edit else MeshMode.Object
+                    for (id in ids) {
+                        scene.setMode(id, meshMode)
+                        if (prevDomain != null && nextDomain != null && prevDomain != nextDomain) {
+                            scene.edit.convertSelection(id, prevDomain, nextDomain, SelectConvertMode.Contract)
+                            for (d in SelectionDomain.entries) {
+                                if (d != nextDomain) scene.edit.clearSelection(id, d)
+                            }
+                        }
                     }
-                    scene.setMode(id, meshMode)
                 }
+                if (doc.state.macroMode == MacroMode.Uv) doc.studio.refreshUvPreview()
                 doc.requestRender()
             }
         }
+    }
+
+    private fun domainOrNull(ctx: EditContext): SelectionDomain? = when (ctx) {
+        EditContext.Vertex -> SelectionDomain.Vertex
+        EditContext.Edge -> SelectionDomain.Edge
+        EditContext.Face -> SelectionDomain.Face
+        else -> null
     }
 
     fun setProjection(mode: ProjectionMode) {
@@ -840,6 +859,7 @@ internal fun Ditto3dDocument.buildViewportRenderRequest(w: Int, h: Int): Viewpor
         sculptCursor = null,
         symmetryOverlay = symOverlay,
         showMaterialBumps = showMaterialBumps,
+        elevateSelected = shouldElevateSelected(snap),
     )
 }
 
@@ -910,8 +930,9 @@ class Ditto3dStudioActions internal constructor(internal val doc: Ditto3dDocumen
     fun setMacroMode(mode: MacroMode) {
         doc.interaction.clearHoverCursor()
         doc.state = doc.state.copy(macroMode = mode)
-        if (mode == MacroMode.Uv) refreshUvPreview()
-        doc.requestRender()
+        doc.navigation.recordCurrent()
+        val meshMode = resolveMeshModeFor(mode, doc.state.toolMode, doc.state.editContext)
+        syncSceneModesAndRender(meshMode, refreshUv = mode == MacroMode.Uv)
     }
 
     fun setToolMode(mode: ModelToolMode) {
@@ -922,10 +943,38 @@ class Ditto3dStudioActions internal constructor(internal val doc: Ditto3dDocumen
             ModelToolMode.MeshEdit -> ActiveToolState()
         }
         doc.state = doc.state.copy(macroMode = MacroMode.Model, toolMode = mode, activeTool = tool)
+        doc.navigation.recordCurrent()
         if (mode == ModelToolMode.Paint) {
             doc.paint.syncActiveMeshLayers()
         }
-        doc.requestRender()
+        val meshMode = resolveMeshModeFor(MacroMode.Model, mode, doc.state.editContext)
+        syncSceneModesAndRender(meshMode, refreshUv = false)
+    }
+
+    private fun resolveMeshModeFor(macro: MacroMode, tool: ModelToolMode, ctx: EditContext): MeshMode = when {
+        macro == MacroMode.Uv -> MeshMode.Edit
+        macro != MacroMode.Model -> MeshMode.Object
+        tool == ModelToolMode.Sculpt -> MeshMode.Sculpt
+        tool == ModelToolMode.Paint -> MeshMode.Paint
+        ctx in setOf(EditContext.Vertex, EditContext.Edge, EditContext.Face) -> MeshMode.Edit
+        else -> MeshMode.Object
+    }
+
+    private fun syncSceneModesAndRender(meshMode: MeshMode, refreshUv: Boolean) {
+        val ids = doc.state.order
+        if (ids.isEmpty()) {
+            doc.requestRender()
+            return
+        }
+        doc.context.scope.launch {
+            doc.actor.runOnKernel { scene ->
+                for (id in ids) {
+                    scene.setMode(id, meshMode)
+                }
+            }
+            if (refreshUv) refreshUvPreview()
+            doc.requestRender()
+        }
     }
 
     fun toggleEditSculptMode() {

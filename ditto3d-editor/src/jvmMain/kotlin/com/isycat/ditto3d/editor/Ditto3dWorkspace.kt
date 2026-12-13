@@ -60,6 +60,7 @@ import com.isycat.ditto3d.viewport.ViewMenuLabels
 import com.isycat.ditto3d.viewport.ViewportHudInsets
 import com.isycat.ditto3d.viewport.ViewportInteractions
 import com.isycat.ditto3d.viewport.onInitialPress
+import com.isycat.ditto3d.viewport.onNavigationSideButtons
 import toolkit.ui.AddMenu
 import toolkit.ui.EmptyMessage
 import toolkit.ui.Icon
@@ -108,6 +109,7 @@ internal fun Ditto3dWorkspace(doc: Ditto3dDocument, modifier: Modifier = Modifie
                 .fillMaxSize()
                 .background(colors.window)
                 .onSizeChanged { rootSize = it }
+                .onNavigationSideButtons(onBack = doc.navigation::back, onForward = doc.navigation::forward)
                 .onInitialPress { x, y ->
                     if (!focusedInputs.contains(x, y)) {
                         focusManager.clearFocus(force = true)
@@ -212,14 +214,12 @@ private fun inspectorPanelSpec(doc: Ditto3dDocument, key: String, title: String)
 
 @Composable
 private fun LeftSceneBody(doc: Ditto3dDocument, modifier: Modifier) {
-    if (doc.state.macroMode != MacroMode.Rig) {
-        SceneHierarchyContent(doc, modifier)
-        return
-    }
     Column(modifier) {
         SceneHierarchyContent(doc, Modifier.weight(1f).fillMaxWidth())
-        Separator()
-        SkeletonBonesPanel(doc, Modifier.weight(1f).fillMaxWidth())
+        if (doc.state.macroMode == MacroMode.Rig) {
+            Separator()
+            SkeletonBonesPanel(doc, Modifier.weight(1f).fillMaxWidth())
+        }
     }
 }
 
@@ -243,12 +243,12 @@ private fun SkeletonBonesPanel(doc: Ditto3dDocument, modifier: Modifier) {
     }
 }
 
-// Static top pill: Left half = 6 workspace modes, Right half = operation dropdown menus (Add, Mesh, Sculpt, UV, Rig).
+// Static top pill: Left half = 6 workspace modes, Right half = live reactive domain menus (Add, Select, Mesh, UV, Rig).
 @Composable
 private fun FloatingModePill(doc: Ditto3dDocument, modifier: Modifier = Modifier) {
     val colors = LocalColors.current
     val inModel = doc.state.macroMode == MacroMode.Model
-    val operationMenus = remember(doc) { doc.commands() }
+    val operationMenus = doc.commands()
     var openMenuLabel by remember { mutableStateOf<String?>(null) }
 
     DittoFloatingTopPill(modifier = modifier) {
@@ -282,17 +282,17 @@ private fun FloatingModePill(doc: Ditto3dDocument, modifier: Modifier = Modifier
             selected = doc.state.macroMode == MacroMode.Nodes,
             onClick = { doc.studio.setMacroMode(MacroMode.Nodes) },
         )
-        Box(
-            Modifier
-                .padding(horizontal = 6.dp)
-                .width(1.dp)
-                .height(16.dp)
-                .background(colors.borderStrong),
-        )
-        for (menu in operationMenus) {
-            val menuLabel = menu.label
-            val menuChildren = menu.children
-            if (menuLabel.isNullOrBlank() || menuChildren.isNullOrEmpty()) continue
+        val visibleMenus = visibleTopBarMenus(doc, operationMenus)
+        if (visibleMenus.isNotEmpty()) {
+            Box(
+                Modifier
+                    .padding(horizontal = 6.dp)
+                    .width(1.dp)
+                    .height(16.dp)
+                    .background(colors.borderStrong),
+            )
+        }
+        for ((menuLabel, menuChildren) in visibleMenus) {
             val isOpen = openMenuLabel == menuLabel
             Box {
                 FlatMenuTab(
@@ -309,6 +309,27 @@ private fun FloatingModePill(doc: Ditto3dDocument, modifier: Modifier = Modifier
                 }
             }
         }
+    }
+}
+
+private fun visibleTopBarMenus(doc: Ditto3dDocument, menus: List<MenuItem>): List<Pair<String, List<MenuItem>>> {
+    val macro = doc.state.macroMode
+    val tool = doc.state.toolMode
+    val inMeshEdit = macro == MacroMode.Model && tool == ModelToolMode.MeshEdit
+    val allowed = when (macro) {
+        MacroMode.Model -> if (inMeshEdit) {
+            setOf(Ditto3dStrings.actionMenuAdd(), "Select", Ditto3dStrings.actionMenuMesh())
+        } else {
+            setOf(Ditto3dStrings.actionMenuMesh())
+        }
+        MacroMode.Uv -> setOf("Select", Ditto3dStrings.actionMenuMesh(), Ditto3dStrings.macroUv())
+        MacroMode.Rig -> setOf(Ditto3dStrings.macroRig())
+        MacroMode.Nodes -> emptySet()
+    }
+    return menus.mapNotNull { menu ->
+        val lbl = menu.label
+        val kids = menu.children
+        if (lbl != null && lbl in allowed && !kids.isNullOrEmpty()) lbl to kids else null
     }
 }
 
@@ -347,18 +368,7 @@ internal fun SharedViewportArea(
         }
         else -> LeftDragMode.Orbit
     }
-    val active = doc.state.activeObject()
-    val statsHud = if (doc.state.macroMode == MacroMode.Uv) {
-        ""
-    } else if (active != null) {
-        "${NumberFormatter.count(active.vertexCount)} v · " +
-            "${NumberFormatter.count(active.triangleCount)} t"
-    } else if (doc.state.stats.objectCount > 0) {
-        "${NumberFormatter.count(doc.state.stats.totalVertices)} v · " +
-            "${NumberFormatter.count(doc.state.stats.totalTriangles)} t"
-    } else {
-        ""
-    }
+    val statsHud = formatViewportStatsHud(doc)
 
     val viewportInteractions = remember(doc) {
         ViewportInteractions(
@@ -444,6 +454,7 @@ internal fun SharedViewportArea(
             gizmoMode = if (showHandles) doc.state.gizmoMode else GizmoMode.Select,
             gizmoOrigin = if (showHandles) doc.activeGizmoOrigin() else null,
             gizmoLitPart = if (showHandles) doc.gizmoLitPart else null,
+            gizmoRotatePreview = if (showHandles) doc.gizmoRotatePreview else null,
             viewMenu = viewMenuActions,
             contextMenuItems = { viewportContextMenu(doc) },
             hudInsets = hudInsets,
@@ -496,13 +507,49 @@ private fun viewportContextMenu(doc: Ditto3dDocument): List<MenuItem> {
     }
 }
 
-private fun sculptContextMenu(doc: Ditto3dDocument): List<MenuItem> = listOf(
-    MenuItem(Ditto3dStrings.brushMaskClear()) { doc.actions.sculptMaskOp("clear") },
-    MenuItem(Ditto3dStrings.brushMaskInvert()) { doc.actions.sculptMaskOp("invert") },
-    MenuItem.SEPARATOR,
-    MenuItem(Ditto3dStrings.toolModeEdit(), shortcut = "Tab") { doc.studio.setToolMode(ModelToolMode.MeshEdit) },
-    MenuItem(Ditto3dStrings.viewReset(), shortcut = doc.shortcutHint(Ditto3dKeys.frameSelection)) { doc.view.frameSelection() },
-)
+private fun formatViewportStatsHud(doc: Ditto3dDocument): String {
+    if (doc.state.macroMode == MacroMode.Uv) return ""
+    val active = doc.state.activeObject()
+    val inSubEdit = doc.state.macroMode == MacroMode.Model &&
+        doc.state.toolMode == ModelToolMode.MeshEdit &&
+        doc.state.editContext in setOf(EditContext.Vertex, EditContext.Edge, EditContext.Face)
+    if (active != null && inSubEdit) {
+        val sel = doc.subSelectionCounts
+        return when (doc.state.editContext) {
+            EditContext.Vertex -> "${NumberFormatter.count(sel.vertices)} / ${NumberFormatter.count(active.vertexCount)} v · " +
+                "${NumberFormatter.count(active.triangleCount)} t"
+            EditContext.Edge -> "${NumberFormatter.count(sel.edges)} / ${NumberFormatter.count(active.edgeCount)} e · " +
+                "${NumberFormatter.count(active.vertexCount)} v"
+            else -> "${NumberFormatter.count(sel.faces)} / ${NumberFormatter.count(active.triangleCount)} f · " +
+                "${NumberFormatter.count(active.vertexCount)} v"
+        }
+    }
+    val selectedObjs = doc.state.selectedIds.mapNotNull { doc.state.objectById(it) }
+    return when {
+        selectedObjs.size > 1 -> {
+            val verts = selectedObjs.sumOf { it.vertexCount }
+            val tris = selectedObjs.sumOf { it.triangleCount }
+            "${selectedObjs.size} obj · ${NumberFormatter.count(verts)} v · ${NumberFormatter.count(tris)} t"
+        }
+        active != null -> "${NumberFormatter.count(active.vertexCount)} v · ${NumberFormatter.count(active.triangleCount)} t"
+        doc.state.stats.objectCount > 0 -> "Scene: ${NumberFormatter.count(doc.state.stats.totalVertices)} v · " +
+            "${NumberFormatter.count(doc.state.stats.totalTriangles)} t"
+        else -> ""
+    }
+}
+
+private fun sculptContextMenu(doc: Ditto3dDocument): List<MenuItem> {
+    val canEdit = doc.state.activeObject()?.let { !it.locked } == true
+    return listOf(
+        Ditto3dModeMenus.sculptMaskMenu(doc),
+        MenuItem.SEPARATOR,
+        MenuItem(Ditto3dStrings.brushMaskClear(), enabled = canEdit) { doc.actions.sculptMaskOp("clear") },
+        MenuItem(Ditto3dStrings.brushMaskInvert(), enabled = canEdit) { doc.actions.sculptMaskOp("invert") },
+        MenuItem.SEPARATOR,
+        MenuItem(Ditto3dStrings.toolModeEdit(), shortcut = "Tab") { doc.studio.setToolMode(ModelToolMode.MeshEdit) },
+        MenuItem(Ditto3dStrings.viewReset(), shortcut = doc.shortcutHint(Ditto3dKeys.frameSelection)) { doc.view.frameSelection() },
+    )
+}
 
 private fun paintContextMenu(doc: Ditto3dDocument): List<MenuItem> = listOf(
     MenuItem(Ditto3dStrings.materialBakeMaps()) { doc.studio.bakeMaterialMaps() },
@@ -533,6 +580,19 @@ private fun meshEditContextMenu(doc: Ditto3dDocument): List<MenuItem> {
                 },
             )
             add(MenuItem(Ditto3dDocument.stripMnemonic(Ditto3dStrings.actionDelete()), shortcut = "Del") { doc.actions.deleteInContext() })
+            add(MenuItem.SEPARATOR)
+        }
+        if (hasActive) {
+            add(Ditto3dBlenderMenus.normalsSubmenu(doc))
+            add(Ditto3dBlenderMenus.shadingSubmenu(doc))
+            add(Ditto3dBlenderMenus.vertexSubmenu(doc))
+            add(Ditto3dBlenderMenus.edgeSubmenu(doc))
+            add(Ditto3dBlenderMenus.faceSubmenu(doc))
+            add(Ditto3dBlenderMenus.cleanUpSubmenu(doc))
+            add(Ditto3dBlenderMenus.meshExtraSubmenu(doc))
+            add(Ditto3dBlenderMenus.remeshSubmenu(doc))
+            add(Ditto3dBlenderMenus.deformSubmenu(doc))
+            add(Ditto3dBlenderMenus.selectSubmenu(doc))
             add(MenuItem.SEPARATOR)
         }
         add(

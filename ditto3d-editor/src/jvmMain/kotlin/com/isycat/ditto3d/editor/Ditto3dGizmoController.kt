@@ -14,6 +14,7 @@ import com.isycat.ditto3d.kernel.SelectionDomain
 import com.isycat.ditto3d.kernel.proportionalTranslate
 import com.isycat.ditto3d.viewport.GizmoHitQuery
 import com.isycat.ditto3d.viewport.GizmoPartId
+import com.isycat.ditto3d.viewport.GizmoRotatePreview
 import com.isycat.ditto3d.viewport.ViewportDragEvent
 import com.isycat.ditto3d.viewport.ViewportHandles
 import kotlinx.coroutines.launch
@@ -43,6 +44,7 @@ internal class Ditto3dGizmoController(private val doc: Ditto3dDocument) {
     private var startParam: Float = 0f
     private var startPlaneHit: Vec3 = Vec3.ZERO
     private var startAngle: Float = 0f
+    private var startRotateDir: Vec3 = Vec3.UNIT_X
     private var startDist: Float = 1f
     private var usedTempSelectAll: Boolean = false
     private var lastAppliedDelta: Vec3 = Vec3.ZERO
@@ -69,7 +71,7 @@ internal class Ditto3dGizmoController(private val doc: Ditto3dDocument) {
 
     fun beginDrag(normX: Float, normY: Float) {
         val obj = doc.state.activeObject() ?: return
-        val origin = obj.bounds.center
+        val origin = doc.activeGizmoOrigin() ?: obj.bounds.center
         val cam = doc.camera
         val px = Offset(normX * doc.viewportWidthPx(), normY * doc.viewportHeightPx())
         val hitPart = ViewportHandles.hitTest(
@@ -80,15 +82,20 @@ internal class Ditto3dGizmoController(private val doc: Ditto3dDocument) {
         dragMode = doc.state.gizmoMode
         part = hitPart
         pivot = origin
+        doc.liveGizmoOrigin = origin
+        doc.gizmoRotatePreview = null
         doc.gizmoLitPart = hitPart
 
         val ray = cam.screenRay(normX, normY, doc.viewportAspect())
         val axisDir = ViewportHandles.axisDirection(hitPart)
         if (axisDir != null) {
             startParam = ViewportHandles.closestParamOnAxis(ray.origin, ray.direction, origin, axisDir) ?: 0f
-            val ringPlane = ViewportHandles.intersectPlane(ray.origin, ray.direction, origin, axisDir)
-            startAngle = ringPlane?.let { angleInAxisPlane(it - origin, axisDir) } ?: 0f
         }
+        val rotAxis = axisDir ?: cam.facing()
+        val ringPlane = ViewportHandles.intersectPlane(ray.origin, ray.direction, origin, rotAxis)
+        startAngle = ringPlane?.let { angleInAxisPlane(it - origin, rotAxis) } ?: 0f
+        val rawDir = ringPlane?.let { it - origin } ?: Vec3.ZERO
+        startRotateDir = if (rawDir.length() > MIN_PIVOT_DIST) rawDir.normalized() else orthogonalRef(rotAxis)
         val planeNorm = ViewportHandles.planeNormal(hitPart, cam.facing())
         val planeHit = ViewportHandles.intersectPlane(ray.origin, ray.direction, origin, planeNorm) ?: origin
         startPlaneHit = planeHit
@@ -121,6 +128,9 @@ internal class Ditto3dGizmoController(private val doc: Ditto3dDocument) {
         hasDragged = true
         val ray = doc.camera.screenRay(event.normX, event.normY, doc.viewportAspect())
         val (mat, readout) = computeTransform(dragMode, ray, event.ctrl, event.shift)
+        if (dragMode == GizmoMode.Move) {
+            doc.liveGizmoOrigin = pivot + Vec3(mat[TX_INDEX], mat[TY_INDEX], mat[TZ_INDEX])
+        }
         doc.liveHeadsUp = readout
         doc.liveHeadsUpNote = when {
             event.ctrl -> Ditto3dStrings.headsUpLargeSteps()
@@ -225,6 +235,8 @@ internal class Ditto3dGizmoController(private val doc: Ditto3dDocument) {
                 )
             }
             if (shouldCommit) doc.undo.record(createMeshUndoEdit(doc, mode.name, id))
+            doc.liveGizmoOrigin = null
+            doc.gizmoRotatePreview = null
             doc.requestRender()
         }
     }
@@ -264,8 +276,10 @@ internal class Ditto3dGizmoController(private val doc: Ditto3dDocument) {
         val hit = ViewportHandles.intersectPlane(ray.origin, ray.direction, pivot, axis) ?: startPlaneHit
         val rawDeg = wrapAngleDeg((angleInAxisPlane(hit - pivot, axis) - startAngle) * RAD_TO_DEG)
         val deg = snapStep(rawDeg, ROT_SNAP_LARGE, ROT_SNAP_FINE, snapLarge, fine)
+        val angleRad = deg * DEG_TO_RAD
         lastRotDeltaDeg = Vec3(axis.x * deg, axis.y * deg, axis.z * deg)
-        return rotationAroundPivotMat4(pivot, axis, deg * DEG_TO_RAD) to "Rotate ${axisName(part)}  ${formatSignedDelta(deg)}°"
+        doc.gizmoRotatePreview = GizmoRotatePreview(part, axis, startRotateDir, angleRad)
+        return rotationAroundPivotMat4(pivot, axis, angleRad) to "Rotate ${axisName(part)}  ${formatSignedDelta(deg)}°"
     }
 
     private fun computeScale(ray: Ray3, snapLarge: Boolean, fine: Boolean): Pair<FloatArray, String> {
@@ -323,6 +337,11 @@ private fun axisName(part: GizmoPartId): String = when (part) {
     GizmoPartId.PlaneYZ -> "YZ"
     GizmoPartId.PlaneXZ -> "XZ"
     GizmoPartId.Center -> ""
+}
+
+private fun orthogonalRef(axis: Vec3): Vec3 {
+    val ref = if (abs(axis.y) < AXIS_POLE_DOT) Vec3.UNIT_Y else Vec3.UNIT_X
+    return ref.cross(axis).normalized()
 }
 
 private fun angleInAxisPlane(v: Vec3, axis: Vec3): Float {

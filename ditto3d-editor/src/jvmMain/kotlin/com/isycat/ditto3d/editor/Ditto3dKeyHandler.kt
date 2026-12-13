@@ -64,6 +64,8 @@ internal fun handleDitto3dKeyEvent(doc: Ditto3dDocument, ev: KeyEvent): Boolean 
     val alt = ev.isAltPressed
     return when {
         ev.key == Key.Escape -> handleEscapeStack(doc)
+        ctrl && alt && ev.key == Key.DirectionLeft -> true.also { doc.navigation.back() }
+        ctrl && alt && ev.key == Key.DirectionRight -> true.also { doc.navigation.forward() }
         !ctrl && !alt && handleNumericTransformKey(doc, ev.key) -> true
         ctrl -> handleCtrlShortcut(doc, ev.key, shift)
         alt -> handleAltShortcut(doc, ev.key)
@@ -106,6 +108,8 @@ private fun handleCtrlShiftShortcut(doc: Ditto3dDocument, key: Key): Boolean = w
 }
 
 private fun handleAltShortcut(doc: Ditto3dDocument, key: Key): Boolean = when (key) {
+    Key.DirectionLeft -> true.also { doc.navigation.back() }
+    Key.DirectionRight -> true.also { doc.navigation.forward() }
     Key.Z -> true.also { doc.view.toggleXRay() }
     Key.J -> true.also { Ditto3dBlenderDispatcher.runTopologyAction(doc, "tris-to-quads") }
     Key.S -> true.also { Ditto3dBlenderDispatcher.runTopologyAction(doc, "shrink-fatten") }

@@ -54,7 +54,7 @@ data class ViewportInteractions(
     val onZoomAt: ((factor: Float, normX: Float, normY: Float) -> Unit)? = null,
     val onSpaceMouseFly: ((motion: SixAxis, seconds: Double, pivot: Vec3, flight: Flight) -> Unit)? = null,
     val findSpaceMousePivot: (() -> Vec3)? = null,
-    val onPrimaryPick: (normX: Float, normY: Float, shift: Boolean) -> Unit = { _, _, _ -> },
+    val onPrimaryPick: (normX: Float, normY: Float, shift: Boolean, ctrl: Boolean) -> Unit = { _, _, _, _ -> },
     val onPrimaryPress: (normX: Float, normY: Float, shift: Boolean, ctrl: Boolean, alt: Boolean) -> Unit = { _, _, _, _, _ -> },
     val onPrimaryDrag: (ViewportDragEvent) -> Unit = {},
     val onPrimaryRelease: (normX: Float, normY: Float, wasDrag: Boolean) -> Unit = { _, _, _ -> },
