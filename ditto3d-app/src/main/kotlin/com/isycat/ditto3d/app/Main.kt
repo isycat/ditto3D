@@ -181,6 +181,7 @@ private fun copyPrimarySplashPreview(dir: Path) {
 
 private fun launchDesktopApp(cli: HeadlessCliOptions) {
     prepareDesktopProcess(cli.offScreen)
+    if (!cli.offScreen) HighRefreshClock.install()
     val pace = PointerPace.install()
     val motion = if (cli.offScreen) null else Motion(HidMotion.started())
     pace.suppressWheel = { motion?.input?.recentlyFlying == true }

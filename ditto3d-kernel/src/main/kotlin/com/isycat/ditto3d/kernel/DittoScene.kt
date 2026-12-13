@@ -139,8 +139,17 @@ class DittoScenePrimitives internal constructor(private val scene: DittoScene) {
         ) as Long
     }
 
+    fun setVertexColors(meshId: Long, rgbaFloats: FloatArray): Boolean = Arena.ofConfined().use { callArena ->
+        val vertCount = rgbaFloats.size / FLOATS_PER_RGBA
+        if (vertCount <= 0) return false
+        val seg = callArena.allocate(rgbaFloats.size.toLong() * DittoScene.FLOAT_BYTES)
+        MemorySegment.copy(rgbaFloats, 0, seg, ValueLayout.JAVA_FLOAT, 0L, rgbaFloats.size)
+        (scene.native.dmMeshSetVertexColors.invokeExact(scene.scenePtr, meshId, seg, vertCount) as Int) != 0
+    }
+
     private companion object {
         const val FLOATS_PER_VEC3 = 3
+        const val FLOATS_PER_RGBA = 4
         const val INTS_PER_TRI = 3
     }
 }

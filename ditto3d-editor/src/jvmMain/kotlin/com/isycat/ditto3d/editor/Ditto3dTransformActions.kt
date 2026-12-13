@@ -87,24 +87,25 @@ fun Ditto3dDocumentActions.applyNumericTransform(mode: GizmoMode, axis: Char?, v
 
 private fun Ditto3dDocumentActions.applyWholeMeshMat4(label: String, mat: FloatArray) {
     runMeshModifier(label) { scene, meshId ->
-        scene.setMode(meshId, MeshMode.Edit)
-        scene.edit.selectAll(meshId, SelectionDomain.Vertex)
-        scene.edit.transformSelectedMat4(meshId, mat)
+        // Whole-mesh transform via Zig 8-wide SIMD without forcing a HalfEdgeMesh topology build!
         scene.edit.clearSelection(meshId, SelectionDomain.Vertex)
-        scene.setMode(meshId, MeshMode.Object)
+        scene.edit.clearSelection(meshId, SelectionDomain.Edge)
+        scene.edit.clearSelection(meshId, SelectionDomain.Face)
+        scene.edit.transformSelectedMat4(meshId, mat)
     }
 }
 
 private fun Ditto3dDocumentActions.applyContextMat4(label: String, mat: FloatArray) {
     val subElem = doc.state.editContext in setOf(EditContext.Vertex, EditContext.Edge, EditContext.Face)
     runMeshModifier(label) { scene, meshId ->
-        scene.setMode(meshId, MeshMode.Edit)
-        if (!subElem) scene.edit.selectAll(meshId, SelectionDomain.Vertex)
-        scene.edit.transformSelectedMat4(meshId, mat)
-        if (!subElem) {
+        if (subElem) {
+            scene.setMode(meshId, MeshMode.Edit)
+        } else {
             scene.edit.clearSelection(meshId, SelectionDomain.Vertex)
-            scene.setMode(meshId, MeshMode.Object)
+            scene.edit.clearSelection(meshId, SelectionDomain.Edge)
+            scene.edit.clearSelection(meshId, SelectionDomain.Face)
         }
+        scene.edit.transformSelectedMat4(meshId, mat)
     }
 }
 

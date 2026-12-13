@@ -433,6 +433,16 @@ class DittoMeshNative(libraryPath: Path) : AutoCloseable {
             ValueLayout.JAVA_INT,
         ),
     )
+    val dmMeshSetVertexColors: MethodHandle = downcall(
+        "dm_mesh_set_vertex_colors",
+        FunctionDescriptor.of(
+            ValueLayout.JAVA_INT,
+            ValueLayout.ADDRESS,
+            ValueLayout.JAVA_LONG,
+            ValueLayout.ADDRESS,
+            ValueLayout.JAVA_INT,
+        ),
+    )
 
     override fun close() = Unit
 

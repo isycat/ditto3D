@@ -1,7 +1,10 @@
 package com.isycat.ditto3d.editor
 
+import com.isycat.ditto3d.core.BoundingBox
 import com.isycat.ditto3d.core.OrbitAbout
+import com.isycat.ditto3d.core.OrbitCamera
 import com.isycat.ditto3d.core.Ray3
+import com.isycat.ditto3d.core.SceneObjectInfo
 import com.isycat.ditto3d.core.Vec3
 import com.isycat.ditto3d.core.depthOf
 import com.isycat.ditto3d.core.lockedAbout
@@ -13,13 +16,14 @@ import com.isycat.ditto3d.core.zoomToward
 import com.isycat.ditto3d.kernel.RayQuery
 import kotlinx.coroutines.launch
 import kotlin.math.abs
+import kotlin.math.hypot
 import kotlin.math.max
 import kotlin.math.min
 
 /**
- * dittoCAD-identical camera navigation: locked orbit pivot (`OrbitAbout.kt`), surface-depth pan
- * (`viewPointAt`), cursor-centered wheel zoom, SpaceMouse pivot, and `lookingAtMiddle` on release
- * so orbiting never leaves a ghost target point in empty air.
+ * dittoCAD-identical camera navigation: locked orbit pivot (`OrbitAbout.kt` + UX-58 nearest-model
+ * vs origin fallback), surface-depth pan (`viewPointAt`), cursor-centered wheel zoom, SpaceMouse
+ * pivot, and `lookingAtMiddle` on release so orbiting never leaves a ghost target point in empty air.
  */
 internal class Ditto3dCameraController(private val doc: Ditto3dDocument) {
     @Volatile var lastHoverHit: Vec3? = null
@@ -30,15 +34,21 @@ internal class Ditto3dCameraController(private val doc: Ditto3dDocument) {
 
     fun beginOrbit(normX: Float, normY: Float) {
         val about = doc.state.viewportPrefs.orbitAbout
-        activeOrbitPivot = resolveOrbitPivotFast(about)
-        if (about != OrbitAbout.View && !(about == OrbitAbout.Selection && doc.state.activeObject() != null)) {
-            val ray = doc.camera.screenRay(normX, normY, doc.viewportAspect())
+        val needSurfaceHit = about != OrbitAbout.View && !(about == OrbitAbout.Selection && doc.state.activeObject() != null)
+        val ray = doc.camera.screenRay(normX, normY, doc.viewportAspect())
+        var inlineHit: Vec3? = null
+        var inlineDone = false
+        if (needSurfaceHit) {
+            val q = RayQuery(ray.origin.x, ray.origin.y, ray.origin.z, ray.direction.x, ray.direction.y, ray.direction.z)
+            inlineDone = doc.actor.tryRunInline { scene ->
+                inlineHit = scene.views.raycastScene(q)?.let { Vec3(it.hit.posX, it.hit.posY, it.hit.posZ) }
+            }
+        }
+        activeOrbitPivot = inlineHit ?: resolveOrbitPivotFast(about, normX, normY)
+        if (needSurfaceHit && !inlineDone) {
+            val q = RayQuery(ray.origin.x, ray.origin.y, ray.origin.z, ray.direction.x, ray.direction.y, ray.direction.z)
             doc.context.scope.launch {
-                val hit = doc.actor.runOnKernel { scene ->
-                    scene.views.raycastScene(
-                        RayQuery(ray.origin.x, ray.origin.y, ray.origin.z, ray.direction.x, ray.direction.y, ray.direction.z),
-                    )
-                }
+                val hit = doc.actor.runOnKernel { scene -> scene.views.raycastScene(q) }
                 if (hit != null && activeOrbitPivot != null) {
                     activeOrbitPivot = Vec3(hit.hit.posX, hit.hit.posY, hit.hit.posZ)
                 }
@@ -47,7 +57,7 @@ internal class Ditto3dCameraController(private val doc: Ditto3dDocument) {
     }
 
     fun continueOrbit(deltaYawRad: Float, deltaPitchRad: Float) {
-        val pivot = activeOrbitPivot ?: resolveOrbitPivotFast(doc.state.viewportPrefs.orbitAbout).also {
+        val pivot = activeOrbitPivot ?: resolveOrbitPivotFast(doc.state.viewportPrefs.orbitAbout, SCREEN_CENTER, SCREEN_CENTER).also {
             activeOrbitPivot = it
         }
         doc.view.updateCamera { cam -> cam.orbitAbout(pivot, deltaYawRad, deltaPitchRad).lockedAbout(pivot) }
@@ -104,29 +114,26 @@ internal class Ditto3dCameraController(private val doc: Ditto3dDocument) {
         doc.view.updateCamera { it.zoomToward(factor, normX, normY, aspect, under) }
     }
 
-    fun spaceMousePivot(): Vec3 = resolveOrbitPivotFast(doc.state.viewportPrefs.orbitAbout)
+    fun spaceMousePivot(): Vec3 = resolveOrbitPivotFast(doc.state.viewportPrefs.orbitAbout, SCREEN_CENTER, SCREEN_CENTER)
 
-    private fun resolveOrbitPivotFast(about: OrbitAbout): Vec3 {
+    private fun resolveOrbitPivotFast(about: OrbitAbout, normX: Float, normY: Float): Vec3 {
         val cam = doc.camera
         val picked = if (about == OrbitAbout.Selection) doc.state.activeObject()?.bounds?.center else null
         return when {
             about == OrbitAbout.View -> cam.target
             picked != null -> picked
-            lastHoverHit != null -> requireNotNull(lastHoverHit)
-            originInViewport() -> Vec3.ZERO
-            else -> sceneCenterOrOrigin()
+            else -> resolveNearestOrOriginPivot(
+                camera = cam,
+                objects = visibleObjects(),
+                pointer = ViewportPointerPos(normX, normY, doc.viewportWidthPx(), doc.viewportHeightPx()),
+            ) ?: cam.target
         }
     }
 
-    private fun originInViewport(): Boolean {
-        val w = doc.viewportWidthPx()
-        val h = doc.viewportHeightPx()
-        val px = doc.camera.projectToPixel(Vec3.ZERO, w, h) ?: return false
-        return px.first in 0f..w.toFloat() && px.second in 0f..h.toFloat()
-    }
+    private fun visibleObjects(): List<SceneObjectInfo> = doc.state.order.mapNotNull { doc.state.objectById(it) }.filter { it.visible }
 
     private fun sceneCenterOrOrigin(): Vec3 {
-        val objects = doc.state.order.mapNotNull { doc.state.objectById(it) }.filter { it.visible }
+        val objects = visibleObjects()
         if (objects.isEmpty()) return Vec3.ZERO
         var minX = Float.POSITIVE_INFINITY
         var minY = Float.POSITIVE_INFINITY
@@ -165,4 +172,46 @@ internal class Ditto3dCameraController(private val doc: Ditto3dDocument) {
         const val GRAZING_EPS = 1e-5f
         const val MAX_GROUND_ZOOM_MULT = 4.0f
     }
+}
+
+internal class ViewportPointerPos(val normX: Float, val normY: Float, val widthPx: Int, val heightPx: Int)
+
+/**
+ * Matches dittoCAD `OrbitAbout.kt` (`UX-58`): when orbiting over empty space with Cursor mode,
+ * returns whichever is drawn nearer the pointer of the model's nearest drawn point and the origin
+ * (when the origin is in view). A turn started beside a model always turns about the model even
+ * when the world origin is visible elsewhere on screen.
+ */
+internal fun resolveNearestOrOriginPivot(camera: OrbitCamera, objects: List<SceneObjectInfo>, pointer: ViewportPointerPos): Vec3? {
+    val w = pointer.widthPx.coerceAtLeast(1)
+    val h = pointer.heightPx.coerceAtLeast(1)
+    val ptrX = pointer.normX * w
+    val ptrY = pointer.normY * h
+    val originPx = camera.projectToPixel(Vec3.ZERO, w, h)
+        ?.takeIf { it.first in 0f..w.toFloat() && it.second in 0f..h.toFloat() }
+    val originDist = originPx?.let { hypot(it.first - ptrX, it.second - ptrY) } ?: Float.POSITIVE_INFINITY
+    val ray = camera.screenRay(pointer.normX, pointer.normY, w.toFloat() / h.toFloat())
+
+    var bestPoint: Vec3? = null
+    var bestDist = originDist
+    for (obj in objects) {
+        val candidate = closestPointOnBoundsToRay(obj.bounds, ray)
+        val px = camera.projectToPixel(candidate, w, h) ?: continue
+        val d = hypot(px.first - ptrX, px.second - ptrY)
+        if (d < bestDist) {
+            bestDist = d
+            bestPoint = candidate
+        }
+    }
+    return bestPoint ?: originPx?.let { Vec3.ZERO }
+}
+
+private fun closestPointOnBoundsToRay(bounds: BoundingBox, ray: Ray3): Vec3 {
+    val along = ((bounds.center - ray.origin).dot(ray.direction)).coerceAtLeast(0f)
+    val onRay = ray.origin + ray.direction * along
+    return Vec3(
+        onRay.x.coerceIn(bounds.min.x, bounds.max.x),
+        onRay.y.coerceIn(bounds.min.y, bounds.max.y),
+        onRay.z.coerceIn(bounds.min.z, bounds.max.z),
+    )
 }

@@ -440,6 +440,7 @@ internal fun SharedViewportArea(
             announcement = doc.announcement,
             onAnnouncementEnded = { ended -> if (doc.announcement == ended) doc.announcement = null },
             viewportStats = statsHud,
+            showFps = prefs.showFps,
             gizmoMode = if (showHandles) doc.state.gizmoMode else GizmoMode.Select,
             gizmoOrigin = if (showHandles) doc.activeGizmoOrigin() else null,
             gizmoLitPart = if (showHandles) doc.gizmoLitPart else null,

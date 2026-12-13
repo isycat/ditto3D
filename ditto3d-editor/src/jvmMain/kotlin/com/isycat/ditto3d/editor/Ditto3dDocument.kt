@@ -48,6 +48,7 @@ import com.isycat.ditto3d.kernel.projectSpherical
 import com.isycat.ditto3d.kernel.relaxUvs
 import com.isycat.ditto3d.kernel.resetUvs
 import com.isycat.ditto3d.kernel.subdivideCatmullClark
+import com.isycat.ditto3d.kernel.transformSelectedMat4
 import com.isycat.ditto3d.kernel.translateSelected
 import com.isycat.ditto3d.kernel.unwrapLscm
 import com.isycat.ditto3d.viewport.DirectViewportBridge
@@ -376,6 +377,10 @@ class Ditto3dDocument(
             icon = Icons.Animation,
             children = Ditto3dModeMenus.rigMenus(this),
         ),
+        MenuItem(
+            label = "Toggle Show FPS",
+            checked = state.viewportPrefs.showFps,
+        ) { view.toggleShowFps() },
     )
 
     override fun perform(command: Command): Boolean = when (command) {
@@ -567,12 +572,12 @@ class Ditto3dDocumentActions internal constructor(internal val doc: Ditto3dDocum
         if (kotlin.math.abs(dx) < MOVE_EPS && kotlin.math.abs(dy) < MOVE_EPS && kotlin.math.abs(dz) < MOVE_EPS) return
         val id = obj.id
         doc.context.scope.launch {
+            val mat = translationMat4(dx, dy, dz)
             val summary = doc.actor.runOnKernel { scene ->
-                scene.setMode(id, MeshMode.Edit)
-                scene.edit.selectAll(id, SelectionDomain.Vertex)
-                scene.edit.translateSelected(id, dx, dy, dz)
                 scene.edit.clearSelection(id, SelectionDomain.Vertex)
-                scene.setMode(id, MeshMode.Object)
+                scene.edit.clearSelection(id, SelectionDomain.Edge)
+                scene.edit.clearSelection(id, SelectionDomain.Face)
+                scene.edit.transformSelectedMat4(id, mat)
                 doc.actor.summarizeSync(scene, id)
             }
             applySummary(id, "Move", summary, announceOp = false)
@@ -699,7 +704,7 @@ class Ditto3dDocumentActions internal constructor(internal val doc: Ditto3dDocum
 
 class Ditto3dViewActions internal constructor(internal val doc: Ditto3dDocument) {
     fun setGizmoMode(mode: GizmoMode) {
-        doc.sculptCursor = null
+        doc.interaction.clearHoverCursor()
         doc.state = doc.state.copy(
             macroMode = MacroMode.Model,
             toolMode = ModelToolMode.MeshEdit,
@@ -903,22 +908,18 @@ fun Ditto3dViewActions.snapCamera(preset: ViewPreset) {
  */
 class Ditto3dStudioActions internal constructor(internal val doc: Ditto3dDocument) {
     fun setMacroMode(mode: MacroMode) {
-        doc.sculptCursor = null
-        doc.gizmoLitPart = null
+        doc.interaction.clearHoverCursor()
         doc.state = doc.state.copy(macroMode = mode)
         if (mode == MacroMode.Uv) refreshUvPreview()
         doc.requestRender()
     }
 
     fun setToolMode(mode: ModelToolMode) {
-        doc.gizmoLitPart = null
+        doc.interaction.clearHoverCursor()
         val tool = when (mode) {
             ModelToolMode.Sculpt -> ActiveToolState(kind = ActiveToolKind.SculptDraw)
             ModelToolMode.Paint -> ActiveToolState(kind = ActiveToolKind.PaintBrush)
-            ModelToolMode.MeshEdit -> {
-                doc.sculptCursor = null
-                ActiveToolState()
-            }
+            ModelToolMode.MeshEdit -> ActiveToolState()
         }
         doc.state = doc.state.copy(macroMode = MacroMode.Model, toolMode = mode, activeTool = tool)
         if (mode == ModelToolMode.Paint) {

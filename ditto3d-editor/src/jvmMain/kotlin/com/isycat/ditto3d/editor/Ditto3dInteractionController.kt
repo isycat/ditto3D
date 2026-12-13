@@ -65,7 +65,14 @@ private data class PendingStrokeStep(
     val isEraser: Boolean = false,
 )
 
-private class HoverRaySpec(val singleId: Long?, val allowedIds: Set<Long>, val bvhKey: Long, val radius: Float, val query: RayQuery)
+private class HoverRaySpec(
+    val gen: Long,
+    val singleId: Long?,
+    val allowedIds: Set<Long>,
+    val bvhKey: Long,
+    val radius: Float,
+    val query: RayQuery,
+)
 
 private class SculptStepParams(
     val grabLike: Boolean,
@@ -112,9 +119,17 @@ internal class Ditto3dInteractionController(internal val doc: Ditto3dDocument) {
     private val strokeGen = AtomicLong(0L)
     private val pendingStroke = java.util.concurrent.atomic.AtomicReference<PendingStrokeStep?>(null)
     private val hoverInFlight = AtomicBoolean(false)
+    private val hoverGen = AtomicLong(0L)
     private val pendingHover = java.util.concurrent.atomic.AtomicReference<Pair<Float, Float>?>(null)
 
     @Volatile private var warmHoverBvhKey: Long = Long.MIN_VALUE
+
+    fun clearHoverCursor() {
+        hoverGen.incrementAndGet()
+        pendingHover.set(null)
+        doc.sculptCursor = null
+        doc.gizmoLitPart = null
+    }
 
     fun isPrimaryToolDragActive(): Boolean = strokeClaimed || sculptMeshId != null || gizmo.isActive
 
@@ -190,6 +205,7 @@ internal class Ditto3dInteractionController(internal val doc: Ditto3dDocument) {
             return
         }
         val (normX, normY) = next
+        val gen = hoverGen.get()
         val toolMode = doc.state.toolMode
         val radius = if (toolMode == ModelToolMode.Paint) doc.state.paintBrush.radius else doc.state.brushPrefs.radius
         val allowedIds = editableBrushMeshIds()
@@ -200,8 +216,8 @@ internal class Ditto3dInteractionController(internal val doc: Ditto3dDocument) {
         // Run directly on ditto3d-kernel and update DirectViewportBridge with ZERO coroutine / EDT round-trip!
         doc.actor.postOnKernel { scene ->
             try {
-                if (sculptMeshId == null && !strokeClaimed) {
-                    applyHoverRaycastSync(scene, HoverRaySpec(singleId, allowedIds, bvhKey, radius, query))
+                if (sculptMeshId == null && !strokeClaimed && gen == hoverGen.get()) {
+                    applyHoverRaycastSync(scene, HoverRaySpec(gen, singleId, allowedIds, bvhKey, radius, query))
                 }
             } finally {
                 hoverInFlight.set(false)
@@ -218,7 +234,12 @@ internal class Ditto3dInteractionController(internal val doc: Ditto3dDocument) {
         } else {
             scene.views.raycastScene(spec.query)?.takeIf { it.meshId in spec.allowedIds }?.hit
         }
-        if (sculptMeshId != null || strokeClaimed) return
+        if (sculptMeshId != null || strokeClaimed || spec.gen != hoverGen.get()) return
+        val snap = doc.state
+        if (snap.macroMode != MacroMode.Model || (snap.toolMode != ModelToolMode.Sculpt && snap.toolMode != ModelToolMode.Paint)) {
+            doc.sculptCursor = null
+            return
+        }
         camera.lastHoverHit = hit?.let { Vec3(it.posX, it.posY, it.posZ) }
         doc.sculptCursor = hit?.let {
             SculptCursorState(
@@ -231,6 +252,7 @@ internal class Ditto3dInteractionController(internal val doc: Ditto3dDocument) {
     }
 
     fun onHoverExit() {
+        hoverGen.incrementAndGet()
         pendingHover.set(null)
         doc.gizmoLitPart = null
         camera.lastHoverHit = null

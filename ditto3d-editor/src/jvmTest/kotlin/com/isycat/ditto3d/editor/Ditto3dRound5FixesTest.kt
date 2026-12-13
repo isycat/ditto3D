@@ -6,6 +6,7 @@ import com.isycat.ditto3d.core.ShadingMode
 import com.isycat.ditto3d.core.Vec3
 import com.isycat.ditto3d.kernel.BrushKind
 import com.isycat.ditto3d.kernel.DittoScene
+import com.isycat.ditto3d.kernel.transformSelectedMat4
 import com.isycat.ditto3d.viewport.GpuViewportRenderer
 import com.isycat.ditto3d.viewport.PbrTextureSet
 import com.isycat.ditto3d.viewport.RenderMeshInput
@@ -112,6 +113,129 @@ class Ditto3dRound5FixesTest {
         assertEquals(0.02f, parsed[0].positionsXyz[0], 1e-4f)
         assertEquals(0.05f, parsed[0].positionsXyz[1], 1e-4f)
         assertEquals(0.0f, parsed[0].positionsXyz[2], 1e-4f)
+    }
+
+    @Test
+    fun threeMfColorDecoderParsesBambuPaintColorAndStandardColorGroup() {
+        assertEquals(1, ThreeMfColorDecoder.decodePaintColorExtruder("4", defaultExtruder = 1))
+        assertEquals(2, ThreeMfColorDecoder.decodePaintColorExtruder("8", defaultExtruder = 1))
+        assertEquals(3, ThreeMfColorDecoder.decodePaintColorExtruder("0C", defaultExtruder = 1))
+        assertEquals(10, ThreeMfColorDecoder.decodePaintColorExtruder("7C", defaultExtruder = 1))
+        assertEquals(3, ThreeMfColorDecoder.decodePaintColorExtruder("0C0C0C40C10C0C30C3", defaultExtruder = 1))
+
+        val parsed = ThreeMfImporter.parse("Fallback", buildPainted3mfZip())
+        assertEquals(1, parsed.size)
+        assertEquals("Pumpkin", parsed[0].name, "Model settings display name should override numeric fallback")
+        val colors = requireNotNull(parsed[0].vertexColorsRgba) { "3MF painted mesh must populate vertexColorsRgba" }
+        assertEquals(6 * 4, colors.size)
+        // Triangle 0 uses paint_color="0C" -> extruder 3 -> #482960 (purple).
+        assertEquals(0x48 / 255f, colors[0], 0.01f)
+        assertEquals(0x29 / 255f, colors[1], 0.01f)
+        assertEquals(0x60 / 255f, colors[2], 0.01f)
+        assertEquals(1f, colors[3], 1e-4f)
+        // Triangle 1 uses m:colorgroup #1122EE (blue).
+        assertEquals(0x11 / 255f, colors[3 * 4], 0.01f)
+        assertEquals(0x22 / 255f, colors[3 * 4 + 1], 0.01f)
+        assertEquals(0xEE / 255f, colors[3 * 4 + 2], 0.01f)
+    }
+
+    @Test
+    fun orbitFallbackOverEmptySpacePicksModelNearPointerOverOrigin() {
+        val cam = OrbitCamera(target = Vec3(1.5f, 0f, 0f), distance = 10f, yawRad = 0f, pitchRad = 0f)
+        val modelObj = com.isycat.ditto3d.core.SceneObjectInfo(
+            id = 1L,
+            name = "OffsetMesh",
+            bounds = com.isycat.ditto3d.core.BoundingBox(Vec3(2.5f, -0.5f, -0.5f), Vec3(3.5f, 0.5f, 0.5f)),
+        )
+        val w = 1000
+        val h = 1000
+        // Origin (0,0,0) is in view on the left; pointer is just beside the offset model on the right.
+        val besideModel = resolveNearestOrOriginPivot(cam, listOf(modelObj), ViewportPointerPos(0.72f, 0.5f, w, h))
+        assertTrue(besideModel != null && besideModel.x >= 2.4f, "Orbit beside model must pivot on model, got $besideModel")
+        // Pointer just beside the world origin on the left must pick the origin.
+        val besideOrigin = resolveNearestOrOriginPivot(cam, listOf(modelObj), ViewportPointerPos(0.30f, 0.5f, w, h))
+        assertEquals(Vec3.ZERO, besideOrigin, "Orbit beside origin when model is farther must pivot on origin")
+    }
+
+    @Test
+    fun wholeMeshScaleAndTransformDragWorkInObjectModeWithoutTopology() {
+        DittoScene.open().use { scene ->
+            val id = scene.primitives.createCube(size = 2.0f)
+            val s0 = scene.surface.syncSurfaceRenderView(id)
+            assertEquals(2.0f, s0.boundsMax[0] - s0.boundsMin[0], 1e-3f)
+
+            // Direct whole-mesh scale via transformSelectedMat4 without MeshMode.Edit.
+            val scale2 = scaleAroundPivotMat4(Vec3.ZERO, 2f, 3f, 1.5f)
+            val moved = scene.edit.transformSelectedMat4(id, scale2)
+            assertTrue(moved > 0, "Whole-mesh scale must transform all vertices")
+            val s1 = scene.surface.syncSurfaceRenderView(id)
+            assertEquals(4.0f, s1.boundsMax[0] - s1.boundsMin[0], 1e-3f)
+            assertEquals(6.0f, s1.boundsMax[1] - s1.boundsMin[1], 1e-3f)
+            assertEquals(3.0f, s1.boundsMax[2] - s1.boundsMin[2], 1e-3f)
+
+            // Interactive gizmo scale drag in Object mode without MeshMode.Edit.
+            val dragged = scene.edit.beginTransformDrag(id)
+            assertTrue(dragged > 0, "beginTransformDrag must work on whole mesh in Object mode")
+            scene.edit.updateTransformDrag(id, scaleAroundPivotMat4(Vec3.ZERO, 2.5f, 1f, 1f))
+            assertTrue(scene.edit.endTransformDrag(id))
+            val s2 = scene.surface.syncSurfaceRenderView(id)
+            assertEquals(10.0f, s2.boundsMax[0] - s2.boundsMin[0], 1e-3f)
+        }
+    }
+
+    @Test
+    fun viewportPrefsShowFpsDefaultsOnAndToggles() {
+        val prefs = com.isycat.ditto3d.core.ViewportPreferencesState()
+        assertTrue(prefs.showFps)
+        assertFalse(prefs.copy(showFps = !prefs.showFps).showFps)
+    }
+
+    private fun buildPainted3mfZip(): ByteArray {
+        val projectSettings = """{"filament_colour":["#FF9016","#437230","#482960"]}"""
+        val modelSettings = """
+            <?xml version="1.0" encoding="UTF-8"?>
+            <config>
+              <object id="1">
+                <metadata key="name" value="Pumpkin"/>
+                <metadata key="extruder" value="1"/>
+              </object>
+            </config>
+        """.trimIndent()
+        val modelXml = """
+            <?xml version="1.0" encoding="UTF-8"?>
+            <model unit="millimeter"
+                   xmlns="http://schemas.microsoft.com/3dmanufacturing/core/2015/02"
+                   xmlns:m="http://schemas.microsoft.com/3dmanufacturing/material/2015/02">
+              <resources>
+                <m:colorgroup id="5"><m:color color="#1122EEFF" /></m:colorgroup>
+                <object id="1" type="model"><mesh>
+                  <vertices>
+                    <vertex x="0" y="0" z="0" /><vertex x="10" y="0" z="0" /><vertex x="0" y="10" z="0" />
+                    <vertex x="20" y="0" z="0" /><vertex x="30" y="0" z="0" /><vertex x="20" y="10" z="0" />
+                  </vertices>
+                  <triangles>
+                    <triangle v1="0" v2="1" v3="2" paint_color="0C" />
+                    <triangle v1="3" v2="4" v3="5" pid="5" p1="0" />
+                  </triangles>
+                </mesh></object>
+              </resources>
+              <build><item objectid="1" /></build>
+            </model>
+        """.trimIndent()
+        return ByteArrayOutputStream().use { bos ->
+            ZipOutputStream(bos).use { zos ->
+                zos.putNextEntry(ZipEntry("Metadata/project_settings.config"))
+                zos.write(projectSettings.toByteArray(Charsets.UTF_8))
+                zos.closeEntry()
+                zos.putNextEntry(ZipEntry("Metadata/model_settings.config"))
+                zos.write(modelSettings.toByteArray(Charsets.UTF_8))
+                zos.closeEntry()
+                zos.putNextEntry(ZipEntry("3D/3dmodel.model"))
+                zos.write(modelXml.toByteArray(Charsets.UTF_8))
+                zos.closeEntry()
+            }
+            bos.toByteArray()
+        }
     }
 
     @Test

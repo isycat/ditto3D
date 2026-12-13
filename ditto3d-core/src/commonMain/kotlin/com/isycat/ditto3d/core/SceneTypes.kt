@@ -210,6 +210,7 @@ data class ViewportPreferencesState(
     val gizmoScale: Float = 1.0f,
     val brushSelectRadiusPx: Float = 36f,
     val lengthUnit: LengthUnit = LengthUnit.Millimeters,
+    val showFps: Boolean = true,
 )
 
 enum class SculptAlphaPreset {

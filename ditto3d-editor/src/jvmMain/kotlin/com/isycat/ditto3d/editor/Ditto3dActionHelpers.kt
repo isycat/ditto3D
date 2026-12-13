@@ -64,3 +64,9 @@ internal fun Ditto3dDocumentActions.applySummary(id: Long, label: String, summar
     doc.requestRender()
     doc.studio.refreshUvPreview()
 }
+
+fun Ditto3dViewActions.toggleShowFps() {
+    doc.state = doc.state.copy(
+        viewportPrefs = doc.state.viewportPrefs.copy(showFps = !doc.state.viewportPrefs.showFps),
+    )
+}

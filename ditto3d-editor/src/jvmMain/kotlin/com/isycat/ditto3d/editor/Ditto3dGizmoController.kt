@@ -18,6 +18,8 @@ import com.isycat.ditto3d.viewport.ViewportDragEvent
 import com.isycat.ditto3d.viewport.ViewportHandles
 import kotlinx.coroutines.launch
 import toolkit.ui.model.Edit
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicReference
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.atan2
@@ -26,12 +28,16 @@ import kotlin.math.max
 import kotlin.math.round
 import kotlin.math.sin
 
+private class PendingGizmoStep(val id: Long, val mat: FloatArray, val useProp: Boolean, val stepDelta: Vec3, val inSubEdit: Boolean)
+
 /**
  * Interactive 3D Move / Rotate / Scale handle controller with ray-axis / ray-plane drag,
- * Ctrl large-step and Shift fine-precision snapping, and live HeadsUp delta readout.
+ * Ctrl large-step and Shift fine-precision snapping, coalesced kernel updates (zero coroutine
+ * pile-up on 1.5M+ triangle meshes), and live HeadsUp delta readout.
  */
 internal class Ditto3dGizmoController(private val doc: Ditto3dDocument) {
     private var dragMeshId: Long? = null
+    private var dragMode: GizmoMode = GizmoMode.Select
     private var part: GizmoPartId = GizmoPartId.Center
     private var pivot: Vec3 = Vec3.ZERO
     private var startParam: Float = 0f
@@ -40,6 +46,11 @@ internal class Ditto3dGizmoController(private val doc: Ditto3dDocument) {
     private var startDist: Float = 1f
     private var usedTempSelectAll: Boolean = false
     private var lastAppliedDelta: Vec3 = Vec3.ZERO
+    private var lastScaleMul: Vec3 = Vec3(1f, 1f, 1f)
+    private var lastRotDeltaDeg: Vec3 = Vec3.ZERO
+    private var hasDragged: Boolean = false
+    private val dragInFlight = AtomicBoolean(false)
+    private val pendingDragStep = AtomicReference<PendingGizmoStep?>(null)
 
     val isActive: Boolean get() = dragMeshId != null
 
@@ -66,6 +77,7 @@ internal class Ditto3dGizmoController(private val doc: Ditto3dDocument) {
         ) ?: return
 
         dragMeshId = obj.id
+        dragMode = doc.state.gizmoMode
         part = hitPart
         pivot = origin
         doc.gizmoLitPart = hitPart
@@ -84,10 +96,21 @@ internal class Ditto3dGizmoController(private val doc: Ditto3dDocument) {
 
         usedTempSelectAll = doc.state.editContext !in setOf(EditContext.Vertex, EditContext.Edge, EditContext.Face)
         lastAppliedDelta = Vec3.ZERO
+        lastScaleMul = Vec3(1f, 1f, 1f)
+        lastRotDeltaDeg = Vec3.ZERO
+        hasDragged = false
+        pendingDragStep.set(null)
+        val wholeMesh = usedTempSelectAll
         doc.context.scope.launch {
             doc.actor.runOnKernel { scene ->
-                scene.setMode(obj.id, MeshMode.Edit)
-                if (usedTempSelectAll) scene.edit.selectAll(obj.id, SelectionDomain.Vertex)
+                if (wholeMesh) {
+                    // Whole-object drag operates directly on all vertices without building a HalfEdgeMesh!
+                    scene.edit.clearSelection(obj.id, SelectionDomain.Vertex)
+                    scene.edit.clearSelection(obj.id, SelectionDomain.Edge)
+                    scene.edit.clearSelection(obj.id, SelectionDomain.Face)
+                } else {
+                    scene.setMode(obj.id, MeshMode.Edit)
+                }
                 scene.edit.beginTransformDrag(obj.id)
             }
         }
@@ -95,8 +118,9 @@ internal class Ditto3dGizmoController(private val doc: Ditto3dDocument) {
 
     fun continueDrag(event: ViewportDragEvent) {
         val id = dragMeshId ?: return
+        hasDragged = true
         val ray = doc.camera.screenRay(event.normX, event.normY, doc.viewportAspect())
-        val (mat, readout) = computeTransform(doc.state.gizmoMode, ray, event.ctrl, event.shift)
+        val (mat, readout) = computeTransform(dragMode, ray, event.ctrl, event.shift)
         doc.liveHeadsUp = readout
         doc.liveHeadsUpNote = when {
             event.ctrl -> Ditto3dStrings.headsUpLargeSteps()
@@ -104,62 +128,103 @@ internal class Ditto3dGizmoController(private val doc: Ditto3dDocument) {
             else -> null
         }
         val prop = doc.state.proportionalEdit
-        val useProp = prop.enabled && !usedTempSelectAll && doc.state.gizmoMode == GizmoMode.Move
-        val stepDx = mat[TX_INDEX] - lastAppliedDelta.x
-        val stepDy = mat[TY_INDEX] - lastAppliedDelta.y
-        val stepDz = mat[TZ_INDEX] - lastAppliedDelta.z
+        val useProp = prop.enabled && !usedTempSelectAll && dragMode == GizmoMode.Move
+        val stepDelta = Vec3(mat[TX_INDEX] - lastAppliedDelta.x, mat[TY_INDEX] - lastAppliedDelta.y, mat[TZ_INDEX] - lastAppliedDelta.z)
         if (useProp) lastAppliedDelta = Vec3(mat[TX_INDEX], mat[TY_INDEX], mat[TZ_INDEX])
-        val inSubEdit = !usedTempSelectAll
+        val step = PendingGizmoStep(id, mat, useProp, stepDelta, !usedTempSelectAll)
+        pendingDragStep.set(step)
+        drainDragStep()
+    }
+
+    private fun drainDragStep() {
+        val step = pendingDragStep.getAndSet(null) ?: return
+        if (!dragInFlight.compareAndSet(false, true)) {
+            pendingDragStep.compareAndSet(null, step)
+            return
+        }
+        val prop = doc.state.proportionalEdit
         doc.context.scope.launch {
-            val (srv, ov, topoRv) = doc.actor.runOnKernel { scene ->
-                if (useProp) {
-                    val falloff = FalloffCurve.entries.getOrElse(prop.falloffOrdinal) { FalloffCurve.Smooth }
-                    scene.edit.proportionalTranslate(
-                        id,
-                        ProportionalMoveSpec(stepDx, stepDy, stepDz, prop.radius, falloff, prop.connectedOnly),
-                    )
-                } else {
-                    scene.edit.updateTransformDrag(id, mat)
+            try {
+                val (srv, ov, topoRv) = doc.actor.runOnKernel { scene ->
+                    if (step.useProp) {
+                        val falloff = FalloffCurve.entries.getOrElse(prop.falloffOrdinal) { FalloffCurve.Smooth }
+                        scene.edit.proportionalTranslate(
+                            step.id,
+                            ProportionalMoveSpec(
+                                step.stepDelta.x,
+                                step.stepDelta.y,
+                                step.stepDelta.z,
+                                prop.radius,
+                                falloff,
+                                prop.connectedOnly,
+                            ),
+                        )
+                    } else {
+                        scene.edit.updateTransformDrag(step.id, step.mat)
+                    }
+                    val s = scene.surface.syncSurfaceRenderView(step.id)
+                    val o = if (step.inSubEdit) scene.views.syncEditOverlay(step.id) else null
+                    val r = if (step.inSubEdit) scene.views.syncRenderView(step.id) else null
+                    Triple(s, o, r)
                 }
-                val s = scene.surface.syncSurfaceRenderView(id)
-                val o = if (inSubEdit) scene.views.syncEditOverlay(id) else null
-                val r = if (inSubEdit) scene.views.syncRenderView(id) else null
-                Triple(s, o, r)
+                doc.directMeshInputs = doc.directMeshInputs.map { input ->
+                    if (input.id == step.id) input.copy(surfaceView = srv, overlayView = ov, overlayRenderView = topoRv) else input
+                }
+                doc.requestFastRender()
+            } finally {
+                dragInFlight.set(false)
+                if (pendingDragStep.get() != null) drainDragStep()
             }
-            doc.directMeshInputs = doc.directMeshInputs.map { input ->
-                if (input.id == id) input.copy(surfaceView = srv, overlayView = ov, overlayRenderView = topoRv) else input
-            }
-            doc.requestFastRender()
         }
     }
 
     fun finishDrag(commit: Boolean) {
         val id = dragMeshId ?: return
         val tempAll = usedTempSelectAll
-        val modeLabel = doc.state.gizmoMode.name
+        val mode = dragMode
+        val shouldCommit = commit || hasDragged
+        val finalScaleMul = lastScaleMul
+        val finalRotDelta = lastRotDeltaDeg
+        val finalPending = pendingDragStep.getAndSet(null)
         dragMeshId = null
+        hasDragged = false
         doc.gizmoLitPart = null
         doc.liveHeadsUp = ""
         doc.liveHeadsUpNote = null
         doc.context.scope.launch {
             val summary = doc.actor.runOnKernel { scene ->
-                if (commit) scene.edit.endTransformDrag(id) else scene.edit.cancelTransformDrag(id)
-                if (tempAll) {
-                    scene.edit.clearSelection(id, SelectionDomain.Vertex)
-                    scene.setMode(id, MeshMode.Object)
+                if (shouldCommit && finalPending != null && !finalPending.useProp) {
+                    scene.edit.updateTransformDrag(id, finalPending.mat)
                 }
+                if (shouldCommit) scene.edit.endTransformDrag(id) else scene.edit.cancelTransformDrag(id)
                 doc.actor.summarizeSync(scene, id)
             }
-            doc.state = doc.state.withUpdatedObject(id) {
-                it.copy(
+            doc.state = doc.state.withUpdatedObject(id) { obj ->
+                val nextScale = if (shouldCommit && tempAll && mode == GizmoMode.Scale) {
+                    Vec3(
+                        (obj.scale.x * finalScaleMul.x).coerceAtLeast(MIN_SCALE),
+                        (obj.scale.y * finalScaleMul.y).coerceAtLeast(MIN_SCALE),
+                        (obj.scale.z * finalScaleMul.z).coerceAtLeast(MIN_SCALE),
+                    )
+                } else {
+                    obj.scale
+                }
+                val nextRot = if (shouldCommit && tempAll && mode == GizmoMode.Rotate) {
+                    obj.rotationDeg + finalRotDelta
+                } else {
+                    obj.rotationDeg
+                }
+                obj.copy(
                     location = summary.bounds.center,
+                    rotationDeg = nextRot,
+                    scale = nextScale,
                     vertexCount = summary.vertexCount,
                     triangleCount = summary.triangleCount,
                     edgeCount = summary.edgeCount,
                     bounds = summary.bounds,
                 )
             }
-            if (commit) doc.undo.record(createMeshUndoEdit(doc, modeLabel, id))
+            if (shouldCommit) doc.undo.record(createMeshUndoEdit(doc, mode.name, id))
             doc.requestRender()
         }
     }
@@ -199,6 +264,7 @@ internal class Ditto3dGizmoController(private val doc: Ditto3dDocument) {
         val hit = ViewportHandles.intersectPlane(ray.origin, ray.direction, pivot, axis) ?: startPlaneHit
         val rawDeg = wrapAngleDeg((angleInAxisPlane(hit - pivot, axis) - startAngle) * RAD_TO_DEG)
         val deg = snapStep(rawDeg, ROT_SNAP_LARGE, ROT_SNAP_FINE, snapLarge, fine)
+        lastRotDeltaDeg = Vec3(axis.x * deg, axis.y * deg, axis.z * deg)
         return rotationAroundPivotMat4(pivot, axis, deg * DEG_TO_RAD) to "Rotate ${axisName(part)}  ${formatSignedDelta(deg)}°"
     }
 
@@ -220,6 +286,7 @@ internal class Ditto3dGizmoController(private val doc: Ditto3dDocument) {
             GizmoPartId.AxisZ -> Triple(1f, 1f, factor)
             else -> Triple(factor, factor, factor)
         }
+        lastScaleMul = Vec3(sx, sy, sz)
         return scaleAroundPivotMat4(pivot, sx, sy, sz) to "Scale ${axisName(part)}  ${"%.2f".format(factor)}×"
     }
 

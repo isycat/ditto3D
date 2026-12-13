@@ -107,6 +107,7 @@ fun Ditto3dViewport(
     announcement: HeadsUpAnnouncement? = null,
     onAnnouncementEnded: (HeadsUpAnnouncement) -> Unit = {},
     viewportStats: String = "",
+    showFps: Boolean = true,
     gizmoMode: GizmoMode = GizmoMode.Select,
     gizmoOrigin: Vec3? = null,
     gizmoLitPart: GizmoPartId? = null,
@@ -267,10 +268,12 @@ fun Ditto3dViewport(
                 )
             }
 
-            if (directViewport != null) {
+            if (showFps && directViewport != null) {
                 ViewportFpsHud(
                     bridge = directViewport,
-                    modifier = Modifier.align(Alignment.TopStart).padding(start = hudInsets.bottomStart + 10.dp, top = 12.dp),
+                    modifier = Modifier
+                        .align(Alignment.TopStart)
+                        .padding(start = hudInsets.bottomStart + 10.dp, top = hudInsets.headsUpTop),
                 )
             }
 

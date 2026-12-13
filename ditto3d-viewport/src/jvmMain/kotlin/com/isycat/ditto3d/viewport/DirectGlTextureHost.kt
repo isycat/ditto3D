@@ -13,6 +13,7 @@ import org.lwjgl.opengl.GL11.GL_CULL_FACE
 import org.lwjgl.opengl.GL11.GL_DEPTH_BUFFER_BIT
 import org.lwjgl.opengl.GL11.GL_LINEAR
 import org.lwjgl.opengl.GL11.GL_NEAREST
+import org.lwjgl.opengl.GL11.GL_RENDERER
 import org.lwjgl.opengl.GL11.GL_RGBA
 import org.lwjgl.opengl.GL11.GL_RGBA8
 import org.lwjgl.opengl.GL11.GL_SCISSOR_TEST
@@ -35,6 +36,7 @@ import org.lwjgl.opengl.GL11.glEnable
 import org.lwjgl.opengl.GL11.glGenTextures
 import org.lwjgl.opengl.GL11.glGetInteger
 import org.lwjgl.opengl.GL11.glGetIntegerv
+import org.lwjgl.opengl.GL11.glGetString
 import org.lwjgl.opengl.GL11.glPixelStorei
 import org.lwjgl.opengl.GL11.glTexImage2D
 import org.lwjgl.opengl.GL11.glTexParameteri
@@ -106,6 +108,8 @@ internal class DirectGlTextureHost {
     val renderCount: Long get() = drawsExecuted
     var lastFrameDeferred: Boolean = false
         private set
+    var gpuRendererLabel: String = "GPU"
+        private set
 
     /**
      * Returns the current VRAM-resident Skia [Image] for `(width, height)`, rendering a new 3D
@@ -146,6 +150,9 @@ internal class DirectGlTextureHost {
         glGetIntegerv(GL_VIEWPORT, savedViewport)
         try {
             check(renderer.ensureCurrentGlPrograms()) { "Direct GL viewport shaders unavailable" }
+            if (gpuRendererLabel == "GPU") {
+                gpuRendererLabel = formatGlRendererName(glGetString(GL_RENDERER))
+            }
             val active = ensureTargets(skia, w, h)
             prepareCleanGlState()
             val drawFbo = if (active.msaa.fbo != 0) active.msaa.fbo else active.resolveFbo
@@ -285,6 +292,12 @@ internal class DirectGlTextureHost {
             val (companion, getCurrent) = glContextCurrentMethod ?: return null
             val gl = runCatching { getCurrent.invoke(companion) }.getOrNull() ?: return null
             return runCatching { glContextSkiaMethod?.invoke(gl) as? DirectContext }.getOrNull()
+        }
+
+        private fun formatGlRendererName(raw: String?): String {
+            if (raw.isNullOrBlank()) return "GPU"
+            val trimmed = raw.substringBefore('/').trim()
+            return trimmed.removePrefix("NVIDIA ").ifBlank { trimmed }
         }
 
         private fun drainRetiredResources() {

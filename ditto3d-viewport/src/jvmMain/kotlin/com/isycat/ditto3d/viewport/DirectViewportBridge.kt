@@ -55,6 +55,8 @@ class DirectViewportBridge {
     internal val frameTick = mutableLongStateOf(0L)
     internal val cursorTick = mutableLongStateOf(0L)
     internal val fpsHudText = mutableStateOf("")
+
+    @Volatile internal var gpuRendererName: String = "GPU"
     internal val sceneVersion = AtomicLong(0L)
     internal val directRenderedCount = AtomicLong(0L)
     private val directGlActive = AtomicBoolean(false)
@@ -274,9 +276,9 @@ private class DirectGlViewportNode(
         } else {
             0
         }
-        val path = if (drewDirect) "DirectGL" else "PBO"
+        val gpuLabel = if (drewDirect) activeBridge.gpuRendererName else "${activeBridge.gpuRendererName} (PBO)"
         val msText = "%.1f".format(java.util.Locale.US, smoothedDrawMs)
-        activeBridge.fpsHudText.value = "$fps FPS · $msText ms · $path"
+        activeBridge.fpsHudText.value = "$fps FPS · $msText ms · $gpuLabel"
     }
 
     private fun DrawScope.drawDirectGpuTexture(activeBridge: DirectViewportBridge, w: Int, h: Int): Boolean {
@@ -297,6 +299,7 @@ private class DirectGlViewportNode(
             return false
         }
         activeBridge.setDirectGlActive(true)
+        activeBridge.gpuRendererName = host.gpuRendererLabel
         activeBridge.directRenderedCount.set(host.renderCount)
         if (host.lastFrameDeferred) {
             activeBridge.scheduleDeferredRedraw()
