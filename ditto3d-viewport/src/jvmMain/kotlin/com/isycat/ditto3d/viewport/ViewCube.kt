@@ -19,6 +19,7 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.withTransform
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.drawText
@@ -65,6 +66,24 @@ fun ViewCube(
     modifier: Modifier = Modifier,
     onDragOrbit: ((deltaX: Float, deltaY: Float) -> Unit)? = null,
 ) {
+    val latestCamera by rememberUpdatedState(camera)
+    ViewCube(
+        cameraProvider = { latestCamera },
+        onLookFrom = onLookFrom,
+        onSpinQuarter = onSpinQuarter,
+        modifier = modifier,
+        onDragOrbit = onDragOrbit,
+    )
+}
+
+@Composable
+fun ViewCube(
+    cameraProvider: () -> OrbitCamera,
+    onLookFrom: (CubeView) -> Unit,
+    onSpinQuarter: (Int) -> Unit,
+    modifier: Modifier = Modifier,
+    onDragOrbit: ((deltaX: Float, deltaY: Float) -> Unit)? = null,
+) {
     val colors = LocalColors.current
     val type = LocalType.current
     val measurer = rememberTextMeasurer()
@@ -73,7 +92,7 @@ fun ViewCube(
     var inside by remember { mutableStateOf(false) }
     var canvasSize by remember { mutableStateOf(IntSize.Zero) }
 
-    val seenCamera by rememberUpdatedState(camera)
+    val latestCameraProvider by rememberUpdatedState(cameraProvider)
     val labelStyle = remember(type, colors) { type.label.copy(color = colors.text) }
     val faceLayouts = remember(measurer, labelStyle) {
         CUBE_FACES.associateWith { measurer.measure(it.label, labelStyle) }
@@ -115,7 +134,7 @@ fun ViewCube(
                         val at = Offset(step.x, step.y)
                         val spin = spinAt(at, w, h, shown = true)
                         spinHovered = spin
-                        hovered = if (spin == null) viewAt(seenCamera, at, w, h) else null
+                        hovered = if (spin == null) viewAt(latestCameraProvider(), at, w, h) else null
                     }
                 }
             },
@@ -125,11 +144,12 @@ fun ViewCube(
                 if (w > 0f && h > 0f) {
                     val at = Offset(px, py)
                     val spin = spinAt(at, w, h, shown = inside)
+                    val cam = latestCameraProvider()
                     if (spin != null) {
-                        val sign = if (seenCamera.facing().y < 0f) -1 else 1
+                        val sign = if (cam.facing().y < 0f) -1 else 1
                         onSpinQuarter(spin.quarters * sign)
                     } else {
-                        viewAt(seenCamera, at, w, h)?.let(onLookFrom)
+                        viewAt(cam, at, w, h)?.let(onLookFrom)
                     }
                 }
             },
@@ -140,8 +160,8 @@ fun ViewCube(
             },
         )
 
-    Canvas(modifier = modifier.size(CUBE_SIZE).then(inputModifier)) {
-        val sight = CubeSight(seenCamera, size)
+    Canvas(modifier = modifier.size(CUBE_SIZE).graphicsLayer().then(inputModifier)) {
+        val sight = CubeSight(latestCameraProvider(), size)
         drawAxisLetters(sight, axesSpec, letterLayouts, behind = true)
         drawVisibleFaces(sight, hovered, faceLayouts, paths, colors)
         drawAxes(sight, axesSpec)

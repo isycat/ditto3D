@@ -13,6 +13,7 @@ class SurfaceRenderView(
     val counts: SurfaceCounts,
     val bounds: SurfaceBounds,
     val generations: RenderGenerations,
+    val consumeDirtyRanges: (() -> IntArray?)? = null,
 ) {
     val vertexCount: Int get() = counts.vertexCount
     val triCount: Int get() = counts.triCount
@@ -67,6 +68,7 @@ class DittoSceneSurface internal constructor(private val scene: DittoScene) {
     private val surfaceStruct: MemorySegment = scene.scratchArena.allocate(DittoMeshSurfaceNative.SURFACE_RENDER_VIEW_LAYOUT)
     private val uvStruct: MemorySegment = scene.scratchArena.allocate(DittoMeshSurfaceNative.UV_OVERLAY_VIEW_LAYOUT)
     private val statsStruct: MemorySegment = scene.scratchArena.allocate(DittoMeshSurfaceNative.MESH_STATS_LAYOUT)
+    private val dirtyRangeBuf: MemorySegment = scene.scratchArena.allocate(MAX_DIRTY_RANGES.toLong() * DIRTY_RANGE_BYTES)
     private val triCountBuf: MemorySegment = scene.scratchArena.allocate(ValueLayout.JAVA_INT)
     private val textBuf: MemorySegment = scene.scratchArena.allocate(TEXT_CAP.toLong())
 
@@ -114,6 +116,7 @@ class DittoSceneSurface internal constructor(private val scene: DittoScene) {
                 topology = surfaceStruct.get(ValueLayout.JAVA_LONG, SRV_TOPO_GEN),
                 attribute = surfaceStruct.get(ValueLayout.JAVA_LONG, SRV_ATTR_GEN),
             ),
+            consumeDirtyRanges = { consumeSurfaceDirtyRanges(scene, dirtyRangeBuf, meshId) },
         )
     }
 
@@ -201,6 +204,8 @@ class DittoSceneSurface internal constructor(private val scene: DittoScene) {
         const val FLOAT_STEP = 4L
         const val TRI_INDEX_BYTES = 12L
         const val UV_PAIR_BYTES = 16L
+        const val DIRTY_RANGE_BYTES = 8L
+        const val MAX_DIRTY_RANGES = 128
 
         const val SRV_VERTICES = 0L
         const val SRV_TRI_INDICES = 8L
@@ -230,6 +235,28 @@ class DittoSceneSurface internal constructor(private val scene: DittoScene) {
         const val ST_MAT_COUNT = 40L
     }
 }
+
+private fun consumeSurfaceDirtyRanges(scene: DittoScene, dirtyRangeBuf: MemorySegment, meshId: Long): IntArray? {
+    val count = scene.native.surface.dmMeshSurfaceConsumeDirtyRanges.invokeExact(
+        scene.scenePtr,
+        meshId,
+        dirtyRangeBuf,
+        SURFACE_MAX_DIRTY_RANGES,
+    ) as Int
+    if (count < 0) return null
+    if (count == 0) return IntArray(0)
+    val out = IntArray(count * 2)
+    for (i in 0 until count) {
+        val base = i.toLong() * SURFACE_DIRTY_RANGE_BYTES
+        out[i * 2] = dirtyRangeBuf.get(ValueLayout.JAVA_INT, base)
+        out[i * 2 + 1] = dirtyRangeBuf.get(ValueLayout.JAVA_INT, base + SURFACE_INT_STEP)
+    }
+    return out
+}
+
+private const val SURFACE_INT_STEP = 4L
+private const val SURFACE_DIRTY_RANGE_BYTES = 8L
+private const val SURFACE_MAX_DIRTY_RANGES = 128
 
 /**
  * Fast native PNG decoder backed by `dm_image_decode_png_rgba8` (no AWT `ImageIO.read`).

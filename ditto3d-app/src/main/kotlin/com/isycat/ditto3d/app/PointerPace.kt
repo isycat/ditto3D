@@ -1,5 +1,6 @@
 package com.isycat.ditto3d.app
 
+import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.runtime.withFrameNanos
 import com.isycat.ditto3d.viewport.PointerSteps
 import kotlinx.coroutines.channels.Channel
@@ -11,6 +12,7 @@ import java.awt.event.MouseEvent
 import java.awt.event.MouseWheelEvent
 import java.util.concurrent.Executors
 import java.util.concurrent.ScheduledExecutorService
+import java.util.concurrent.ScheduledFuture
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 
@@ -33,6 +35,9 @@ internal class PointerPace(
     private val timer: ScheduledExecutorService = Executors.newSingleThreadScheduledExecutor { run ->
         Thread(run, "pointer pace").apply { isDaemon = true }
     }
+
+    @Volatile
+    private var lateFuture: ScheduledFuture<*>? = null
 
     @Volatile var came: Long = 0L
         private set
@@ -68,7 +73,8 @@ internal class PointerPace(
             HandOn.At.NOW -> handKept().also { handing.handed(now) }
             HandOn.At.FRAME -> {
                 kept.trySend(Unit)
-                timer.schedule({ post { handLate(System.nanoTime()) } }, 2 * frameNanos, TimeUnit.NANOSECONDS)
+                lateFuture?.cancel(false)
+                lateFuture = timer.schedule({ post { handLate(System.nanoTime()) } }, 2 * frameNanos, TimeUnit.NANOSECONDS)
             }
             HandOn.At.WAITING -> Unit
         }
@@ -79,8 +85,14 @@ internal class PointerPace(
         try {
             while (true) {
                 kept.receive()
-                withFrameNanos { handing.drawn() }
-                post { handFrame(System.nanoTime()) }
+                // Deliver coalesced pointer motion directly inside withFrameNanos (on EDT, right
+                // before SceneWindow.render) and flush snapshot notifications immediately so camera
+                // orbit and brush cursor render on the SAME VSync with zero extra-frame lag.
+                withFrameNanos {
+                    handing.drawn()
+                    handFrame(System.nanoTime())
+                    Snapshot.sendApplyNotifications()
+                }
             }
         } finally {
             pumping.set(false)
@@ -88,6 +100,8 @@ internal class PointerPace(
     }
 
     private fun handFrame(now: Long) {
+        lateFuture?.cancel(false)
+        lateFuture = null
         if (handing.frame()) handKept().also { handing.handed(now) }
     }
 

@@ -81,11 +81,12 @@ internal fun DittoMatWorkspace(doc: DittoMatDocument, modifier: Modifier = Modif
         "${doc.data.customChannels.size} custom · " +
         "${DittoMatEvaluator.DEFAULT_PREVIEW_SIZE} px"
 
+    val cameraProvider = remember(doc) { { doc.camera } }
     Box(modifier.fillMaxSize().background(colors.window)) {
         Ditto3dViewport(
             frameBitmap = doc.previewBitmap,
             directViewport = doc.directViewport,
-            camera = doc.camera,
+            cameraProvider = cameraProvider,
             headsUpText = doc.statusText,
             viewportStats = stats,
             hudInsets = ViewportHudInsets(

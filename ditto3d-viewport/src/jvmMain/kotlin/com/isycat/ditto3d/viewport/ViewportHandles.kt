@@ -205,11 +205,16 @@ object ViewportHandles {
 
     @Composable
     fun Overlay(mode: GizmoMode, origin: Vec3?, camera: OrbitCamera, litPart: GizmoPartId?, modifier: Modifier = Modifier) {
+        Overlay(mode = mode, origin = origin, cameraProvider = { camera }, litPart = litPart, modifier = modifier)
+    }
+
+    @Composable
+    fun Overlay(mode: GizmoMode, origin: Vec3?, cameraProvider: () -> OrbitCamera, litPart: GizmoPartId?, modifier: Modifier = Modifier) {
         if (mode == GizmoMode.Select || origin == null) return
         val colors = LocalColors.current
         Canvas(modifier.fillMaxSize()) {
             if (size.width <= 1f || size.height <= 1f) return@Canvas
-            val frame = buildFrame(origin, camera, size.width, size.height) ?: return@Canvas
+            val frame = buildFrame(origin, cameraProvider(), size.width, size.height) ?: return@Canvas
             when (mode) {
                 GizmoMode.Move -> drawMoveGizmo(frame, litPart, colors)
                 GizmoMode.Rotate -> drawRotateGizmo(frame, litPart, colors)

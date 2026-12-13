@@ -31,6 +31,16 @@ class DittoMeshSurfaceNative internal constructor(private val linker: Linker, pr
         "dm_mesh_sync_surface_render_view",
         FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.JAVA_LONG, ValueLayout.ADDRESS),
     )
+    val dmMeshSurfaceConsumeDirtyRanges: MethodHandle = downcall(
+        "dm_mesh_surface_consume_dirty_ranges",
+        FunctionDescriptor.of(
+            ValueLayout.JAVA_INT,
+            ValueLayout.ADDRESS,
+            ValueLayout.JAVA_LONG,
+            ValueLayout.ADDRESS,
+            ValueLayout.JAVA_INT,
+        ),
+    )
     val dmMeshTriToFace: MethodHandle = downcall(
         "dm_mesh_tri_to_face",
         FunctionDescriptor.of(ValueLayout.ADDRESS, ValueLayout.ADDRESS, ValueLayout.JAVA_LONG, ValueLayout.ADDRESS),

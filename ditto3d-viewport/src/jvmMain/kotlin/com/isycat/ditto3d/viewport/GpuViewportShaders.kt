@@ -231,21 +231,37 @@ internal object GpuViewportShaders {
             return vec2(-1.04, 1.04) * a004 + r.zw;
         }
 
-        vec3 evalStudioIbl(vec3 dir, float rough) {
+        const vec3 STUDIO_SOFT1_DIR = vec3(0.5517, 0.7222, 0.4213);
+        const vec3 STUDIO_SOFT2_DIR = vec3(-0.7014, 0.3808, -0.6012);
+        const vec3 KEY_LIGHT_DIR = vec3(0.5767, 0.6596, 0.4797);
+        const vec3 FILL_LIGHT_DIR = vec3(-0.6801, 0.2800, -0.6781);
+        const vec3 RIM_LIGHT_DIR = vec3(-0.1800, 0.5200, -0.8350);
+
+        vec3 evalStudioDome(vec3 dir) {
             float y = clamp(dir.y * 0.5 + 0.5, 0.0, 1.0);
             vec3 ground = vec3(0.11, 0.115, 0.13);
             vec3 horizon = vec3(0.32, 0.33, 0.36);
             vec3 zenith = vec3(0.54, 0.56, 0.62);
-            // C-infinity smooth studio dome (zero piecewise horizon kink at dir.y == 0).
             float sy = smoothstep(0.0, 1.0, y);
             float horizGlow = exp(-dir.y * dir.y * 5.0);
-            vec3 env = mix(ground, zenith, sy) + (horizon - 0.5 * (ground + zenith)) * horizGlow;
+            return mix(ground, zenith, sy) + (horizon - 0.5 * (ground + zenith)) * horizGlow;
+        }
+
+        vec3 evalStudioIrradiance(vec3 n) {
+            vec3 env = evalStudioDome(n);
+            float s1 = max(dot(n, STUDIO_SOFT1_DIR), 0.0);
+            float s2 = max(dot(n, STUDIO_SOFT2_DIR), 0.0);
+            return env + vec3(0.95, 0.94, 0.92) * (s1 * 0.062) + vec3(0.45, 0.49, 0.58) * (s2 * 0.041);
+        }
+
+        vec3 evalStudioIbl(vec3 dir, float rough) {
+            vec3 env = evalStudioDome(dir);
             // Studio overhead + side softboxes filtered by GGX roughness (attenuate cleanly to diffuse at rough=1).
             float invR = clamp(1.0 - rough, 0.0, 1.0);
             float softFade = invR * invR;
             float lobePow = mix(1.5, 48.0, softFade);
-            float soft1 = pow(max(dot(dir, normalize(vec3(0.55, 0.72, 0.42))), 0.0), lobePow);
-            float soft2 = pow(max(dot(dir, normalize(vec3(-0.70, 0.38, -0.60))), 0.0), max(1.0, lobePow * 0.5));
+            float soft1 = pow(max(dot(dir, STUDIO_SOFT1_DIR), 0.0), lobePow);
+            float soft2 = pow(max(dot(dir, STUDIO_SOFT2_DIR), 0.0), max(1.0, lobePow * 0.5));
             return env + vec3(0.95, 0.94, 0.92) * soft1 * mix(0.06, 1.35, softFade)
                        + vec3(0.45, 0.49, 0.58) * soft2 * mix(0.04, 0.65, softFade);
         }
@@ -265,11 +281,16 @@ internal object GpuViewportShaders {
         }
 
         void main() {
-            // clip.y is flipped in MESH_VERT, so dFdy is negated relative to standard OpenGL screen space.
-            vec3 faceN = cross(dFdy(vWorldPos), dFdx(vWorldPos));
-            float faceLen = length(faceN);
-            vec3 geomN = faceLen > 1e-8 ? faceN / faceLen : vec3(0.0, 1.0, 0.0);
-            vec3 n = length(vVertNormal) > 0.2 ? normalize(vVertNormal) : geomN;
+            float vertNormLen = length(vVertNormal);
+            vec3 n;
+            if (vertNormLen > 0.2) {
+                n = vVertNormal / vertNormLen;
+            } else {
+                // clip.y is flipped in MESH_VERT, so dFdy is negated relative to standard OpenGL screen space.
+                vec3 faceN = cross(dFdy(vWorldPos), dFdx(vWorldPos));
+                float faceLen = length(faceN);
+                n = faceLen > 1e-8 ? faceN / faceLen : vec3(0.0, 1.0, 0.0);
+            }
             vec3 viewDir = uCameraOrtho != 0 ? normalize(uCameraViewDir) : normalize(uCameraPos - vWorldPos);
             // clip.y is negated in MESH_VERT (odd reflection), so true back-faces have gl_FrontFacing == true.
             // Only flip n for genuine back-faces pointing away from the camera (e.g. undersides of open sheets),
@@ -292,12 +313,16 @@ internal object GpuViewportShaders {
             vec3 emissive = vec3(0.0);
 
             vec2 uvFlipped = vec2(vUv.x, 1.0 - vUv.y);
-            vec2 duv1 = dFdx(uvFlipped);
-            vec2 duv2 = dFdy(uvFlipped);
             bool multiTile = uUdimGrid.x > 1 || uUdimGrid.y > 1;
             vec2 uv = uvFlipped;
-            vec2 gradX = duv1;
-            vec2 gradY = duv2;
+            vec2 duv1 = vec2(0.0);
+            vec2 duv2 = vec2(0.0);
+            vec2 gradX = vec2(0.0);
+            vec2 gradY = vec2(0.0);
+            if (multiTile || uHasNormal != 0) {
+                duv1 = dFdx(uvFlipped);
+                duv2 = dFdy(uvFlipped);
+            }
             if (multiTile) {
                 vec2 gridF = vec2(float(uUdimGrid.x), float(uUdimGrid.y));
                 vec2 tile = clamp(floor(vUv), vec2(0.0), gridF - vec2(1.0));
@@ -340,13 +365,9 @@ internal object GpuViewportShaders {
                 return;
             }
             vec3 emLin = srgbToLinear(emissive);
-            vec3 keyDir = normalize(vec3(0.577, 0.660, 0.480));
-            vec3 fillDir = normalize(vec3(-0.680, 0.280, -0.678));
-            vec3 rimDir = normalize(vec3(-0.180, 0.520, -0.835));
-
-            vec3 direct = evalOpenPbrLight(n, viewDir, keyDir, vec3(2.45, 2.42, 2.38), baseLin, rough, metal)
-                        + evalOpenPbrLight(n, viewDir, fillDir, vec3(0.78, 0.82, 0.90), baseLin, rough, metal)
-                        + evalOpenPbrLight(n, viewDir, rimDir, vec3(0.52, 0.55, 0.62), baseLin, rough, metal);
+            vec3 direct = evalOpenPbrLight(n, viewDir, KEY_LIGHT_DIR, vec3(2.45, 2.42, 2.38), baseLin, rough, metal)
+                        + evalOpenPbrLight(n, viewDir, FILL_LIGHT_DIR, vec3(0.78, 0.82, 0.90), baseLin, rough, metal)
+                        + evalOpenPbrLight(n, viewDir, RIM_LIGHT_DIR, vec3(0.52, 0.55, 0.62), baseLin, rough, metal);
 
             // OpenPBR split-sum studio IBL using Karis GGX envBRDF + roughness-weighted dominant reflection
             // direction so 100% rough dielectrics stay genuinely matte with zero fake grazing glare.
@@ -355,7 +376,7 @@ internal object GpuViewportShaders {
             vec2 envAb = envBRDFApprox(rClamped, ndotv);
             vec3 specBrdf = max(f0 * envAb.x + vec3(envAb.y), vec3(0.0));
             vec3 kd_ibl = max(vec3(1.0) - specBrdf, vec3(0.0)) * (1.0 - metal);
-            vec3 irrad = evalStudioIbl(n, 0.96);
+            vec3 irrad = evalStudioIrradiance(n);
             vec3 reflDir = reflect(-viewDir, n);
             float smoothness = clamp(1.0 - rClamped, 0.0, 1.0);
             vec3 specDir = normalize(mix(n, reflDir, smoothness * (sqrt(smoothness) + rClamped)));
@@ -390,6 +411,7 @@ internal object GpuViewportShaders {
     """
 
     // Blender/moonshine-style crisp anti-aliased silhouette outline around selected objects (zero interior tint).
+    // Uses 4-tap bilinear diagonal probes with early-out inside AABB-scissored bounds for ~20x lower fragment cost.
     const val OUTLINE_COMP_FRAG: String = """
         #version 330 core
         in vec2 vUv;
@@ -398,28 +420,23 @@ internal object GpuViewportShaders {
         uniform vec3 uOutlineColor;
         out vec4 fragColor;
 
-        float ringHit(float radius) {
-            vec2 o = uTexelSize * radius;
-            vec2 d = o * 0.70710678;
-            float m = 0.0;
-            m = max(m, texture(uMaskTex, vUv + vec2(o.x, 0.0)).r);
-            m = max(m, texture(uMaskTex, vUv - vec2(o.x, 0.0)).r);
-            m = max(m, texture(uMaskTex, vUv + vec2(0.0, o.y)).r);
-            m = max(m, texture(uMaskTex, vUv - vec2(0.0, o.y)).r);
-            m = max(m, texture(uMaskTex, vUv + d).r);
-            m = max(m, texture(uMaskTex, vUv - d).r);
-            m = max(m, texture(uMaskTex, vUv + vec2(d.x, -d.y)).r);
-            m = max(m, texture(uMaskTex, vUv + vec2(-d.x, d.y)).r);
-            return m;
+        float diag4(float radius) {
+            vec2 d = uTexelSize * radius;
+            float a = max(texture(uMaskTex, vUv + d).r, texture(uMaskTex, vUv - d).r);
+            float b = max(texture(uMaskTex, vUv + vec2(d.x, -d.y)).r, texture(uMaskTex, vUv + vec2(-d.x, d.y)).r);
+            return max(a, b);
         }
 
         void main() {
             if (texture(uMaskTex, vUv).r > 0.5) discard;
-            float inner = ringHit(1.0);
-            float outer = ringHit(2.0);
-            float alpha = max(inner * 0.95, outer * 0.45);
-            if (alpha < 0.01) discard;
-            fragColor = vec4(uOutlineColor, alpha);
+            float inner = diag4(0.75);
+            if (inner > 0.20) {
+                fragColor = vec4(uOutlineColor, 0.95);
+                return;
+            }
+            float outer = diag4(1.65);
+            if (outer <= 0.10) discard;
+            fragColor = vec4(uOutlineColor, 0.45);
         }
     """
 

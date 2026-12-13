@@ -49,6 +49,13 @@ internal class GpuOverlayRenderer {
     private var lineProg: Int = 0
     private var wireProg: Int = 0
     private var pointProg: Int = 0
+    private var lineViewProjLoc: Int = -1
+    private var wireViewProjLoc: Int = -1
+    private var wireCamDirLoc: Int = -1
+    private var wireCullLoc: Int = -1
+    private var pointViewProjLoc: Int = -1
+    private var pointCamDirLoc: Int = -1
+    private var pointCullLoc: Int = -1
     private var lineVao: Int = 0
     private var lineVbo: Int = 0
     private var wireVao: Int = 0
@@ -78,6 +85,13 @@ internal class GpuOverlayRenderer {
         lineProg = GpuViewportShaders.compileProgram(GpuViewportShaders.LINE_VERT, GpuViewportShaders.LINE_FRAG)
         wireProg = GpuViewportShaders.compileProgram(GpuViewportShaders.WIRE_VERT, GpuViewportShaders.WIRE_FRAG)
         pointProg = GpuViewportShaders.compileProgram(GpuViewportShaders.POINT_VERT, GpuViewportShaders.POINT_FRAG)
+        lineViewProjLoc = glGetUniformLocation(lineProg, "uViewProj")
+        wireViewProjLoc = glGetUniformLocation(wireProg, "uViewProj")
+        wireCamDirLoc = glGetUniformLocation(wireProg, "uCameraViewDir")
+        wireCullLoc = glGetUniformLocation(wireProg, "uCullBackfaces")
+        pointViewProjLoc = glGetUniformLocation(pointProg, "uViewProj")
+        pointCamDirLoc = glGetUniformLocation(pointProg, "uCameraViewDir")
+        pointCullLoc = glGetUniformLocation(pointProg, "uCullBackfaces")
         lineVao = glGenVertexArrays()
         lineVbo = glGenBuffers()
         configureLineVao()
@@ -182,9 +196,9 @@ internal class GpuOverlayRenderer {
         glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA)
         glLineWidth(OVERLAY_LINE_WIDTH)
         glUseProgram(wireProg)
-        glUniformMatrix4fv(glGetUniformLocation(wireProg, "uViewProj"), false, ctx.viewProj)
-        glUniform3f(glGetUniformLocation(wireProg, "uCameraViewDir"), ctx.cameraFacing.x, ctx.cameraFacing.y, ctx.cameraFacing.z)
-        glUniform1i(glGetUniformLocation(wireProg, "uCullBackfaces"), if (ctx.cullBackfaces) 1 else 0)
+        glUniformMatrix4fv(wireViewProjLoc, false, ctx.viewProj)
+        glUniform3f(wireCamDirLoc, ctx.cameraFacing.x, ctx.cameraFacing.y, ctx.cameraFacing.z)
+        glUniform1i(wireCullLoc, if (ctx.cullBackfaces) 1 else 0)
         glBindVertexArray(wireVao)
         glDrawArrays(GL_LINES, 0, wireVertCount)
         glBindVertexArray(0)
@@ -308,9 +322,9 @@ internal class GpuOverlayRenderer {
         glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA)
         glEnable(GL_PROGRAM_POINT_SIZE)
         glUseProgram(pointProg)
-        glUniformMatrix4fv(glGetUniformLocation(pointProg, "uViewProj"), false, ctx.viewProj)
-        glUniform3f(glGetUniformLocation(pointProg, "uCameraViewDir"), ctx.cameraFacing.x, ctx.cameraFacing.y, ctx.cameraFacing.z)
-        glUniform1i(glGetUniformLocation(pointProg, "uCullBackfaces"), if (cull) 1 else 0)
+        glUniformMatrix4fv(pointViewProjLoc, false, ctx.viewProj)
+        glUniform3f(pointCamDirLoc, ctx.cameraFacing.x, ctx.cameraFacing.y, ctx.cameraFacing.z)
+        glUniform1i(pointCullLoc, if (cull) 1 else 0)
         glBindVertexArray(vao)
         glDrawArrays(GL_POINTS, 0, count)
         glBindVertexArray(0)
@@ -334,7 +348,7 @@ internal class GpuOverlayRenderer {
         glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA)
         if (mode == GL_LINES) glLineWidth(OVERLAY_LINE_WIDTH)
         glUseProgram(lineProg)
-        glUniformMatrix4fv(glGetUniformLocation(lineProg, "uViewProj"), false, viewProj)
+        glUniformMatrix4fv(lineViewProjLoc, false, viewProj)
         glBindVertexArray(vao)
         glDrawArrays(mode, 0, count)
         glBindVertexArray(0)

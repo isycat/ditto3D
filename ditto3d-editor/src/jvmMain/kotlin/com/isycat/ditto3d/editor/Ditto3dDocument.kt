@@ -103,7 +103,9 @@ class Ditto3dDocument(
     private val titleOverride: String? = null,
 ) : EditorDocument {
     internal val actor = JvmSceneActor()
-    internal val directViewport: DirectViewportBridge = DirectViewportBridge()
+    internal val directViewport: DirectViewportBridge = DirectViewportBridge().apply {
+        configureDirectGl(actor.nativeLock, ::buildViewportRenderRequest)
+    }
     internal val gpuThread = GpuViewportThread(actor.nativeLock, directViewport)
     internal var texturesByMesh: Map<Long, List<PbrTextureSet>> by mutableStateOf(emptyMap())
     var textureRevision: Long by mutableLongStateOf(0L)
@@ -123,7 +125,7 @@ class Ditto3dDocument(
     var frameBitmap: ImageBitmap? by mutableStateOf(null)
         internal set
 
-    val hasRenderedFrame: Boolean get() = directViewport.currentFrame != null || frameBitmap != null
+    val hasRenderedFrame: Boolean get() = directViewport.hasFrame || frameBitmap != null
 
     @Volatile
     internal var directMeshInputs: List<RenderMeshInput> = emptyList()
@@ -864,6 +866,11 @@ internal fun Ditto3dDocument.buildViewportRenderRequest(w: Int, h: Int): Viewpor
 }
 
 internal fun Ditto3dDocument.submitGpuFrame(asyncPbo: Boolean) {
+    if (directViewport.isDirectGlAvailable()) {
+        directViewport.invalidateScene()
+        return
+    }
+    directViewport.bumpSceneVersion()
     gpuThread.submit(asyncPbo = asyncPbo) {
         buildViewportRenderRequest(viewportWidthPx(), viewportHeightPx())
     }

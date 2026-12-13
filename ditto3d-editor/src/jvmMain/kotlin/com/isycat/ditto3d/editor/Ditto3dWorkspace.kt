@@ -24,6 +24,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.key.onKeyEvent
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.unit.IntSize
@@ -349,11 +350,35 @@ internal fun SharedViewportArea(
         )
     }
 
+    val cameraProvider = remember(doc) { { doc.camera } }
+    val viewMenuLabels = remember(doc) { buildViewMenuLabels(doc) }
+    val viewMenuActions = remember(prefs, doc.channelSolo, onResetLayout, viewMenuLabels) {
+        ViewMenuActions(
+            projection = prefs.projection,
+            orthoWhenFaceOn = prefs.orthoWhenFaceOn,
+            orbitAbout = prefs.orbitAbout,
+            shading = prefs.shading,
+            channelSolo = doc.channelSolo,
+            showGrid = prefs.showGrid,
+            showWireframeOverlay = prefs.showWireframeOverlay,
+            labels = viewMenuLabels,
+            onSetProjection = doc.view::setProjection,
+            onToggleOrthoWhenFaceOn = doc.view::toggleOrthoWhenFaceOn,
+            onSetOrbitAbout = doc.view::setOrbitAbout,
+            onSetShading = doc.view::updateShading,
+            onSetChannelSolo = doc.view::setChannelSolo,
+            onToggleGrid = doc.view::toggleGrid,
+            onToggleWireframeOverlay = doc.view::toggleWireframeOverlay,
+            onResetLayout = onResetLayout,
+            onResetView = doc.view::frameSelection,
+        )
+    }
+
     Box(Modifier.fillMaxSize()) {
         Ditto3dViewport(
             frameBitmap = doc.frameBitmap,
             directViewport = doc.directViewport,
-            camera = doc.camera,
+            cameraProvider = cameraProvider,
             leftDragMode = leftDragMode,
             brushSelectRadiusPx = prefs.brushSelectRadiusPx,
             headsUpText = doc.liveHeadsUp,
@@ -364,25 +389,7 @@ internal fun SharedViewportArea(
             gizmoMode = if (showHandles) doc.state.gizmoMode else GizmoMode.Select,
             gizmoOrigin = if (showHandles) doc.activeGizmoOrigin() else null,
             gizmoLitPart = if (showHandles) doc.gizmoLitPart else null,
-            viewMenu = ViewMenuActions(
-                projection = doc.camera.projection,
-                orthoWhenFaceOn = prefs.orthoWhenFaceOn,
-                orbitAbout = prefs.orbitAbout,
-                shading = prefs.shading,
-                channelSolo = doc.channelSolo,
-                showGrid = prefs.showGrid,
-                showWireframeOverlay = prefs.showWireframeOverlay,
-                labels = buildViewMenuLabels(doc),
-                onSetProjection = doc.view::setProjection,
-                onToggleOrthoWhenFaceOn = doc.view::toggleOrthoWhenFaceOn,
-                onSetOrbitAbout = doc.view::setOrbitAbout,
-                onSetShading = doc.view::updateShading,
-                onSetChannelSolo = doc.view::setChannelSolo,
-                onToggleGrid = doc.view::toggleGrid,
-                onToggleWireframeOverlay = doc.view::toggleWireframeOverlay,
-                onResetLayout = onResetLayout,
-                onResetView = doc.view::frameSelection,
-            ),
+            viewMenu = viewMenuActions,
             contextMenuItems = { viewportContextMenu(doc) },
             hudInsets = hudInsets,
             interactions = viewportInteractions,
@@ -391,7 +398,7 @@ internal fun SharedViewportArea(
         if (showActionBar) {
             ViewportActionBar(
                 doc = doc,
-                modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = FLOATING_PANEL_GAP),
+                modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = FLOATING_PANEL_GAP).graphicsLayer(),
             )
         }
     }

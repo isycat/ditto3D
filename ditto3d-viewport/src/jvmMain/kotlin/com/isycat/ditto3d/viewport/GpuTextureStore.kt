@@ -40,51 +40,69 @@ internal data class PbrTextureUniforms(
     val hasNormal: Int,
 )
 
+internal class TextureUploadSync(val lock: ReentrantLock? = null, val nonBlocking: Boolean = false)
+
 internal class GpuTextureStore {
     private val cache = IdentityHashMap<Texture2D, Entry>()
     private var uploadIntBuf: IntBuffer? = null
+    var deferredUpload: Boolean = false
 
     private class Entry(val glId: Int, var uploadedRevision: Long, val width: Int, val height: Int)
 
-    fun bindSlotTextures(tex: PbrTextureSet, showBumps: Boolean, u: PbrTextureUniforms, syncLock: ReentrantLock? = null) {
+    fun bindSlotTextures(tex: PbrTextureSet, showBumps: Boolean, u: PbrTextureUniforms, sync: TextureUploadSync = DEFAULT_SYNC) {
         val multiTile = tex.udimCols > 1 || tex.udimRows > 1
         glUniform2i(u.udimGrid, tex.udimCols.coerceAtLeast(1), tex.udimRows.coerceAtLeast(1))
         // Activate each texture unit BEFORE uploadTexture so glBindTexture inside uploadTexture
         // never overwrites the previously bound unit (e.g. binding AORM onto GL_TEXTURE0 BaseColor).
-        bindUnit(GL_TEXTURE0, tex.baseColor, multiTile, u.hasBaseColor, syncLock)
-        bindUnit(GL_TEXTURE1, tex.aorm, multiTile, u.hasAorm, syncLock)
-        bindUnit(GL_TEXTURE2, tex.emissive, multiTile, u.hasEmissive, syncLock)
-        bindUnit(GL_TEXTURE3, if (showBumps) tex.normal else null, multiTile, u.hasNormal, syncLock)
+        bindUnit(GL_TEXTURE0, tex.baseColor, multiTile, u.hasBaseColor, sync)
+        bindUnit(GL_TEXTURE1, tex.aorm, multiTile, u.hasAorm, sync)
+        bindUnit(GL_TEXTURE2, tex.emissive, multiTile, u.hasEmissive, sync)
+        bindUnit(GL_TEXTURE3, if (showBumps) tex.normal else null, multiTile, u.hasNormal, sync)
     }
 
-    private fun bindUnit(unit: Int, tex: Texture2D?, clampEdge: Boolean, hasUniform: Int, syncLock: ReentrantLock?) {
+    private fun bindUnit(unit: Int, tex: Texture2D?, clampEdge: Boolean, hasUniform: Int, sync: TextureUploadSync) {
         glActiveTexture(unit)
-        val id = tex?.let { uploadTexture(it, clampEdge = clampEdge, syncLock = syncLock) } ?: 0
+        val id = tex?.let { uploadTexture(it, clampEdge = clampEdge, sync = sync) } ?: 0
         glBindTexture(GL_TEXTURE_2D, id)
         glUniform1i(hasUniform, if (id != 0) 1 else 0)
     }
 
-    fun uploadTexture(tex: Texture2D, clampEdge: Boolean = false, syncLock: ReentrantLock? = null): Int {
+    fun uploadTexture(tex: Texture2D, clampEdge: Boolean = false, sync: TextureUploadSync = DEFAULT_SYNC): Int {
         val wrap = if (clampEdge) GL_CLAMP_TO_EDGE else GL_REPEAT
         val existing = cache[tex]
-        if (existing != null && existing.width == tex.width && existing.height == tex.height) {
-            if (existing.uploadedRevision == tex.revision) return existing.glId
-            glBindTexture(GL_TEXTURE_2D, existing.glId)
-            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, wrap)
-            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, wrap)
-            val (rev, dirtyRects) = tex.consumeRevisionAndDirtyRects()
-            val nativeSeg = tex.nativePixels
-            if (nativeSeg != null) {
-                uploadNativeSubImage(nativeSeg, tex.width, tex.height, dirtyRects, syncLock)
-            } else if (dirtyRects != null && dirtyRects.isNotEmpty()) {
-                uploadDirtyRects(tex, dirtyRects)
-            } else {
-                val buf = stagedUploadBuffer(tex.pixels)
-                glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, tex.width, tex.height, GL_BGRA, GL_UNSIGNED_BYTE, buf)
-            }
-            existing.uploadedRevision = rev
-            return existing.glId
+        return if (existing != null && existing.width == tex.width && existing.height == tex.height) {
+            uploadExisting(tex, existing, wrap, sync)
+        } else {
+            createAndUpload(tex, existing, wrap, sync.lock)
         }
+    }
+
+    private fun uploadExisting(tex: Texture2D, existing: Entry, wrap: Int, sync: TextureUploadSync): Int {
+        if (existing.uploadedRevision == tex.revision) return existing.glId
+        val nativeSeg = tex.nativePixels
+        return if (nativeSeg != null) {
+            uploadExistingNative(tex, existing, nativeSeg, wrap, sync)
+        } else {
+            uploadExistingManaged(tex, existing, wrap)
+        }
+    }
+
+    private fun uploadExistingManaged(tex: Texture2D, existing: Entry, wrap: Int): Int {
+        glBindTexture(GL_TEXTURE_2D, existing.glId)
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, wrap)
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, wrap)
+        val (rev, dirtyRects) = tex.consumeRevisionAndDirtyRects()
+        if (dirtyRects != null && dirtyRects.isNotEmpty()) {
+            uploadDirtyRects(tex, dirtyRects)
+        } else {
+            val buf = stagedUploadBuffer(tex.pixels)
+            glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, tex.width, tex.height, GL_BGRA, GL_UNSIGNED_BYTE, buf)
+        }
+        existing.uploadedRevision = rev
+        return existing.glId
+    }
+
+    private fun createAndUpload(tex: Texture2D, existing: Entry?, wrap: Int, syncLock: ReentrantLock?): Int {
         val (rev, _) = tex.consumeRevisionAndDirty()
         val id = existing?.glId ?: glGenTextures()
         glBindTexture(GL_TEXTURE_2D, id)
@@ -103,27 +121,40 @@ internal class GpuTextureStore {
         return id
     }
 
+    private fun uploadExistingNative(tex: Texture2D, existing: Entry, nativeSeg: MemorySegment, wrap: Int, sync: TextureUploadSync): Int {
+        val syncLock = sync.lock
+        if (syncLock != null) {
+            val acquired = if (sync.nonBlocking) syncLock.tryLock() else true.also { syncLock.lock() }
+            if (!acquired) {
+                // Never stall the UI thread waiting on ditto3d-kernel; reuse resident VRAM texture this frame.
+                deferredUpload = true
+                return existing.glId
+            }
+        }
+        try {
+            glBindTexture(GL_TEXTURE_2D, existing.glId)
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, wrap)
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, wrap)
+            val (rev, dirtyRects) = tex.consumeRevisionAndDirtyRects()
+            if (dirtyRects == null || dirtyRects.isEmpty()) {
+                val buf = nativeSeg.asSlice(0L, tex.width.toLong() * tex.height.toLong() * BYTES_PER_PIXEL).asByteBuffer()
+                glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, tex.width, tex.height, GL_BGRA, GL_UNSIGNED_BYTE, buf)
+            } else {
+                uploadNativeDirtyRects(nativeSeg, tex.width, dirtyRects)
+            }
+            existing.uploadedRevision = rev
+            return existing.glId
+        } finally {
+            syncLock?.unlock()
+        }
+    }
+
     private fun uploadNativeFullImage(seg: MemorySegment, w: Int, h: Int, syncLock: ReentrantLock?) {
         val byteLen = w.toLong() * h.toLong() * BYTES_PER_PIXEL
         syncLock?.lock()
         try {
             val buf = seg.asSlice(0L, byteLen).asByteBuffer()
             glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, w, h, 0, GL_BGRA, GL_UNSIGNED_BYTE, buf)
-        } finally {
-            syncLock?.unlock()
-        }
-    }
-
-    /** Zero-copy off-heap dirty-tile upload via `GL_UNPACK_ROW_LENGTH` (0 JVM heap & 0 DirectBuffer copies!). */
-    private fun uploadNativeSubImage(seg: MemorySegment, w: Int, h: Int, dirtyRects: IntArray?, syncLock: ReentrantLock?) {
-        syncLock?.lock()
-        try {
-            if (dirtyRects == null || dirtyRects.isEmpty()) {
-                val buf = seg.asSlice(0L, w.toLong() * h.toLong() * BYTES_PER_PIXEL).asByteBuffer()
-                glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, w, h, GL_BGRA, GL_UNSIGNED_BYTE, buf)
-                return
-            }
-            uploadNativeDirtyRects(seg, w, dirtyRects)
         } finally {
             syncLock?.unlock()
         }
@@ -203,5 +234,6 @@ internal class GpuTextureStore {
         const val BYTES_PER_PIXEL = 4L
         const val RECT_STRIDE = 4
         const val RECT_H_OFF = 3
+        val DEFAULT_SYNC = TextureUploadSync()
     }
 }

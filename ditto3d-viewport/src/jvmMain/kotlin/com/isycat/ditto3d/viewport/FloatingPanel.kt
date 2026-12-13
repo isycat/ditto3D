@@ -30,6 +30,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.PointerIcon
 import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.layout.LayoutCoordinates
@@ -203,6 +204,7 @@ fun DittoFloatingPanel(
     Box(
         modifier = modifier
             .width(width)
+            .graphicsLayer()
             .clip(shape)
             .background(surfaceBg, shape)
             .border(1.dp, borderCol, shape),
@@ -302,6 +304,7 @@ fun DittoFloatingTopPill(modifier: Modifier = Modifier, content: @Composable Row
     Row(
         modifier = modifier
             .height(TOP_PILL_HEIGHT)
+            .graphicsLayer()
             .clip(shape)
             .background(colors.panelRaised.copy(alpha = TOP_PILL_ALPHA), shape)
             .border(1.dp, colors.borderStrong.copy(alpha = TOP_PILL_BORDER_ALPHA), shape)

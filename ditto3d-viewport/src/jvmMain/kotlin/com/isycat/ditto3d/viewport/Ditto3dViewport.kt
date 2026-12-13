@@ -96,7 +96,7 @@ private class StepEnv(
 @Composable
 fun Ditto3dViewport(
     frameBitmap: ImageBitmap?,
-    camera: OrbitCamera,
+    cameraProvider: () -> OrbitCamera,
     headsUpText: String = "",
     interactions: ViewportInteractions,
     modifier: Modifier = Modifier,
@@ -127,7 +127,7 @@ fun Ditto3dViewport(
     if (motion != null && spaceFly != null) {
         FlyEachFrame(
             motion = motion,
-            findPivot = { interactions.findSpaceMousePivot?.invoke() ?: camera.target },
+            findPivot = { interactions.findSpaceMousePivot?.invoke() ?: cameraProvider().target },
             onFly = spaceFly,
         )
     }
@@ -140,7 +140,7 @@ fun Ditto3dViewport(
         val invW = 1f / widthPx.toFloat()
         val invH = 1f / heightPx.toFloat()
 
-        val latestCamera by rememberUpdatedState(camera)
+        val latestCameraProvider by rememberUpdatedState(cameraProvider)
         val latestInteractions by rememberUpdatedState(interactions)
         val overlays = remember(brushSelectRadiusPx) {
             OverlaySetters(
@@ -152,7 +152,7 @@ fun Ditto3dViewport(
         }
         val env = remember(widthPx, heightPx, leftDragMode, motion) {
             StepEnv(
-                cameraProvider = { latestCamera },
+                cameraProvider = { latestCameraProvider() },
                 isFlying = { motion?.input?.recentlyFlying == true },
                 sizePx = widthPx to heightPx,
                 leftDragMode = leftDragMode,
@@ -236,26 +236,20 @@ fun Ditto3dViewport(
             DirectGlViewport(
                 bridge = directViewport,
                 fallbackBitmap = frameBitmap,
-                cameraProvider = { latestCamera },
+                cameraProvider = latestCameraProvider,
                 modifier = Modifier.fillMaxSize(),
             )
 
             ViewportHandles.Overlay(
                 mode = gizmoMode,
                 origin = gizmoOrigin,
-                camera = camera,
+                cameraProvider = latestCameraProvider,
                 litPart = gizmoLitPart,
                 modifier = Modifier.fillMaxSize(),
             )
 
-            val box = marquee
-            if (box != null) {
-                MarqueeOverlay(box)
-            }
-            val circle = circleOverlay
-            if (circle != null) {
-                CircleSelectOverlay(circle)
-            }
+            MarqueeOverlay { marquee }
+            CircleSelectOverlay { circleOverlay }
             LassoSelectOverlay(dragSession.lassoPoints) { lassoRevision }
 
             HeadsUpOverlay(
@@ -274,7 +268,7 @@ fun Ditto3dViewport(
             }
 
             ViewCube(
-                camera = camera,
+                cameraProvider = latestCameraProvider,
                 onLookFrom = interactions.onLookFrom,
                 onSpinQuarter = interactions.onSpinQuarter,
                 onDragOrbit = { dx, dy ->
@@ -428,9 +422,10 @@ private fun classifyDrag(step: PointerFrameStep, leftDragMode: LeftDragMode, int
 }
 
 @Composable
-private fun MarqueeOverlay(box: MarqueeBox) {
+private fun MarqueeOverlay(boxProvider: () -> MarqueeBox?) {
     val accent = LocalColors.current.accent
     Canvas(Modifier.fillMaxSize()) {
+        val box = boxProvider() ?: return@Canvas
         val left = min(box.startX, box.endX)
         val top = min(box.startY, box.endY)
         val w = abs(box.endX - box.startX)
@@ -448,9 +443,10 @@ private fun MarqueeOverlay(box: MarqueeBox) {
 }
 
 @Composable
-private fun CircleSelectOverlay(circle: CircleOverlay) {
+private fun CircleSelectOverlay(circleProvider: () -> CircleOverlay?) {
     val accent = LocalColors.current.accent
     Canvas(Modifier.fillMaxSize()) {
+        val circle = circleProvider() ?: return@Canvas
         drawCircle(color = accent.copy(alpha = MARQUEE_FILL_ALPHA), radius = circle.radiusPx, center = Offset(circle.x, circle.y))
         drawCircle(
             color = accent.copy(alpha = MARQUEE_BORDER_ALPHA),

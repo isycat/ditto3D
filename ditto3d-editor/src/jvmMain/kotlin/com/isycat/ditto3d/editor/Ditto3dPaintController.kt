@@ -158,7 +158,7 @@ internal class Ditto3dPaintController(internal val doc: Ditto3dDocument) {
             recordUndo = recordUndo,
         )
         dispatchPaintRibbonSync(stack, PaintRibbonSpec(meshId, points, triIndex, baseDab, sym, useEraser))
-        return packStackTextures(meshId, stack)
+        return packStackTextures(meshId, stack, updateStrokeCount = false)
     }
 
     fun resolveNativeMaterialMaps(presetName: String): NativePbrMapBuffers {
@@ -288,18 +288,14 @@ internal class Ditto3dPaintController(internal val doc: Ditto3dDocument) {
     }
 
     internal fun resolvePaintableLayerId(stack: DittoSceneMaterialStack): Int {
-        val existing = stack.listLayers()
         val chosen = doc.activePaintLayerId
-        val active = existing.firstOrNull { it.id == chosen && it.kind == KIND_PAINT }
-        if (active != null) return active.id
-        val fallback = existing.lastOrNull { it.kind == KIND_PAINT }
-        if (fallback != null) {
-            doc.activePaintLayerId = fallback.id
-            return fallback.id
-        }
-        val created = stack.addPaintLayer()
-        doc.activePaintLayerId = created
-        return created
+        if (chosen != null && doc.materialLayers.any { it.id == chosen && it.kind == "Paint" }) return chosen
+        val existing = stack.listLayers()
+        val resolved = existing.firstOrNull { it.id == chosen && it.kind == KIND_PAINT }?.id
+            ?: existing.lastOrNull { it.kind == KIND_PAINT }?.id
+            ?: stack.addPaintLayer()
+        if (doc.activePaintLayerId != resolved) doc.activePaintLayerId = resolved
+        return resolved
     }
 
     private fun mapLayers(stack: DittoSceneMaterialStack): List<MaterialLayerItem> = stack.listLayers().map { info ->

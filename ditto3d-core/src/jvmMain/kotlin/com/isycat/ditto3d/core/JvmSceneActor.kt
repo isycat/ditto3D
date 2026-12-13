@@ -37,6 +37,8 @@ class JvmSceneActor(private val libraryPath: Path = DittoMeshLibrary.locate()) :
     private val dispatcher = executor.asCoroutineDispatcher()
     private val revisionCounter = AtomicLong(0L)
     val nativeLock: ReentrantLock = ReentrantLock()
+
+    @Volatile
     private var scene: DittoScene? = null
 
     private fun ensureScene(): DittoScene = scene ?: DittoScene.open(libraryPath).also { scene = it }
@@ -67,6 +69,23 @@ class JvmSceneActor(private val libraryPath: Path = DittoMeshLibrary.locate()) :
             } finally {
                 nativeLock.unlock()
             }
+        }
+    }
+
+    /**
+     * Non-blocking fast path for warm O(log T) BVH hover raycasts: runs inline ONLY when the
+     * native scene is already open and `ditto3d-kernel` is idle (`tryLock` never waits).
+     */
+    fun tryRunInline(block: (DittoScene) -> Unit): Boolean {
+        if (executor.isShutdown) return false
+        val active = scene ?: return false
+        if (!nativeLock.tryLock()) return false
+        return try {
+            val current = scene ?: return false
+            block(current)
+            true
+        } finally {
+            nativeLock.unlock()
         }
     }
 

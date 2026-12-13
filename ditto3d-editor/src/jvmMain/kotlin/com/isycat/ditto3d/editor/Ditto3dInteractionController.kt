@@ -28,6 +28,7 @@ import com.isycat.ditto3d.kernel.SelectionOp
 import com.isycat.ditto3d.kernel.TopologyRakeParams
 import com.isycat.ditto3d.kernel.selectCircleNdc
 import com.isycat.ditto3d.kernel.selectLassoNdc
+import com.isycat.ditto3d.kernel.strokeCount
 import com.isycat.ditto3d.kernel.topologyRake
 import com.isycat.ditto3d.viewport.SculptCursorState
 import com.isycat.ditto3d.viewport.ViewportDragEvent
@@ -64,6 +65,25 @@ private data class PendingStrokeStep(
     val isEraser: Boolean = false,
 )
 
+private class HoverRaySpec(val singleId: Long?, val allowedIds: Set<Long>, val bvhKey: Long, val radius: Float, val query: RayQuery)
+
+private class SculptStepParams(
+    val grabLike: Boolean,
+    val grabTarget: Vec3?,
+    val effectiveRadius: Float,
+    val minStep: Float,
+    val sym: SymmetrySettings,
+    val params: BrushDabParams,
+)
+
+private class DirectSculptSpec(
+    val activeId: Long,
+    val ray: Ray3,
+    val step: PendingStrokeStep,
+    val prefs: BrushPreferencesState,
+    val brush: SculptStepParams,
+)
+
 /**
  * Coordinates 3D viewport interactions: coalesced sculpt strokes (with Grab/Elastic off-mesh
  * camera-plane drag), real 3D Substance layer painting, void deselect, Shift-toggle multi-select,
@@ -94,6 +114,8 @@ internal class Ditto3dInteractionController(internal val doc: Ditto3dDocument) {
     private val hoverInFlight = AtomicBoolean(false)
     private val pendingHover = java.util.concurrent.atomic.AtomicReference<Pair<Float, Float>?>(null)
 
+    @Volatile private var warmHoverBvhKey: Long = Long.MIN_VALUE
+
     fun isPrimaryToolDragActive(): Boolean = strokeClaimed || sculptMeshId != null || gizmo.isActive
 
     fun onHover(normX: Float, normY: Float) {
@@ -106,15 +128,59 @@ internal class Ditto3dInteractionController(internal val doc: Ditto3dDocument) {
             gizmo.updateHover(normX, normY)
             return
         }
-        if (editableBrushMeshIds().isEmpty()) {
+        val singleId = singleEditableBrushMeshId()
+        if (singleId == NO_EDITABLE_MESH) {
             if (doc.sculptCursor != null) doc.sculptCursor = null
             return
         }
         if (doc.gizmoLitPart != null) doc.gizmoLitPart = null
-        // Coalesce hover raycasts in a single latest-wins slot so rapid mouse/pen sweeps never pile up
-        // on the kernel thread, and update the 3D brush ring in the draw pass with ZERO GPU re-renders!
+        // Zero-lag same-frame path: when hovering a single mesh whose SIMD BVH8 is already warm
+        // and the kernel thread is idle, run the ~10us raycast inline (tryLock never blocks EDT).
+        if (singleId >= 0L && tryInlineHoverRaycast(singleId, toolMode, normX, normY)) {
+            return
+        }
+        // Fallback: coalesce on ditto3d-kernel (warms BVH on first hover or when kernel is busy).
         pendingHover.set(normX to normY)
         drainHoverRaycast()
+    }
+
+    private fun tryInlineHoverRaycast(meshId: Long, toolMode: ModelToolMode, normX: Float, normY: Float): Boolean {
+        val bvhKey = meshBvhCacheKey(meshId)
+        if (bvhKey == Long.MIN_VALUE || bvhKey != warmHoverBvhKey) return false
+        val radius = if (toolMode == ModelToolMode.Paint) doc.state.paintBrush.radius else doc.state.brushPrefs.radius
+        val ray = doc.camera.screenRay(normX, normY, doc.viewportAspect())
+        val query = RayQuery(ray.origin.x, ray.origin.y, ray.origin.z, ray.direction.x, ray.direction.y, ray.direction.z)
+        return doc.actor.tryRunInline { scene ->
+            val hit = scene.views.raycastMesh(meshId, query)
+            camera.lastHoverHit = hit?.let { Vec3(it.posX, it.posY, it.posZ) }
+            doc.sculptCursor = hit?.let {
+                SculptCursorState(
+                    center = Vec3(it.posX, it.posY, it.posZ),
+                    normal = Vec3(it.normX, it.normY, it.normZ),
+                    radius = radius,
+                    stroking = false,
+                )
+            }
+        }
+    }
+
+    private fun singleEditableBrushMeshId(): Long {
+        val snap = doc.state
+        var found = NO_EDITABLE_MESH
+        for (id in snap.selectedIds) {
+            val obj = snap.objectById(id)
+            if (obj != null && obj.visible && !obj.locked) {
+                if (found != NO_EDITABLE_MESH) return MULTI_EDITABLE_MESH
+                found = id
+            }
+        }
+        return found
+    }
+
+    private fun meshBvhCacheKey(meshId: Long): Long {
+        val input = doc.directMeshInputs.firstOrNull { it.id == meshId } ?: return Long.MIN_VALUE
+        val g = input.surfaceView.generations
+        return (meshId * BVH_KEY_PRIME + g.geometry) * BVH_KEY_PRIME + g.topology
     }
 
     private fun drainHoverRaycast() {
@@ -128,31 +194,39 @@ internal class Ditto3dInteractionController(internal val doc: Ditto3dDocument) {
         val radius = if (toolMode == ModelToolMode.Paint) doc.state.paintBrush.radius else doc.state.brushPrefs.radius
         val allowedIds = editableBrushMeshIds()
         val singleId = allowedIds.singleOrNull()
+        val bvhKey = singleId?.let(::meshBvhCacheKey) ?: Long.MIN_VALUE
         val ray = doc.camera.screenRay(normX, normY, doc.viewportAspect())
         val query = RayQuery(ray.origin.x, ray.origin.y, ray.origin.z, ray.direction.x, ray.direction.y, ray.direction.z)
         // Run directly on ditto3d-kernel and update DirectViewportBridge with ZERO coroutine / EDT round-trip!
         doc.actor.postOnKernel { scene ->
             try {
-                if (sculptMeshId != null || strokeClaimed) return@postOnKernel
-                val hit = if (singleId != null) {
-                    scene.views.raycastMesh(singleId, query)
-                } else {
-                    scene.views.raycastScene(query)?.takeIf { it.meshId in allowedIds }?.hit
-                }
-                if (sculptMeshId != null || strokeClaimed) return@postOnKernel
-                camera.lastHoverHit = hit?.let { Vec3(it.posX, it.posY, it.posZ) }
-                doc.sculptCursor = hit?.let {
-                    SculptCursorState(
-                        center = Vec3(it.posX, it.posY, it.posZ),
-                        normal = Vec3(it.normX, it.normY, it.normZ),
-                        radius = radius,
-                        stroking = false,
-                    )
+                if (sculptMeshId == null && !strokeClaimed) {
+                    applyHoverRaycastSync(scene, HoverRaySpec(singleId, allowedIds, bvhKey, radius, query))
                 }
             } finally {
                 hoverInFlight.set(false)
                 if (pendingHover.get() != null) drainHoverRaycast()
             }
+        }
+    }
+
+    private fun applyHoverRaycastSync(scene: DittoScene, spec: HoverRaySpec) {
+        val hit = if (spec.singleId != null) {
+            scene.views.raycastMesh(spec.singleId, spec.query).also {
+                if (spec.bvhKey != Long.MIN_VALUE) warmHoverBvhKey = spec.bvhKey
+            }
+        } else {
+            scene.views.raycastScene(spec.query)?.takeIf { it.meshId in spec.allowedIds }?.hit
+        }
+        if (sculptMeshId != null || strokeClaimed) return
+        camera.lastHoverHit = hit?.let { Vec3(it.posX, it.posY, it.posZ) }
+        doc.sculptCursor = hit?.let {
+            SculptCursorState(
+                center = Vec3(it.posX, it.posY, it.posZ),
+                normal = Vec3(it.normX, it.normY, it.normZ),
+                radius = spec.radius,
+                stroking = false,
+            )
         }
     }
 
@@ -371,34 +445,84 @@ internal class Ditto3dInteractionController(internal val doc: Ditto3dDocument) {
             pendingStroke.compareAndSet(null, next)
             return
         }
-        val activeId = sculptMeshId ?: run {
+        val activeId = sculptMeshId
+        if (activeId == null) {
             strokeInFlight.set(false)
             return
         }
         val ray = doc.camera.screenRay(next.normX, next.normY, doc.viewportAspect())
-        val directPaintReady = next.paintMode &&
-            doc.paint.reusableTextures[activeId] != null &&
-            doc.directMeshInputs.any { it.id == activeId && it.materialTextures.isNotEmpty() }
-        if (directPaintReady) {
-            // Fast path: run directly on ditto3d-kernel and hand off straight to ditto3d-gpu (zero EDT hop!).
-            doc.actor.postOnKernel { scene ->
-                try {
-                    stepPaintDragDirect(scene, activeId, ray, next)
-                } finally {
-                    strokeInFlight.set(false)
-                    if (pendingStroke.get() != null && sculptMeshId != null) drainPendingStroke()
-                }
-            }
-            return
+        when {
+            !next.paintMode -> dispatchDirectSculpt(activeId, ray, next)
+            isDirectPaintReady(activeId) -> dispatchDirectPaint(activeId, ray, next)
+            else -> dispatchAsyncPaint(activeId, ray, next)
         }
+    }
+
+    private fun isDirectPaintReady(activeId: Long): Boolean = doc.paint.reusableTextures[activeId] != null &&
+        doc.directMeshInputs.any { it.id == activeId && it.materialTextures.isNotEmpty() }
+
+    private fun finishInFlightStrokeStep() {
+        strokeInFlight.set(false)
+        if (pendingStroke.get() != null && sculptMeshId != null) drainPendingStroke()
+    }
+
+    private fun dispatchDirectPaint(activeId: Long, ray: Ray3, next: PendingStrokeStep) {
+        doc.actor.postOnKernel { scene ->
+            try {
+                stepPaintDragDirect(scene, activeId, ray, next)
+            } finally {
+                finishInFlightStrokeStep()
+            }
+        }
+    }
+
+    private fun dispatchAsyncPaint(activeId: Long, ray: Ray3, next: PendingStrokeStep) {
         doc.context.scope.launch {
             try {
-                if (next.paintMode) stepPaintDrag(activeId, ray, next) else stepSculptDrag(activeId, ray, next)
+                stepPaintDrag(activeId, ray, next)
             } finally {
-                strokeInFlight.set(false)
-                if (pendingStroke.get() != null && sculptMeshId != null) drainPendingStroke()
+                finishInFlightStrokeStep()
             }
         }
+    }
+
+    private fun dispatchDirectSculpt(activeId: Long, ray: Ray3, next: PendingStrokeStep) {
+        val spec = buildDirectSculptSpec(activeId, ray, next)
+        if (spec == null) {
+            finishInFlightStrokeStep()
+            return
+        }
+        doc.actor.postOnKernel { scene ->
+            try {
+                if (sculptMeshId == activeId) stepSculptDragDirect(scene, spec)
+            } finally {
+                finishInFlightStrokeStep()
+            }
+        }
+    }
+
+    private fun buildDirectSculptSpec(activeId: Long, ray: Ray3, step: PendingStrokeStep): DirectSculptSpec? {
+        val prefs = doc.state.brushPrefs
+        val pen = Ditto3dPreferencesPages.penPrefs
+        val brush = resolveEffectiveSculptBrush(step, pen)
+        val grabLike = isGrabLikeBrush(brush)
+        val grabTarget = if (grabLike) {
+            ViewportHandles.intersectPlane(ray.origin, ray.direction, strokeStartPos, doc.camera.facing()) ?: return null
+        } else {
+            null
+        }
+        val effectiveRadius = prefs.radius * pen.radiusMultiplier(step.pressure, step.isStylus)
+        val effectiveStrength = (prefs.strength * pen.strengthMultiplier(step.pressure, step.isStylus)).coerceIn(MIN_BRUSH_STRENGTH, 1f)
+        val minStep = if (grabLike) GRAB_MIN_STEP else max(effectiveRadius * prefs.strokeSpacing, MIN_STEP_DIST)
+        val sym = prefs.effectiveSymmetry(doc.state.sceneSymmetry)
+        val params = buildSculptParams(brush, prefs, step.ctrl, effectiveRadius, effectiveStrength, sym)
+        return DirectSculptSpec(
+            activeId = activeId,
+            ray = ray,
+            step = step,
+            prefs = prefs,
+            brush = SculptStepParams(grabLike, grabTarget, effectiveRadius, minStep, sym, params),
+        )
     }
 
     private fun stepPaintDragDirect(scene: DittoScene, activeId: Long, ray: Ray3, step: PendingStrokeStep) {
@@ -430,26 +554,6 @@ internal class Ditto3dInteractionController(internal val doc: Ditto3dDocument) {
         )
         lastDabPos = hitPos
         doc.requestFastRender()
-    }
-
-    private fun buildPaintRibbonPoints(tool: PaintToolKind, prevDab: Vec3, hitPos: Vec3, dist: Float, minDist: Float): List<Vec3> {
-        val ribbonSteps = if (tool in setOf(PaintToolKind.Brush, PaintToolKind.Eraser, PaintToolKind.MaskPaint, PaintToolKind.Smudge)) {
-            (dist / minDist).toInt().coerceIn(1, MAX_PAINT_RIBBON_STEPS)
-        } else {
-            1
-        }
-        val pts = ArrayList<Vec3>(ribbonSteps)
-        for (s in 1..ribbonSteps) {
-            val t = s.toFloat() / ribbonSteps.toFloat()
-            pts.add(
-                Vec3(
-                    prevDab.x + (hitPos.x - prevDab.x) * t,
-                    prevDab.y + (hitPos.y - prevDab.y) * t,
-                    prevDab.z + (hitPos.z - prevDab.z) * t,
-                ),
-            )
-        }
-        return pts
     }
 
     private suspend fun stepPaintDrag(activeId: Long, ray: Ray3, step: PendingStrokeStep) {
@@ -493,46 +597,42 @@ internal class Ditto3dInteractionController(internal val doc: Ditto3dDocument) {
         else -> doc.activeBrush
     }
 
-    private suspend fun stepSculptDrag(activeId: Long, ray: Ray3, step: PendingStrokeStep) {
-        val prefs = doc.state.brushPrefs
-        val pen = Ditto3dPreferencesPages.penPrefs
-        val brush = resolveEffectiveSculptBrush(step, pen)
-        val grabLike = isGrabLikeBrush(brush)
-        val grabTarget = if (grabLike) {
-            ViewportHandles.intersectPlane(ray.origin, ray.direction, strokeStartPos, doc.camera.facing()) ?: return
-        } else {
-            null
-        }
-        val effectiveRadius = prefs.radius * pen.radiusMultiplier(step.pressure, step.isStylus)
-        val effectiveStrength = (prefs.strength * pen.strengthMultiplier(step.pressure, step.isStylus)).coerceIn(MIN_BRUSH_STRENGTH, 1f)
-        val minStep = if (grabLike) GRAB_MIN_STEP else max(effectiveRadius * prefs.strokeSpacing, MIN_STEP_DIST)
-        val sym = prefs.effectiveSymmetry(doc.state.sceneSymmetry)
-        val params = buildSculptParams(brush, prefs, step.ctrl, effectiveRadius, effectiveStrength, sym)
+    private fun stepSculptDragDirect(scene: DittoScene, spec: DirectSculptSpec) {
         val prevDab = lastDabPos
         val prevDyn = lastDyntopoPos
-        val curNorm = strokeNormal
-        val result = doc.actor.runOnKernel { scene ->
-            val (targetPos, nextNorm) = resolveSculptTargetSync(scene, activeId, ray, grabTarget, curNorm)
-                ?: return@runOnKernel null
-            if ((targetPos - prevDab).length() < minStep) return@runOnKernel null
-            val dabPt = DabPoint(targetPos.x, targetPos.y, targetPos.z, nextNorm.x, nextNorm.y, nextNorm.z)
-            val nextDyn = if (prefs.dyntopoEnabled && !grabLike) {
-                maybeRefineDyntopo(scene, activeId, prevDyn, DyntopoRefineSpec(dabPt, effectiveRadius, prefs.dyntopoDetailSize, sym))
-            } else {
-                prevDyn
-            }
-            scene.sculpt.strokeTo(activeId, dabPt, params, spacingRatio = prefs.strokeSpacing)
-            if (!grabLike) applyOptionalTopologyRake(scene, activeId, prevDab, targetPos, effectiveRadius)
-            SculptStepOutput(targetPos, nextNorm, nextDyn, scene.surface.syncSurfaceRenderView(activeId))
-        } ?: return
-        lastDabPos = result.pos
-        lastDyntopoPos = result.dyntopoPos
-        strokeNormal = result.normal
-        doc.sculptCursor = SculptCursorState(result.pos, result.normal, effectiveRadius, stroking = true, inverted = step.ctrl)
-        doc.directMeshInputs = doc.directMeshInputs.map { input ->
-            if (input.id == activeId) input.copy(surfaceView = result.surfaceView) else input
+        val b = spec.brush
+        val (targetPos, nextNorm) = resolveSculptTargetSync(scene, spec.activeId, spec.ray, b.grabTarget, strokeNormal)
+            ?: return
+        if ((targetPos - prevDab).length() < b.minStep) return
+        val dabPt = DabPoint(targetPos.x, targetPos.y, targetPos.z, nextNorm.x, nextNorm.y, nextNorm.z)
+        val nextDyn = if (spec.prefs.dyntopoEnabled && !b.grabLike) {
+            maybeRefineDyntopo(
+                scene,
+                spec.activeId,
+                prevDyn,
+                DyntopoRefineSpec(dabPt, b.effectiveRadius, spec.prefs.dyntopoDetailSize, b.sym),
+            )
+        } else {
+            prevDyn
         }
+        scene.sculpt.strokeTo(spec.activeId, dabPt, b.params, spacingRatio = spec.prefs.strokeSpacing)
+        if (!b.grabLike) applyOptionalTopologyRake(scene, spec.activeId, prevDab, targetPos, b.effectiveRadius)
+        val srv = scene.surface.syncSurfaceRenderView(spec.activeId)
+        lastDabPos = targetPos
+        lastDyntopoPos = nextDyn
+        strokeNormal = nextNorm
+        doc.sculptCursor = SculptCursorState(targetPos, nextNorm, b.effectiveRadius, stroking = true, inverted = spec.step.ctrl)
+        replaceDirectMeshSurface(spec.activeId, srv)
         doc.requestFastRender()
+    }
+
+    private fun replaceDirectMeshSurface(activeId: Long, srv: com.isycat.ditto3d.kernel.SurfaceRenderView) {
+        val current = doc.directMeshInputs
+        val idx = current.indexOfFirst { it.id == activeId }
+        if (idx < 0) return
+        val updated = ArrayList(current)
+        updated[idx] = current[idx].copy(surfaceView = srv)
+        doc.directMeshInputs = updated
     }
 
     private fun maybeRefineDyntopo(scene: DittoScene, activeId: Long, prevDyn: Vec3, spec: DyntopoRefineSpec): Vec3 {
@@ -562,13 +662,6 @@ internal class Ditto3dInteractionController(internal val doc: Ditto3dDocument) {
         )
     }
 
-    private class SculptStepOutput(
-        val pos: Vec3,
-        val normal: Vec3,
-        val dyntopoPos: Vec3,
-        val surfaceView: com.isycat.ditto3d.kernel.SurfaceRenderView,
-    )
-
     private fun resolveSculptTargetSync(
         scene: DittoScene,
         activeId: Long,
@@ -577,17 +670,17 @@ internal class Ditto3dInteractionController(internal val doc: Ditto3dDocument) {
         prevNorm: Vec3,
     ): Pair<Vec3, Vec3>? {
         if (grabTarget != null) return grabTarget to prevNorm
-        val hit = scene.views.raycastScene(
+        val hit = scene.views.raycastMesh(
+            activeId,
             RayQuery(ray.origin.x, ray.origin.y, ray.origin.z, ray.direction.x, ray.direction.y, ray.direction.z),
-        )
-        if (hit == null || hit.meshId != activeId) return null
-        val rawNorm = Vec3(hit.hit.normX, hit.hit.normY, hit.hit.normZ).normalized()
+        ) ?: return null
+        val rawNorm = Vec3(hit.normX, hit.normY, hit.normZ).normalized()
         val nextNorm = if (rawNorm.length() > NORM_EPS) {
             (prevNorm * NORM_SMOOTH_OLD + rawNorm * NORM_SMOOTH_NEW).normalized()
         } else {
             prevNorm
         }
-        return Vec3(hit.hit.posX, hit.hit.posY, hit.hit.posZ) to nextNorm
+        return Vec3(hit.posX, hit.posY, hit.posZ) to nextNorm
     }
 
     private fun finishBrushStroke() {
@@ -602,8 +695,12 @@ internal class Ditto3dInteractionController(internal val doc: Ditto3dDocument) {
             if (doc.state.paintBrush.tool != PaintToolKind.Eyedropper) {
                 doc.paint.recordPaintEdit(targetId, label)
                 doc.context.scope.launch {
-                    doc.actor.runOnKernel {
+                    val strokes = doc.actor.runOnKernel {
                         doc.paint.endPaintStrokeSync(targetId)
+                        doc.paint.stacks[targetId]?.strokeCount()
+                    }
+                    if (strokes != null && doc.paintStrokeCount != strokes) {
+                        doc.paintStrokeCount = strokes
                     }
                     doc.studio.refreshUvPreview()
                 }
@@ -640,10 +737,34 @@ internal class Ditto3dInteractionController(internal val doc: Ditto3dDocument) {
         const val MIN_SMOOTH_THRESHOLD = 0.01f
         const val MIN_RAKE_STRENGTH = 0.01f
         const val MAX_PAINT_RIBBON_STEPS = 24
+        const val NO_EDITABLE_MESH = -1L
+        const val MULTI_EDITABLE_MESH = -2L
+        const val BVH_KEY_PRIME = 31L
     }
 }
 
+private const val MAX_PAINT_RIBBON_STEPS = 24
 private const val PICK_NDC_DIST = 0.08f
+
+private fun buildPaintRibbonPoints(tool: PaintToolKind, prevDab: Vec3, hitPos: Vec3, dist: Float, minDist: Float): List<Vec3> {
+    val ribbonSteps = if (tool in setOf(PaintToolKind.Brush, PaintToolKind.Eraser, PaintToolKind.MaskPaint, PaintToolKind.Smudge)) {
+        (dist / minDist).toInt().coerceIn(1, MAX_PAINT_RIBBON_STEPS)
+    } else {
+        1
+    }
+    val pts = ArrayList<Vec3>(ribbonSteps)
+    for (s in 1..ribbonSteps) {
+        val t = s.toFloat() / ribbonSteps.toFloat()
+        pts.add(
+            Vec3(
+                prevDab.x + (hitPos.x - prevDab.x) * t,
+                prevDab.y + (hitPos.y - prevDab.y) * t,
+                prevDab.z + (hitPos.z - prevDab.z) * t,
+            ),
+        )
+    }
+    return pts
+}
 private const val MIN_DYNTOPO_DETAIL = 0.015f
 private const val MAX_DYNTOPO_DETAIL = 0.60f
 private const val LONG_BYTES = 8L

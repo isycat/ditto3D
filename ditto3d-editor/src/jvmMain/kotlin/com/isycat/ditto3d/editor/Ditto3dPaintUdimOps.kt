@@ -43,12 +43,18 @@ internal fun Ditto3dPaintController.syncAfterUvChangeSync(scene: DittoScene, mes
     return packStackTextures(meshId, stack)
 }
 
-internal fun Ditto3dPaintController.packStackTextures(meshId: Long, stack: DittoSceneMaterialStack): PbrTextureSet {
+internal fun Ditto3dPaintController.packStackTextures(
+    meshId: Long,
+    stack: DittoSceneMaterialStack,
+    updateStrokeCount: Boolean = true,
+): PbrTextureSet {
     val w = stack.width
     val h = stack.height
     val count = w * h
-    val strokes = stack.strokeCount()
-    if (doc.paintStrokeCount != strokes) doc.paintStrokeCount = strokes
+    if (updateStrokeCount) {
+        val strokes = stack.strokeCount()
+        if (doc.paintStrokeCount != strokes) doc.paintStrokeCount = strokes
+    }
     val staging = resolveStagingBuffers(meshId, w, h, count)
     val (set, needsRecreate) = resolveOrCreateTextureSet(meshId, stack, staging)
     val packed = stack.packDirtyPbrTiles(
