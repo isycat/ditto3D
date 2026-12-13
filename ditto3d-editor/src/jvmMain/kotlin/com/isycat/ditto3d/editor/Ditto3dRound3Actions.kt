@@ -84,12 +84,15 @@ internal object Ditto3dRound3Actions {
     }
 
     fun poseBoneEuler(doc: Ditto3dDocument, boneIndex: Int, pitchDeg: Float, yawDeg: Float, rollDeg: Float) {
-        val meshId = doc.state.activeObjectId ?: return
+        val skelId = Ditto3dHierarchyOps.activeSkeletonId(doc)
+        val meshIds = Ditto3dHierarchyOps.boundMeshIds(doc, skelId)
         val rig = doc.rig ?: return
-        if (boneIndex < 0) return
+        if (meshIds.isEmpty() || boneIndex < 0) return
         doc.context.scope.launch {
             val skinned = doc.actor.runOnKernel {
-                rig.poseBoneEulerAndSkin(meshId, boneIndex.toShort(), pitchDeg, yawDeg, rollDeg)
+                meshIds.sumOf { mid ->
+                    rig.poseBoneEulerAndSkin(mid, boneIndex.toShort(), pitchDeg, yawDeg, rollDeg)
+                }
             }
             if (skinned > 0) {
                 doc.requestRender()

@@ -86,14 +86,17 @@ internal object GpuViewportShaders {
         out vec3 vColor;
         out vec2 vUv;
 
+        // Y-fold octahedral decoding matching `zig/math.zig::packOctahedral` and `moonshine.render.MeshData`.
         vec3 decodeOct(vec2 e) {
-            vec3 n = vec3(e.x, e.y, 1.0 - abs(e.x) - abs(e.y));
-            if (n.z < 0.0) {
-                vec2 s = vec2(n.x >= 0.0 ? 1.0 : -1.0, n.y >= 0.0 ? 1.0 : -1.0);
-                n.xy = (1.0 - abs(n.yx)) * s;
+            float ny = 1.0 - abs(e.x) - abs(e.y);
+            vec2 xz = e;
+            if (ny < 0.0) {
+                vec2 s = vec2(xz.x >= 0.0 ? 1.0 : -1.0, xz.y >= 0.0 ? 1.0 : -1.0);
+                xz = (1.0 - abs(xz.yx)) * s;
             }
+            vec3 n = vec3(xz.x, ny, xz.y);
             float len = length(n);
-            return len > 1e-5 ? n / len : vec3(0.0);
+            return len > 1e-5 ? n / len : vec3(0.0, 1.0, 0.0);
         }
 
         void main() {
@@ -384,12 +387,39 @@ internal object GpuViewportShaders {
             if (uChannelSolo == 6) { fragColor = vec4(emissive, 1.0); return; }
 
             vec3 baseLin = srgbToLinear(base);
+            float texAlpha = uHasBaseColor != 0 ? (multiTile ? textureGrad(uBaseColorTex, uv, gradX, gradY).a : texture(uBaseColorTex, uv).a) : 1.0;
             if (uShadingMode == 1) {
                 vec3 matcapLit = evalViewSpaceMatcap(n, viewDir, baseLin);
-                fragColor = vec4(clamp(matcapLit, 0.0, 1.0), 1.0);
+                fragColor = vec4(clamp(matcapLit, 0.0, 1.0), texAlpha);
                 return;
             }
             vec3 emLin = srgbToLinear(emissive);
+            if (uShadingMode == 4) {
+                // Soft low-glare Sculpt Clay lighting: camera-attached overhead key + cool wrap fill + subtle rim.
+                vec3 worldUp = abs(viewDir.y) > 0.98 ? vec3(0.0, 0.0, 1.0) : vec3(0.0, 1.0, 0.0);
+                vec3 camRight = normalize(cross(worldUp, viewDir));
+                vec3 camUp = cross(viewDir, camRight);
+                vec3 vn = normalize(vec3(dot(n, camRight), dot(n, camUp), dot(n, viewDir)));
+                float key = max(dot(vn, normalize(vec3(-0.28, 0.62, 0.73))), 0.0);
+                float fill = max(dot(vn, normalize(vec3(0.58, -0.30, 0.76))), 0.0);
+                float wrap = clamp(vn.z * 0.5 + 0.5, 0.0, 1.0);
+                float spec = pow(max(dot(vn, normalize(vec3(-0.18, 0.44, 0.88))), 0.0), 14.0);
+                float rim = pow(clamp(1.0 - max(vn.z, 0.0), 0.0, 1.0), 3.0);
+                vec3 clayLight = vec3(0.16, 0.165, 0.18) + vec3(0.76, 0.75, 0.73) * key
+                    + vec3(0.22, 0.24, 0.28) * fill + vec3(0.10) * wrap;
+                vec3 hdrClay = baseLin * clayLight * (0.35 + 0.65 * ao) + vec3(0.075) * spec + baseLin * rim * 0.16 + emLin * 2.4;
+                fragColor = vec4(clamp(linearToSrgb(pbrNeutralToneMap(hdrClay)), 0.0, 1.0), texAlpha);
+                return;
+            }
+            if (uShadingMode == 5) {
+                // Clean, simplistic Edit-mode solid shading: neutral headlight + soft hemisphere bounce, zero glare.
+                float hemi = clamp(n.y * 0.5 + 0.5, 0.0, 1.0);
+                float head = clamp(dot(n, viewDir), 0.0, 1.0);
+                vec3 simpleLight = mix(vec3(0.28, 0.29, 0.32), vec3(0.54, 0.55, 0.58), hemi) + vec3(0.44) * head;
+                vec3 hdrSimple = baseLin * simpleLight * (0.45 + 0.55 * ao) + emLin * 2.4;
+                fragColor = vec4(clamp(linearToSrgb(pbrNeutralToneMap(hdrSimple)), 0.0, 1.0), texAlpha);
+                return;
+            }
             vec3 direct = evalOpenPbrLight(n, viewDir, KEY_LIGHT_DIR, vec3(2.45, 2.42, 2.38), baseLin, rough, metal)
                         + evalOpenPbrLight(n, viewDir, FILL_LIGHT_DIR, vec3(0.78, 0.82, 0.90), baseLin, rough, metal)
                         + evalOpenPbrLight(n, viewDir, RIM_LIGHT_DIR, vec3(0.52, 0.55, 0.62), baseLin, rough, metal);
@@ -411,7 +441,9 @@ internal object GpuViewportShaders {
 
             vec3 hdr = direct * (0.25 + 0.75 * ao) + ibl + emLin * 2.4;
             vec3 lit = linearToSrgb(pbrNeutralToneMap(hdr));
-            float alpha = uShadingMode == 3 ? 0.55 : 1.0;
+            float xrayFresnel = pow(1.0 - ndotv, 2.2);
+            float xrayAlpha = mix(0.28, 0.62, xrayFresnel);
+            float alpha = uShadingMode == 3 ? xrayAlpha * texAlpha : texAlpha;
             fragColor = vec4(clamp(lit, 0.0, 1.0), alpha);
         }
     """
@@ -625,40 +657,41 @@ private object GpuOverlayShaderSources {
     """
 
     // Circular 2D screen-space vertex dot shader (GL_POINTS) replacing hairy 3D crosses.
+    // Screen-space circular billboard quad vertex dots (GL_TRIANGLES — works identically on OpenGL Core,
+    // Compatibility Profile / Skiko DirectGL, Vulkan, Metal, and WebGPU without GL_POINT_SPRITE!).
     const val POINT_VERT: String = """
         #version 330 core
         layout(location = 0) in vec3 aPos;
-        layout(location = 1) in vec3 aNormal;
+        layout(location = 1) in vec2 aCorner;
         layout(location = 2) in vec4 aColor;
         layout(location = 3) in float aSize;
         uniform mat4 uViewProj;
-        out vec3 vNormal;
+        uniform vec2 uViewportSize;
+        out vec2 vCorner;
         out vec4 vColor;
         void main() {
-            vNormal = aNormal;
+            vCorner = aCorner;
             vColor = aColor;
             vec4 clip = uViewProj * vec4(aPos, 1.0);
             clip.y = -clip.y;
-            clip.z -= 0.00003 * clip.w;
+            clip.z -= 0.00004 * clip.w;
+            vec2 pxToNdc = 2.0 / max(uViewportSize, vec2(1.0));
+            clip.xy += aCorner * (aSize * 0.5) * pxToNdc * clip.w;
             gl_Position = clip;
-            gl_PointSize = aSize;
         }
     """
 
     const val POINT_FRAG: String = """
         #version 330 core
-        in vec3 vNormal;
+        in vec2 vCorner;
         in vec4 vColor;
-        uniform vec3 uCameraViewDir;
-        uniform int uCullBackfaces;
         out vec4 fragColor;
         void main() {
-            vec2 d = gl_PointCoord - vec2(0.5);
-            float r = length(d);
-            if (r > 0.5) discard;
-            float edge = smoothstep(0.5, 0.34, r);
-            float border = smoothstep(0.30, 0.44, r);
-            vec3 rgb = mix(vColor.rgb, vColor.rgb * 0.28, border * 0.65);
+            float r = length(vCorner);
+            if (r > 1.0) discard;
+            float edge = smoothstep(1.0, 0.68, r);
+            float border = smoothstep(0.60, 0.88, r);
+            vec3 rgb = mix(vColor.rgb, vColor.rgb * 0.25, border * 0.65);
             fragColor = vec4(rgb, vColor.a * edge);
         }
     """

@@ -19,6 +19,8 @@ import com.isycat.ditto3d.core.EditContext
 import com.isycat.ditto3d.core.GizmoMode
 import com.isycat.ditto3d.core.JvmSceneActor
 import com.isycat.ditto3d.core.MacroMode
+import com.isycat.ditto3d.core.MeasuredFeature
+import com.isycat.ditto3d.core.MeasurementResult
 import com.isycat.ditto3d.core.ModelToolMode
 import com.isycat.ditto3d.core.OrbitAbout
 import com.isycat.ditto3d.core.OrbitCamera
@@ -26,6 +28,7 @@ import com.isycat.ditto3d.core.OrbitStyle
 import com.isycat.ditto3d.core.ProjectionMode
 import com.isycat.ditto3d.core.SceneDocumentState
 import com.isycat.ditto3d.core.SceneObjectInfo
+import com.isycat.ditto3d.core.SceneObjectKind
 import com.isycat.ditto3d.core.ShadingMode
 import com.isycat.ditto3d.core.Texture2dViewMode
 import com.isycat.ditto3d.core.Vec3
@@ -60,6 +63,7 @@ import com.isycat.ditto3d.viewport.GizmoPartId
 import com.isycat.ditto3d.viewport.GizmoRotatePreview
 import com.isycat.ditto3d.viewport.GpuViewportThread
 import com.isycat.ditto3d.viewport.HeadsUpAnnouncement
+import com.isycat.ditto3d.viewport.MeasureOverlayData
 import com.isycat.ditto3d.viewport.PbrChannelSolo
 import com.isycat.ditto3d.viewport.PbrTextureSet
 import com.isycat.ditto3d.viewport.RenderMeshInput
@@ -95,7 +99,15 @@ data class MaterialLayerItem(
     val hasMask: Boolean = false,
 )
 
-data class SkeletonBoneItem(val id: Int, val name: String, val parentId: Int)
+data class SkeletonBoneItem(val id: Int, val name: String, val parentId: Int, val head: Vec3 = Vec3.ZERO, val tail: Vec3 = Vec3.UNIT_Y)
+
+data class MeasureSessionState(val active: Boolean = false, val featureA: MeasuredFeature? = null, val result: MeasurementResult? = null) {
+    fun toOverlayData(): MeasureOverlayData? = when {
+        result != null -> MeasureOverlayData(result.lineA, result.lineB)
+        featureA != null -> MeasureOverlayData(featureA.anchor, null)
+        else -> null
+    }
+}
 
 data class SubSelectionCounts(val vertices: Int = 0, val edges: Int = 0, val faces: Int = 0)
 
@@ -118,7 +130,10 @@ class Ditto3dDocument(
     var textureRevision: Long by mutableLongStateOf(0L)
         internal set
     internal var materialStack: DittoSceneMaterialStack? = null
-    internal var rig: DittoSceneRig? = null
+    internal val rigsByObjectId: MutableMap<Long, DittoSceneRig> = LinkedHashMap()
+    internal var bonesBySkeletonId: Map<Long, List<SkeletonBoneItem>> by mutableStateOf(emptyMap())
+    internal val rig: DittoSceneRig?
+        get() = Ditto3dHierarchyOps.activeSkeletonId(this)?.let { rigsByObjectId[it] } ?: rigsByObjectId.values.firstOrNull()
 
     var filePath: FilePath by mutableStateOf(initialFile)
         internal set
@@ -155,7 +170,10 @@ class Ditto3dDocument(
     var activePaintLayerId: Int? by mutableStateOf(null)
         internal set
 
-    var skeletonBones: List<SkeletonBoneItem> by mutableStateOf(emptyList())
+    val skeletonBones: List<SkeletonBoneItem>
+        get() = Ditto3dHierarchyOps.activeSkeletonId(this)?.let { bonesBySkeletonId[it] }.orEmpty()
+
+    var measureSession: MeasureSessionState by mutableStateOf(MeasureSessionState())
         internal set
 
     var sculptLayers: List<SculptLayerItem> by mutableStateOf(emptyList())
@@ -368,10 +386,15 @@ class Ditto3dDocument(
                 MenuItem(stripMnemonic(Ditto3dStrings.actionAddTorus()), icon = Icons.Orbit) { actions.addPrimitive("torus") },
                 MenuItem(stripMnemonic(Ditto3dStrings.actionAddSculptGrid()), icon = Icons.Grid) { actions.addPrimitive("grid") },
                 MenuItem.SEPARATOR,
+                Ditto3dConstructionOps.constructionAddSubmenu(this),
+                MenuItem("Group (Folder)", icon = Icons.Directory) { Ditto3dHierarchyOps.addEmptyGroup(this) },
+                MenuItem("Skeleton (Armature)", icon = Icons.Animation) { Ditto3dHierarchyOps.addSkeletonObject(this) },
+                MenuItem.SEPARATOR,
                 MenuItem("Import File (glTF, USD, FBX, OBJ, 3MF, STL)...", icon = Icons.Directory) { actions.importMeshFile() },
             ),
         ),
         Ditto3dBlenderMenus.selectSubmenu(this),
+        Ditto3dBooleanMenuOps.booleanMenu(this),
         MenuItem(
             label = Ditto3dStrings.actionMenuMesh(),
             icon = Icons.Tools,
@@ -577,7 +600,9 @@ class Ditto3dDocumentActions internal constructor(internal val doc: Ditto3dDocum
         val nextVisible = !obj.visible
         doc.state = doc.state.withUpdatedObject(id) { it.copy(visible = nextVisible) }
         doc.context.scope.launch {
-            doc.actor.runOnKernel { scene -> scene.setVisible(id, nextVisible) }
+            doc.actor.runOnKernel { scene ->
+                if (obj.isMesh) scene.setVisible(id, nextVisible)
+            }
             doc.requestRender()
         }
     }
@@ -663,7 +688,9 @@ class Ditto3dDocumentActions internal constructor(internal val doc: Ditto3dDocum
                 override fun apply() {
                     doc.state = doc.state.withRemovedObject(id)
                     doc.context.scope.launch {
-                        doc.actor.runOnKernel { it.setVisible(id, false) }
+                        if (existing.isMesh) {
+                            doc.actor.runOnKernel { it.setVisible(id, false) }
+                        }
                         doc.requestRender()
                     }
                 }
@@ -671,7 +698,9 @@ class Ditto3dDocumentActions internal constructor(internal val doc: Ditto3dDocum
                 override fun revert() {
                     doc.state = doc.state.withAddedObject(existing, select = true)
                     doc.context.scope.launch {
-                        doc.actor.runOnKernel { it.setVisible(id, existing.visible) }
+                        if (existing.isMesh) {
+                            doc.actor.runOnKernel { it.setVisible(id, existing.visible) }
+                        }
                         doc.requestRender()
                     }
                 }
@@ -786,7 +815,8 @@ class Ditto3dViewActions internal constructor(internal val doc: Ditto3dDocument)
     }
 
     fun updateShading(shading: ShadingMode) {
-        doc.state = doc.state.copy(viewportPrefs = doc.state.viewportPrefs.copy(shading = shading))
+        val next = doc.state.viewportPrefs.withShadingFor(doc.state.macroMode, doc.state.toolMode, shading)
+        doc.state = doc.state.copy(viewportPrefs = next)
         doc.requestRender()
     }
 
@@ -847,7 +877,7 @@ internal fun Ditto3dDocument.buildViewportRenderRequest(w: Int, h: Int): Viewpor
         )
     val uvEditCtx = snap.editContext.takeIf { it in setOf(EditContext.Vertex, EditContext.Edge, EditContext.Face) } ?: EditContext.Face
     val effectiveEditCtx = if (inUvMode) uvEditCtx else snap.editContext
-    val showMaterialBumps = snap.macroMode == MacroMode.Model && snap.toolMode == ModelToolMode.Paint
+    val showMaterialBumps = true
     val activeSym = when (snap.toolMode) {
         ModelToolMode.Sculpt -> snap.brushPrefs.effectiveSymmetry(snap.sceneSymmetry)
         ModelToolMode.Paint -> snap.paintBrush.effectiveSymmetry(snap.sceneSymmetry)
@@ -871,7 +901,7 @@ internal fun Ditto3dDocument.buildViewportRenderRequest(w: Int, h: Int): Viewpor
         height = h,
         camera = camera,
         meshes = directMeshInputs,
-        shading = snap.viewportPrefs.shading,
+        shading = snap.viewportPrefs.shadingFor(snap.macroMode, snap.toolMode),
         showGrid = snap.viewportPrefs.showGridFor(snap.macroMode, snap.toolMode),
         showWireframeOverlay = snap.viewportPrefs.showWireframeOverlay || inSubEdit,
         editContext = effectiveEditCtx,
@@ -882,6 +912,9 @@ internal fun Ditto3dDocument.buildViewportRenderRequest(w: Int, h: Int): Viewpor
         showMaterialBumps = showMaterialBumps,
         bloom = snap.viewportPrefs.bloom,
         elevateSelected = shouldElevateSelected(snap),
+        constructionOverlays = Ditto3dConstructionOps.collectOverlays(snap),
+        boneSegments = Ditto3dHierarchyOps.collectBoneOverlays(this),
+        measureOverlay = measureSession.toOverlayData(),
     )
 }
 
@@ -897,7 +930,14 @@ internal fun Ditto3dDocument.submitGpuFrame(asyncPbo: Boolean) {
 }
 
 fun Ditto3dViewActions.toggleXRay() {
-    val next = if (doc.state.viewportPrefs.shading == ShadingMode.XRay) ShadingMode.StudioPbr else ShadingMode.XRay
+    val cur = doc.state.viewportPrefs.shadingFor(doc.state.macroMode, doc.state.toolMode)
+    val fallback = when {
+        doc.state.macroMode != MacroMode.Model -> ShadingMode.StudioPbr
+        doc.state.toolMode == ModelToolMode.MeshEdit -> ShadingMode.SolidSimple
+        doc.state.toolMode == ModelToolMode.Sculpt -> ShadingMode.SculptClay
+        else -> ShadingMode.StudioPbr
+    }
+    val next = if (cur == ShadingMode.XRay) fallback else ShadingMode.XRay
     updateShading(next)
 }
 
@@ -1084,26 +1124,35 @@ class Ditto3dStudioActions internal constructor(internal val doc: Ditto3dDocumen
     }
 
     fun addSkeletonBone() {
+        val skelId = Ditto3dHierarchyOps.activeSkeletonId(doc) ?: Ditto3dHierarchyOps.addSkeletonObject(doc)
+        val existingBones = doc.bonesBySkeletonId[skelId].orEmpty()
+        val skelOrigin = doc.state.objectById(skelId)?.location ?: Vec3.ZERO
         doc.context.scope.launch {
-            val parentIdx = doc.skeletonBones.lastOrNull()?.id ?: -1
-            val yBase = doc.skeletonBones.size * BONE_STEP_Y
+            val parentIdx = existingBones.lastOrNull()?.id ?: -1
+            val yBase = existingBones.size * BONE_STEP_Y
+            val head = Vec3(skelOrigin.x, skelOrigin.y + yBase, skelOrigin.z)
+            val tail = Vec3(skelOrigin.x, skelOrigin.y + yBase + BONE_STEP_Y, skelOrigin.z)
             val boneId = doc.actor.runOnKernel { scene ->
-                val rig = doc.rig ?: scene.studio.createRig().also { doc.rig = it }
-                rig.addBone(parentIdx, floatArrayOf(0f, yBase, 0f), floatArrayOf(0f, yBase + BONE_STEP_Y, 0f)).toInt()
+                val rig = doc.rigsByObjectId.getOrPut(skelId) { scene.studio.createRig() }
+                rig.addBone(parentIdx, floatArrayOf(head.x, head.y, head.z), floatArrayOf(tail.x, tail.y, tail.z)).toInt()
             }
-            doc.skeletonBones = doc.skeletonBones + SkeletonBoneItem(boneId, "Bone ${boneId + 1}", parentIdx)
+            val nextItem = SkeletonBoneItem(boneId, "Bone ${boneId + 1}", parentIdx, head, tail)
+            doc.bonesBySkeletonId = doc.bonesBySkeletonId + (skelId to (existingBones + nextItem))
             doc.announce("Add Bone ${boneId + 1}")
+            doc.requestRender()
         }
     }
 
     fun bindSkinWeights() {
-        val id = doc.state.activeObjectId ?: return
+        val skelId = Ditto3dHierarchyOps.activeSkeletonId(doc) ?: return doc.announce("Add a Skeleton First")
+        val meshIds = Ditto3dHierarchyOps.boundMeshIds(doc, skelId)
+        if (meshIds.isEmpty()) return doc.announce("Attach Skeleton to a Mesh or Group First")
         doc.context.scope.launch {
-            val ok = doc.actor.runOnKernel { scene ->
-                val rig = doc.rig ?: return@runOnKernel false
-                rig.computeHeatWeights(id) && rig.evaluateAndSkin(id, useDqs = true)
+            val boundCount = doc.actor.runOnKernel {
+                val rig = doc.rigsByObjectId[skelId] ?: return@runOnKernel 0
+                meshIds.count { mid -> rig.computeHeatWeights(mid) && rig.evaluateAndSkin(mid, useDqs = true) }
             }
-            doc.announce(if (ok) "Skin Bound" else "Add a Bone First")
+            doc.announce(if (boundCount > 0) "Skin Bound ($boundCount mesh${if (boundCount == 1) "" else "es"})" else "Add a Bone First")
             doc.requestRender()
         }
     }

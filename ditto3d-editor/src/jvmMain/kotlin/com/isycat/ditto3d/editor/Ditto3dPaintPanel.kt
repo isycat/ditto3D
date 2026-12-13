@@ -39,6 +39,7 @@ import com.isycat.ditto3d.core.CHANNEL_ID_BASE_COLOR
 import com.isycat.ditto3d.core.CHANNEL_ID_EMISSIVE
 import com.isycat.ditto3d.core.CHANNEL_ID_HEIGHT
 import com.isycat.ditto3d.core.CHANNEL_ID_METALLIC
+import com.isycat.ditto3d.core.CHANNEL_ID_OPACITY
 import com.isycat.ditto3d.core.CHANNEL_ID_ROUGHNESS
 import com.isycat.ditto3d.core.FillProjectionKind
 import com.isycat.ditto3d.core.ModelToolMode
@@ -322,6 +323,14 @@ private fun FillLayerPropertiesSection(doc: Ditto3dDocument, layerId: Int) {
             ) {
                 DpiMatchedSlider(cfg.height, -1.0..1.0, { v ->
                     doc.paint.updateFillLayer(layerId) { it.copy(height = v) }
+                }, Modifier.weight(1f))
+            }
+            TippedFieldRow(
+                Ditto3dStrings.paintOpacity(),
+                "Surface translucency written by this fill layer when its Opacity channel is active (0 = glass clear, 1 = solid).",
+            ) {
+                DpiMatchedSlider(cfg.opacity, 0.0..1.0, { v ->
+                    doc.paint.updateFillLayer(layerId) { it.copy(opacity = v) }
                 }, Modifier.weight(1f))
             }
         }
@@ -840,6 +849,14 @@ private fun PaintBrushMaterialSection(doc: Ditto3dDocument) {
         ) {
             DpiMatchedSlider(brush.height, -1.0..1.0, { v -> doc.paint.updateBrush { it.copy(height = v) } }, Modifier.weight(1f))
         }
+        if (brush.paintOpacity) {
+            TippedFieldRow(
+                Ditto3dStrings.paintOpacity(),
+                "Target surface opacity painted onto the mesh (0 = fully transparent, 1 = fully opaque).",
+            ) {
+                DpiMatchedSlider(brush.opacity, 0.0..1.0, { v -> doc.paint.updateBrush { it.copy(opacity = v) } }, Modifier.weight(1f))
+            }
+        }
         if (brush.paintEmissive) {
             HsvColorFieldRow(
                 label = Ditto3dStrings.channelEmissive(),
@@ -872,6 +889,7 @@ private const val BIT_METALLIC = 1 shl 1
 private const val BIT_ROUGHNESS = 1 shl 2
 private const val BIT_HEIGHT = 1 shl 3
 private const val BIT_EMISSIVE = 1 shl 6
+private const val BIT_OPACITY = 1 shl 7
 
 @Composable
 private fun LayerChannelToggleRow(doc: Ditto3dDocument, layer: MaterialLayerItem) {
@@ -939,6 +957,13 @@ private fun LayerChannelToggleRow(doc: Ditto3dDocument, layer: MaterialLayerItem
             colors.axisX,
             onToggle = { toggle(BIT_EMISSIVE) },
             contextMenuItems = builtInMenu(CHANNEL_ID_EMISSIVE, PbrChannelSolo.Emissive),
+        ),
+        ChannelChipItem(
+            Ditto3dStrings.paintOpacity(),
+            (mask and BIT_OPACITY) != 0,
+            colors.textSecondary,
+            onToggle = { toggle(BIT_OPACITY) },
+            contextMenuItems = builtInMenu(CHANNEL_ID_OPACITY, null),
         ),
     ) + customItems
     Column(Modifier.fillMaxWidth().padding(vertical = 2.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -1008,6 +1033,13 @@ private fun ChannelToggleRow(doc: Ditto3dDocument, brush: PaintBrushState, onUpd
                 colors.axisX,
                 onToggle = { onUpdate(brush.copy(paintEmissive = !brush.paintEmissive)) },
                 contextMenuItems = settingsMenu(CHANNEL_ID_EMISSIVE),
+            ),
+            ChannelChipItem(
+                Ditto3dStrings.paintOpacity(),
+                brush.paintOpacity,
+                colors.textSecondary,
+                onToggle = { onUpdate(brush.copy(paintOpacity = !brush.paintOpacity)) },
+                contextMenuItems = settingsMenu(CHANNEL_ID_OPACITY),
             ),
         ),
     )

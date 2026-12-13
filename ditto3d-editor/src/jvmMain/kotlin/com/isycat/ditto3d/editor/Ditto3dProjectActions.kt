@@ -61,10 +61,11 @@ internal fun Ditto3dDocument.deleteDocumentCustomChannel(name: String) {
 }
 
 internal fun Ditto3dDocument.clearSubSelectionsForRemoved(removedIds: Set<Long>) {
-    if (removedIds.isEmpty()) return
+    val meshIds = removedIds.filter { state.objectById(it)?.isMesh == true }
+    if (meshIds.isEmpty()) return
     context.scope.launch {
         actor.runOnKernel { scene ->
-            for (meshId in removedIds) {
+            for (meshId in meshIds) {
                 scene.edit.clearSelection(meshId, SelectionDomain.Vertex)
                 scene.edit.clearSelection(meshId, SelectionDomain.Edge)
                 scene.edit.clearSelection(meshId, SelectionDomain.Face)
@@ -83,6 +84,10 @@ internal fun addPrimitivesSubmenu(doc: Ditto3dDocument): MenuItem = MenuItem(
         MenuItem(Ditto3dDocument.stripMnemonic(Ditto3dStrings.actionAddCylinder())) { doc.actions.addPrimitive("cylinder") },
         MenuItem(Ditto3dDocument.stripMnemonic(Ditto3dStrings.actionAddTorus())) { doc.actions.addPrimitive("torus") },
         MenuItem(Ditto3dDocument.stripMnemonic(Ditto3dStrings.actionAddSculptGrid())) { doc.actions.addPrimitive("grid") },
+        MenuItem.SEPARATOR,
+        Ditto3dConstructionOps.constructionAddSubmenu(doc),
+        MenuItem("Group (Folder)") { Ditto3dHierarchyOps.addEmptyGroup(doc) },
+        MenuItem("Skeleton (Armature)") { Ditto3dHierarchyOps.addSkeletonObject(doc) },
     ),
 )
 
@@ -94,6 +99,7 @@ internal fun meshContextSubmenus(doc: Ditto3dDocument): List<MenuItem> = listOf(
     Ditto3dBlenderMenus.faceSubmenu(doc),
     Ditto3dBlenderMenus.cleanUpSubmenu(doc),
     Ditto3dBlenderMenus.meshExtraSubmenu(doc),
+    Ditto3dBooleanMenuOps.booleanMenu(doc),
     Ditto3dBlenderMenus.remeshSubmenu(doc),
     Ditto3dBlenderMenus.deformSubmenu(doc),
     Ditto3dBlenderMenus.selectSubmenu(doc),

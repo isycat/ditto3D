@@ -239,6 +239,11 @@ private fun MeshEditActionButtons(doc: Ditto3dDocument) {
         doc.tipWithShortcut(Ditto3dStrings.actionExtrude(), Ditto3dKeys.extrude),
         enabled = hasSelection,
     ) { doc.actions.extrudeActive() }
+    BarIcon(
+        Ditto3dActionIcons.measure,
+        "Measure Feature-to-Feature (Shift+M)",
+        selected = doc.measureSession.active,
+    ) { Ditto3dMeasureTool.toggle(doc) }
     AccessibilityBasicActionBarButtons(doc = doc, hasSelection = hasSelection, inSubEdit = inSubEdit)
 }
 
@@ -349,17 +354,5 @@ private fun PaintActionButtons(doc: Ditto3dDocument) {
     BarDivider()
     BarIcon(Icons.Search, Ditto3dStrings.paintToolEyedropper(), selected = tool == PaintToolKind.Eyedropper) {
         doc.paint.updateBrush { it.copy(tool = PaintToolKind.Eyedropper) }
-    }
-    BarDivider()
-    BarIcon(
-        Icons.Grid,
-        "Toggle 2D View",
-        selected = doc.texture2dViewMode != Texture2dViewMode.Hidden,
-    ) {
-        doc.texture2dViewMode = if (doc.texture2dViewMode == Texture2dViewMode.Hidden) {
-            Texture2dViewMode.Docked
-        } else {
-            Texture2dViewMode.Hidden
-        }
     }
 }

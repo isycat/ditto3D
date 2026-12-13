@@ -23,6 +23,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -73,12 +74,18 @@ private const val DEFAULT_FIT_FRACTION = 0.88f
 private const val MIN_ZOOM_SCALE = 60f
 private const val MAX_ZOOM_SCALE = 6000f
 private const val ZOOM_BASE = 1.12f
-private const val PAINT_2D_RADIUS_SCALE = 0.08f
+private const val MESH_RADIUS_TO_UV_SPAN = 3.2f
+private const val MIN_RADIUS_UV = 0.002f
+private const val MAX_RADIUS_UV = 0.45f
+private const val MIN_2D_SPACING = 0.15f
+private const val MAX_2D_SUBSTEPS = 32
 private val HEADER_HEIGHT = 28.dp
 private val PANE_CORNER = 10.dp
 private val RESIZE_CORNER_SIZE = 14.dp
 private val UV_WIRE_COLOR = Color(0x88DCD6FF)
 private val TILE_BORDER_COLOR = Color(0xFF6B6592)
+private val CURSOR_OUTER_COLOR = Color(0xEEFFFFFF)
+private val CURSOR_INNER_COLOR = Color(0xAA000000)
 
 /**
  * Substance Painter-style movable & resizable **2D Texture Map Pane** with:
@@ -135,7 +142,7 @@ internal fun Texture2dFloatingPane(
                 uvSnapshot = if (showUvWire) doc.uvOverlaySnapshot else null,
                 udimCols = cols,
                 udimRows = rows,
-                modifier = Modifier.weight(1f).fillMaxWidth(),
+                modifier = Modifier.weight(1f).fillMaxWidth().clipToBounds(),
             )
         }
         if (!expanded && onResizeDelta != null) {
@@ -221,8 +228,9 @@ private fun Texture2dPaneHeader(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(4.dp),
     ) {
-        val heading = if (tileSummary != null) "2D View · $tileSummary" else "2D View"
-        Label(heading, style = LocalType.current.small, color = colors.text)
+        if (tileSummary != null) {
+            Label(tileSummary, style = LocalType.current.small, color = colors.textSecondary)
+        }
         Box(Modifier.weight(1f)) {
             DittoDropdown(
                 selected = channel,
@@ -276,6 +284,10 @@ private fun Texture2dInteractiveCanvas(
     var scalePx by remember { mutableFloatStateOf(0f) }
     var panX by remember { mutableFloatStateOf(0f) }
     var panY by remember { mutableFloatStateOf(0f) }
+    var hoverX by remember { mutableFloatStateOf(-1f) }
+    var hoverY by remember { mutableFloatStateOf(-1f) }
+    var lastPaintU by remember { mutableFloatStateOf(-1f) }
+    var lastPaintV by remember { mutableFloatStateOf(-1f) }
 
     fun effectiveScale(): Float {
         if (scalePx > 1f) return scalePx
@@ -287,13 +299,49 @@ private fun Texture2dInteractiveCanvas(
     fun originX(sc: Float): Float = (widthPx - sc * udimCols) * 0.5f + panX
     fun originY(sc: Float): Float = (heightPx - sc * udimRows) * 0.5f + panY
 
-    fun paintAtScreen(sx: Float, sy: Float) {
+    fun brushRadiusUv(): Float {
+        val meshRadius = (doc.state.activeObject()?.bounds?.radius ?: 1f).coerceAtLeast(0.1f)
+        return (doc.state.paintBrush.radius / (meshRadius * MESH_RADIUS_TO_UV_SPAN)).coerceIn(MIN_RADIUS_UV, MAX_RADIUS_UV)
+    }
+
+    fun screenToUv(sx: Float, sy: Float): Pair<Float, Float> {
         val sc = effectiveScale()
         val u = (sx - originX(sc)) / sc
-        val vFromTop = (sy - originY(sc)) / sc
-        val vBottomUp = udimRows.toFloat() - vFromTop
-        if (u !in 0f..udimCols.toFloat() || vBottomUp !in 0f..udimRows.toFloat()) return
-        paint2dDabOnActiveMesh(doc, u, vBottomUp)
+        val v = udimRows.toFloat() - (sy - originY(sc)) / sc
+        return u to v
+    }
+
+    fun paintSegmentTo(sx: Float, sy: Float, isPress: Boolean) {
+        val (u, v) = screenToUv(sx, sy)
+        val maxU = udimCols.toFloat()
+        val maxV = udimRows.toFloat()
+        if (u !in 0f..maxU || v !in 0f..maxV) {
+            if (isPress) {
+                lastPaintU = -1f
+                lastPaintV = -1f
+            }
+            return
+        }
+        val radiusUv = brushRadiusUv()
+        if (isPress || lastPaintU < 0f) {
+            lastPaintU = u
+            lastPaintV = v
+            paint2dDabsOnActiveMesh(doc, listOf(u to v), radiusUv)
+            return
+        }
+        val du = u - lastPaintU
+        val dv = v - lastPaintV
+        val dist = kotlin.math.hypot(du.toDouble(), dv.toDouble()).toFloat()
+        val step = (radiusUv * doc.state.paintBrush.spacing.coerceAtLeast(MIN_2D_SPACING)).coerceAtLeast(MIN_RADIUS_UV * 0.5f)
+        if (dist < step) return
+        val count = (dist / step).toInt().coerceIn(1, MAX_2D_SUBSTEPS)
+        val pts = (1..count).map { i ->
+            val t = i.toFloat() / count.toFloat()
+            (lastPaintU + du * t) to (lastPaintV + dv * t)
+        }
+        lastPaintU = u
+        lastPaintV = v
+        paint2dDabsOnActiveMesh(doc, pts, radiusUv)
     }
 
     Box(
@@ -304,25 +352,38 @@ private fun Texture2dInteractiveCanvas(
                 heightPx = sz.height.toFloat().coerceAtLeast(1f)
             }
             .viewportPointerSteps(
-                onPrimaryPress = { info -> paintAtScreen(info.x, info.y) },
-                onPrimaryClick = { x, y, _, _ -> paintAtScreen(x, y) },
+                onPrimaryClick = { _, _, _, _ -> },
+                onPrimaryPress = { info ->
+                    hoverX = info.x
+                    hoverY = info.y
+                    paintSegmentTo(info.x, info.y, isPress = true)
+                },
+                onPrimaryRelease = { _, _, _, _ ->
+                    lastPaintU = -1f
+                    lastPaintV = -1f
+                },
+                onExit = {
+                    hoverX = -1f
+                    hoverY = -1f
+                },
                 onStep = { step ->
+                    hoverX = step.x
+                    hoverY = step.y
                     if (step.wheelDeltaY != 0f) {
                         val oldSc = effectiveScale()
                         val newSc = (oldSc * ZOOM_BASE.pow(-step.wheelDeltaY)).coerceIn(MIN_ZOOM_SCALE, MAX_ZOOM_SCALE)
-                        val ratio = newSc / oldSc
-                        val ox = originX(oldSc)
-                        val oy = originY(oldSc)
-                        panX += (step.x - ox) * (1f - ratio)
-                        panY += (step.y - oy) * (1f - ratio)
+                        val uAt = (step.x - originX(oldSc)) / oldSc
+                        val vTopAt = (step.y - originY(oldSc)) / oldSc
                         scalePx = newSc
+                        panX = step.x - uAt * newSc - (widthPx - newSc * udimCols) * 0.5f
+                        panY = step.y - vTopAt * newSc - (heightPx - newSc * udimRows) * 0.5f
                     }
                     val panButtons = (step.buttons and (PointerSteps.MIDDLE or PointerSteps.SECONDARY)) != 0
                     if (panButtons && (step.deltaX != 0f || step.deltaY != 0f)) {
                         panX += step.deltaX
                         panY += step.deltaY
                     } else if ((step.buttons and PointerSteps.PRIMARY) != 0 && (step.deltaX != 0f || step.deltaY != 0f)) {
-                        paintAtScreen(step.x, step.y)
+                        paintSegmentTo(step.x, step.y, isPress = false)
                     }
                 },
             ),
@@ -354,6 +415,12 @@ private fun Texture2dInteractiveCanvas(
             if (uvSnapshot != null && uvSnapshot.edgeCount > 0) {
                 draw2dUvWire(uvSnapshot, ox, oy, sc, udimRows)
             }
+            if (hoverX >= 0f && hoverY >= 0f) {
+                val cursorR = (brushRadiusUv() * sc).coerceAtLeast(2f)
+                val center = Offset(hoverX, hoverY)
+                drawCircle(CURSOR_INNER_COLOR, radius = cursorR + 1f, center = center, style = Stroke(width = 1.5f))
+                drawCircle(CURSOR_OUTER_COLOR, radius = cursorR, center = center, style = Stroke(width = 1.2f))
+            }
         }
     }
 }
@@ -372,10 +439,9 @@ private fun DrawScope.draw2dUvWire(snapshot: UvOverlaySnapshot, ox: Float, oy: F
     }
 }
 
-private fun paint2dDabOnActiveMesh(doc: Ditto3dDocument, u: Float, vBottomUp: Float) {
+private fun paint2dDabsOnActiveMesh(doc: Ditto3dDocument, uvPoints: List<Pair<Float, Float>>, radiusUv: Float) {
     val meshId = doc.state.activeObjectId ?: return
     val brush = doc.state.paintBrush
-    val radiusUv = (brush.radius * PAINT_2D_RADIUS_SCALE).coerceIn(0.004f, 0.35f)
     val falloff = FalloffCurve.entries.getOrElse(brush.falloffOrdinal) { FalloffCurve.Smooth }
     val paintMask = brush.tool == PaintToolKind.MaskPaint
     val eraser = brush.tool == PaintToolKind.Eraser
@@ -389,26 +455,28 @@ private fun paint2dDabOnActiveMesh(doc: Ditto3dDocument, u: Float, vBottomUp: Fl
             }
             val emMul = if (brush.paintEmissive) brush.emissiveStrength else 0f
             stack.setBrushEmissive(brush.emissiveR * emMul, brush.emissiveG * emMul, brush.emissiveB * emMul)
-            stack.paint2dUdimDab(
-                Paint2dUdimDabParams(
-                    layerId = layerId,
-                    u = u,
-                    v = vBottomUp,
-                    channelMask = brush.channelMask,
-                    r = brush.baseR,
-                    g = brush.baseG,
-                    b = brush.baseB,
-                    metallic = brush.metallic,
-                    roughness = brush.roughness,
-                    height = brush.height,
-                    radiusUv = radiusUv,
-                    strength = (brush.strength * brush.flow).coerceIn(0.04f, 1f),
-                    falloff = falloff,
-                    eraser = eraser,
-                    paintMask = paintMask,
-                    maskValue = if (brush.maskPaintWhite) 1f else 0f,
-                ),
-            )
+            for ((u, v) in uvPoints) {
+                stack.paint2dUdimDab(
+                    Paint2dUdimDabParams(
+                        layerId = layerId,
+                        u = u,
+                        v = v,
+                        channelMask = brush.channelMask,
+                        r = brush.baseR,
+                        g = brush.baseG,
+                        b = brush.baseB,
+                        metallic = brush.metallic,
+                        roughness = brush.roughness,
+                        height = (brush.height * 0.5f + 0.5f).coerceIn(0f, 1f),
+                        radiusUv = radiusUv,
+                        strength = (brush.strength * brush.flow).coerceIn(0.04f, 1f),
+                        falloff = falloff,
+                        eraser = eraser,
+                        paintMask = paintMask,
+                        maskValue = if (brush.maskPaintWhite) 1f else 0f,
+                    ),
+                )
+            }
             stack.evaluateDirty()
             doc.paint.packStackTextures(meshId, stack)
         }

@@ -149,7 +149,7 @@ internal class Ditto3dPaintController(internal val doc: Ditto3dDocument) {
             r = brush.baseR,
             g = brush.baseG,
             b = brush.baseB,
-            a = effectiveAlpha,
+            a = if (brush.paintOpacity) brush.opacity else effectiveAlpha,
             metallic = brush.metallic,
             roughness = brush.roughness,
             height = (brush.height * 0.5f + 0.5f).coerceIn(0f, 1f),
@@ -330,9 +330,9 @@ internal class Ditto3dPaintController(internal val doc: Ditto3dDocument) {
         const val MAX_RIBBON_POINTS = 256
         const val MAX_RIBBON_FLOATS = MAX_RIBBON_POINTS * 3L
         const val OPAQUE_ALPHA = 0xFF shl 24
-        const val DEFAULT_BASE_R = 0.72f
-        const val DEFAULT_BASE_G = 0.72f
-        const val DEFAULT_BASE_B = 0.75f
+        const val DEFAULT_BASE_R = 0.462f
+        const val DEFAULT_BASE_G = 0.476f
+        const val DEFAULT_BASE_B = 0.506f
         const val DEFAULT_ROUGH = 0.48f
         const val DEFAULT_GREY_ARGB = 0xFFB8B8BF.toInt()
         const val DEFAULT_AORM_ARGB = 0x80FF7A00.toInt()
@@ -401,6 +401,7 @@ internal fun Ditto3dPaintController.updateFillLayer(layerId: Int, transform: (Fi
                 r = next.baseR,
                 g = next.baseG,
                 b = next.baseB,
+                a = next.opacity,
                 metallic = next.metallic,
                 roughness = next.roughness,
                 height = (next.height * 0.5f + 0.5f).coerceIn(0f, 1f),
@@ -425,6 +426,7 @@ internal fun Ditto3dPaintController.addFillLayer() {
             metallic = brush.metallic,
             roughness = brush.roughness,
             height = brush.height,
+            opacity = brush.opacity,
         )
         brush.materialPresetName?.let { preset ->
             stack.setFillPbrMaps(id, resolveNativeMaterialMaps(preset))

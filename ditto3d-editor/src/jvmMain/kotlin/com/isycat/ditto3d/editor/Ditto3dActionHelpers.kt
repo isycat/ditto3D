@@ -7,6 +7,7 @@ import com.isycat.ditto3d.core.ModelToolMode
 import com.isycat.ditto3d.core.SceneDocumentState
 import com.isycat.ditto3d.core.ShadingMode
 import com.isycat.ditto3d.core.Vec3
+import com.isycat.ditto3d.core.isEffectivelyVisible
 import com.isycat.ditto3d.kernel.DittoMeshNative
 import com.isycat.ditto3d.kernel.DittoScene
 import com.isycat.ditto3d.kernel.EditOverlayView
@@ -38,11 +39,12 @@ internal fun syncRenderMeshInputs(
     inSubEdit: Boolean,
 ): SyncedRenderInputs {
     val needOverlay = snapshotState.viewportPrefs.showWireframeOverlay ||
-        snapshotState.viewportPrefs.shading == ShadingMode.Wireframe ||
+        snapshotState.viewportPrefs.shadingFor(snapshotState.macroMode, snapshotState.toolMode) == ShadingMode.Wireframe ||
         inSubEdit
     val activeSelected = snapshotState.selectedIds.ifEmpty { setOfNotNull(snapshotState.activeObjectId) }
     val inputs = snapshotState.order.mapNotNull { id ->
-        if (snapshotState.objectById(id)?.visible != true) return@mapNotNull null
+        val obj = snapshotState.objectById(id) ?: return@mapNotNull null
+        if (!obj.isMesh || !snapshotState.isEffectivelyVisible(id)) return@mapNotNull null
         val srv = scene.surface.syncSurfaceRenderView(id)
         val ov = if (needOverlay) scene.views.syncEditOverlay(id) else null
         val topoRv = if (needOverlay) scene.views.syncRenderView(id) else null
@@ -222,7 +224,6 @@ internal fun Ditto3dDocument.attachMeshTexture(meshId: Long, tex: PbrTextureSet)
     if (!alreadyAttached) {
         val list = listOf(tex)
         texturesByMesh = texturesByMesh + (meshId to list)
-        textureRevision++
         val cur = directMeshInputs
         if (cur.isNotEmpty()) {
             directMeshInputs = cur.map { input ->
@@ -230,6 +231,7 @@ internal fun Ditto3dDocument.attachMeshTexture(meshId: Long, tex: PbrTextureSet)
             }
         }
     }
+    textureRevision++
     requestFastRender()
 }
 

@@ -24,13 +24,16 @@ data class ViewMenuLabels(
     val orbitSelection: String = "Orbit: Selection",
     val orbitCursor: String = "Orbit: Cursor",
     val orbitView: String = "Orbit: View",
-    val shadingStudio: String = "Studio",
+    val shadingStudio: String = "Studio PBR",
+    val shadingSculptClay: String = "Sculpt Clay",
+    val shadingSolidSimple: String = "Simple Solid",
     val shadingMatCap: String = "MatCap",
     val shadingWireframe: String = "Wireframe",
     val shadingXRay: String = "X-Ray",
     val grid: String = "Grid",
     val wireframeOverlay: String = "Wireframe Overlay",
     val bloom: String = "Bloom",
+    val texture2dView: String = "2D Texture View",
     val channelTitle: String = "Channel",
     val channelLabels: Map<PbrChannelSolo, String> = emptyMap(),
     val resetLayout: String = "Reset Panel Layout",
@@ -47,6 +50,7 @@ data class ViewMenuActions(
     val showGrid: Boolean,
     val showWireframeOverlay: Boolean,
     val bloom: Boolean = true,
+    val show2dTextureView: Boolean? = null,
     val labels: ViewMenuLabels = ViewMenuLabels(),
     val onSetProjection: (ProjectionMode) -> Unit,
     val onToggleOrthoWhenFaceOn: () -> Unit,
@@ -56,6 +60,7 @@ data class ViewMenuActions(
     val onToggleGrid: () -> Unit,
     val onToggleWireframeOverlay: () -> Unit,
     val onToggleBloom: () -> Unit = {},
+    val onToggle2dTextureView: (() -> Unit)? = null,
     val onResetLayout: (() -> Unit)? = null,
     val onResetView: () -> Unit,
 )
@@ -133,6 +138,16 @@ fun ViewportViewMenu(actions: ViewMenuActions, modifier: Modifier = Modifier) {
                     },
                 )
                 add(
+                    MenuItem(l.shadingSculptClay, checked = actions.shading == ShadingMode.SculptClay) {
+                        actions.onSetShading(ShadingMode.SculptClay)
+                    },
+                )
+                add(
+                    MenuItem(l.shadingSolidSimple, checked = actions.shading == ShadingMode.SolidSimple) {
+                        actions.onSetShading(ShadingMode.SolidSimple)
+                    },
+                )
+                add(
                     MenuItem(l.shadingMatCap, checked = actions.shading == ShadingMode.MatCap) {
                         actions.onSetShading(ShadingMode.MatCap)
                     },
@@ -165,6 +180,10 @@ fun ViewportViewMenu(actions: ViewMenuActions, modifier: Modifier = Modifier) {
                 add(MenuItem(l.grid, checked = actions.showGrid) { actions.onToggleGrid() })
                 add(MenuItem(l.wireframeOverlay, checked = actions.showWireframeOverlay) { actions.onToggleWireframeOverlay() })
                 add(MenuItem(l.bloom, checked = actions.bloom) { actions.onToggleBloom() })
+                val toggle2d = actions.onToggle2dTextureView
+                if (toggle2d != null) {
+                    add(MenuItem(l.texture2dView, checked = actions.show2dTextureView == true) { toggle2d() })
+                }
                 add(MenuItem.SEPARATOR)
                 actions.onResetLayout?.let { reset ->
                     add(MenuItem(l.resetLayout) { reset() })

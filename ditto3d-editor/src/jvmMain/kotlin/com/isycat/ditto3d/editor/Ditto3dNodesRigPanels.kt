@@ -194,7 +194,32 @@ internal fun RigInspectorSections(doc: Ditto3dDocument) {
     var yawDeg by remember { mutableFloatStateOf(0f) }
     var rollDeg by remember { mutableFloatStateOf(0f) }
 
+    val skelId = Ditto3dHierarchyOps.activeSkeletonId(doc)
+    val skelObj = skelId?.let { doc.state.objectById(it) }
+    val bindTargets = doc.state.order.mapNotNull { doc.state.objectById(it) }
+        .filter { it.kind == com.isycat.ditto3d.core.SceneObjectKind.Group || it.isMesh }
+    val boundCount = Ditto3dHierarchyOps.boundMeshIds(doc, skelId).size
+
     InspectorSection(title = Ditto3dStrings.rigSectionSkeleton(), icon = Icons.Animation) {
+        FieldRow("Skeleton") {
+            Label(skelObj?.name ?: "None", color = colors.text, modifier = Modifier.weight(1f))
+            Button("New") { Ditto3dHierarchyOps.addSkeletonObject(doc) }
+        }
+        if (skelId != null && skelObj != null) {
+            val targetOptions: List<Long?> = listOf(null) + bindTargets.map { it.id }
+            FieldRow("Attach To") {
+                DittoDropdown(
+                    selected = skelObj.targetGroupId?.takeIf { id -> bindTargets.any { it.id == id } },
+                    options = targetOptions,
+                    label = { tid -> tid?.let { doc.state.objectById(it)?.name } ?: "Active Mesh" },
+                    onSelect = { tid -> Ditto3dHierarchyOps.attachSkeletonTarget(doc, skelId, tid) },
+                    modifier = Modifier.weight(1f),
+                )
+            }
+            FieldRow("Bound Meshes") {
+                Label("$boundCount", color = colors.textSecondary, modifier = Modifier.weight(1f))
+            }
+        }
         FieldRow(Ditto3dStrings.rigBoneCount()) {
             Label("${bones.size}", color = colors.text, modifier = Modifier.weight(1f))
         }
@@ -246,13 +271,6 @@ internal fun RigInspectorSections(doc: Ditto3dDocument) {
             }
         }
     }
-    SymmetryInspectorSection(
-        doc = doc,
-        activeSettings = doc.state.sceneSymmetry,
-        onUpdateSettings = { transform ->
-            doc.state = doc.state.copy(sceneSymmetry = transform(doc.state.sceneSymmetry))
-        },
-    )
 }
 
 internal fun pbrChannelSoloLabel(solo: PbrChannelSolo): String = when (solo) {

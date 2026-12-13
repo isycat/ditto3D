@@ -42,11 +42,12 @@ internal object GpuOverlayBatch {
     const val WIRE_NORMAL_OFFSET: Long = 12L
     const val WIRE_COLOR_OFFSET: Long = 24L
 
-    const val POINT_VERTEX_FLOATS: Int = 11
-    const val POINT_VERTEX_BYTES: Int = 44
-    const val POINT_NORMAL_OFFSET: Long = 12L
-    const val POINT_COLOR_OFFSET: Long = 24L
-    const val POINT_SIZE_OFFSET: Long = 40L
+    const val POINT_VERTEX_FLOATS: Int = 10
+    const val POINT_VERTEX_BYTES: Int = 40
+    const val POINT_CORNER_OFFSET: Long = 12L
+    const val POINT_COLOR_OFFSET: Long = 20L
+    const val POINT_SIZE_OFFSET: Long = 36L
+    const val QUAD_VERTS_PER_POINT: Int = 6
 
     private const val INT_BYTES = 4L
     private const val LONG_BYTES = 8L
@@ -61,8 +62,8 @@ internal object GpuOverlayBatch {
     private const val CURSOR_LIFT_RATIO = 0.02f
     private const val CURSOR_INNER_RATIO = 0.45f
     private const val CURSOR_NORMAL_RATIO = 0.35f
-    private const val IDLE_DOT_SIZE_PX = 4.5f
-    private const val SEL_DOT_SIZE_PX = 7.5f
+    private const val IDLE_DOT_SIZE_PX = 5.5f
+    private const val SEL_DOT_SIZE_PX = 9.0f
     private const val IDLE_VERT_ALPHA = 0.80f
     private const val CURSOR_INNER_ALPHA = 0.55f
     private const val CURSOR_STROKE_ALPHA = 0.92f
@@ -194,12 +195,12 @@ internal object GpuOverlayBatch {
         }
     }
 
-    /** Builds crisp 2D circular vertex dots (`GL_POINTS`) for Vertex Edit Mode. */
+    /** Builds crisp 2D circular vertex dots as screen-space billboard quads (`GL_TRIANGLES`). */
     fun buildIdleVertexPoints(meshes: List<RenderMeshInput>, editContext: EditContext): FloatArray {
         if (editContext != EditContext.Vertex) return FloatArray(0)
         val totalVerts = meshes.sumOf { if (it.selected) minOf(it.overlayRenderView?.vertexCount ?: 0, MAX_IDLE_VERTEX_MARKERS) else 0 }
         if (totalVerts == 0) return FloatArray(0)
-        val out = FloatBatch(totalVerts * POINT_VERTEX_FLOATS)
+        val out = FloatBatch(totalVerts * QUAD_VERTS_PER_POINT * POINT_VERTEX_FLOATS)
         val idleCol = accentRgba(IDLE_VERT_ALPHA)
         for (mesh in meshes) {
             if (!mesh.selected) continue
@@ -210,16 +211,16 @@ internal object GpuOverlayBatch {
             val step = ((vCount + MAX_IDLE_VERTEX_MARKERS - 1) / MAX_IDLE_VERTEX_MARKERS).coerceAtLeast(1)
             var vIdx = 0
             while (vIdx < vCount) {
-                pushPoint(out, readPos(vSeg, vIdx, stride), readOctNormal(vSeg, vIdx, stride), idleCol, IDLE_DOT_SIZE_PX)
+                pushPointQuad(out, readPos(vSeg, vIdx, stride), idleCol, IDLE_DOT_SIZE_PX)
                 vIdx += step
             }
         }
         return out.toArray()
     }
 
-    /** Builds bright circular vertex dots (`GL_POINTS`) for selected vertices. */
+    /** Builds bright circular vertex dots as screen-space billboard quads (`GL_TRIANGLES`). */
     fun buildSelectedVertexPoints(meshes: List<RenderMeshInput>): FloatArray {
-        val out = FloatBatch(256)
+        val out = FloatBatch(512)
         val selVertCol = selectionMagentaRgba(1f)
         for (mesh in meshes) {
             val ov = mesh.overlayView ?: continue
@@ -238,7 +239,7 @@ internal object GpuOverlayBatch {
             while (bits != 0L) {
                 val vIdx = wIdx * Long.SIZE_BITS + java.lang.Long.numberOfTrailingZeros(bits)
                 if (vIdx in 0 until rv.vertexCount) {
-                    pushPoint(out, readPos(vSeg, vIdx, stride), readOctNormal(vSeg, vIdx, stride), col, SEL_DOT_SIZE_PX)
+                    pushPointQuad(out, readPos(vSeg, vIdx, stride), col, SEL_DOT_SIZE_PX)
                 }
                 bits = bits and (bits - 1L)
             }
@@ -396,12 +397,12 @@ internal object GpuOverlayBatch {
     private fun readOctNormal(vSeg: MemorySegment, idx: Int, stride: Long): Vec3 {
         val base = idx.toLong() * stride + OCT_NORMAL_OFFSET
         val ex = (vSeg.get(ValueLayout.JAVA_SHORT, base).toFloat() * SNORM16_INV).coerceIn(-1f, 1f)
-        val ey = (vSeg.get(ValueLayout.JAVA_SHORT, base + SHORT_BYTES).toFloat() * SNORM16_INV).coerceIn(-1f, 1f)
-        val nz = 1f - abs(ex) - abs(ey)
-        val nx = if (nz < 0f) (1f - abs(ey)) * (if (ex >= 0f) 1f else -1f) else ex
-        val ny = if (nz < 0f) (1f - abs(ex)) * (if (ey >= 0f) 1f else -1f) else ey
+        val ez = (vSeg.get(ValueLayout.JAVA_SHORT, base + SHORT_BYTES).toFloat() * SNORM16_INV).coerceIn(-1f, 1f)
+        val ny = 1f - abs(ex) - abs(ez)
+        val nx = if (ny < 0f) (1f - abs(ez)) * (if (ex >= 0f) 1f else -1f) else ex
+        val nz = if (ny < 0f) (1f - abs(ex)) * (if (ez >= 0f) 1f else -1f) else ez
         val len = sqrt(nx * nx + ny * ny + nz * nz)
-        return if (len > NORMAL_EPS) Vec3(nx / len, ny / len, nz / len) else Vec3.ZERO
+        return if (len > NORMAL_EPS) Vec3(nx / len, ny / len, nz / len) else Vec3.UNIT_Y
     }
 
     private fun appendSculptCursor(cursor: SculptCursorState, out: FloatBatch) {
@@ -460,18 +461,29 @@ internal object GpuOverlayBatch {
         out.put(col.a)
     }
 
-    private fun pushPoint(out: FloatBatch, p: Vec3, n: Vec3, col: Rgba, sizePx: Float) {
-        out.ensure(POINT_VERTEX_FLOATS)
-        out.put(p.x)
-        out.put(p.y)
-        out.put(p.z)
-        out.put(n.x)
-        out.put(n.y)
-        out.put(n.z)
-        out.put(col.r)
-        out.put(col.g)
-        out.put(col.b)
-        out.put(col.a)
-        out.put(sizePx)
+    private fun pushPointQuad(out: FloatBatch, p: Vec3, col: Rgba, sizePx: Float) {
+        out.ensure(QUAD_VERTS_PER_POINT * POINT_VERTEX_FLOATS)
+        val corners = QUAD_CORNERS
+        for (i in 0 until QUAD_VERTS_PER_POINT) {
+            out.put(p.x)
+            out.put(p.y)
+            out.put(p.z)
+            out.put(corners[i * 2])
+            out.put(corners[i * 2 + 1])
+            out.put(col.r)
+            out.put(col.g)
+            out.put(col.b)
+            out.put(col.a)
+            out.put(sizePx)
+        }
     }
+
+    private val QUAD_CORNERS = floatArrayOf(
+        -1f, -1f,
+        1f, -1f,
+        1f, 1f,
+        -1f, -1f,
+        1f, 1f,
+        -1f, 1f,
+    )
 }

@@ -153,7 +153,7 @@ internal class Ditto3dInteractionController(internal val doc: Ditto3dDocument) {
             gizmo.updateHover(normX, normY)
             return
         }
-        val singleId = singleEditableBrushMeshId()
+        val singleId = singleEditableBrushMeshId(doc)
         if (singleId == NO_EDITABLE_MESH) {
             if (doc.sculptCursor != null) doc.sculptCursor = null
             return
@@ -189,19 +189,6 @@ internal class Ditto3dInteractionController(internal val doc: Ditto3dDocument) {
         }
     }
 
-    private fun singleEditableBrushMeshId(): Long {
-        val snap = doc.state
-        var found = NO_EDITABLE_MESH
-        for (id in snap.selectedIds) {
-            val obj = snap.objectById(id)
-            if (obj != null && obj.visible && !obj.locked) {
-                if (found != NO_EDITABLE_MESH) return MULTI_EDITABLE_MESH
-                found = id
-            }
-        }
-        return found
-    }
-
     private fun meshBvhCacheKey(meshId: Long): Long {
         val input = doc.directMeshInputs.firstOrNull { it.id == meshId } ?: return Long.MIN_VALUE
         val g = input.surfaceView.generations
@@ -218,7 +205,7 @@ internal class Ditto3dInteractionController(internal val doc: Ditto3dDocument) {
         val gen = hoverGen.get()
         val toolMode = doc.state.toolMode
         val radius = if (toolMode == ModelToolMode.Paint) doc.state.paintBrush.radius else doc.state.brushPrefs.radius
-        val allowedIds = editableBrushMeshIds()
+        val allowedIds = editableBrushMeshIds(doc)
         val singleId = allowedIds.singleOrNull()
         val bvhKey = singleId?.let(::meshBvhCacheKey) ?: Long.MIN_VALUE
         val ray = doc.camera.screenRay(normX, normY, doc.viewportAspect())
@@ -324,6 +311,10 @@ internal class Ditto3dInteractionController(internal val doc: Ditto3dDocument) {
     }
 
     fun onPrimaryClick(normX: Float, normY: Float, shift: Boolean, ctrl: Boolean) {
+        if (doc.measureSession.active) {
+            Ditto3dMeasureTool.pickAt(doc, normX, normY)
+            return
+        }
         if (doc.state.macroMode == MacroMode.Uv) {
             val activeId = doc.state.activeObjectId ?: return
             val uvCtx = doc.state.editContext.takeIf(::isSubElementCtx) ?: EditContext.Face
@@ -341,13 +332,8 @@ internal class Ditto3dInteractionController(internal val doc: Ditto3dDocument) {
         pickObjectByRay(this, normX, normY, shift, ctrl)
     }
 
-    private fun editableBrushMeshIds(): Set<Long> = doc.state.selectedIds.filterTo(HashSet()) { id ->
-        val obj = doc.state.objectById(id)
-        obj != null && obj.visible && !obj.locked
-    }
-
     private fun beginBrushStroke(normX: Float, normY: Float, shift: Boolean, ctrl: Boolean, paintMode: Boolean) {
-        val allowedIds = editableBrushMeshIds()
+        val allowedIds = editableBrushMeshIds(doc)
         if (allowedIds.isEmpty()) {
             strokeClaimed = false
             return
@@ -427,7 +413,8 @@ internal class Ditto3dInteractionController(internal val doc: Ditto3dDocument) {
             scene.sculpt.dab(targetId, dabPt, params)
             val s = scene.surface.syncSurfaceRenderView(targetId)
             val vp = doc.state.viewportPrefs
-            val needWire = vp.showWireframeOverlay || vp.shading == ShadingMode.Wireframe
+            val needWire = vp.showWireframeOverlay ||
+                vp.shadingFor(doc.state.macroMode, doc.state.toolMode) == ShadingMode.Wireframe
             val e = if (needWire) scene.views.syncEditOverlay(targetId) else null
             val r = if (needWire) scene.views.syncRenderView(targetId) else null
             Triple(s, e, r)
@@ -758,8 +745,6 @@ internal class Ditto3dInteractionController(internal val doc: Ditto3dDocument) {
         const val MIN_SMOOTH_THRESHOLD = 0.01f
         const val MIN_RAKE_STRENGTH = 0.01f
         const val MAX_PAINT_RIBBON_STEPS = 24
-        const val NO_EDITABLE_MESH = -1L
-        const val MULTI_EDITABLE_MESH = -2L
         const val BVH_KEY_PRIME = 31L
     }
 }
@@ -1060,7 +1045,8 @@ private fun performBoxSelect(doc: Ditto3dDocument, rect: BoxSelectRect) {
     if (selectedMeshes.isNotEmpty() && isSubElementCtx(editCtx)) {
         val domain = domainForEditCtx(editCtx)
         val vp = doc.camera.viewProjectionMatrix(doc.viewportAspect())
-        val xray = doc.state.viewportPrefs.xraySelection || doc.state.viewportPrefs.shading == ShadingMode.XRay
+        val xray = doc.state.viewportPrefs.xraySelection ||
+            doc.state.viewportPrefs.shadingFor(doc.state.macroMode, doc.state.toolMode) == ShadingMode.XRay
         val query = BoxSelectQuery(vp, domain, minNx * 2f - 1f, 1f - maxNy * 2f, maxNx * 2f - 1f, 1f - minNy * 2f, op, xray)
         doc.context.scope.launch {
             doc.actor.runOnKernel { scene ->
@@ -1088,7 +1074,8 @@ private fun performCircleSelect(doc: Ditto3dDocument, spec: CircleSelectSpec) {
     if (selectedMeshes.isNotEmpty() && isSubElementCtx(editCtx)) {
         val domain = domainForEditCtx(editCtx)
         val vp = doc.camera.viewProjectionMatrix(aspect)
-        val xray = doc.state.viewportPrefs.xraySelection || doc.state.viewportPrefs.shading == ShadingMode.XRay
+        val xray = doc.state.viewportPrefs.xraySelection ||
+            doc.state.viewportPrefs.shadingFor(doc.state.macroMode, doc.state.toolMode) == ShadingMode.XRay
         val query = CircleSelectQuery(vp, domain, cx, cy, spec.radiusNdc, aspect, op, xray)
         doc.context.scope.launch {
             doc.actor.runOnKernel { scene ->
@@ -1124,7 +1111,8 @@ private fun performLassoSelect(doc: Ditto3dDocument, polyNormXY: FloatArray, shi
     if (selectedMeshes.isNotEmpty() && isSubElementCtx(editCtx)) {
         val domain = domainForEditCtx(editCtx)
         val vp = doc.camera.viewProjectionMatrix(doc.viewportAspect())
-        val xray = doc.state.viewportPrefs.xraySelection || doc.state.viewportPrefs.shading == ShadingMode.XRay
+        val xray = doc.state.viewportPrefs.xraySelection ||
+            doc.state.viewportPrefs.shadingFor(doc.state.macroMode, doc.state.toolMode) == ShadingMode.XRay
         val query = LassoSelectQuery(vp, domain, polyNdc, op, xray)
         doc.context.scope.launch {
             doc.actor.runOnKernel { scene ->
@@ -1243,3 +1231,23 @@ private fun applyTopologyRakeIfActive(scene: DittoScene, activeId: Long, strengt
 }
 
 private const val RAKE_STRENGTH_EPS = 0.001f
+private const val NO_EDITABLE_MESH = -1L
+private const val MULTI_EDITABLE_MESH = -2L
+
+private fun editableBrushMeshIds(doc: Ditto3dDocument): Set<Long> = doc.state.selectedIds.filterTo(HashSet()) { id ->
+    val obj = doc.state.objectById(id)
+    obj?.isMesh == true && obj.visible && !obj.locked
+}
+
+private fun singleEditableBrushMeshId(doc: Ditto3dDocument): Long {
+    val snap = doc.state
+    var found = NO_EDITABLE_MESH
+    for (id in snap.selectedIds) {
+        val obj = snap.objectById(id)
+        if (obj?.isMesh == true && obj.visible && !obj.locked) {
+            if (found != NO_EDITABLE_MESH) return MULTI_EDITABLE_MESH
+            found = id
+        }
+    }
+    return found
+}

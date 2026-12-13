@@ -53,6 +53,9 @@ enum class SceneObjectKind {
     Skeleton,
     Light,
     Camera,
+    ConstructionPlane,
+    ConstructionLine,
+    ConstructionPoint,
 }
 
 enum class MacroMode {
@@ -126,6 +129,8 @@ enum class ShadingMode {
     MatCap,
     Wireframe,
     XRay,
+    SculptClay,
+    SolidSimple,
 }
 
 enum class ProjectionMode {
@@ -188,6 +193,7 @@ data class SceneObjectInfo(
     val parentId: Long? = null,
     val visible: Boolean = true,
     val locked: Boolean = false,
+    val collapsed: Boolean = false,
     val location: Vec3 = Vec3.ZERO,
     val rotationDeg: Vec3 = Vec3.ZERO,
     val scale: Vec3 = Vec3.ONE,
@@ -195,13 +201,30 @@ data class SceneObjectInfo(
     val triangleCount: Int = 0,
     val edgeCount: Int = 0,
     val bounds: BoundingBox = BoundingBox.UNIT,
-)
+    val construction: ConstructionData? = null,
+    val targetGroupId: Long? = null,
+) {
+    val isMesh: Boolean get() = kind == SceneObjectKind.Mesh
+    val isConstruction: Boolean
+        get() = kind == SceneObjectKind.ConstructionPlane ||
+            kind == SceneObjectKind.ConstructionLine ||
+            kind == SceneObjectKind.ConstructionPoint
+}
+
+enum class TopMenuPlacement(val label: String) {
+    NextToModePill("Next to Mode Pill"),
+    TopLeftAfterHierarchy("Top-Left (After Hierarchy)"),
+}
 
 data class ViewportPreferencesState(
     val projection: ProjectionMode = ProjectionMode.PerspectiveWithOrthoFaces,
     val orthoWhenFaceOn: Boolean = false,
     val orbitAbout: OrbitAbout = OrbitAbout.Selection,
     val shading: ShadingMode = ShadingMode.StudioPbr,
+    val shadingEdit: ShadingMode = ShadingMode.SolidSimple,
+    val shadingSculpt: ShadingMode = ShadingMode.SculptClay,
+    val shadingPaint: ShadingMode = ShadingMode.StudioPbr,
+    val shadingOther: ShadingMode = ShadingMode.StudioPbr,
     val showGrid: Boolean = true,
     val showGridEdit: Boolean = true,
     val showGridSculpt: Boolean = false,
@@ -216,7 +239,26 @@ data class ViewportPreferencesState(
     val lengthUnit: LengthUnit = LengthUnit.Millimeters,
     val showFps: Boolean = true,
     val bloom: Boolean = true,
+    val topMenuPlacement: TopMenuPlacement = TopMenuPlacement.NextToModePill,
 ) {
+    fun shadingFor(macro: MacroMode, tool: ModelToolMode): ShadingMode = when (macro) {
+        MacroMode.Model -> when (tool) {
+            ModelToolMode.MeshEdit -> shadingEdit
+            ModelToolMode.Sculpt -> shadingSculpt
+            ModelToolMode.Paint -> shadingPaint
+        }
+        else -> shadingOther
+    }
+
+    fun withShadingFor(macro: MacroMode, tool: ModelToolMode, mode: ShadingMode): ViewportPreferencesState = when (macro) {
+        MacroMode.Model -> when (tool) {
+            ModelToolMode.MeshEdit -> copy(shadingEdit = mode, shading = mode)
+            ModelToolMode.Sculpt -> copy(shadingSculpt = mode, shading = mode)
+            ModelToolMode.Paint -> copy(shadingPaint = mode, shading = mode)
+        }
+        else -> copy(shadingOther = mode, shading = mode)
+    }
+
     fun showGridFor(macro: MacroMode, tool: ModelToolMode): Boolean = when (macro) {
         MacroMode.Rig -> showGridRig
         MacroMode.Model -> when (tool) {
@@ -419,6 +461,7 @@ enum class Texture2dViewMode {
 }
 
 private const val EMISSIVE_CHANNEL_BIT = 1 shl 6
+private const val OPACITY_CHANNEL_BIT = 1 shl 7
 
 data class PaintBrushState(
     val tool: PaintToolKind = PaintToolKind.Brush,
@@ -434,6 +477,7 @@ data class PaintBrushState(
     val metallic: Float = 0.0f,
     val roughness: Float = 0.42f,
     val height: Float = 0.0f,
+    val opacity: Float = 1.0f,
     val emissiveR: Float = 1.0f,
     val emissiveG: Float = 0.45f,
     val emissiveB: Float = 0.12f,
@@ -443,6 +487,7 @@ data class PaintBrushState(
     val paintRoughness: Boolean = true,
     val paintHeight: Boolean = true,
     val paintEmissive: Boolean = false,
+    val paintOpacity: Boolean = false,
     val symmetryX: Boolean = false,
     val symmetryLink: SymmetryLinkMode = SymmetryLinkMode.Linked,
     val customSymmetry: SymmetrySettings = SymmetrySettings(),
@@ -469,7 +514,8 @@ data class PaintBrushState(
             (if (paintMetallic) 2 else 0) or
             (if (paintRoughness) 4 else 0) or
             (if (paintHeight) 8 else 0) or
-            (if (paintEmissive) EMISSIVE_CHANNEL_BIT else 0)
+            (if (paintEmissive) EMISSIVE_CHANNEL_BIT else 0) or
+            (if (paintOpacity) OPACITY_CHANNEL_BIT else 0)
 
     val lazyMouse: Boolean
         get() = lazySmoothing > 0.001f
@@ -489,6 +535,7 @@ data class FillLayerConfig(
     val metallic: Float = 0f,
     val roughness: Float = 0.48f,
     val height: Float = 0f,
+    val opacity: Float = 1f,
     val emissiveR: Float = 0f,
     val emissiveG: Float = 0f,
     val emissiveB: Float = 0f,
@@ -536,3 +583,5 @@ data class InterchangePreferencesState(
 )
 
 data class SceneStats(val objectCount: Int, val totalVertices: Int, val totalTriangles: Int, val totalEdges: Int)
+
+data class HierarchyRowEntry(val obj: SceneObjectInfo, val depth: Int, val hasChildren: Boolean)

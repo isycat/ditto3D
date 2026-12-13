@@ -1,6 +1,7 @@
 package com.isycat.ditto3d.editor
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.hoverable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -11,6 +12,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -20,16 +22,20 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.unit.dp
 import com.isycat.ditto3d.core.Ditto3dKeys
+import com.isycat.ditto3d.core.HierarchyRowEntry
 import com.isycat.ditto3d.core.LengthUnit
 import com.isycat.ditto3d.core.MacroMode
 import com.isycat.ditto3d.core.ModelToolMode
+import com.isycat.ditto3d.core.SceneObjectKind
 import com.isycat.ditto3d.core.SculptAlphaPreset
 import com.isycat.ditto3d.core.SelectToolKind
 import com.isycat.ditto3d.core.SymmetryLinkMode
+import com.isycat.ditto3d.core.buildVisibleHierarchy
 import com.isycat.ditto3d.i18n.Ditto3dStrings
 import com.isycat.ditto3d.kernel.BrushKind
 import com.isycat.ditto3d.kernel.FalloffCurve
@@ -80,24 +86,13 @@ internal fun SceneHierarchyContent(doc: Ditto3dDocument, modifier: Modifier = Mo
             )
             HierarchyAddButton(doc)
         }
-        val visibleIds = doc.state.order.filter { id ->
-            val obj = doc.state.objectById(id) ?: return@filter false
-            query.isBlank() || obj.name.contains(query, ignoreCase = true)
-        }
-        if (visibleIds.isEmpty()) {
+        val entries = doc.state.buildVisibleHierarchy(query)
+        if (entries.isEmpty()) {
             EmptyMessage(Ditto3dStrings.hierarchyEmpty(), Modifier.fillMaxSize().padding(16.dp))
         } else {
             HintedScrollColumn(Modifier.weight(1f).fillMaxWidth(), Modifier.padding(vertical = 4.dp)) {
-                for (id in visibleIds) {
-                    val obj = doc.state.objectById(id) ?: continue
-                    HierarchyObjectRow(
-                        doc = doc,
-                        id = id,
-                        name = obj.name,
-                        selected = id in doc.state.selectedIds,
-                        visible = obj.visible,
-                        locked = obj.locked,
-                    )
+                for (entry in entries) {
+                    HierarchyObjectRow(doc = doc, entry = entry)
                 }
             }
         }
@@ -141,6 +136,10 @@ private fun HierarchyAddButton(doc: Ditto3dDocument) {
                         doc.actions.addPrimitive("grid")
                     },
                     MenuItem.SEPARATOR,
+                    Ditto3dConstructionOps.constructionAddSubmenu(doc),
+                    MenuItem("New Group (Folder)", icon = Icons.Directory) { Ditto3dHierarchyOps.addEmptyGroup(doc) },
+                    MenuItem("Add Skeleton", icon = Icons.Animation) { Ditto3dHierarchyOps.addSkeletonObject(doc) },
+                    MenuItem.SEPARATOR,
                     MenuItem("Import File (glTF, USD, FBX, OBJ, 3MF, STL)...", icon = Icons.Directory) {
                         doc.actions.importMeshFile()
                     },
@@ -150,8 +149,24 @@ private fun HierarchyAddButton(doc: Ditto3dDocument) {
     }
 }
 
+private val HIERARCHY_BASE_INDENT = 8.dp
+private val HIERARCHY_DEPTH_STEP = 14.dp
+private val HIERARCHY_CHEVRON_SLOT = 18.dp
+
+private fun hierarchyKindIcon(kind: SceneObjectKind): ImageVector = when (kind) {
+    SceneObjectKind.Group -> Icons.Directory
+    SceneObjectKind.Skeleton -> Icons.Animation
+    SceneObjectKind.ConstructionPlane -> Icons.Grid
+    SceneObjectKind.ConstructionLine -> Icons.Spline
+    SceneObjectKind.ConstructionPoint -> Icons.Orbit
+    else -> Ditto3dActionIcons.organicMesh
+}
+
 @Composable
-private fun HierarchyObjectRow(doc: Ditto3dDocument, id: Long, name: String, selected: Boolean, visible: Boolean, locked: Boolean) {
+private fun HierarchyObjectRow(doc: Ditto3dDocument, entry: HierarchyRowEntry) {
+    val obj = entry.obj
+    val id = obj.id
+    val selected = id in doc.state.selectedIds
     val colors = LocalColors.current
     val hover = rememberHover()
     var menuOpen by remember { mutableStateOf(false) }
@@ -161,6 +176,7 @@ private fun HierarchyObjectRow(doc: Ditto3dDocument, id: Long, name: String, sel
         hover.hovered -> colors.hover
         else -> Color.Transparent
     }
+    val expandable = entry.hasChildren || obj.kind == SceneObjectKind.Group
     Box {
         Row(
             modifier = Modifier
@@ -175,14 +191,32 @@ private fun HierarchyObjectRow(doc: Ditto3dDocument, id: Long, name: String, sel
                 .onModifiedPrimaryClick { shift, ctrl ->
                     doc.interaction.selectObjectWithModifiers(id, shift = shift, ctrl = ctrl)
                 }
-                .padding(start = 10.dp, end = 4.dp),
+                .padding(start = HIERARCHY_BASE_INDENT + HIERARCHY_DEPTH_STEP * entry.depth, end = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Icon(Ditto3dActionIcons.organicMesh, size = 14.dp, tint = if (selected) colors.accent else colors.textSecondary)
-            Spacer(Modifier.width(7.dp))
+            // Fixed chevron column keeps siblings at identical left margins regardless of kind or children.
+            if (expandable) {
+                Box(
+                    modifier = Modifier
+                        .size(HIERARCHY_CHEVRON_SLOT)
+                        .clickable { Ditto3dHierarchyOps.toggleCollapsed(doc, id) },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        Icons.ChevronDown,
+                        size = 11.dp,
+                        tint = colors.textMuted,
+                        modifier = Modifier.rotate(if (obj.collapsed) -90f else 0f),
+                    )
+                }
+            } else {
+                Spacer(Modifier.width(HIERARCHY_CHEVRON_SLOT))
+            }
+            Icon(hierarchyKindIcon(obj.kind), size = 14.dp, tint = if (selected) colors.accent else colors.textSecondary)
+            Spacer(Modifier.width(6.dp))
             if (renaming) {
                 TextInput(
-                    value = name,
+                    value = obj.name,
                     onCommit = { next ->
                         doc.actions.renameObject(id, next)
                         renaming = false
@@ -193,15 +227,15 @@ private fun HierarchyObjectRow(doc: Ditto3dDocument, id: Long, name: String, sel
                 )
             } else {
                 Label(
-                    text = name,
-                    color = if (visible) colors.text else colors.textMuted,
+                    text = obj.name,
+                    color = if (obj.visible) colors.text else colors.textMuted,
                     modifier = Modifier.weight(1f),
                 )
             }
             IconButton(
-                icon = if (visible) Icons.Eye else Icons.EyeOff,
+                icon = if (obj.visible) Icons.Eye else Icons.EyeOff,
                 tooltip = null,
-                tint = if (visible) colors.textSecondary else colors.textDisabled,
+                tint = if (obj.visible) colors.textSecondary else colors.textDisabled,
                 size = 22.dp,
                 iconSize = 13.dp,
                 onClick = { doc.actions.toggleVisibility(id) },
@@ -209,7 +243,7 @@ private fun HierarchyObjectRow(doc: Ditto3dDocument, id: Long, name: String, sel
             IconButton(
                 icon = Icons.Lock,
                 tooltip = null,
-                tint = if (locked) colors.accent else colors.textDisabled,
+                tint = if (obj.locked) colors.accent else colors.textDisabled,
                 size = 22.dp,
                 iconSize = 12.dp,
                 onClick = { doc.actions.toggleLock(id) },
@@ -219,30 +253,65 @@ private fun HierarchyObjectRow(doc: Ditto3dDocument, id: Long, name: String, sel
             ActionBarPopupMenu(
                 onDismiss = { menuOpen = false },
                 preferAbove = false,
-                items = listOf(
-                    MenuItem(Ditto3dStrings.actionRename(), shortcut = "F2") { renaming = true },
-                    MenuItem(
-                        Ditto3dDocument.stripMnemonic(Ditto3dStrings.actionFrameSelection()),
-                        shortcut = doc.shortcutHint(Ditto3dKeys.frameSelection),
-                    ) { doc.view.frameSelection() },
-                    MenuItem(Ditto3dStrings.actionCopy(), shortcut = "Ctrl+C") { doc.actions.copyActive() },
-                    MenuItem(Ditto3dStrings.actionPaste(), shortcut = "Ctrl+V") { doc.actions.pasteClipboard() },
-                    MenuItem(Ditto3dDocument.stripMnemonic(Ditto3dStrings.actionDuplicate()), shortcut = "Ctrl+D") {
-                        doc.actions.duplicateActive()
-                    },
-                    MenuItem(if (visible) Ditto3dStrings.actionHide() else Ditto3dStrings.actionShow()) {
-                        doc.actions.toggleVisibility(id)
-                    },
-                    MenuItem(if (locked) Ditto3dStrings.actionUnlock() else Ditto3dStrings.actionLock()) {
-                        doc.actions.toggleLock(id)
-                    },
-                    MenuItem.SEPARATOR,
-                    MenuItem(Ditto3dDocument.stripMnemonic(Ditto3dStrings.actionDelete()), shortcut = "Del") {
-                        doc.actions.deleteActive()
-                    },
-                ),
+                items = buildHierarchyContextMenu(doc, obj, onRename = { renaming = true }),
             )
         }
+    }
+}
+
+private fun buildHierarchyContextMenu(
+    doc: Ditto3dDocument,
+    obj: com.isycat.ditto3d.core.SceneObjectInfo,
+    onRename: () -> Unit,
+): List<MenuItem> {
+    val id = obj.id
+    val moveTargets = doc.state.selectedIds.ifEmpty { setOf(id) }
+    val groups = doc.state.order.mapNotNull { doc.state.objectById(it) }.filter { it.kind == SceneObjectKind.Group && it.id != id }
+    val moveChildren = buildList {
+        add(MenuItem("Root (Unparent)") { Ditto3dHierarchyOps.moveToParent(doc, moveTargets, null) })
+        for (g in groups) {
+            add(MenuItem(g.name, icon = Icons.Directory) { Ditto3dHierarchyOps.moveToParent(doc, moveTargets, g.id) })
+        }
+    }
+    return buildList {
+        add(MenuItem(Ditto3dStrings.actionRename(), shortcut = "F2") { onRename() })
+        add(
+            MenuItem(
+                Ditto3dDocument.stripMnemonic(Ditto3dStrings.actionFrameSelection()),
+                shortcut = doc.shortcutHint(Ditto3dKeys.frameSelection),
+            ) { doc.view.frameSelection() },
+        )
+        add(MenuItem.SEPARATOR)
+        add(MenuItem("Group Selected", shortcut = "Ctrl+G") { Ditto3dHierarchyOps.groupSelected(doc) })
+        if (obj.kind == SceneObjectKind.Group) {
+            add(MenuItem("Ungroup") { Ditto3dHierarchyOps.ungroup(doc, id) })
+            add(MenuItem("Attach New Skeleton") { Ditto3dHierarchyOps.addSkeletonObject(doc, explicitTargetId = id) })
+        }
+        if (obj.kind == SceneObjectKind.Skeleton) {
+            val targets = doc.state.order.mapNotNull { doc.state.objectById(it) }
+                .filter { it.kind == SceneObjectKind.Group || it.isMesh }
+            val attachKids = listOf(
+                MenuItem("None", checked = obj.targetGroupId == null) { Ditto3dHierarchyOps.attachSkeletonTarget(doc, id, null) },
+            ) + targets.map { t ->
+                MenuItem(t.name, checked = obj.targetGroupId == t.id) {
+                    Ditto3dHierarchyOps.attachSkeletonTarget(doc, id, t.id)
+                }
+            }
+            add(MenuItem("Attach to Group / Mesh", children = attachKids))
+        }
+        add(MenuItem("Move to Group", children = moveChildren))
+        add(MenuItem.SEPARATOR)
+        add(MenuItem(Ditto3dStrings.actionCopy(), shortcut = "Ctrl+C") { doc.actions.copyActive() })
+        add(MenuItem(Ditto3dStrings.actionPaste(), shortcut = "Ctrl+V") { doc.actions.pasteClipboard() })
+        add(
+            MenuItem(Ditto3dDocument.stripMnemonic(Ditto3dStrings.actionDuplicate()), shortcut = "Ctrl+D") {
+                doc.actions.duplicateActive()
+            },
+        )
+        add(MenuItem(if (obj.visible) Ditto3dStrings.actionHide() else Ditto3dStrings.actionShow()) { doc.actions.toggleVisibility(id) })
+        add(MenuItem(if (obj.locked) Ditto3dStrings.actionUnlock() else Ditto3dStrings.actionLock()) { doc.actions.toggleLock(id) })
+        add(MenuItem.SEPARATOR)
+        add(MenuItem(Ditto3dDocument.stripMnemonic(Ditto3dStrings.actionDelete()), shortcut = "Del") { doc.actions.deleteActive() })
     }
 }
 

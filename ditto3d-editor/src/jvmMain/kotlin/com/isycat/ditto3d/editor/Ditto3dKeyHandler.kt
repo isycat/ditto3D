@@ -84,19 +84,24 @@ private fun handleCtrlShortcut(doc: Ditto3dDocument, key: Key, shift: Boolean): 
         Key.I -> true.also {
             if (doc.state.toolMode == ModelToolMode.Sculpt) doc.actions.sculptMaskOp("invert") else doc.actions.invertSelection()
         }
-        Key.X -> true.also { doc.actions.dissolveActive() }
-        Key.B -> true.also { doc.actions.bevelActive() }
-        Key.R -> true.also {
-            if (doc.state.toolMode == ModelToolMode.MeshEdit) {
-                Ditto3dRound2Actions.runEditOp(doc, "loop-cut")
-            } else {
-                doc.actions.applyModifier("voxel")
-            }
-        }
-        Key.T -> true.also { Ditto3dBlenderDispatcher.runTopologyAction(doc, "triangulate") }
-        Key.Two -> true.also { doc.actions.subdivideActive() }
-        else -> false
+        Key.G -> true.also { Ditto3dHierarchyOps.groupSelected(doc) }
+        else -> handleCtrlMeshShortcut(doc, key)
     }
+}
+
+private fun handleCtrlMeshShortcut(doc: Ditto3dDocument, key: Key): Boolean = when (key) {
+    Key.X -> true.also { doc.actions.dissolveActive() }
+    Key.B -> true.also { doc.actions.bevelActive() }
+    Key.R -> true.also {
+        if (doc.state.toolMode == ModelToolMode.MeshEdit) {
+            Ditto3dRound2Actions.runEditOp(doc, "loop-cut")
+        } else {
+            doc.actions.applyModifier("voxel")
+        }
+    }
+    Key.T -> true.also { Ditto3dBlenderDispatcher.runTopologyAction(doc, "triangulate") }
+    Key.Two -> true.also { doc.actions.subdivideActive() }
+    else -> false
 }
 
 private fun handleCtrlShiftShortcut(doc: Ditto3dDocument, key: Key): Boolean = when (key) {
@@ -120,6 +125,7 @@ private fun handleAltShortcut(doc: Ditto3dDocument, key: Key): Boolean = when (k
 private fun handleShiftShortcut(doc: Ditto3dDocument, key: Key): Boolean = when (key) {
     Key.Z -> true.also { doc.view.toggleWireframeOverlay() }
     Key.N -> true.also { Ditto3dBlenderDispatcher.runNormalAction(doc, "outside") }
+    Key.M -> true.also { Ditto3dMeasureTool.toggle(doc) }
     else -> false
 }
 
@@ -303,6 +309,7 @@ private fun handleEscapeStack(doc: Ditto3dDocument): Boolean {
     val inSubEdit = doc.state.editContext in setOf(EditContext.Vertex, EditContext.Edge, EditContext.Face)
     return when {
         doc.interaction.cancelActiveDrag() -> true
+        doc.measureSession.active -> true.also { Ditto3dMeasureTool.close(doc) }
         hasNumeric -> true.also {
             doc.state = doc.state.copy(activeTool = doc.state.activeTool.copy(numericDelta = "", axisLock = null))
             doc.liveHeadsUp = ""

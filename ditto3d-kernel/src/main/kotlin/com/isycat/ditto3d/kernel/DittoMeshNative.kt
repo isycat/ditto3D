@@ -27,6 +27,7 @@ class DittoMeshNative(libraryPath: Path) : AutoCloseable {
     val round3: DittoMeshRound3Native = DittoMeshRound3Native(linker, lookup)
     val parity: DittoMeshParityNative = DittoMeshParityNative(linker, lookup)
     val udimFaceGroup: DittoMeshUdimFaceGroupNative = DittoMeshUdimFaceGroupNative(linker, lookup)
+    internal val selectBool: DittoMeshSelectBoolNative = DittoMeshSelectBoolNative(linker, lookup)
 
     private fun downcall(name: String, descriptor: FunctionDescriptor): MethodHandle = linker.downcallHandle(
         lookup.find(name).orElseThrow { UnsatisfiedLinkError("Missing dittomesh symbol: $name") },

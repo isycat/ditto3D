@@ -43,11 +43,11 @@ class Ditto3dRound7UxAndBloomTest {
     @Test
     fun projectSettingsManagesBuiltInAndCustomChannelsCleanly() {
         val base = ProjectSettingsState()
-        assertEquals(5, base.channels.size)
+        assertEquals(6, base.channels.size)
         assertTrue(base.customChannels().isEmpty())
 
         val added = base.withAddedCustomChannel("Subsurface", ChannelDataFormat.L16F, 0.25f)
-        assertEquals(6, added.channels.size)
+        assertEquals(7, added.channels.size)
         assertEquals(listOf("Subsurface"), added.customChannels().map { it.name })
 
         val updated = added.withUpdatedChannel(CHANNEL_ID_EMISSIVE) {
@@ -61,7 +61,7 @@ class Ditto3dRound7UxAndBloomTest {
         // Removing custom channel works; built-in channels cannot be removed.
         val removed = updated.withRemovedCustomChannel("Subsurface").withRemovedCustomChannel("Base Color")
         assertTrue(removed.customChannels().isEmpty())
-        assertEquals(5, removed.channels.size)
+        assertEquals(6, removed.channels.size)
     }
 
     @Test

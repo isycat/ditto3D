@@ -109,7 +109,7 @@ internal class GpuBloomRenderer {
     }
 
     private fun shouldDraw(req: ViewportRenderRequest): Boolean = req.bloom &&
-        req.shading == ShadingMode.StudioPbr &&
+        req.shading in setOf(ShadingMode.StudioPbr, ShadingMode.SculptClay, ShadingMode.SolidSimple) &&
         req.channelSolo == PbrChannelSolo.Lit &&
         req.meshes.any { m -> m.materialTextures.any { it.emissive != null } }
 

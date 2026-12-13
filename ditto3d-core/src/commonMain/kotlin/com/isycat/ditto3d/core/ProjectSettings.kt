@@ -47,6 +47,7 @@ const val CHANNEL_ID_ROUGHNESS = "roughness"
 const val CHANNEL_ID_METALLIC = "metallic"
 const val CHANNEL_ID_HEIGHT = "height"
 const val CHANNEL_ID_EMISSIVE = "emissive"
+const val CHANNEL_ID_OPACITY = "opacity"
 
 fun defaultProjectChannels(): List<ChannelSettings> = listOf(
     ChannelSettings(
@@ -88,6 +89,14 @@ fun defaultProjectChannels(): List<ChannelSettings> = listOf(
         format = ChannelDataFormat.Rgb16F,
         colorSpace = ChannelColorSpace.Linear,
         defaultValue = 0f,
+    ),
+    ChannelSettings(
+        id = CHANNEL_ID_OPACITY,
+        name = "Opacity",
+        builtIn = true,
+        format = ChannelDataFormat.L8,
+        colorSpace = ChannelColorSpace.Linear,
+        defaultValue = 1f,
     ),
 )
 
@@ -153,12 +162,14 @@ data class BrushChannelPresetParams(
     val paintRoughness: Boolean = true,
     val paintHeight: Boolean = true,
     val paintEmissive: Boolean = false,
+    val paintOpacity: Boolean = false,
     val baseR: Float = 0.74f,
     val baseG: Float = 0.69f,
     val baseB: Float = 0.94f,
     val metallic: Float = 0f,
     val roughness: Float = 0.42f,
     val height: Float = 0f,
+    val opacity: Float = 1f,
     val emissiveR: Float = 1f,
     val emissiveG: Float = 0.45f,
     val emissiveB: Float = 0.12f,
@@ -201,12 +212,14 @@ data class BrushPreset(
             paintRoughness = ch.paintRoughness,
             paintHeight = ch.paintHeight,
             paintEmissive = ch.paintEmissive,
+            paintOpacity = ch.paintOpacity,
             baseR = ch.baseR,
             baseG = ch.baseG,
             baseB = ch.baseB,
             metallic = ch.metallic,
             roughness = ch.roughness,
             height = ch.height,
+            opacity = ch.opacity,
             emissiveR = ch.emissiveR,
             emissiveG = ch.emissiveG,
             emissiveB = ch.emissiveB,
@@ -243,12 +256,14 @@ data class BrushPreset(
                     paintRoughness = state.paintRoughness,
                     paintHeight = state.paintHeight,
                     paintEmissive = state.paintEmissive,
+                    paintOpacity = state.paintOpacity,
                     baseR = state.baseR,
                     baseG = state.baseG,
                     baseB = state.baseB,
                     metallic = state.metallic,
                     roughness = state.roughness,
                     height = state.height,
+                    opacity = state.opacity,
                     emissiveR = state.emissiveR,
                     emissiveG = state.emissiveG,
                     emissiveB = state.emissiveB,

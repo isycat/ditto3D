@@ -134,9 +134,14 @@ fun Ditto3dStudioActions.runExtendedUvOp(label: String, op: (DittoScene, Long) -
 }
 
 fun Ditto3dStudioActions.runRigOp(label: String, op: (DittoScene, Long) -> Unit) {
-    val id = doc.state.activeObjectId ?: return
+    val skelId = Ditto3dHierarchyOps.activeSkeletonId(doc)
+    val meshIds = Ditto3dHierarchyOps.boundMeshIds(doc, skelId)
+    val targets = meshIds.ifEmpty { listOfNotNull(doc.state.activeObjectId) }
+    if (targets.isEmpty()) return
     doc.context.scope.launch {
-        doc.actor.runOnKernel { scene -> op(scene, id) }
+        doc.actor.runOnKernel { scene ->
+            for (mid in targets) op(scene, mid)
+        }
         doc.announce(label)
         doc.requestRender()
     }

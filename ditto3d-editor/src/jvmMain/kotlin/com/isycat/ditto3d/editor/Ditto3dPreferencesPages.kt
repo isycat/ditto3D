@@ -17,6 +17,7 @@ import com.isycat.ditto3d.core.OrbitAbout
 import com.isycat.ditto3d.core.PenTabletPreferences
 import com.isycat.ditto3d.core.ProjectionMode
 import com.isycat.ditto3d.core.ShadingMode
+import com.isycat.ditto3d.core.TopMenuPlacement
 import com.isycat.ditto3d.core.ViewportPreferencesState
 import com.isycat.ditto3d.i18n.Ditto3dStrings
 import com.isycat.ditto3d.viewport.DittoPillDropdown
@@ -120,6 +121,18 @@ object Ditto3dPreferencesPages {
                     onCheckedChange = { on -> viewportPrefs = viewportPrefs.copy(showWireframeOverlay = on) },
                 )
             }
+            Separator()
+            DittoSettingRow(
+                label = "Top Bar Menus",
+                description = "Keep workspace mode tabs centered; place mode menus beside them or top-left after Hierarchy.",
+            ) {
+                DittoPillSegmented(
+                    selected = viewportPrefs.topMenuPlacement,
+                    options = TopMenuPlacement.entries,
+                    label = { it.label },
+                    onSelect = { place -> viewportPrefs = viewportPrefs.copy(topMenuPlacement = place) },
+                )
+            }
         }
     }
 
@@ -166,6 +179,8 @@ object Ditto3dPreferencesPages {
 
     private fun shadingLabel(mode: ShadingMode): String = when (mode) {
         ShadingMode.StudioPbr -> Ditto3dStrings.shadingStudio()
+        ShadingMode.SculptClay -> "Sculpt Clay"
+        ShadingMode.SolidSimple -> "Simple Solid"
         ShadingMode.MatCap -> Ditto3dStrings.shadingMatcap()
         ShadingMode.Wireframe -> Ditto3dStrings.shadingWireframe()
         ShadingMode.XRay -> Ditto3dStrings.shadingXray()

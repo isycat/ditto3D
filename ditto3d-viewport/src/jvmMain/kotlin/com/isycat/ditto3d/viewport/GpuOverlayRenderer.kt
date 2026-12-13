@@ -32,6 +32,7 @@ import org.lwjgl.opengl.GL20.glDeleteProgram
 import org.lwjgl.opengl.GL20.glEnableVertexAttribArray
 import org.lwjgl.opengl.GL20.glGetUniformLocation
 import org.lwjgl.opengl.GL20.glUniform1i
+import org.lwjgl.opengl.GL20.glUniform2f
 import org.lwjgl.opengl.GL20.glUniform3f
 import org.lwjgl.opengl.GL20.glUniformMatrix4fv
 import org.lwjgl.opengl.GL20.glUseProgram
@@ -47,6 +48,8 @@ private class OverlayPassCtx(
     val cameraFacing: Vec3,
     val cullBackfaces: Boolean,
     val syncLock: ReentrantLock?,
+    val widthPx: Float,
+    val heightPx: Float,
     val nonBlocking: Boolean = false,
 )
 
@@ -63,8 +66,7 @@ internal class GpuOverlayRenderer {
     private var wireCamDirLoc: Int = -1
     private var wireCullLoc: Int = -1
     private var pointViewProjLoc: Int = -1
-    private var pointCamDirLoc: Int = -1
-    private var pointCullLoc: Int = -1
+    private var pointViewportSizeLoc: Int = -1
     private var lineVao: Int = 0
     private var lineVbo: Int = 0
     private var wireVao: Int = 0
@@ -99,8 +101,7 @@ internal class GpuOverlayRenderer {
         wireCamDirLoc = glGetUniformLocation(wireProg, "uCameraViewDir")
         wireCullLoc = glGetUniformLocation(wireProg, "uCullBackfaces")
         pointViewProjLoc = glGetUniformLocation(pointProg, "uViewProj")
-        pointCamDirLoc = glGetUniformLocation(pointProg, "uCameraViewDir")
-        pointCullLoc = glGetUniformLocation(pointProg, "uCullBackfaces")
+        pointViewportSizeLoc = glGetUniformLocation(pointProg, "uViewportSize")
         lineVao = glGenVertexArrays()
         lineVbo = glGenBuffers()
         configureLineVao()
@@ -117,7 +118,15 @@ internal class GpuOverlayRenderer {
         val inSubEdit = req.inSubEdit
         val drawWire = req.shading == ShadingMode.Wireframe || req.showWireframeOverlay || inSubEdit
         val cullBackfaces = req.shading != ShadingMode.Wireframe && req.shading != ShadingMode.XRay
-        val ctx = OverlayPassCtx(viewProj, req.camera.facing(), cullBackfaces, syncLock, nonBlocking)
+        val ctx = OverlayPassCtx(
+            viewProj = viewProj,
+            cameraFacing = req.camera.facing(),
+            cullBackfaces = cullBackfaces,
+            syncLock = syncLock,
+            widthPx = req.width.coerceAtLeast(1).toFloat(),
+            heightPx = req.height.coerceAtLeast(1).toFloat(),
+            nonBlocking = nonBlocking,
+        )
         if (inSubEdit) {
             drawCachedSelectedFaces(req.meshes, viewProj, syncLock)
         }
@@ -133,6 +142,8 @@ internal class GpuOverlayRenderer {
         }
         val fg = GpuOverlayBatch.buildForeground(req.sculptCursor, req.symmetryOverlay)
         if (fg.isNotEmpty()) flushPrimitiveBatch(fg, viewProj, depthTest = false, mode = GL_LINES)
+        val extras = GpuSceneExtrasOverlayBatch.build(req.constructionOverlays, req.boneSegments, req.measureOverlay)
+        if (extras.isNotEmpty()) flushPrimitiveBatch(extras, viewProj, depthTest = false, mode = GL_LINES)
     }
 
     private fun configureLineVao(vao: Int = lineVao, vbo: Int = lineVbo) {
@@ -151,7 +162,7 @@ internal class GpuOverlayRenderer {
         glEnableVertexAttribArray(0)
         glVertexAttribPointer(0, VEC3_LEN, GL_FLOAT, false, GpuOverlayBatch.POINT_VERTEX_BYTES, 0L)
         glEnableVertexAttribArray(1)
-        glVertexAttribPointer(1, VEC3_LEN, GL_FLOAT, false, GpuOverlayBatch.POINT_VERTEX_BYTES, GpuOverlayBatch.POINT_NORMAL_OFFSET)
+        glVertexAttribPointer(1, 2, GL_FLOAT, false, GpuOverlayBatch.POINT_VERTEX_BYTES, GpuOverlayBatch.POINT_CORNER_OFFSET)
         glEnableVertexAttribArray(ATTR_COLOR)
         glVertexAttribPointer(ATTR_COLOR, VEC4_LEN, GL_FLOAT, false, GpuOverlayBatch.POINT_VERTEX_BYTES, GpuOverlayBatch.POINT_COLOR_OFFSET)
         glEnableVertexAttribArray(ATTR_SIZE)
@@ -263,7 +274,7 @@ internal class GpuOverlayRenderer {
             idlePointCacheKey = key
         }
         if (idlePointCount <= 0) return
-        drawPointVao(idlePointVao, idlePointCount, ctx, depthTest = true, cull = ctx.cullBackfaces)
+        drawPointVao(idlePointVao, idlePointCount, ctx, depthTest = true)
     }
 
     private fun selectionCacheKey(meshes: List<RenderMeshInput>): Long {
@@ -362,23 +373,20 @@ internal class GpuOverlayRenderer {
             glBufferData(GL_ARRAY_BUFFER, pts, GL_STATIC_DRAW)
             selPointsCacheKey = key
         }
-        if (selPointsCount > 0) drawPointVao(selPointsVao, selPointsCount, ctx, depthTest = false, cull = false)
+        if (selPointsCount > 0) drawPointVao(selPointsVao, selPointsCount, ctx, depthTest = false)
     }
 
-    private fun drawPointVao(vao: Int, count: Int, ctx: OverlayPassCtx, depthTest: Boolean, cull: Boolean) {
+    private fun drawPointVao(vao: Int, count: Int, ctx: OverlayPassCtx, depthTest: Boolean) {
         if (depthTest) glEnable(GL_DEPTH_TEST) else glDisable(GL_DEPTH_TEST)
         glDepthMask(false)
         glEnable(GL_BLEND)
         glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA)
-        glEnable(GL_PROGRAM_POINT_SIZE)
         glUseProgram(pointProg)
         glUniformMatrix4fv(pointViewProjLoc, false, ctx.viewProj)
-        glUniform3f(pointCamDirLoc, ctx.cameraFacing.x, ctx.cameraFacing.y, ctx.cameraFacing.z)
-        glUniform1i(pointCullLoc, if (cull) 1 else 0)
+        glUniform2f(pointViewportSizeLoc, ctx.widthPx, ctx.heightPx)
         glBindVertexArray(vao)
-        glDrawArrays(GL_POINTS, 0, count)
+        glDrawArrays(GL_TRIANGLES, 0, count)
         glBindVertexArray(0)
-        glDisable(GL_PROGRAM_POINT_SIZE)
         glDepthMask(true)
         glDisable(GL_BLEND)
     }

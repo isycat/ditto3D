@@ -4,6 +4,7 @@ import com.isycat.ditto3d.core.BrushGestureAxis
 import com.isycat.ditto3d.core.MacroMode
 import com.isycat.ditto3d.core.ModelToolMode
 import com.isycat.ditto3d.core.NumberFormatter
+import kotlin.math.abs
 import kotlin.math.exp
 
 private const val RADIUS_EXP_PER_PX = 0.0055f
@@ -16,6 +17,9 @@ private const val MAX_PAINT_R = 2.5f
 private const val MIN_STRENGTH = 0.05f
 private const val MIN_SPACING = 0.04f
 private const val MAX_SPACING = 0.60f
+
+// tan(28°): drags within +/-28° of horizontal or vertical stay strictly single-axis.
+private const val AXIS_DEADZONE_TAN = 0.5317f
 
 internal data class BrushGestureInput(
     val primary: Boolean,
@@ -45,13 +49,24 @@ internal object Ditto3dBrushGesture {
     fun applyDrag(doc: Ditto3dDocument, dxPx: Float, dyPx: Float) {
         val prefs = Ditto3dPreferencesPages.brushGesturePrefs
         if (!prefs.enabled) return
+        val (filteredDx, filteredDy) = applyAngularDeadzone(dxPx, dyPx)
         val sens = prefs.sensitivity.coerceIn(0.25f, 3.0f)
-        val hDelta = dxPx * sens
-        val vDelta = -dyPx * sens
+        val hDelta = filteredDx * sens
+        val vDelta = -filteredDy * sens
         when (doc.state.toolMode) {
             ModelToolMode.Sculpt -> adjustSculpt(doc, prefs.horizontalAxis, hDelta, prefs.verticalAxis, vDelta)
             ModelToolMode.Paint -> adjustPaint(doc, prefs.horizontalAxis, hDelta, prefs.verticalAxis, vDelta)
             ModelToolMode.MeshEdit -> Unit
+        }
+    }
+
+    internal fun applyAngularDeadzone(dxPx: Float, dyPx: Float): Pair<Float, Float> {
+        val ax = abs(dxPx)
+        val ay = abs(dyPx)
+        return when {
+            ay <= ax * AXIS_DEADZONE_TAN -> dxPx to 0f
+            ax <= ay * AXIS_DEADZONE_TAN -> 0f to dyPx
+            else -> dxPx to dyPx
         }
     }
 

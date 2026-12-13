@@ -28,6 +28,7 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
@@ -43,6 +44,7 @@ import com.isycat.ditto3d.core.ModelToolMode
 import com.isycat.ditto3d.core.NumberFormatter
 import com.isycat.ditto3d.core.SelectToolKind
 import com.isycat.ditto3d.core.Texture2dViewMode
+import com.isycat.ditto3d.core.TopMenuPlacement
 import com.isycat.ditto3d.core.flown
 import com.isycat.ditto3d.core.lookFrom
 import com.isycat.ditto3d.core.spinQuarter
@@ -162,9 +164,11 @@ internal fun Ditto3dWorkspace(doc: Ditto3dDocument, modifier: Modifier = Modifie
                 MacroMode.Nodes -> NodesSplitContent(doc, leftInset, hudInsets.copy(bottomStart = FLOATING_PANEL_GAP))
             }
 
-            FloatingModePill(
+            FloatingTopBarCluster(
                 doc = doc,
-                modifier = Modifier.align(Alignment.TopCenter).padding(top = FLOATING_PANEL_GAP),
+                leftInset = leftInset,
+                placement = Ditto3dPreferencesPages.viewportPrefs.topMenuPlacement,
+                modifier = Modifier.fillMaxWidth().padding(top = FLOATING_PANEL_GAP),
             )
 
             PanelDockOverlay(dock = dock, panels = activePanels, rootSize = rootSize)
@@ -209,6 +213,12 @@ internal fun Ditto3dWorkspace(doc: Ditto3dDocument, modifier: Modifier = Modifie
                 TransformNumericDialogPill(
                     doc = doc,
                     dialog = dlg,
+                    modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 64.dp),
+                )
+            }
+            if (doc.measureSession.active) {
+                MeasureHudPill(
+                    doc = doc,
                     modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 64.dp),
                 )
             }
@@ -282,15 +292,51 @@ private fun SkeletonBonesPanel(doc: Ditto3dDocument, modifier: Modifier) {
     }
 }
 
-// Static top pill: Left half = 6 workspace modes, Right half = live reactive domain menus (Add, Select, Mesh, UV, Rig).
+// Two-pill top bar: centered 6-tab mode pill that never shifts + separate mode menus pill.
 @Composable
-private fun FloatingModePill(doc: Ditto3dDocument, modifier: Modifier = Modifier) {
-    val colors = LocalColors.current
-    val inModel = doc.state.macroMode == MacroMode.Model
-    val operationMenus = doc.commands()
-    var openMenuLabel by remember { mutableStateOf<String?>(null) }
+private fun FloatingTopBarCluster(
+    doc: Ditto3dDocument,
+    leftInset: androidx.compose.ui.unit.Dp,
+    placement: TopMenuPlacement,
+    modifier: Modifier = Modifier,
+) {
+    val visibleMenus = visibleTopBarMenus(doc, doc.commands())
+    Layout(
+        modifier = modifier,
+        content = {
+            FloatingModeTabsPill(doc)
+            if (visibleMenus.isNotEmpty()) {
+                FloatingDomainMenusPill(visibleMenus)
+            }
+        },
+    ) { measurables, constraints ->
+        val loose = constraints.copy(minWidth = 0, minHeight = 0)
+        val modePlaceable = measurables[0].measure(loose)
+        val menuPlaceable = measurables.getOrNull(1)?.measure(loose)
+        val height = maxOf(modePlaceable.height, menuPlaceable?.height ?: 0)
+        val modeX = ((constraints.maxWidth - modePlaceable.width) / 2).coerceAtLeast(0)
+        val gapPx = FLOATING_PANEL_GAP.roundToPx()
+        val leftStartPx = (leftInset + FLOATING_PANEL_GAP).roundToPx()
+        layout(constraints.maxWidth, height) {
+            modePlaceable.placeRelative(modeX, (height - modePlaceable.height) / 2)
+            if (menuPlaceable != null) {
+                val menuX = when (placement) {
+                    TopMenuPlacement.NextToModePill -> (modeX + modePlaceable.width + gapPx)
+                        .coerceAtMost((constraints.maxWidth - menuPlaceable.width - gapPx).coerceAtLeast(0))
+                    TopMenuPlacement.TopLeftAfterHierarchy ->
+                        leftStartPx
+                            .coerceAtMost((modeX - menuPlaceable.width - gapPx).coerceAtLeast(leftStartPx))
+                }
+                menuPlaceable.placeRelative(menuX, (height - menuPlaceable.height) / 2)
+            }
+        }
+    }
+}
 
-    DittoFloatingTopPill(modifier = modifier) {
+@Composable
+private fun FloatingModeTabsPill(doc: Ditto3dDocument) {
+    val inModel = doc.state.macroMode == MacroMode.Model
+    DittoFloatingTopPill {
         FlatModeTab(
             label = Ditto3dStrings.toolModeEdit(),
             selected = inModel && doc.state.toolMode == ModelToolMode.MeshEdit,
@@ -321,16 +367,13 @@ private fun FloatingModePill(doc: Ditto3dDocument, modifier: Modifier = Modifier
             selected = doc.state.macroMode == MacroMode.Nodes,
             onClick = { doc.studio.setMacroMode(MacroMode.Nodes) },
         )
-        val visibleMenus = visibleTopBarMenus(doc, operationMenus)
-        if (visibleMenus.isNotEmpty()) {
-            Box(
-                Modifier
-                    .padding(horizontal = 6.dp)
-                    .width(1.dp)
-                    .height(16.dp)
-                    .background(colors.borderStrong),
-            )
-        }
+    }
+}
+
+@Composable
+private fun FloatingDomainMenusPill(visibleMenus: List<Pair<String, List<MenuItem>>>) {
+    var openMenuLabel by remember { mutableStateOf<String?>(null) }
+    DittoFloatingTopPill {
         for ((menuLabel, menuChildren) in visibleMenus) {
             val isOpen = openMenuLabel == menuLabel
             Box {
@@ -357,7 +400,7 @@ private fun visibleTopBarMenus(doc: Ditto3dDocument, menus: List<MenuItem>): Lis
     val inMeshEdit = macro == MacroMode.Model && tool == ModelToolMode.MeshEdit
     val allowed = when (macro) {
         MacroMode.Model -> if (inMeshEdit) {
-            setOf(Ditto3dStrings.actionMenuAdd(), "Select", Ditto3dStrings.actionMenuMesh())
+            setOf(Ditto3dStrings.actionMenuAdd(), "Select", Ditto3dStrings.actionMenuMesh(), "Boolean")
         } else {
             setOf(Ditto3dStrings.actionMenuMesh())
         }
@@ -455,16 +498,26 @@ internal fun SharedViewportArea(
 
     val cameraProvider = remember(doc) { { doc.camera } }
     val viewMenuLabels = remember(doc) { buildViewMenuLabels(doc) }
-    val viewMenuActions = remember(prefs, doc.state.macroMode, doc.state.toolMode, doc.channelSolo, onResetLayout, viewMenuLabels) {
+    val inPaint = doc.state.macroMode == MacroMode.Model && doc.state.toolMode == ModelToolMode.Paint
+    val viewMenuActions = remember(
+        prefs,
+        doc.state.macroMode,
+        doc.state.toolMode,
+        doc.channelSolo,
+        doc.texture2dViewMode,
+        onResetLayout,
+        viewMenuLabels,
+    ) {
         ViewMenuActions(
             projection = prefs.projection,
             orthoWhenFaceOn = prefs.orthoWhenFaceOn,
             orbitAbout = prefs.orbitAbout,
-            shading = prefs.shading,
+            shading = prefs.shadingFor(doc.state.macroMode, doc.state.toolMode),
             channelSolo = doc.channelSolo,
             showGrid = prefs.showGridFor(doc.state.macroMode, doc.state.toolMode),
             showWireframeOverlay = prefs.showWireframeOverlay,
             bloom = prefs.bloom,
+            show2dTextureView = if (inPaint) doc.texture2dViewMode != Texture2dViewMode.Hidden else null,
             labels = viewMenuLabels,
             onSetProjection = doc.view::setProjection,
             onToggleOrthoWhenFaceOn = doc.view::toggleOrthoWhenFaceOn,
@@ -474,6 +527,17 @@ internal fun SharedViewportArea(
             onToggleGrid = doc.view::toggleGrid,
             onToggleWireframeOverlay = doc.view::toggleWireframeOverlay,
             onToggleBloom = doc::toggleViewportBloom,
+            onToggle2dTextureView = if (inPaint) {
+                {
+                    doc.texture2dViewMode = if (doc.texture2dViewMode == Texture2dViewMode.Hidden) {
+                        Texture2dViewMode.Docked
+                    } else {
+                        Texture2dViewMode.Hidden
+                    }
+                }
+            } else {
+                null
+            },
             onResetLayout = onResetLayout,
             onResetView = doc.view::frameSelection,
         )

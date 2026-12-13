@@ -21,11 +21,17 @@ import org.lwjgl.glfw.GLFW.glfwInit
 import org.lwjgl.glfw.GLFW.glfwMakeContextCurrent
 import org.lwjgl.glfw.GLFW.glfwWindowHint
 import org.lwjgl.opengl.GL
+import org.lwjgl.opengl.GL11.GL_BACK
 import org.lwjgl.opengl.GL11.GL_BLEND
+import org.lwjgl.opengl.GL11.GL_CCW
 import org.lwjgl.opengl.GL11.GL_COLOR_BUFFER_BIT
+import org.lwjgl.opengl.GL11.GL_CULL_FACE
+import org.lwjgl.opengl.GL11.GL_CW
 import org.lwjgl.opengl.GL11.GL_DEPTH_BUFFER_BIT
 import org.lwjgl.opengl.GL11.GL_DEPTH_TEST
 import org.lwjgl.opengl.GL11.GL_FLOAT
+import org.lwjgl.opengl.GL11.GL_LEQUAL
+import org.lwjgl.opengl.GL11.GL_LESS
 import org.lwjgl.opengl.GL11.GL_NEAREST
 import org.lwjgl.opengl.GL11.GL_ONE_MINUS_SRC_ALPHA
 import org.lwjgl.opengl.GL11.GL_POLYGON_OFFSET_FILL
@@ -37,12 +43,16 @@ import org.lwjgl.opengl.GL11.GL_UNSIGNED_BYTE
 import org.lwjgl.opengl.GL11.GL_UNSIGNED_INT
 import org.lwjgl.opengl.GL11.glBlendFunc
 import org.lwjgl.opengl.GL11.glClear
+import org.lwjgl.opengl.GL11.glColorMask
+import org.lwjgl.opengl.GL11.glCullFace
+import org.lwjgl.opengl.GL11.glDepthFunc
 import org.lwjgl.opengl.GL11.glDepthMask
 import org.lwjgl.opengl.GL11.glDisable
 import org.lwjgl.opengl.GL11.glDrawArrays
 import org.lwjgl.opengl.GL11.glDrawElements
 import org.lwjgl.opengl.GL11.glEnable
 import org.lwjgl.opengl.GL11.glFinish
+import org.lwjgl.opengl.GL11.glFrontFace
 import org.lwjgl.opengl.GL11.glGetInteger
 import org.lwjgl.opengl.GL11.glPolygonOffset
 import org.lwjgl.opengl.GL11.glViewport
@@ -117,6 +127,9 @@ data class ViewportRenderRequest(
     val sculptCursor: SculptCursorState? = null,
     val symmetryOverlay: SymmetryPlaneOverlay? = null,
     val elevateSelected: Boolean = false,
+    val constructionOverlays: List<ConstructionOverlayItem> = emptyList(),
+    val boneSegments: List<BoneOverlaySegment> = emptyList(),
+    val measureOverlay: MeasureOverlayData? = null,
 )
 
 /**
@@ -497,16 +510,45 @@ class GpuViewportRenderer : AutoCloseable {
         val splitElevation = req.elevateSelected &&
             req.meshes.any { it.selected } &&
             req.meshes.any { !it.selected }
-        if (splitElevation) {
+        if (isXRay) {
+            drawMeshesSmoothXRay(req.meshes, req.showMaterialBumps, u, syncLock)
+        } else if (splitElevation) {
+            glEnable(GL_BLEND)
+            glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA)
             drawMeshSubset(req.meshes.filter { !it.selected }, req.showMaterialBumps, u, syncLock)
             glClear(GL_DEPTH_BUFFER_BIT)
             drawMeshSubset(req.meshes.filter { it.selected }, req.showMaterialBumps, u, syncLock)
         } else {
+            glEnable(GL_BLEND)
+            glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA)
             drawMeshSubset(req.meshes, req.showMaterialBumps, u, syncLock)
         }
         glBindVertexArray(0)
         glDisable(GL_POLYGON_OFFSET_FILL)
+        glDisable(GL_BLEND)
         glDepthMask(true)
+    }
+
+    // Two-pass depth-prepass translucent X-Ray: eliminates unsorted internal triangle overlap so
+    // meshes read like clean smooth glass instead of choppy z-order artifacts.
+    private fun drawMeshesSmoothXRay(meshes: List<RenderMeshInput>, showBumps: Boolean, u: MeshUniforms, syncLock: ReentrantLock?) {
+        glEnable(GL_CULL_FACE)
+        // MESH_VERT flips clip.y (odd reflection), so front-facing triangles wind CW in clip space.
+        glFrontFace(GL_CW)
+        glCullFace(GL_BACK)
+        glColorMask(false, false, false, false)
+        glDepthMask(true)
+        glDepthFunc(GL_LESS)
+        drawMeshSubset(meshes, showBumps, u, syncLock)
+        glColorMask(true, true, true, true)
+        glDepthMask(false)
+        glDepthFunc(GL_LEQUAL)
+        glEnable(GL_BLEND)
+        glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA)
+        drawMeshSubset(meshes, showBumps, u, syncLock)
+        glDepthFunc(GL_LESS)
+        glDisable(GL_CULL_FACE)
+        glFrontFace(GL_CCW)
     }
 
     private fun drawEmissivePass(req: ViewportRenderRequest, syncLock: ReentrantLock?, bindUniforms: EmissiveBindCallback) {

@@ -151,32 +151,7 @@ internal object Ditto3dBlenderMenus {
         )
     }
 
-    fun selectSubmenu(doc: Ditto3dDocument): MenuItem {
-        val hasAny = doc.state.order.isNotEmpty()
-        val hasActive = doc.state.activeObject() != null
-        return MenuItem(
-            label = "Select",
-            enabled = hasAny,
-            children = listOf(
-                MenuItem("All", shortcut = "Ctrl+A", enabled = hasAny) { doc.actions.selectAllInContext() },
-                MenuItem("Invert", shortcut = "Ctrl+I", enabled = hasActive) { doc.actions.invertSelection() },
-                MenuItem("More", shortcut = "Ctrl++", enabled = hasActive) { doc.actions.growSelection() },
-                MenuItem("Less", shortcut = "Ctrl+-", enabled = hasActive) { doc.actions.shrinkSelection() },
-                MenuItem.SEPARATOR,
-                MenuItem("Boundary Edges", enabled = hasActive) { Ditto3dBlenderDispatcher.runSelectAction(doc, "boundary") },
-                MenuItem("Edge Ring", enabled = hasActive) { Ditto3dRound2Actions.runEditOp(doc, "sel-ring") },
-                MenuItem("Coplanar Faces", enabled = hasActive) { Ditto3dRound2Actions.runEditOp(doc, "sel-coplanar") },
-                MenuItem("Triangles (3)", enabled = hasActive) { Ditto3dRound2Actions.runEditOp(doc, "sel-tris") },
-                MenuItem("Quads (4)", enabled = hasActive) { Ditto3dRound2Actions.runEditOp(doc, "sel-quads") },
-                MenuItem("N-gons (5+)", enabled = hasActive) { Ditto3dRound2Actions.runEditOp(doc, "sel-ngons") },
-                MenuItem("Non-Manifold", enabled = hasActive) { Ditto3dBlenderDispatcher.runSelectAction(doc, "non-manifold") },
-                MenuItem("Loose Geometry", enabled = hasActive) { Ditto3dBlenderDispatcher.runSelectAction(doc, "loose") },
-                MenuItem("Interior Faces", enabled = hasActive) { Ditto3dBlenderDispatcher.runSelectAction(doc, "interior") },
-                MenuItem("Checker Deselect", enabled = hasActive) { Ditto3dBlenderDispatcher.runSelectAction(doc, "checker") },
-                MenuItem("Mirror Selection (X)", enabled = hasActive) { Ditto3dBlenderDispatcher.runSelectAction(doc, "mirror") },
-            ),
-        )
-    }
+    fun selectSubmenu(doc: Ditto3dDocument): MenuItem = Ditto3dSelectMenuOps.buildSelectMenu(doc)
 
     fun meshExtraSubmenu(doc: Ditto3dDocument): MenuItem {
         val en = canEditMesh(doc)
