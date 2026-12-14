@@ -330,6 +330,26 @@ class DittoMeshNative(libraryPath: Path) : AutoCloseable {
             ValueLayout.JAVA_FLOAT,
         ),
     )
+    val dmSculptSetSymmetryOrigin: MethodHandle = downcall(
+        "dm_sculpt_set_symmetry_origin",
+        FunctionDescriptor.of(
+            ValueLayout.JAVA_INT,
+            ValueLayout.ADDRESS,
+            ValueLayout.JAVA_LONG,
+            ValueLayout.JAVA_FLOAT,
+            ValueLayout.JAVA_FLOAT,
+            ValueLayout.JAVA_FLOAT,
+        ),
+    )
+    val dmSculptSetFalloffHardness: MethodHandle = downcall(
+        "dm_sculpt_set_falloff_hardness",
+        FunctionDescriptor.of(
+            ValueLayout.JAVA_INT,
+            ValueLayout.ADDRESS,
+            ValueLayout.JAVA_LONG,
+            ValueLayout.JAVA_FLOAT,
+        ),
+    )
     val dmSculptDab: MethodHandle = downcall(
         "dm_sculpt_dab",
         FunctionDescriptor.of(

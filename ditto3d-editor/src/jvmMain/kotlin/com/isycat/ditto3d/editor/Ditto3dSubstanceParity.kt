@@ -58,7 +58,7 @@ private const val BOLT_HOLE_DEPTH = 0.25f
 
 internal object Ditto3dSubstanceParity {
     fun applyPaintAlpha(doc: Ditto3dDocument, preset: PaintAlphaPreset, angleDeg: Float = doc.state.paintBrush.angleDeg) {
-        doc.paint.updateBrush { it.copy(alphaPreset = preset, angleDeg = angleDeg) }
+        doc.paint.updateBrush { it.copy(alphaPreset = preset, customAlphaName = null, angleDeg = angleDeg) }
         val meshId = doc.state.activeObjectId ?: return
         val data = generatePaintAlpha(preset)
         val angleRad = angleDeg * DEG_TO_RAD
@@ -120,11 +120,42 @@ internal object Ditto3dSubstanceParity {
     fun exportWithPreset(doc: Ditto3dDocument, preset: PbrExportPreset) {
         when (preset) {
             PbrExportPreset.StandardPbr -> exportStandardOrUdimPbr(doc)
+            PbrExportPreset.StandardWebp -> exportStandardWebpPbr(doc)
             PbrExportPreset.OpenExr16 -> Ditto3dRound2Actions.exportPbrExr(doc)
             PbrExportPreset.UnrealOrm,
             PbrExportPreset.UnityMaskMap,
             PbrExportPreset.GltfMetallicRoughness,
             -> exportEnginePackedMaps(doc, preset)
+        }
+    }
+
+    private fun exportStandardWebpPbr(doc: Ditto3dDocument) {
+        val meshId = doc.state.activeObjectId ?: return
+        val baseName = (doc.state.activeObject()?.name ?: "mesh").replace(Regex("[^A-Za-z0-9_-]"), "_")
+        val exportDir = Path.of(System.getProperty("user.home"), "ditto3D-exports", baseName)
+        doc.context.scope.launch {
+            val count = doc.actor.runOnKernel { scene ->
+                val stack = doc.paint.ensureStackSync(scene, meshId)
+                stack.evaluateDirty()
+                val packed = doc.paint.packStackTextures(meshId, stack)
+                Files.createDirectories(exportDir)
+                val maps = listOfNotNull(
+                    packed.baseColor?.let { "BaseColor" to it },
+                    packed.aorm?.let { "AORM" to it },
+                    packed.normal?.let { "Normal" to it },
+                    packed.emissive?.let { "Emissive" to it },
+                )
+                var written = 0
+                for ((suffix, tex) in maps) {
+                    val webp = Ditto3dImageCodec.encodeTextureToWebp(tex)
+                    if (webp != null && webp.isNotEmpty()) {
+                        Files.write(exportDir.resolve("${baseName}_$suffix.webp"), webp)
+                        written++
+                    }
+                }
+                written
+            }
+            if (count > 0) doc.announce("Exported WebP PBR ($count maps)")
         }
     }
 

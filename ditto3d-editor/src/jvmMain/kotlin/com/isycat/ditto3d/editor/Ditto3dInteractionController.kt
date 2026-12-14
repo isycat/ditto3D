@@ -259,7 +259,13 @@ internal class Ditto3dInteractionController(internal val doc: Ditto3dDocument) {
     }
 
     fun onPrimaryPress(normX: Float, normY: Float, shift: Boolean, ctrl: Boolean, alt: Boolean) {
-        if (alt || doc.state.macroMode != MacroMode.Model) return
+        if (alt) return
+        if (doc.state.macroMode == MacroMode.Rig && doc.rigSubMode == RigSubMode.WeightPaint) {
+            strokeClaimed = true
+            Ditto3dRigWeightOps.paintWeightAtScreen(doc, normX, normY, invert = ctrl)
+            return
+        }
+        if (doc.state.macroMode != MacroMode.Model) return
         when (doc.state.toolMode) {
             ModelToolMode.Sculpt -> beginBrushStroke(normX, normY, shift, ctrl, paintMode = false)
             ModelToolMode.Paint -> beginBrushStroke(normX, normY, shift, ctrl, paintMode = true)
@@ -268,6 +274,10 @@ internal class Ditto3dInteractionController(internal val doc: Ditto3dDocument) {
     }
 
     fun onPrimaryDrag(event: ViewportDragEvent) {
+        if (doc.state.macroMode == MacroMode.Rig && doc.rigSubMode == RigSubMode.WeightPaint) {
+            Ditto3dRigWeightOps.paintWeightAtScreen(doc, event.normX, event.normY, invert = event.ctrl)
+            return
+        }
         if (doc.state.macroMode != MacroMode.Model) return
         when (doc.state.toolMode) {
             ModelToolMode.Sculpt -> queueBrushDrag(event, paintMode = false)
@@ -278,6 +288,10 @@ internal class Ditto3dInteractionController(internal val doc: Ditto3dDocument) {
 
     fun onPrimaryRelease(wasDrag: Boolean) {
         strokeClaimed = false
+        if (doc.state.macroMode == MacroMode.Rig && doc.rigSubMode == RigSubMode.WeightPaint) {
+            doc.sculptCursor = doc.sculptCursor?.copy(stroking = false)
+            return
+        }
         if (sculptMeshId != null) finishBrushStroke()
         if (gizmo.isActive) gizmo.finishDrag(commit = wasDrag)
     }
@@ -319,6 +333,12 @@ internal class Ditto3dInteractionController(internal val doc: Ditto3dDocument) {
             val activeId = doc.state.activeObjectId ?: return
             val uvCtx = doc.state.editContext.takeIf(::isSubElementCtx) ?: EditContext.Face
             pickSubElement(this, SubPickRequest(activeId, uvCtx, normX, normY, shift, ctrl))
+            return
+        }
+        if (doc.state.macroMode == MacroMode.Rig) {
+            if (doc.rigSubMode == RigSubMode.Skeleton) {
+                Ditto3dRigWeightOps.pickBoneAtRay(doc, normX, normY)
+            }
             return
         }
         if (doc.state.macroMode != MacroMode.Model) return
@@ -371,56 +391,15 @@ internal class Ditto3dInteractionController(internal val doc: Ditto3dDocument) {
                 lastDabPos = hitPos
                 lastDyntopoPos = hitPos
                 if (paintMode) {
-                    applyInitialPaintDab(targetId, hitPos, hit.hit.triIndex)
+                    applyInitialPaintDab(doc, targetId, hitPos, strokeNormal, hit.hit.triIndex)
                     return@launch
                 }
-                applyInitialSculptDab(targetId, brush, prefs, ctrl, hitPos)
+                applyInitialSculptDab(doc, InitialSculptDabSpec(targetId, brush, prefs, ctrl, hitPos, strokeNormal))
             } finally {
                 strokeInFlight.set(false)
                 if (strokeGen.get() == gen) drainPendingStroke()
             }
         }
-    }
-
-    private suspend fun applyInitialPaintDab(targetId: Long, hitPos: Vec3, triIndex: Int) {
-        val isPick = doc.state.paintBrush.tool == PaintToolKind.Eyedropper
-        doc.sculptCursor = SculptCursorState(hitPos, strokeNormal, doc.state.paintBrush.radius, stroking = true)
-        val tex = doc.actor.runOnKernel { scene ->
-            if (!isPick) doc.paint.beginPaintStrokeSync(scene, targetId)
-            doc.paint.paintAtSync(scene, targetId, hitPos, triIndex, recordUndo = !isPick)
-        }
-        doc.attachMeshTexture(targetId, tex)
-        if (doc.materialLayers.isEmpty()) doc.paint.syncActiveMeshLayers()
-    }
-
-    private suspend fun applyInitialSculptDab(
-        targetId: Long,
-        brush: BrushKind,
-        prefs: BrushPreferencesState,
-        ctrl: Boolean,
-        hitPos: Vec3,
-    ) {
-        val sym = prefs.effectiveSymmetry(doc.state.sceneSymmetry)
-        val params = buildSculptParams(brush, prefs, ctrl, sym = sym)
-        doc.sculptCursor = SculptCursorState(hitPos, strokeNormal, prefs.radius, stroking = true, inverted = ctrl)
-        val (srv, ov, topoRv) = doc.actor.runOnKernel { scene ->
-            scene.setMode(targetId, MeshMode.Sculpt)
-            val dabPt = DabPoint(hitPos.x, hitPos.y, hitPos.z, strokeNormal.x, strokeNormal.y, strokeNormal.z)
-            scene.sculpt.beginStroke(targetId, brush, hitPos.x, hitPos.y, hitPos.z)
-            if (prefs.dyntopoEnabled && supportsDynamicDetail(brush) && brush != BrushKind.Simplify) {
-                refineSculptRegion(scene, targetId, DyntopoRefineSpec(dabPt, prefs.radius, prefs.dyntopoDetailSize, sym))
-            }
-            scene.sculpt.dab(targetId, dabPt, params)
-            val s = scene.surface.syncSurfaceRenderView(targetId)
-            val vp = doc.state.viewportPrefs
-            val needWire = vp.showWireframeOverlay ||
-                vp.shadingFor(doc.state.macroMode, doc.state.toolMode) == ShadingMode.Wireframe
-            val e = if (needWire) scene.views.syncEditOverlay(targetId) else null
-            val r = if (needWire) scene.views.syncRenderView(targetId) else null
-            Triple(s, e, r)
-        }
-        updateDirectMeshSurface(doc, targetId, srv, ov, topoRv)
-        doc.requestFastRender()
     }
 
     private fun queueBrushDrag(event: ViewportDragEvent, paintMode: Boolean) {
@@ -640,6 +619,7 @@ internal class Ditto3dInteractionController(internal val doc: Ditto3dDocument) {
         } else {
             prevDyn
         }
+        scene.sculpt.setSymmetryOrigin(spec.activeId, b.sym.origin.x, b.sym.origin.y, b.sym.origin.z)
         scene.sculpt.strokeTo(spec.activeId, dabPt, b.params, spacingRatio = spec.prefs.strokeSpacing)
         if (!b.grabLike) {
             applyTopologyRakeIfActive(
@@ -700,40 +680,13 @@ internal class Ditto3dInteractionController(internal val doc: Ditto3dDocument) {
         pendingStroke.set(null)
         doc.sculptCursor = doc.sculptCursor?.copy(stroking = false, inverted = false)
         if (wasPaint) {
-            if (doc.state.paintBrush.tool != PaintToolKind.Eyedropper) {
-                doc.paint.recordPaintEdit(targetId, label)
-                doc.context.scope.launch {
-                    val strokes = doc.actor.runOnKernel {
-                        doc.paint.endPaintStrokeSync(targetId)
-                        doc.paint.stacks[targetId]?.strokeCount()
-                    }
-                    if (strokes != null && doc.paintStrokeCount != strokes) {
-                        doc.paintStrokeCount = strokes
-                    }
-                    doc.studio.refreshUvPreview()
-                }
-            }
+            finishPaintBrushStroke(doc, targetId, label)
             return
         }
-        doc.context.scope.launch {
-            val summary = doc.actor.runOnKernel { scene ->
-                scene.sculpt.endStroke(targetId)
-                doc.actor.summarizeSync(scene, targetId)
-            }
-            doc.state = doc.state.withUpdatedObject(targetId) {
-                it.copy(
-                    vertexCount = summary.vertexCount,
-                    triangleCount = summary.triangleCount,
-                    edgeCount = summary.edgeCount,
-                    bounds = summary.bounds,
-                )
-            }
-            doc.undo.record(createMeshUndoEdit(doc, label, targetId))
-            doc.requestRender()
-        }
+        finishSculptBrushStroke(doc, targetId, label)
     }
 
-    private companion object {
+    internal companion object {
         const val NORM_EPS = 1e-5f
         const val NORM_SMOOTH_OLD = 0.6f
         const val NORM_SMOOTH_NEW = 0.4f
@@ -746,6 +699,100 @@ internal class Ditto3dInteractionController(internal val doc: Ditto3dDocument) {
         const val MIN_RAKE_STRENGTH = 0.01f
         const val MAX_PAINT_RIBBON_STEPS = 24
         const val BVH_KEY_PRIME = 31L
+    }
+}
+
+private data class InitialSculptDabSpec(
+    val targetId: Long,
+    val brush: BrushKind,
+    val prefs: BrushPreferencesState,
+    val ctrl: Boolean,
+    val hitPos: Vec3,
+    val strokeNormal: Vec3,
+)
+
+private suspend fun applyInitialPaintDab(doc: Ditto3dDocument, targetId: Long, hitPos: Vec3, strokeNormal: Vec3, triIndex: Int) {
+    val isPick = doc.state.paintBrush.tool == PaintToolKind.Eyedropper
+    val isMask = doc.state.paintBrush.tool == PaintToolKind.MaskPaint
+    doc.sculptCursor = SculptCursorState(hitPos, strokeNormal, doc.state.paintBrush.radius, stroking = true)
+    val (tex, updatedLayers) = doc.actor.runOnKernel { scene ->
+        if (!isPick) doc.paint.beginPaintStrokeSync(scene, targetId)
+        val packed = doc.paint.paintAtSync(scene, targetId, hitPos, triIndex, recordUndo = !isPick)
+        val layers = if (isMask) doc.paint.stacks[targetId]?.let(::mapMaterialLayers) else null
+        packed to layers
+    }
+    doc.attachMeshTexture(targetId, tex)
+    if (updatedLayers != null && doc.state.activeObjectId == targetId) {
+        doc.materialLayers = updatedLayers
+    } else if (doc.materialLayers.isEmpty()) {
+        doc.paint.syncActiveMeshLayers()
+    }
+}
+
+private suspend fun applyInitialSculptDab(doc: Ditto3dDocument, spec: InitialSculptDabSpec) {
+    val sym = spec.prefs.effectiveSymmetry(doc.state.sceneSymmetry)
+    val params = buildSculptParams(spec.brush, spec.prefs, spec.ctrl, sym = sym)
+    doc.sculptCursor = SculptCursorState(spec.hitPos, spec.strokeNormal, spec.prefs.radius, stroking = true, inverted = spec.ctrl)
+    val (srv, ov, topoRv) = doc.actor.runOnKernel { scene ->
+        scene.setMode(spec.targetId, MeshMode.Sculpt)
+        scene.sculpt.setSymmetryOrigin(spec.targetId, sym.origin.x, sym.origin.y, sym.origin.z)
+        scene.sculpt.setFalloffHardness(spec.targetId, spec.prefs.falloffHardness)
+        val dabPt = DabPoint(
+            spec.hitPos.x,
+            spec.hitPos.y,
+            spec.hitPos.z,
+            spec.strokeNormal.x,
+            spec.strokeNormal.y,
+            spec.strokeNormal.z,
+        )
+        scene.sculpt.beginStroke(spec.targetId, spec.brush, spec.hitPos.x, spec.hitPos.y, spec.hitPos.z)
+        if (spec.prefs.dyntopoEnabled && supportsDynamicDetail(spec.brush) && spec.brush != BrushKind.Simplify) {
+            refineSculptRegion(scene, spec.targetId, DyntopoRefineSpec(dabPt, spec.prefs.radius, spec.prefs.dyntopoDetailSize, sym))
+        }
+        scene.sculpt.dab(spec.targetId, dabPt, params)
+        val s = scene.surface.syncSurfaceRenderView(spec.targetId)
+        val vp = doc.state.viewportPrefs
+        val needWire = vp.showWireframeOverlay ||
+            vp.shadingFor(doc.state.macroMode, doc.state.toolMode) == ShadingMode.Wireframe
+        val e = if (needWire) scene.views.syncEditOverlay(spec.targetId) else null
+        val r = if (needWire) scene.views.syncRenderView(spec.targetId) else null
+        Triple(s, e, r)
+    }
+    updateDirectMeshSurface(doc, spec.targetId, srv, ov, topoRv)
+    doc.requestFastRender()
+}
+
+private fun finishPaintBrushStroke(doc: Ditto3dDocument, targetId: Long, label: String) {
+    if (doc.state.paintBrush.tool == PaintToolKind.Eyedropper) return
+    doc.context.scope.launch {
+        val (recorded, strokes) = doc.actor.runOnKernel {
+            val ok = doc.paint.endPaintStrokeSync(targetId)
+            ok to doc.paint.stacks[targetId]?.strokeCount()
+        }
+        if (recorded) doc.paint.recordPaintEdit(targetId, label)
+        if (strokes != null && doc.paintStrokeCount != strokes) {
+            doc.paintStrokeCount = strokes
+        }
+        doc.studio.refreshUvPreview()
+    }
+}
+
+private fun finishSculptBrushStroke(doc: Ditto3dDocument, targetId: Long, label: String) {
+    doc.context.scope.launch {
+        val summary = doc.actor.runOnKernel { scene ->
+            scene.sculpt.endStroke(targetId)
+            doc.actor.summarizeSync(scene, targetId)
+        }
+        doc.state = doc.state.withUpdatedObject(targetId) {
+            it.copy(
+                vertexCount = summary.vertexCount,
+                triangleCount = summary.triangleCount,
+                edgeCount = summary.edgeCount,
+                bounds = summary.bounds,
+            )
+        }
+        doc.undo.record(createMeshUndoEdit(doc, label, targetId))
+        doc.requestRender()
     }
 }
 
@@ -826,9 +873,9 @@ private fun buildSculptParams(
     invert = ctrl,
     symmetryMask = sym.axisMask,
     secondary = if (brush == BrushKind.Simplify) prefs.dyntopoDetailSize else 0f,
-    radialX = if (sym.radialAxis == 0) sym.radialCount.coerceAtLeast(1) else 1,
-    radialY = if (sym.radialAxis == 1) sym.radialCount.coerceAtLeast(1) else 1,
-    radialZ = if (sym.radialAxis == 2) sym.radialCount.coerceAtLeast(1) else 1,
+    radialX = if (sym.radialAxis == 0) sym.effectiveRadialCount else 1,
+    radialY = if (sym.radialAxis == 1) sym.effectiveRadialCount else 1,
+    radialZ = if (sym.radialAxis == 2) sym.effectiveRadialCount else 1,
 )
 
 private data class DyntopoRefineSpec(val dabPt: DabPoint, val radius: Float, val detailSize: Float, val sym: SymmetrySettings)
@@ -837,23 +884,42 @@ private fun refineSculptRegion(scene: DittoScene, meshId: Long, spec: DyntopoRef
     val detail = spec.detailSize.coerceIn(MIN_DYNTOPO_DETAIL, MAX_DYNTOPO_DETAIL)
     val sym = spec.sym
     val dabPt = spec.dabPt
-    val sxList = if (sym.mirrorX) listOf(1f, -1f) else listOf(1f)
-    val syList = if (sym.mirrorY) listOf(1f, -1f) else listOf(1f)
-    val szList = if (sym.mirrorZ) listOf(1f, -1f) else listOf(1f)
-    for (sx in sxList) {
-        for (sy in syList) {
-            for (sz in szList) {
-                val pt = DabPoint(
-                    cx = sym.origin.x + (dabPt.cx - sym.origin.x) * sx,
-                    cy = sym.origin.y + (dabPt.cy - sym.origin.y) * sy,
-                    cz = sym.origin.z + (dabPt.cz - sym.origin.z) * sz,
-                    nx = dabPt.nx * sx,
-                    ny = dabPt.ny * sy,
-                    nz = dabPt.nz * sz,
-                )
-                scene.sculpt.dyntopoRefine(meshId, pt, spec.radius, detail)
-            }
+    val radCount = sym.effectiveRadialCount
+    val signTriples = buildSymSignTriples(sym.axisMask)
+    for (ri in 0 until radCount) {
+        val (rx, ry, rz) = rotateAroundSymAxis(dabPt, sym, ri, radCount)
+        for ((sx, sy, sz) in signTriples) {
+            val pt = DabPoint(
+                cx = sym.origin.x + rx * sx,
+                cy = sym.origin.y + ry * sy,
+                cz = sym.origin.z + rz * sz,
+                nx = dabPt.nx * sx,
+                ny = dabPt.ny * sy,
+                nz = dabPt.nz * sz,
+            )
+            scene.sculpt.dyntopoRefine(meshId, pt, spec.radius, detail)
         }
+    }
+}
+
+private fun buildSymSignTriples(axisMask: Int): List<Triple<Float, Float, Float>> {
+    val sxList = if (axisMask and 1 != 0) listOf(1f, -1f) else listOf(1f)
+    val syList = if (axisMask and 2 != 0) listOf(1f, -1f) else listOf(1f)
+    val szList = if (axisMask and 4 != 0) listOf(1f, -1f) else listOf(1f)
+    return sxList.flatMap { sx -> syList.flatMap { sy -> szList.map { sz -> Triple(sx, sy, sz) } } }
+}
+
+private fun rotateAroundSymAxis(dabPt: DabPoint, sym: SymmetrySettings, ri: Int, radCount: Int): Triple<Float, Float, Float> {
+    val ang = ri * (2.0 * kotlin.math.PI / radCount.toDouble())
+    val ca = kotlin.math.cos(ang).toFloat()
+    val sa = kotlin.math.sin(ang).toFloat()
+    val relX = dabPt.cx - sym.origin.x
+    val relY = dabPt.cy - sym.origin.y
+    val relZ = dabPt.cz - sym.origin.z
+    return when (sym.radialAxis) {
+        0 -> Triple(relX, relY * ca - relZ * sa, relY * sa + relZ * ca)
+        2 -> Triple(relX * ca - relY * sa, relX * sa + relY * ca, relZ)
+        else -> Triple(relX * ca + relZ * sa, relY, -relX * sa + relZ * ca)
     }
 }
 

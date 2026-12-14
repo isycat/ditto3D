@@ -462,6 +462,14 @@ fun DittoSceneEdit.translateSelected(meshId: Long, dx: Float, dy: Float, dz: Flo
 class DittoSceneSculpt internal constructor(internal val scene: DittoScene) {
     private val brushStruct: MemorySegment = scene.scratchArena.allocate(DittoMeshNative.BRUSH_PARAMS_LAYOUT)
 
+    fun setSymmetryOrigin(meshId: Long, ox: Float, oy: Float, oz: Float) {
+        scene.native.dmSculptSetSymmetryOrigin.invokeExact(scene.scenePtr, meshId, ox, oy, oz) as Int
+    }
+
+    fun setFalloffHardness(meshId: Long, hardness: Float) {
+        scene.native.dmSculptSetFalloffHardness.invokeExact(scene.scenePtr, meshId, hardness.coerceIn(0f, 1f)) as Int
+    }
+
     fun beginStroke(meshId: Long, kind: BrushKind, cx: Float, cy: Float, cz: Float) {
         scene.native.dmSculptBeginStroke.invokeExact(scene.scenePtr, meshId, kind.code, cx, cy, cz) as Int
     }

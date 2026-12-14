@@ -46,6 +46,8 @@ import androidx.compose.ui.window.Popup
 import androidx.compose.ui.window.PopupPositionProvider
 import androidx.compose.ui.window.PopupProperties
 import com.isycat.ditto3d.i18n.Ditto3dStrings
+import com.isycat.ditto3d.kernel.DittoSceneMaterialStack
+import com.isycat.ditto3d.kernel.listLayers
 import com.isycat.ditto3d.kernel.redoPaint
 import com.isycat.ditto3d.kernel.registerCustomChannel
 import com.isycat.ditto3d.kernel.undoPaint
@@ -442,18 +444,33 @@ internal fun Ditto3dPaintController.createAndEditNewMaterial() {
     doc.studio.openActiveMaterialInEditor()
 }
 
+internal fun mapMaterialLayers(stack: com.isycat.ditto3d.kernel.DittoSceneMaterialStack): List<MaterialLayerItem> =
+    stack.listLayers().map { info ->
+        MaterialLayerItem(
+            id = info.id,
+            name = info.name,
+            kind = if (info.kind == Ditto3dPaintController.KIND_PAINT) "Paint" else "Fill",
+            visible = info.visible,
+            opacity = info.opacity,
+            blendMode = info.blendMode,
+            channelMask = info.channelMask,
+            hasMask = info.hasMask,
+        )
+    }
+
 internal fun Ditto3dPaintController.recordPaintEdit(meshId: Long, label: String) {
     doc.undo.record(
         object : Edit {
             override val name: String = label
             override fun apply() {
                 doc.context.scope.launch {
-                    val tex = doc.actor.runOnKernel { scene ->
+                    val (layers, tex) = doc.actor.runOnKernel { scene ->
                         val stack = ensureStackSync(scene, meshId)
                         stack.redoPaint()
                         stack.evaluateDirty()
-                        packStackTextures(meshId, stack)
+                        mapMaterialLayers(stack) to packStackTextures(meshId, stack)
                     }
+                    if (doc.state.activeObjectId == meshId) doc.materialLayers = layers
                     doc.attachMeshTexture(meshId, tex)
                     doc.studio.refreshUvPreview()
                 }
@@ -461,12 +478,13 @@ internal fun Ditto3dPaintController.recordPaintEdit(meshId: Long, label: String)
 
             override fun revert() {
                 doc.context.scope.launch {
-                    val tex = doc.actor.runOnKernel { scene ->
+                    val (layers, tex) = doc.actor.runOnKernel { scene ->
                         val stack = ensureStackSync(scene, meshId)
                         stack.undoPaint()
                         stack.evaluateDirty()
-                        packStackTextures(meshId, stack)
+                        mapMaterialLayers(stack) to packStackTextures(meshId, stack)
                     }
+                    if (doc.state.activeObjectId == meshId) doc.materialLayers = layers
                     doc.attachMeshTexture(meshId, tex)
                     doc.studio.refreshUvPreview()
                 }

@@ -89,7 +89,8 @@ private val UV_GRID_MINOR = Color(0xFF312F46)
 private val UV_GRID_MAJOR = Color(0xFF494668)
 private val UV_EDGE_COLOR = Color(0xFF9C95C9)
 private val UV_SELECTED_EDGE_COLOR = Color(0xFFFF38D6)
-private val UV_SEAM_EDGE_COLOR = Color(0xFFEA5455)
+private val UV_SEAM_EDGE_COLOR = Color(0xFFFF3838)
+private val UV_CUT_EDGE_COLOR = Color(0xFFFF8C3B)
 private val UV_MARQUEE_FILL = Color(0x30BCB1F1)
 private val UV_MARQUEE_BORDER = Color(0xFFBCB1F1)
 private val UV_STRETCH_LOW_COLOR = Color(0xFF3B82F6)
@@ -373,11 +374,9 @@ private fun DrawScope.drawUvEdges(snapshot: UvOverlaySnapshot, ox: Float, oy: Fl
     val flags = snapshot.edgeFlags
     val count = snapshot.edgeCount
     val avgLen = if (stretchOverlay && count > 0) computeMeanUvEdgeLength(pairs, count) else 1f
-
-    // Pass 1: regular edges (or RizomUV-style stretch heatmap), Pass 2: seams & selected islands on top.
+    val highlightBits = EditOverlayView.EDGE_SELECTED_BIT or EditOverlayView.EDGE_SEAM_BIT or EditOverlayView.EDGE_UV_CUT_BIT
     for (e in 0 until count) {
-        val f = flags[e].toInt()
-        if ((f and (EditOverlayView.EDGE_SELECTED_BIT or EditOverlayView.EDGE_SEAM_BIT)) != 0) continue
+        if ((flags[e].toInt() and highlightBits) != 0) continue
         val o = e * UV_EDGE_FLOATS
         val u0 = pairs[o]
         val v0 = pairs[o + EDGE_IDX_V0]
@@ -391,17 +390,34 @@ private fun DrawScope.drawUvEdges(snapshot: UvOverlaySnapshot, ox: Float, oy: Fl
             strokeWidth = if (stretchOverlay) 1.5f else 1f,
         )
     }
-    for (e in 0 until count) {
+    drawUvHighlightedEdges(snapshot, ox, oy, sc)
+}
+
+private fun DrawScope.drawUvHighlightedEdges(snapshot: UvOverlaySnapshot, ox: Float, oy: Float, sc: Float) {
+    val pairs = snapshot.edgePairs
+    val flags = snapshot.edgeFlags
+    for (e in 0 until snapshot.edgeCount) {
         val f = flags[e].toInt()
         val isSel = (f and EditOverlayView.EDGE_SELECTED_BIT) != 0
         val isSeam = (f and EditOverlayView.EDGE_SEAM_BIT) != 0
-        if (!isSel && !isSeam) continue
+        val isCut = (f and EditOverlayView.EDGE_UV_CUT_BIT) != 0
+        if (!isSel && !isSeam && !isCut) continue
         val o = e * UV_EDGE_FLOATS
+        val col = when {
+            isSel -> UV_SELECTED_EDGE_COLOR
+            isSeam -> UV_SEAM_EDGE_COLOR
+            else -> UV_CUT_EDGE_COLOR
+        }
+        val strokeW = when {
+            isSel -> 2.0f
+            isSeam -> 2.1f
+            else -> 1.7f
+        }
         drawLine(
-            color = if (isSel) UV_SELECTED_EDGE_COLOR else UV_SEAM_EDGE_COLOR,
+            color = col,
             start = Offset(ox + pairs[o] * sc, oy + (1f - pairs[o + EDGE_IDX_V0]) * sc),
             end = Offset(ox + pairs[o + EDGE_IDX_U1] * sc, oy + (1f - pairs[o + EDGE_IDX_V1]) * sc),
-            strokeWidth = if (isSel) 1.8f else 1.5f,
+            strokeWidth = strokeW,
         )
     }
 }

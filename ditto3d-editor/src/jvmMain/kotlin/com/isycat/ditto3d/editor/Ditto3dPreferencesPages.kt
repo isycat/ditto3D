@@ -13,6 +13,7 @@ import com.isycat.ditto3d.core.AccessibilityPreferencesState
 import com.isycat.ditto3d.core.BrushGesturePreferences
 import com.isycat.ditto3d.core.BrushPreferencesState
 import com.isycat.ditto3d.core.InterchangePreferencesState
+import com.isycat.ditto3d.core.LengthUnit
 import com.isycat.ditto3d.core.OrbitAbout
 import com.isycat.ditto3d.core.PenTabletPreferences
 import com.isycat.ditto3d.core.ProjectionMode
@@ -119,6 +120,17 @@ object Ditto3dPreferencesPages {
                 DittoSwitch(
                     checked = viewportPrefs.showWireframeOverlay,
                     onCheckedChange = { on -> viewportPrefs = viewportPrefs.copy(showWireframeOverlay = on) },
+                )
+            }
+            DittoSettingRow(
+                label = "Units",
+                description = "Default display and sculpting unit for new documents (can be overridden per document in Project Settings).",
+            ) {
+                DittoPillSegmented(
+                    selected = viewportPrefs.lengthUnit.takeIf { it in LengthUnit.METRIC_OPTIONS } ?: LengthUnit.Centimeters,
+                    options = LengthUnit.METRIC_OPTIONS,
+                    label = { it.suffix },
+                    onSelect = { u -> viewportPrefs = viewportPrefs.copy(lengthUnit = u) },
                 )
             }
             Separator()

@@ -101,25 +101,38 @@ enum class SymmetryLinkMode {
     Off,
 }
 
+enum class SymmetryKind(val label: String) {
+    Planar("Planar"),
+    Radial("Radial"),
+}
+
 /**
  * Unified, configurable, resettable 3D symmetry shared across Sculpt, Paint, and Edit modes:
- * supports X/Y/Z multi-axis mirroring (8-way), radial symmetry (`1..16` around X/Y/Z),
- * custom plane origin, and live viewport plane indicator.
+ * supports Planar mirroring across YZ (X), XZ (Y), and XY (Z) planes OR N-fold Radial symmetry
+ * around X, Y, or Z (`0` = off, `2..16`), custom origin, and translucent 3D plane preview.
  */
 data class SymmetrySettings(
+    val kind: SymmetryKind = SymmetryKind.Planar,
     val mirrorX: Boolean = false,
     val mirrorY: Boolean = false,
     val mirrorZ: Boolean = false,
-    val radialCount: Int = 1,
+    val radialCount: Int = 0,
     val radialAxis: Int = 1,
     val origin: Vec3 = Vec3.ZERO,
     val showPlane: Boolean = true,
 ) {
     val axisMask: Int
-        get() = (if (mirrorX) 1 else 0) or (if (mirrorY) 2 else 0) or (if (mirrorZ) 4 else 0)
+        get() = if (kind == SymmetryKind.Planar) {
+            (if (mirrorX) 1 else 0) or (if (mirrorY) 2 else 0) or (if (mirrorZ) 4 else 0)
+        } else {
+            0
+        }
+
+    val effectiveRadialCount: Int
+        get() = if (kind == SymmetryKind.Radial && radialCount >= 2) radialCount else 1
 
     val anyActive: Boolean
-        get() = axisMask != 0 || radialCount > 1
+        get() = axisMask != 0 || effectiveRadialCount > 1
 
     fun reset(): SymmetrySettings = SymmetrySettings()
 }
@@ -152,13 +165,20 @@ enum class OrbitStyle {
 
 private const val MM_IN_METERS = 0.001
 private const val CM_IN_METERS = 0.01
+private const val KM_IN_METERS = 1000.0
 private const val INCH_IN_METERS = 0.0254
 
 enum class LengthUnit(val suffix: String, val metersPerUnit: Double) {
     Millimeters("mm", MM_IN_METERS),
     Centimeters("cm", CM_IN_METERS),
     Meters("m", 1.0),
+    Kilometers("km", KM_IN_METERS),
     Inches("in", INCH_IN_METERS),
+    ;
+
+    companion object {
+        val METRIC_OPTIONS: List<LengthUnit> = listOf(Millimeters, Centimeters, Meters, Kilometers)
+    }
 }
 
 enum class ActiveToolKind {
@@ -236,7 +256,7 @@ data class ViewportPreferencesState(
     val orbitStyle: OrbitStyle = OrbitStyle.Turntable,
     val gizmoScale: Float = 1.0f,
     val brushSelectRadiusPx: Float = 36f,
-    val lengthUnit: LengthUnit = LengthUnit.Millimeters,
+    val lengthUnit: LengthUnit = LengthUnit.Centimeters,
     val showFps: Boolean = true,
     val bloom: Boolean = true,
     val topMenuPlacement: TopMenuPlacement = TopMenuPlacement.NextToModePill,
@@ -308,7 +328,9 @@ data class BrushPreferencesState(
     val dyntopoDetailSize: Float = 0.08f,
     val voxelRemeshSize: Float = 0.12f,
     val falloffOrdinal: Int = 0,
+    val falloffHardness: Float = 0f,
     val alphaPreset: SculptAlphaPreset = SculptAlphaPreset.None,
+    val customAlphaName: String? = null,
     val pressureAffectsRadius: Boolean = true,
     val pressureAffectsStrength: Boolean = true,
     val lazyMouseSmoothing: Float = 0f,
@@ -393,12 +415,14 @@ enum class PaintAlphaPreset(val label: String) {
 
 private const val EXPORT_STANDARD_CODE = -1
 private const val EXPORT_EXR_CODE = -2
+private const val EXPORT_WEBP_CODE = -3
 private const val EXPORT_ORM_CODE = 0
 private const val EXPORT_MASKMAP_CODE = 1
 private const val EXPORT_GLTF_CODE = 2
 
 enum class PbrExportPreset(val label: String, val packCode: Int) {
     StandardPbr("Standard PBR (PNG)", EXPORT_STANDARD_CODE),
+    StandardWebp("Standard PBR (WebP)", EXPORT_WEBP_CODE),
     UnrealOrm("Unreal Engine (ORM)", EXPORT_ORM_CODE),
     UnityMaskMap("Unity HDRP/URP (MaskMap)", EXPORT_MASKMAP_CODE),
     GltfMetallicRoughness("glTF 2.0 (MetalRough)", EXPORT_GLTF_CODE),
@@ -470,6 +494,7 @@ data class PaintBrushState(
     val flow: Float = 1.0f,
     val spacing: Float = 0.08f,
     val falloffOrdinal: Int = 0,
+    val falloffHardness: Float = 0f,
     val frontFacesOnly: Boolean = true,
     val baseR: Float = 0.74f,
     val baseG: Float = 0.69f,
@@ -495,16 +520,18 @@ data class PaintBrushState(
     val materialTiling: Float = 1.0f,
     val alignmentMode: BrushAlignmentMode = BrushAlignmentMode.MaterialDefault,
     val alphaPreset: PaintAlphaPreset = PaintAlphaPreset.None,
+    val customAlphaName: String? = null,
     val angleDeg: Float = 0f,
     val lazySmoothing: Float = 0f,
     val sizeJitter: Float = 0f,
     val flowJitter: Float = 0f,
     val angleJitter: Float = 0f,
+    val scatter: Float = 0f,
     val maskPaintWhite: Boolean = true,
     val emissionMode: BrushEmissionMode = BrushEmissionMode.Standard,
     val particleKind: ParticleBrushKind = ParticleBrushKind.RainDrips,
-    val polygonFillMode: PolygonFillModeKind = PolygonFillModeKind.FaceGroup,
-    val seamBlendPx: Int = 2,
+    val polygonFillMode: PolygonFillModeKind = PolygonFillModeKind.Face,
+    val seamBlendPx: Int = 0,
     val activeFaceGroupId: Int? = null,
     val textureResolution: Int = 1024,
     val displacementStrength: Float = 0.08f,

@@ -277,8 +277,10 @@ private class DirectGlViewportNode(
             0
         }
         val gpuLabel = if (drewDirect) activeBridge.gpuRendererName else "${activeBridge.gpuRendererName} (PBO)"
-        val msText = "%.1f".format(java.util.Locale.US, smoothedDrawMs)
-        activeBridge.fpsHudText.value = "$fps FPS · $msText ms · $gpuLabel"
+        val winMsText = "%.1f".format(java.util.Locale.US, smoothedDrawMs)
+        val gpuMs = directHost?.lastGpuMs ?: 0.0
+        val gpuPart = if (drewDirect && gpuMs > 0.0) " · ${"%.1f".format(java.util.Locale.US, gpuMs)} ms GPU" else ""
+        activeBridge.fpsHudText.value = "$fps FPS · $winMsText ms win$gpuPart · $gpuLabel"
     }
 
     private fun DrawScope.drawDirectGpuTexture(activeBridge: DirectViewportBridge, w: Int, h: Int): Boolean {

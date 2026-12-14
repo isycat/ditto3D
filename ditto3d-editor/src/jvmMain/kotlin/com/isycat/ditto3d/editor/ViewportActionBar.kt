@@ -335,22 +335,26 @@ private fun PaintActionButtons(doc: Ditto3dDocument) {
     BarIcon(Ditto3dActionIcons.polyFill, Ditto3dStrings.paintToolPolyFill(), selected = tool == PaintToolKind.PolygonFill) {
         doc.paint.updateBrush { it.copy(tool = PaintToolKind.PolygonFill) }
     }
-    HoldMenuBarButton(
-        icon = Ditto3dActionIcons.brushMask,
-        tooltip = Ditto3dStrings.paintToolMask(),
-        selected = tool == PaintToolKind.MaskPaint,
-        onClick = { doc.paint.updateBrush { it.copy(tool = PaintToolKind.MaskPaint) } },
-        items = {
-            listOf(
-                MenuItem(Ditto3dStrings.paintMaskPaintWhite(), checked = brush.maskPaintWhite) {
-                    doc.paint.updateBrush { it.copy(tool = PaintToolKind.MaskPaint, maskPaintWhite = true) }
-                },
-                MenuItem(Ditto3dStrings.paintMaskPaintBlack(), checked = !brush.maskPaintWhite) {
-                    doc.paint.updateBrush { it.copy(tool = PaintToolKind.MaskPaint, maskPaintWhite = false) }
-                },
-            )
-        },
-    )
+    val maskActive = tool == PaintToolKind.MaskPaint
+    val maskIcon = when {
+        !maskActive -> Ditto3dActionIcons.brushMask
+        brush.maskPaintWhite -> Ditto3dActionIcons.maskReveal
+        else -> Ditto3dActionIcons.maskHide
+    }
+    val maskTip = when {
+        !maskActive -> Ditto3dStrings.paintToolMask()
+        brush.maskPaintWhite -> "${Ditto3dStrings.paintToolMask()}: ${Ditto3dStrings.paintMaskPaintWhite()} (click to hide)"
+        else -> "${Ditto3dStrings.paintToolMask()}: ${Ditto3dStrings.paintMaskPaintBlack()} (click to reveal)"
+    }
+    BarIcon(maskIcon, maskTip, selected = maskActive) {
+        if (maskActive) {
+            val nextWhite = !brush.maskPaintWhite
+            doc.paint.updateBrush { it.copy(maskPaintWhite = nextWhite) }
+            doc.announce(if (nextWhite) Ditto3dStrings.paintMaskPaintWhite() else Ditto3dStrings.paintMaskPaintBlack())
+        } else {
+            doc.paint.updateBrush { it.copy(tool = PaintToolKind.MaskPaint) }
+        }
+    }
     BarDivider()
     BarIcon(Icons.Search, Ditto3dStrings.paintToolEyedropper(), selected = tool == PaintToolKind.Eyedropper) {
         doc.paint.updateBrush { it.copy(tool = PaintToolKind.Eyedropper) }

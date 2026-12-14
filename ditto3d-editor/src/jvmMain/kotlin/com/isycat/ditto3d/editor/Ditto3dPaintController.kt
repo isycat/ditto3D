@@ -22,9 +22,11 @@ import com.isycat.ditto3d.kernel.addCurvatureMask
 import com.isycat.ditto3d.kernel.detectUdimGrid
 import com.isycat.ditto3d.kernel.listLayers
 import com.isycat.ditto3d.kernel.moveLayer
+import com.isycat.ditto3d.kernel.pushUndoSnapshot
 import com.isycat.ditto3d.kernel.removeLayer
 import com.isycat.ditto3d.kernel.setBrushEmissive
 import com.isycat.ditto3d.kernel.setBrushFrontFace
+import com.isycat.ditto3d.kernel.setBrushHardness
 import com.isycat.ditto3d.kernel.setBrushSymmetryFrame
 import com.isycat.ditto3d.kernel.setFillPbrMaps
 import com.isycat.ditto3d.kernel.setFillValues
@@ -138,7 +140,8 @@ internal class Ditto3dPaintController(internal val doc: Ditto3dDocument) {
         stack.setBrushEmissive(brush.emissiveR * emMul, brush.emissiveG * emMul, brush.emissiveB * emMul)
         val camTowardEye = doc.camera.facing()
         stack.setBrushFrontFace(brush.frontFacesOnly, camTowardEye.x, camTowardEye.y, camTowardEye.z)
-        stack.setBrushSymmetryFrame(sym.origin.x, sym.origin.y, sym.origin.z, sym.radialCount, sym.radialAxis)
+        stack.setBrushHardness(brush.falloffHardness)
+        stack.setBrushSymmetryFrame(sym.origin.x, sym.origin.y, sym.origin.z, sym.effectiveRadialCount, sym.radialAxis)
         val firstPt = points.firstOrNull() ?: return packStackTextures(meshId, stack)
         val baseDab = PaintDab3dParams(
             layerId = layerId,
@@ -208,7 +211,7 @@ internal class Ditto3dPaintController(internal val doc: Ditto3dDocument) {
         doc.context.scope.launch {
             val (layers, tex) = doc.actor.runOnKernel { scene ->
                 val stack = ensureStackSync(scene, meshId)
-                mapLayers(stack) to packStackTextures(meshId, stack)
+                mapMaterialLayers(stack) to packStackTextures(meshId, stack)
             }
             if (doc.state.activeObjectId != meshId) return@launch
             doc.materialLayers = layers
@@ -261,9 +264,10 @@ internal class Ditto3dPaintController(internal val doc: Ditto3dDocument) {
         doc.context.scope.launch {
             val (layers, tex) = doc.actor.runOnKernel { scene ->
                 val stack = ensureStackSync(scene, meshId)
+                if (announceLabel.isNotBlank()) stack.pushUndoSnapshot()
                 block(stack)
                 stack.evaluateDirty()
-                mapLayers(stack) to packStackTextures(meshId, stack)
+                mapMaterialLayers(stack) to packStackTextures(meshId, stack)
             }
             doc.materialLayers = layers
             doc.attachMeshTexture(meshId, tex)
@@ -299,19 +303,6 @@ internal class Ditto3dPaintController(internal val doc: Ditto3dDocument) {
             ?: stack.addPaintLayer()
         if (doc.activePaintLayerId != resolved) doc.activePaintLayerId = resolved
         return resolved
-    }
-
-    private fun mapLayers(stack: DittoSceneMaterialStack): List<MaterialLayerItem> = stack.listLayers().map { info ->
-        MaterialLayerItem(
-            id = info.id,
-            name = info.name,
-            kind = if (info.kind == KIND_PAINT) "Paint" else "Fill",
-            visible = info.visible,
-            opacity = info.opacity,
-            blendMode = info.blendMode,
-            channelMask = info.channelMask,
-            hasMask = info.hasMask,
-        )
     }
 
     internal companion object {

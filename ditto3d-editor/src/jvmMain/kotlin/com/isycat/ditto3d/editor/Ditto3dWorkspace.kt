@@ -1,6 +1,7 @@
 package com.isycat.ditto3d.editor
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -275,16 +276,26 @@ private fun LeftSceneBody(doc: Ditto3dDocument, modifier: Modifier) {
 @Composable
 private fun SkeletonBonesPanel(doc: Ditto3dDocument, modifier: Modifier) {
     val colors = LocalColors.current
+    val bones = doc.skeletonBones
     Column(modifier) {
-        if (doc.skeletonBones.isEmpty()) {
+        if (bones.isEmpty()) {
             EmptyMessage(Ditto3dStrings.timelineEmpty(), Modifier.fillMaxSize().padding(16.dp))
         } else {
-            HintedScrollColumn(Modifier.weight(1f).fillMaxWidth(), Modifier.padding(horizontal = 10.dp, vertical = 6.dp)) {
-                for (bone in doc.skeletonBones) {
-                    Row(Modifier.fillMaxWidth().height(Metrics.rowHeight), verticalAlignment = Alignment.CenterVertically) {
-                        Icon(Icons.Animation, size = 13.dp, tint = colors.accent)
+            HintedScrollColumn(Modifier.weight(1f).fillMaxWidth(), Modifier.padding(horizontal = 6.dp, vertical = 6.dp)) {
+                for ((idx, bone) in bones.withIndex()) {
+                    val selected = idx == doc.selectedBoneIndex
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(Metrics.rowHeight)
+                            .background(if (selected) colors.selection else androidx.compose.ui.graphics.Color.Transparent)
+                            .clickable { Ditto3dRigWeightOps.selectBone(doc, idx) }
+                            .padding(horizontal = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Icon(Icons.Animation, size = 13.dp, tint = if (selected) colors.accent else colors.textMuted)
                         Spacer(Modifier.width(8.dp))
-                        Label(bone.name, color = colors.text)
+                        Label(bone.name, color = if (selected) colors.text else colors.textSecondary)
                     }
                 }
             }
@@ -362,11 +373,6 @@ private fun FloatingModeTabsPill(doc: Ditto3dDocument) {
             selected = doc.state.macroMode == MacroMode.Rig,
             onClick = { doc.studio.setMacroMode(MacroMode.Rig) },
         )
-        FlatModeTab(
-            label = Ditto3dStrings.macroNodes(),
-            selected = doc.state.macroMode == MacroMode.Nodes,
-            onClick = { doc.studio.setMacroMode(MacroMode.Nodes) },
-        )
     }
 }
 
@@ -441,6 +447,7 @@ internal fun SharedViewportArea(
     val prefs = doc.state.viewportPrefs
     val leftDragMode = when {
         doc.state.macroMode == MacroMode.Uv -> LeftDragMode.BoxSelect
+        doc.state.macroMode == MacroMode.Rig && doc.rigSubMode == RigSubMode.WeightPaint -> LeftDragMode.SculptOrOrbit
         doc.state.macroMode != MacroMode.Model -> LeftDragMode.Orbit
         doc.state.toolMode == ModelToolMode.Sculpt || doc.state.toolMode == ModelToolMode.Paint -> LeftDragMode.SculptOrOrbit
         doc.state.toolMode == ModelToolMode.MeshEdit -> when (doc.state.selectTool) {

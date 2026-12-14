@@ -104,7 +104,8 @@ private fun Ditto3dPaintController.dispatchParticleRibbonSync(stack: DittoSceneM
 
 private fun Ditto3dPaintController.dispatchBrushRibbonSync(stack: DittoSceneMaterialStack, spec: PaintRibbonSpec) {
     val brush = doc.state.paintBrush
-    val count = copyPointsToRibbonSeg(spec.points)
+    val scatteredPts = applyBrushScatter(spec.points, spec.baseDab.radius, brush.scatter)
+    val count = copyPointsToRibbonSeg(scatteredPts)
     val matMaps = brush.materialPresetName?.let(::resolveNativeMaterialMaps)
     val alignCode = when (brush.alignmentMode) {
         BrushAlignmentMode.MaterialDefault ->
@@ -122,7 +123,7 @@ private fun Ditto3dPaintController.dispatchBrushRibbonSync(stack: DittoSceneMate
         symOriginX = spec.sym.origin.x,
         symOriginY = spec.sym.origin.y,
         symOriginZ = spec.sym.origin.z,
-        radialCount = spec.sym.radialCount,
+        radialCount = spec.sym.effectiveRadialCount,
         radialAxis = spec.sym.radialAxis,
         tiling = brush.materialTiling,
         maps = matMaps,
@@ -199,6 +200,18 @@ private const val JITTER_NORM = 32767f
 private const val JITTER_MIN_RADIUS_SCALE = 0.15f
 private const val JITTER_MAX_RADIUS_SCALE = 1.5f
 private const val JITTER_MIN_STRENGTH = 0.01f
+
+private fun applyBrushScatter(points: List<Vec3>, radius: Float, scatter: Float): List<Vec3> {
+    if (scatter <= JITTER_EPS || points.isEmpty()) return points
+    val amp = radius * scatter
+    return points.mapIndexed { idx, pt ->
+        val h = ((pt.x * PARTICLE_SEED_X + pt.y * PARTICLE_SEED_Y + pt.z * PARTICLE_SEED_Z).toInt() xor (idx * JITTER_LCG_A1))
+        val ux = (((h * JITTER_LCG_A1 + JITTER_LCG_C1) ushr JITTER_SHIFT) and JITTER_MASK) / JITTER_NORM * 2f - 1f
+        val uy = (((h * JITTER_LCG_A2 + JITTER_LCG_C2) ushr JITTER_SHIFT) and JITTER_MASK) / JITTER_NORM * 2f - 1f
+        val uz = ((((h xor JITTER_LCG_C2) * JITTER_LCG_A1 + JITTER_LCG_C1) ushr JITTER_SHIFT) and JITTER_MASK) / JITTER_NORM * 2f - 1f
+        Vec3(pt.x + ux * amp, pt.y + uy * amp, pt.z + uz * amp)
+    }
+}
 
 private fun applyBrushJitter(dab: PaintDab3dParams, sizeJitter: Float, flowJitter: Float): PaintDab3dParams {
     if (sizeJitter <= JITTER_EPS && flowJitter <= JITTER_EPS) return dab

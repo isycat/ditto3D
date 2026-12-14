@@ -43,6 +43,12 @@ import org.lwjgl.opengl.GL11.glTexParameteri
 import org.lwjgl.opengl.GL11.glViewport
 import org.lwjgl.opengl.GL12.GL_CLAMP_TO_EDGE
 import org.lwjgl.opengl.GL13.GL_MULTISAMPLE
+import org.lwjgl.opengl.GL15.GL_QUERY_RESULT
+import org.lwjgl.opengl.GL15.GL_QUERY_RESULT_AVAILABLE
+import org.lwjgl.opengl.GL15.glBeginQuery
+import org.lwjgl.opengl.GL15.glEndQuery
+import org.lwjgl.opengl.GL15.glGenQueries
+import org.lwjgl.opengl.GL15.glGetQueryObjecti
 import org.lwjgl.opengl.GL30.GL_COLOR_ATTACHMENT0
 import org.lwjgl.opengl.GL30.GL_DEPTH24_STENCIL8
 import org.lwjgl.opengl.GL30.GL_DEPTH_STENCIL_ATTACHMENT
@@ -65,6 +71,8 @@ import org.lwjgl.opengl.GL30.glGenFramebuffers
 import org.lwjgl.opengl.GL30.glGenRenderbuffers
 import org.lwjgl.opengl.GL30.glRenderbufferStorage
 import org.lwjgl.opengl.GL30.glRenderbufferStorageMultisample
+import org.lwjgl.opengl.GL33.GL_TIME_ELAPSED
+import org.lwjgl.opengl.GL33.glGetQueryObjectui64
 import java.lang.reflect.Method
 import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.locks.ReentrantLock
@@ -104,11 +112,16 @@ internal class DirectGlTextureHost {
     private var renderedVersion: Long = Long.MIN_VALUE
     private var failed: Boolean = false
     private var drawsExecuted: Long = 0L
+    private val gpuTimerQueries = IntArray(GPU_TIMER_SLOTS)
+    private val gpuTimerActive = BooleanArray(GPU_TIMER_SLOTS)
+    private var gpuTimerCursor: Int = 0
 
     val renderCount: Long get() = drawsExecuted
     var lastFrameDeferred: Boolean = false
         private set
     var gpuRendererLabel: String = "GPU"
+        private set
+    var lastGpuMs: Double = 0.0
         private set
 
     /**
@@ -156,6 +169,8 @@ internal class DirectGlTextureHost {
             val active = ensureTargets(skia, w, h)
             prepareCleanGlState()
             val drawFbo = if (active.msaa.fbo != 0) active.msaa.fbo else active.resolveFbo
+            pollGpuTimerNonBlocking()
+            val qSlot = beginGpuTimer()
             glBindFramebuffer(GL_FRAMEBUFFER, drawFbo)
             if (active.msaa.fbo != 0) glEnable(GL_MULTISAMPLE)
             glViewport(0, 0, w, h)
@@ -166,11 +181,39 @@ internal class DirectGlTextureHost {
                 glBindFramebuffer(GL_DRAW_FRAMEBUFFER, active.resolveFbo)
                 glBlitFramebuffer(0, 0, w, h, 0, 0, w, h, GL_COLOR_BUFFER_BIT, GL_NEAREST)
             }
+            endGpuTimer(qSlot)
         } finally {
             glBindFramebuffer(GL_FRAMEBUFFER, prevFbo)
             glViewport(savedViewport[VP_X], savedViewport[VP_Y], savedViewport[VP_W], savedViewport[VP_H])
             skia.resetGLAll()
         }
+    }
+
+    private fun pollGpuTimerNonBlocking() {
+        for (i in 0 until GPU_TIMER_SLOTS) {
+            val q = gpuTimerQueries[i]
+            if (q == 0 || !gpuTimerActive[i] || glGetQueryObjecti(q, GL_QUERY_RESULT_AVAILABLE) == 0) continue
+            val ns = glGetQueryObjectui64(q, GL_QUERY_RESULT)
+            gpuTimerActive[i] = false
+            if (ns <= 0L) continue
+            val ms = ns / NANOS_PER_MS
+            lastGpuMs = if (lastGpuMs <= 0.0) ms else lastGpuMs * GPU_EMA_KEEP + ms * GPU_EMA_NEW
+        }
+    }
+
+    private fun beginGpuTimer(): Int {
+        val slot = gpuTimerCursor
+        if (gpuTimerQueries[slot] == 0) gpuTimerQueries[slot] = glGenQueries()
+        if (gpuTimerActive[slot]) return -1
+        glBeginQuery(GL_TIME_ELAPSED, gpuTimerQueries[slot])
+        return slot
+    }
+
+    private fun endGpuTimer(slot: Int) {
+        if (slot < 0) return
+        glEndQuery(GL_TIME_ELAPSED)
+        gpuTimerActive[slot] = true
+        gpuTimerCursor = (slot + 1) % GPU_TIMER_SLOTS
     }
 
     private fun prepareCleanGlState() {
@@ -253,6 +296,10 @@ internal class DirectGlTextureHost {
 
     private companion object {
         const val VIEWPORT_COMPONENTS = 4
+        const val GPU_TIMER_SLOTS = 4
+        const val NANOS_PER_MS = 1_000_000.0
+        const val GPU_EMA_KEEP = 0.85
+        const val GPU_EMA_NEW = 0.15
         const val VP_X = 0
         const val VP_Y = 1
         const val VP_W = 2

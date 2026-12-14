@@ -180,23 +180,23 @@ object CameraMatrices {
     fun projectionMatrix(camera: OrbitCamera, aspect: Float): FloatArray {
         val safeAspect = max(aspect, OrbitCamera.EPSILON)
         val f = 1f / tan(camera.fovDegrees * OrbitCamera.HALF * OrbitCamera.DEG_TO_RAD)
-        val effectiveNear = if (camera.isOrthographic) {
-            camera.nearPlane
-        } else {
-            max(camera.nearPlane, (camera.distance * DYNAMIC_NEAR_RATIO).coerceIn(MIN_DYNAMIC_NEAR, MAX_DYNAMIC_NEAR))
-        }
         val effectiveFar = max(camera.farPlane, camera.distance * DYNAMIC_FAR_RATIO)
-        val nf = 1f / (effectiveNear - effectiveFar)
         return if (camera.isOrthographic) {
+            // Orthographic projection has no eye-plane singularity; a symmetric [-far, +far] clip
+            // volume ensures zooming close to any mesh never slices through its front surface.
+            val orthoNear = -effectiveFar
+            val orthoNf = 1f / (orthoNear - effectiveFar)
             val halfH = camera.distance * tan(camera.fovDegrees * OrbitCamera.HALF * OrbitCamera.DEG_TO_RAD)
             val halfW = halfH * safeAspect
             floatArrayOf(
                 1f / halfW, 0f, 0f, 0f,
                 0f, 1f / halfH, 0f, 0f,
-                0f, 0f, 2f * nf, 0f,
-                0f, 0f, (effectiveFar + effectiveNear) * nf, 1f,
+                0f, 0f, 2f * orthoNf, 0f,
+                0f, 0f, (effectiveFar + orthoNear) * orthoNf, 1f,
             )
         } else {
+            val effectiveNear = (camera.distance * DYNAMIC_NEAR_RATIO).coerceIn(MIN_DYNAMIC_NEAR, MAX_DYNAMIC_NEAR)
+            val nf = 1f / (effectiveNear - effectiveFar)
             floatArrayOf(
                 f / safeAspect, 0f, 0f, 0f,
                 0f, f, 0f, 0f,
@@ -206,9 +206,9 @@ object CameraMatrices {
         }
     }
 
-    private const val DYNAMIC_NEAR_RATIO = 0.01f
-    private const val MIN_DYNAMIC_NEAR = 0.01f
-    private const val MAX_DYNAMIC_NEAR = 4.0f
+    private const val DYNAMIC_NEAR_RATIO = 0.002f
+    private const val MIN_DYNAMIC_NEAR = 0.001f
+    private const val MAX_DYNAMIC_NEAR = 0.5f
     private const val DYNAMIC_FAR_RATIO = 80f
 
     fun multiplyMat4(a: FloatArray, b: FloatArray): FloatArray {

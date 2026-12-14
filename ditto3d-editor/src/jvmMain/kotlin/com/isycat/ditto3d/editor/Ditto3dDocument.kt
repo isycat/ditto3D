@@ -164,6 +164,12 @@ class Ditto3dDocument(
     var activeBrush: BrushKind by mutableStateOf(BrushKind.Draw)
         internal set
 
+    var activeActionTool: ActiveActionTool? by mutableStateOf(null)
+        internal set
+
+    internal val objectModifiers = androidx.compose.runtime.mutableStateMapOf<Long, List<ObjectModifierItem>>()
+    internal var nextModifierUid = 1L
+
     var materialLayers: List<MaterialLayerItem> by mutableStateOf(emptyList())
         internal set
 
@@ -172,6 +178,10 @@ class Ditto3dDocument(
 
     val skeletonBones: List<SkeletonBoneItem>
         get() = Ditto3dHierarchyOps.activeSkeletonId(this)?.let { bonesBySkeletonId[it] }.orEmpty()
+
+    internal var rigSubMode: RigSubMode by mutableStateOf(RigSubMode.Skeleton)
+    internal var selectedBoneIndex: Int by mutableIntStateOf(0)
+    internal var weightBrush: WeightBrushState by mutableStateOf(WeightBrushState())
 
     var measureSession: MeasureSessionState by mutableStateOf(MeasureSessionState())
         internal set
@@ -378,17 +388,7 @@ class Ditto3dDocument(
         MenuItem(
             label = Ditto3dStrings.actionMenuAdd(),
             icon = Icons.Plus,
-            children = listOf(
-                MenuItem(stripMnemonic(Ditto3dStrings.actionAddCube()), icon = Icons.BoxCollider) { actions.addPrimitive("cube") },
-                MenuItem(stripMnemonic(Ditto3dStrings.actionAddQuadSphere()), icon = Icons.Sphere) { actions.addPrimitive("quadsphere") },
-                MenuItem(stripMnemonic(Ditto3dStrings.actionAddSphere()), icon = Icons.Sphere) { actions.addPrimitive("sphere") },
-                MenuItem(stripMnemonic(Ditto3dStrings.actionAddCylinder()), icon = Icons.Model) { actions.addPrimitive("cylinder") },
-                MenuItem(stripMnemonic(Ditto3dStrings.actionAddTorus()), icon = Icons.Orbit) { actions.addPrimitive("torus") },
-                MenuItem(stripMnemonic(Ditto3dStrings.actionAddSculptGrid()), icon = Icons.Grid) { actions.addPrimitive("grid") },
-                MenuItem.SEPARATOR,
-                Ditto3dConstructionOps.constructionAddSubmenu(this),
-                MenuItem("Group (Folder)", icon = Icons.Directory) { Ditto3dHierarchyOps.addEmptyGroup(this) },
-                MenuItem("Skeleton (Armature)", icon = Icons.Animation) { Ditto3dHierarchyOps.addSkeletonObject(this) },
+            children = (addPrimitivesSubmenu(this).children.orEmpty()) + listOf(
                 MenuItem.SEPARATOR,
                 MenuItem("Import File (glTF, USD, FBX, OBJ, 3MF, STL)...", icon = Icons.Directory) { actions.importMeshFile() },
             ),
@@ -883,12 +883,15 @@ internal fun Ditto3dDocument.buildViewportRenderRequest(w: Int, h: Int): Viewpor
         ModelToolMode.Paint -> snap.paintBrush.effectiveSymmetry(snap.sceneSymmetry)
         ModelToolMode.MeshEdit -> snap.sceneSymmetry
     }
-    val symExtent = (snap.activeObject()?.bounds?.radius ?: 1.2f).coerceIn(0.6f, 8f) * 1.25f
-    val symOverlay = if (snap.macroMode == MacroMode.Model && activeSym.showPlane && activeSym.axisMask != 0) {
+    val symExtent = (snap.activeObject()?.bounds?.radius ?: 1.2f).coerceIn(0.6f, 8f) * 1.35f
+    val symOverlay = if (snap.macroMode == MacroMode.Model && activeSym.showPlane && activeSym.anyActive) {
         SymmetryPlaneOverlay(
+            kind = activeSym.kind,
             mirrorX = activeSym.mirrorX,
             mirrorY = activeSym.mirrorY,
             mirrorZ = activeSym.mirrorZ,
+            radialCount = activeSym.radialCount,
+            radialAxis = activeSym.radialAxis,
             origin = activeSym.origin,
             extent = symExtent,
             showPlane = true,
@@ -990,14 +993,22 @@ fun Ditto3dViewActions.snapCamera(preset: ViewPreset) {
  */
 class Ditto3dStudioActions internal constructor(internal val doc: Ditto3dDocument) {
     fun setMacroMode(mode: MacroMode) {
+        val leavingRigWeight = doc.state.macroMode == MacroMode.Rig && mode != MacroMode.Rig && doc.rigSubMode == RigSubMode.WeightPaint
+        doc.activeActionTool = null
         doc.interaction.clearHoverCursor()
         doc.state = doc.state.copy(macroMode = mode)
         doc.navigation.recordCurrent()
+        if (leavingRigWeight) {
+            Ditto3dRigWeightOps.clearWeightHeatmap(doc)
+        } else if (mode == MacroMode.Rig && doc.rigSubMode == RigSubMode.WeightPaint) {
+            Ditto3dRigWeightOps.syncWeightHeatmap(doc)
+        }
         val meshMode = resolveMeshModeFor(mode, doc.state.toolMode, doc.state.editContext)
         syncSceneModesAndRender(meshMode, refreshUv = mode == MacroMode.Uv)
     }
 
     fun setToolMode(mode: ModelToolMode) {
+        doc.activeActionTool = null
         doc.interaction.clearHoverCursor()
         val tool = when (mode) {
             ModelToolMode.Sculpt -> ActiveToolState(kind = ActiveToolKind.SculptDraw)

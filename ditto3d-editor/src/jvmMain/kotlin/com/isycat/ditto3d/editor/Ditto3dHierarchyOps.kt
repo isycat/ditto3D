@@ -138,13 +138,21 @@ internal object Ditto3dHierarchyOps {
     fun collectBoneOverlays(doc: Ditto3dDocument): List<BoneOverlaySegment> {
         val st = doc.state
         val out = ArrayList<BoneOverlaySegment>()
+        val activeSkel = activeSkeletonId(doc)
+        val inRig = st.macroMode == com.isycat.ditto3d.core.MacroMode.Rig
+        val activeBoneIdx = doc.selectedBoneIndex
         for (id in st.order) {
             val obj = st.objectById(id) ?: continue
             if (obj.kind != SceneObjectKind.Skeleton || !st.isEffectivelyVisible(id)) continue
-            val selected = id in st.selectedIds || id == activeSkeletonId(doc)
+            val isActiveSkel = id == activeSkel
             val bones = doc.bonesBySkeletonId[id].orEmpty()
-            for (bone in bones) {
-                out.add(BoneOverlaySegment(head = bone.head, tail = bone.tail, selected = selected))
+            for ((idx, bone) in bones.withIndex()) {
+                val boneSelected = if (inRig && isActiveSkel) {
+                    idx == activeBoneIdx
+                } else {
+                    id in st.selectedIds || isActiveSkel
+                }
+                out.add(BoneOverlaySegment(head = bone.head, tail = bone.tail, selected = boneSelected))
             }
         }
         return out

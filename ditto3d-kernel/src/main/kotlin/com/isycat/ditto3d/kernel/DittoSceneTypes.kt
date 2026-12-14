@@ -218,5 +218,6 @@ class EditOverlayView(
         const val EDGE_SEAM_BIT: Int = 2
         const val EDGE_SHARP_BIT: Int = 4
         const val EDGE_BOUNDARY_BIT: Int = 8
+        const val EDGE_UV_CUT_BIT: Int = 16
     }
 }

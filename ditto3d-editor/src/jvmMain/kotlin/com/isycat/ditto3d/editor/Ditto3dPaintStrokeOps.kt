@@ -70,8 +70,7 @@ internal fun Ditto3dPaintController.resolveTargetLayerId(stack: DittoSceneMateri
 internal fun Ditto3dPaintController.beginPaintStrokeSync(scene: DittoScene, meshId: Long) {
     val stack = ensureStackSync(scene, meshId)
     val tool = doc.state.paintBrush.tool
-    if (tool == PaintToolKind.MaskPaint) return
-    val layerId = resolvePaintableLayerId(stack)
+    val layerId = resolveTargetLayerId(stack, tool)
     stack.beginPaintStroke(layerId)
 }
 

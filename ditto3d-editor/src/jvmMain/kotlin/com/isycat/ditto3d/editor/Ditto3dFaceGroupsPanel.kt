@@ -162,7 +162,7 @@ internal fun FaceGroupsSection(doc: Ditto3dDocument, mode: ModelToolMode) {
     val isolatedId = doc.state.paintBrush.activeFaceGroupId
     var featherPx by remember { mutableFloatStateOf(DEFAULT_MASK_FEATHER_PX) }
 
-    InspectorSection(title = "Face Groups", icon = Icons.Layers) {
+    InspectorSection(title = "Face Groups", icon = Icons.Layers, defaultCollapsed = true) {
         FlowRow(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(4.dp),

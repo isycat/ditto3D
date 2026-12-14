@@ -57,6 +57,7 @@ import toolkit.ui.Label
 import toolkit.ui.LabelColumn
 import toolkit.ui.LocalColors
 import toolkit.ui.LocalLabelColumn
+import toolkit.ui.LocalType
 import toolkit.ui.MenuItem
 import toolkit.ui.Metrics
 import toolkit.ui.SearchField
@@ -326,13 +327,18 @@ internal fun InspectorContent(doc: Ditto3dDocument, modifier: Modifier = Modifie
 
     CompositionLocalProvider(LocalLabelColumn provides labelColumn) {
         HintedScrollColumn(modifier, Modifier.padding(top = 0.dp, bottom = 8.dp)) {
-            when (doc.state.macroMode) {
-                MacroMode.Uv -> UvInspectorSections(doc)
-                MacroMode.Rig -> RigInspectorSections(doc)
-                else -> when (doc.state.toolMode) {
-                    ModelToolMode.MeshEdit -> MeshEditInspectorSections(doc)
-                    ModelToolMode.Sculpt -> SculptBrushSection(doc)
-                    ModelToolMode.Paint -> PaintStudioSections(doc)
+            val actionTool = doc.activeActionTool
+            if (actionTool != null) {
+                ActionToolInspectorPane(doc, actionTool)
+            } else {
+                when (doc.state.macroMode) {
+                    MacroMode.Uv -> UvInspectorSections(doc)
+                    MacroMode.Rig -> RigInspectorSections(doc)
+                    else -> when (doc.state.toolMode) {
+                        ModelToolMode.MeshEdit -> MeshEditInspectorSections(doc)
+                        ModelToolMode.Sculpt -> SculptBrushSection(doc)
+                        ModelToolMode.Paint -> PaintStudioSections(doc)
+                    }
                 }
             }
         }
@@ -377,6 +383,25 @@ internal fun DpiMatchedSlider(
     )
 }
 
+@Composable
+internal fun DpiPercentSlider(
+    value: Float,
+    onChange: (Float) -> Unit,
+    modifier: Modifier = Modifier,
+    range: ClosedFloatingPointRange<Double> = 0.0..1.0,
+) {
+    DittoSliderField(
+        value = (value * PERCENT_SCALE).toFloat(),
+        range = (range.start * PERCENT_SCALE).toFloat()..(range.endInclusive * PERCENT_SCALE).toFloat(),
+        onChange = { pct -> onChange((pct / PERCENT_SCALE).toFloat().coerceIn(range.start.toFloat(), range.endInclusive.toFloat())) },
+        modifier = modifier,
+        decimals = 0,
+        suffix = "%",
+    )
+}
+
+private const val PERCENT_SCALE = 100.0
+
 private const val EQUILATERAL_DENSITY_NUM = 4.0
 private const val SQRT_3 = 1.7320508075688772
 private const val MIN_DYNTOPO_EDGE_M = 0.0005f
@@ -403,31 +428,43 @@ private fun densityRangeFor(unit: LengthUnit): ClosedFloatingPointRange<Double> 
 @Composable
 private fun SculptBrushSection(doc: Ditto3dDocument) {
     val prefs = doc.state.brushPrefs
-    val unit = doc.state.viewportPrefs.lengthUnit
+    val unit = doc.state.projectSettings.lengthUnitOverride ?: doc.state.viewportPrefs.lengthUnit
     val canDyntopo = supportsDynamicDetail(doc.activeBrush)
     InspectorSection(title = brushDisplayName(doc.activeBrush), icon = Icons.Raise) {
         TippedFieldRow(Ditto3dStrings.brushRadius(), "World-space influence radius of the sculpt brush ([ / ] or Ctrl+Alt drag).") {
-            DpiMatchedSlider(prefs.radius, 0.05..3.0, { v -> doc.updateBrushPrefs { it.copy(radius = v) } }, Modifier.weight(1f))
+            DpiMatchedSlider(prefs.radius, 0.002..3.0, { v ->
+                doc.updateBrushPrefs { it.copy(radius = v) }
+            }, Modifier.weight(1f), decimals = 3)
         }
         TippedFieldRow(Ditto3dStrings.brushStrength(), "Intensity of each brush dab; hold Shift to smooth or Ctrl to invert.") {
-            DpiMatchedSlider(prefs.strength, 0.05..1.0, { v -> doc.updateBrushPrefs { it.copy(strength = v) } }, Modifier.weight(1f))
+            DpiPercentSlider(prefs.strength, { v -> doc.updateBrushPrefs { it.copy(strength = v) } }, Modifier.weight(1f), 0.05..1.0)
         }
-        TippedFieldRow(Ditto3dStrings.brushFalloff(), "Profile curve controlling how brush strength tapers from center to edge.") {
-            DittoDropdown(
-                selected = FalloffCurve.entries.getOrElse(prefs.falloffOrdinal) { FalloffCurve.Smooth },
-                options = FalloffCurve.entries,
-                label = { it.name },
-                onSelect = { curve -> doc.updateBrushPrefs { it.copy(falloffOrdinal = curve.ordinal) } },
-                modifier = Modifier.weight(1f),
-            )
+        TippedFieldRow(
+            Ditto3dStrings.brushFalloff(),
+            "Profile curve and hardness (0% soft taper to 100% hard plateau) from center to edge.",
+        ) {
+            Row(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
+                DittoDropdown(
+                    selected = FalloffCurve.entries.getOrElse(prefs.falloffOrdinal) { FalloffCurve.Smooth },
+                    options = FalloffCurve.entries,
+                    label = { it.name },
+                    onSelect = { curve -> doc.updateBrushPrefs { it.copy(falloffOrdinal = curve.ordinal) } },
+                    modifier = Modifier.weight(1f),
+                )
+                DpiPercentSlider(
+                    value = prefs.falloffHardness,
+                    onChange = { h -> doc.updateBrushPrefs { it.copy(falloffHardness = h) } },
+                    modifier = Modifier.weight(0.75f),
+                )
+            }
         }
         TippedFieldRow(
             Ditto3dStrings.brushSpacing(),
-            "Distance between consecutive brush dabs as a fraction of brush radius. Lower values are smoother.",
+            "Distance between consecutive brush dabs as a percentage of brush radius. Lower values are smoother.",
         ) {
-            DpiMatchedSlider(prefs.strokeSpacing, 0.02..0.60, { v ->
+            DpiPercentSlider(prefs.strokeSpacing, { v ->
                 doc.updateBrushPrefs { it.copy(strokeSpacing = v) }
-            }, Modifier.weight(1f))
+            }, Modifier.weight(1f), 0.02..0.60)
         }
         TippedFieldRow(
             Ditto3dStrings.brushFrontFaces(),
@@ -438,34 +475,36 @@ private fun SculptBrushSection(doc: Ditto3dDocument) {
         if (canDyntopo) {
             TippedFieldRow(
                 Ditto3dStrings.brushDyntopo(),
-                "Automatically subdivides or collapses triangles under the brush to maintain a fixed world-space polygon density.",
+                "Automatically subdivides or collapses triangles under the brush to maintain a fixed world-space polygon density (tris/${unit.suffix}²).",
             ) {
-                Checkbox(prefs.dyntopoEnabled, onChange = { on -> doc.updateBrushPrefs { it.copy(dyntopoEnabled = on) } })
+                Row(
+                    modifier = Modifier.weight(1f),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Checkbox(prefs.dyntopoEnabled, onChange = { on -> doc.updateBrushPrefs { it.copy(dyntopoEnabled = on) } })
+                    if (prefs.dyntopoEnabled) {
+                        val density = edgeMetersToDensity(prefs.dyntopoDetailSize, unit)
+                        DpiMatchedSlider(
+                            value = density,
+                            range = densityRangeFor(unit),
+                            onChange = { nextDensity ->
+                                doc.updateBrushPrefs { it.copy(dyntopoDetailSize = densityToEdgeMeters(nextDensity, unit)) }
+                            },
+                            modifier = Modifier.weight(1f),
+                            suffix = " tris/${unit.suffix}²",
+                            logScale = true,
+                        )
+                    }
+                }
             }
             if (prefs.dyntopoEnabled) {
-                val density = edgeMetersToDensity(prefs.dyntopoDetailSize, unit)
-                TippedFieldRow(
-                    "Detail Density",
-                    "Absolute world-space triangle density (independent of camera zoom) in triangles per square ${unit.suffix}.",
-                ) {
-                    DpiMatchedSlider(
-                        value = density,
-                        range = densityRangeFor(unit),
-                        onChange = { nextDensity ->
-                            doc.updateBrushPrefs { it.copy(dyntopoDetailSize = densityToEdgeMeters(nextDensity, unit)) }
-                        },
-                        modifier = Modifier.weight(1f),
-                        suffix = " tris/${unit.suffix}²",
-                        logScale = true,
-                    )
-                }
                 TippedFieldRow(
                     "Align Edges",
                     "Aligns newly created Dynamic Detail edges along the brush stroke direction to reduce jagged ridges.",
                 ) {
-                    DpiMatchedSlider(
+                    DpiPercentSlider(
                         value = prefs.topologyRake,
-                        range = 0.0..1.0,
                         onChange = { v -> doc.updateBrushPrefs { it.copy(topologyRake = v) } },
                         modifier = Modifier.weight(1f),
                     )
@@ -474,25 +513,43 @@ private fun SculptBrushSection(doc: Ditto3dDocument) {
         }
         TippedFieldRow(
             Ditto3dStrings.sculptAlphaStencil(),
-            "Grayscale stamp mask modulating the brush shape for pores, rivets, cracks, and surface grain.",
+            "Grayscale stamp mask modulating the brush shape: pick a preset or load any PNG, WebP, or TGA image.",
         ) {
-            DittoDropdown(
-                selected = prefs.alphaPreset,
-                options = SculptAlphaPreset.entries,
-                label = { it.name },
-                onSelect = { preset -> Ditto3dRound2Actions.applyAlphaPreset(doc, preset) },
-                modifier = Modifier.weight(1f),
-            )
+            val customAlpha = prefs.customAlphaName
+            Row(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
+                if (customAlpha != null) {
+                    Label(
+                        text = customAlpha,
+                        style = LocalType.current.small,
+                        color = LocalColors.current.text,
+                        modifier = Modifier.weight(1f),
+                    )
+                    IconButton(Icons.Close, "Clear custom sculpt alpha", size = 20.dp, iconSize = 10.dp) {
+                        Ditto3dImageCodec.clearCustomSculptAlpha(doc)
+                    }
+                } else {
+                    DittoDropdown(
+                        selected = prefs.alphaPreset,
+                        options = SculptAlphaPreset.entries,
+                        label = { it.name },
+                        onSelect = { preset -> Ditto3dRound2Actions.applyAlphaPreset(doc, preset) },
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+                IconButton(Icons.Directory, "Load custom PNG / WebP / TGA alpha image", size = Metrics.fieldHeight, iconSize = 12.dp) {
+                    Ditto3dImageCodec.pickAndLoadSculptAlpha(doc)
+                }
+            }
         }
         TippedFieldRow(
             "Lazy Mouse",
-            "Trails the brush smoothly behind your pointer to eliminate hand jitter on long curves (0 = off).",
+            "Trails the brush smoothly behind your pointer to eliminate hand jitter on long curves (0% = off).",
         ) {
-            DpiMatchedSlider(
+            DpiPercentSlider(
                 value = prefs.lazyMouseSmoothing,
-                range = 0.0..0.90,
                 onChange = { v -> doc.updateBrushPrefs { it.copy(lazyMouseSmoothing = v) } },
                 modifier = Modifier.weight(1f),
+                range = 0.0..0.90,
             )
         }
     }
@@ -554,6 +611,9 @@ private fun MeshEditInspectorSections(doc: Ditto3dDocument) {
             )
         }
         if (colors.text.alpha < 0f) Spacer(Modifier.height(0.dp))
+    }
+    if (active.isMesh) {
+        ObjectModifiersSection(doc, active.id)
     }
 }
 

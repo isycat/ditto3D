@@ -32,6 +32,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.PointerIcon
 import androidx.compose.ui.input.pointer.pointerHoverIcon
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -65,6 +66,7 @@ private val MIN_POPUP_HEIGHT = 120.dp
 private val MAX_POPUP_HEIGHT = 520.dp
 private val POPUP_CORNER = 12.dp
 private val POPUP_HEADER_HEIGHT = 34.dp
+private val POPUP_BODY_VPAD = 8.dp
 private val EDGE_HANDLE_SIZE = 7.dp
 private const val FLOATY_Z = 3f
 private const val POPUP_ALPHA = 0.80f
@@ -90,7 +92,7 @@ internal fun BoxScope.Ditto3dFloatyRail(doc: Ditto3dDocument, rightInset: Dp) {
     val specs = listOf(
         FloatyToolSpec(
             id = FLOATY_PANE_SYMMETRY,
-            icon = Icons.Orbit,
+            icon = Ditto3dActionIcons.symmetry,
             tooltip = "Symmetry Settings",
             title = "Symmetry",
             content = { SymmetryFloatyBody(doc) },
@@ -117,7 +119,13 @@ internal fun BoxScope.Ditto3dFloatyRail(doc: Ditto3dDocument, rightInset: Dp) {
                         width = sharedWidth,
                         explicitHeight = customHeights[spec.id],
                         onResizeWidth = { sharedWidth = it.coerceIn(MIN_POPUP_WIDTH, MAX_POPUP_WIDTH) },
-                        onResizeHeight = { customHeights[spec.id] = it.coerceIn(MIN_POPUP_HEIGHT, MAX_POPUP_HEIGHT) },
+                        onResizeHeight = { next ->
+                            if (next == null) {
+                                customHeights.remove(spec.id)
+                            } else {
+                                customHeights[spec.id] = next.coerceIn(MIN_POPUP_HEIGHT, MAX_POPUP_HEIGHT)
+                            }
+                        },
                         onClose = { doc.openFloatyPanes.remove(spec.id) },
                         content = spec.content,
                     )
@@ -148,7 +156,7 @@ private fun FloatyPopupPane(
     width: Dp,
     explicitHeight: Dp?,
     onResizeWidth: (Dp) -> Unit,
-    onResizeHeight: (Dp) -> Unit,
+    onResizeHeight: (Dp?) -> Unit,
     onClose: () -> Unit,
     content: @Composable ColumnScope.() -> Unit,
 ) {
@@ -156,17 +164,13 @@ private fun FloatyPopupPane(
     val type = LocalType.current
     val density = LocalDensity.current
     val shape = RoundedCornerShape(POPUP_CORNER)
-    var measuredHeightDp by remember { mutableStateOf(220.dp) }
-    var pressX by remember { mutableFloatStateOf(0f) }
-    var pressY by remember { mutableFloatStateOf(0f) }
-    val bottomHover = rememberHover()
-    val leftHover = rememberHover()
-
-    val heightMod = if (explicitHeight != null) {
-        Modifier.height(explicitHeight)
-    } else {
-        Modifier.heightIn(max = MAX_POPUP_HEIGHT)
+    var headerHeightDp by remember { mutableStateOf(POPUP_HEADER_HEIGHT) }
+    var bodyHeightDp by remember { mutableStateOf(0.dp) }
+    val naturalContentHeight = (headerHeightDp + bodyHeightDp).coerceAtMost(MAX_POPUP_HEIGHT)
+    val clampedExplicit = explicitHeight?.let { h ->
+        if (bodyHeightDp > 0.dp && h >= naturalContentHeight) null else h.coerceIn(MIN_POPUP_HEIGHT, MAX_POPUP_HEIGHT)
     }
+    val heightMod = if (clampedExplicit != null) Modifier.height(clampedExplicit) else Modifier.heightIn(max = MAX_POPUP_HEIGHT)
 
     Box(
         modifier = Modifier
@@ -182,30 +186,56 @@ private fun FloatyPopupPane(
                 modifier = Modifier
                     .fillMaxWidth()
                     .heightIn(min = POPUP_HEADER_HEIGHT)
+                    .onSizeChanged { headerHeightDp = with(density) { it.height.toDp() } }
                     .padding(start = 12.dp, end = 6.dp, top = 4.dp, bottom = 4.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Label(title, style = type.heading, color = colors.accent, modifier = Modifier.weight(1f))
                 IconButton(Icons.Close, "Close $title", size = 20.dp, iconSize = 11.dp, onClick = onClose)
             }
-            var labelWidth by remember { mutableStateOf(96.dp) }
-            val labelColumn = remember(labelWidth) { LabelColumn(labelWidth, 84.0..156.0) { labelWidth = it } }
-            CompositionLocalProvider(LocalLabelColumn provides labelColumn) {
-                if (explicitHeight != null) {
-                    HintedScrollColumn(
-                        Modifier.weight(1f).fillMaxWidth(),
-                        Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
-                        content = content,
-                    )
-                } else {
-                    Column(
-                        modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 4.dp),
-                        content = content,
-                    )
-                }
+            FloatyPopupBody(clampedExplicit != null, content) { measured ->
+                if (measured > 0.dp) bodyHeightDp = measured
             }
         }
-        // Left shared-width resize edge
+        FloatyResizeHandles(width, clampedExplicit, naturalContentHeight, onResizeWidth, onResizeHeight)
+    }
+}
+
+@Composable
+private fun ColumnScope.FloatyPopupBody(scrollable: Boolean, content: @Composable ColumnScope.() -> Unit, onBodyHeight: (Dp) -> Unit) {
+    val density = LocalDensity.current
+    var labelWidth by remember { mutableStateOf(96.dp) }
+    val labelColumn = remember(labelWidth) { LabelColumn(labelWidth, 84.0..156.0) { labelWidth = it } }
+    CompositionLocalProvider(LocalLabelColumn provides labelColumn) {
+        val measureMod = Modifier
+            .fillMaxWidth()
+            .onSizeChanged { onBodyHeight(with(density) { it.height.toDp() } + POPUP_BODY_VPAD) }
+        if (scrollable) {
+            HintedScrollColumn(Modifier.weight(1f).fillMaxWidth(), Modifier.padding(horizontal = 10.dp, vertical = 4.dp)) {
+                Column(modifier = measureMod, content = content)
+            }
+        } else {
+            Column(modifier = measureMod.padding(horizontal = 10.dp, vertical = 4.dp), content = content)
+        }
+    }
+}
+
+@Composable
+private fun BoxScope.FloatyResizeHandles(
+    width: Dp,
+    clampedExplicit: Dp?,
+    naturalContentHeight: Dp,
+    onResizeWidth: (Dp) -> Unit,
+    onResizeHeight: (Dp?) -> Unit,
+) {
+    val colors = LocalColors.current
+    val density = LocalDensity.current
+    var pressX by remember { mutableFloatStateOf(0f) }
+    var pressY by remember { mutableFloatStateOf(0f) }
+    var dragStartHeightDp by remember { mutableStateOf(0.dp) }
+    val bottomHover = rememberHover()
+    val leftHover = rememberHover()
+    Box(Modifier.matchParentSize()) {
         Box(
             modifier = Modifier
                 .align(Alignment.CenterStart)
@@ -216,13 +246,9 @@ private fun FloatyPopupPane(
                 .pointerHoverIcon(PointerIcon(Cursor.getPredefinedCursor(Cursor.E_RESIZE_CURSOR)))
                 .canvasPointerDrag(
                     onPress = { s -> pressX = s.x },
-                    onDrag = { s ->
-                        val deltaDp = with(density) { (pressX - s.x).toDp() }
-                        onResizeWidth(width + deltaDp)
-                    },
+                    onDrag = { s -> onResizeWidth(width + with(density) { (pressX - s.x).toDp() }) },
                 ),
         )
-        // Bottom height resize edge
         Box(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
@@ -232,13 +258,15 @@ private fun FloatyPopupPane(
                 .background(if (bottomHover.hovered) colors.accent.copy(alpha = 0.45f) else Color.Transparent)
                 .pointerHoverIcon(PointerIcon(Cursor.getPredefinedCursor(Cursor.N_RESIZE_CURSOR)))
                 .canvasPointerDrag(
-                    onPress = { s -> pressY = s.y },
+                    onPress = { s ->
+                        pressY = s.y
+                        dragStartHeightDp = clampedExplicit ?: naturalContentHeight
+                    },
                     onDrag = { s ->
-                        val baseH = explicitHeight ?: measuredHeightDp
-                        val deltaDp = with(density) { (s.y - pressY).toDp() }
-                        val nextH = (baseH + deltaDp).coerceIn(MIN_POPUP_HEIGHT, MAX_POPUP_HEIGHT)
-                        measuredHeightDp = nextH
-                        onResizeHeight(nextH)
+                        val maxAllowed = naturalContentHeight.coerceAtLeast(MIN_POPUP_HEIGHT)
+                        val candidate = (dragStartHeightDp + with(density) { (s.y - pressY).toDp() })
+                            .coerceIn(MIN_POPUP_HEIGHT, maxAllowed)
+                        onResizeHeight(if (candidate >= maxAllowed) null else candidate)
                     },
                 ),
         )

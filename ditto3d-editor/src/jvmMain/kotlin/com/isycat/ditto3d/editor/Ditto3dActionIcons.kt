@@ -140,6 +140,17 @@ object Ditto3dActionIcons {
         "M12,15.8 L18.3,15.8",
     )
 
+    val maskReveal: ImageVector = Icons.line(
+        "M12,12 m-7.5,0 a7.5,7.5 0 1,0 15,0 a7.5,7.5 0 1,0 -15,0",
+    )
+
+    val maskHide: ImageVector = Icons.line(
+        "M12,12 m-7.5,0 a7.5,7.5 0 1,0 15,0 a7.5,7.5 0 1,0 -15,0",
+        "M5.7,8.2 L18.3,8.2",
+        "M4.5,12.0 L19.5,12.0",
+        "M5.7,15.8 L18.3,15.8",
+    )
+
     val voxelRemesh: ImageVector = Icons.line(
         "M4.2,4.2 L19.8,4.2 L19.8,19.8 L4.2,19.8 Z",
         "M9.4,4.2 L9.4,19.8",
@@ -159,5 +170,15 @@ object Ditto3dActionIcons {
         "M8.2,12.2 L10.0,14.0",
         "M11.0,9.4 L12.8,11.2",
         "M13.8,6.6 L15.6,8.4",
+    )
+
+    // Dotted center axis between two mirrored right-triangles (matching Icons.line stroke weight).
+    val symmetry: ImageVector = Icons.line(
+        "M12,3.6 L12,5.6",
+        "M12,8.4 L12,10.4",
+        "M12,13.2 L12,15.2",
+        "M12,18.0 L12,20.0",
+        "M9.2,6.0 L3.8,18.0 L9.2,18.0 Z",
+        "M14.8,6.0 L20.2,18.0 L14.8,18.0 Z",
     )
 }

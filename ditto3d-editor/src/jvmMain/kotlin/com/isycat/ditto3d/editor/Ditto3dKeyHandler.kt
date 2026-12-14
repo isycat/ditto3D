@@ -46,9 +46,9 @@ private val NUMERIC_KEY_CHARS: Map<Key, Char> = mapOf(
 )
 
 private const val BRUSH_RADIUS_STEP = 1.15f
-private const val MIN_SCULPT_RADIUS = 0.05f
+private const val MIN_SCULPT_RADIUS = 0.002f
 private const val MAX_SCULPT_RADIUS = 3.0f
-private const val MIN_PAINT_RADIUS = 0.03f
+private const val MIN_PAINT_RADIUS = 0.002f
 private const val MAX_PAINT_RADIUS = 2.5f
 private const val MIN_BRUSH_SELECT_PX = 8f
 private const val MAX_BRUSH_SELECT_PX = 200f
@@ -92,12 +92,11 @@ private fun handleCtrlShortcut(doc: Ditto3dDocument, key: Key, shift: Boolean): 
 private fun handleCtrlMeshShortcut(doc: Ditto3dDocument, key: Key): Boolean = when (key) {
     Key.X -> true.also { doc.actions.dissolveActive() }
     Key.B -> true.also { doc.actions.bevelActive() }
-    Key.R -> true.also {
-        if (doc.state.toolMode == ModelToolMode.MeshEdit) {
-            Ditto3dRound2Actions.runEditOp(doc, "loop-cut")
-        } else {
-            doc.actions.applyModifier("voxel")
-        }
+    Key.R -> if (doc.state.toolMode == ModelToolMode.MeshEdit) {
+        Ditto3dRound2Actions.runEditOp(doc, "loop-cut")
+        true
+    } else {
+        false
     }
     Key.T -> true.also { Ditto3dBlenderDispatcher.runTopologyAction(doc, "triangulate") }
     Key.Two -> true.also { doc.actions.subdivideActive() }
@@ -142,6 +141,15 @@ private fun handlePaintShortcut(doc: Ditto3dDocument, key: Key): Boolean {
     return when (key) {
         Key.B -> true.also { doc.paint.updateBrush { it.copy(tool = PaintToolKind.Brush) } }
         Key.E -> true.also { doc.paint.updateBrush { it.copy(tool = PaintToolKind.Eraser) } }
+        Key.K -> true.also {
+            val b = doc.state.paintBrush
+            if (b.tool == PaintToolKind.MaskPaint) {
+                val nextWhite = !b.maskPaintWhite
+                doc.paint.updateBrush { it.copy(maskPaintWhite = nextWhite) }
+            } else {
+                doc.paint.updateBrush { it.copy(tool = PaintToolKind.MaskPaint) }
+            }
+        }
         Key.I -> true.also { doc.paint.updateBrush { it.copy(tool = PaintToolKind.Eyedropper) } }
         Key.C -> true.also { cyclePaintChannelSolo(doc) }
         Key.X -> true.also { togglePaintEraserOrMask(doc) }
@@ -309,6 +317,7 @@ private fun handleEscapeStack(doc: Ditto3dDocument): Boolean {
     val inSubEdit = doc.state.editContext in setOf(EditContext.Vertex, EditContext.Edge, EditContext.Face)
     return when {
         doc.interaction.cancelActiveDrag() -> true
+        doc.activeActionTool != null -> true.also { doc.cancelActionTool() }
         doc.measureSession.active -> true.also { Ditto3dMeasureTool.close(doc) }
         hasNumeric -> true.also {
             doc.state = doc.state.copy(activeTool = doc.state.activeTool.copy(numericDelta = "", axisLock = null))

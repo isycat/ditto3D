@@ -100,12 +100,9 @@ private const val LAYER_DRAG_ALPHA = 0.88f
  */
 @Composable
 internal fun PaintBrushPanelSections(doc: Ditto3dDocument) {
-    InspectorSection(title = "Presets", icon = Icons.Tools) {
-        PaintBrushPresetsSection(doc)
-    }
     PaintBrushSection(doc)
-    InspectorSection(title = "Jitter", icon = Icons.Smooth, defaultCollapsed = true) {
-        PaintBrushJitterRows(doc)
+    InspectorSection(title = "Dynamics", icon = Icons.Smooth, defaultCollapsed = true) {
+        PaintBrushDynamicsRows(doc)
     }
     PaintBrushMaterialSection(doc)
 }
@@ -133,7 +130,7 @@ private fun TextureSetAndSeamlessSection(doc: Ditto3dDocument) {
     } else {
         "Texture Set"
     }
-    InspectorSection(title = sectionTitle, icon = Icons.Grid) {
+    InspectorSection(title = sectionTitle, icon = Icons.Grid, defaultCollapsed = true) {
         TippedFieldRow(
             "Resolution",
             "Pixel dimensions of each UDIM texture tile. Changing resolution re-projects all recorded paint strokes non-destructively.",
@@ -210,9 +207,8 @@ private fun PaintLayersSection(doc: Ditto3dDocument) {
                 )
             }
             TippedFieldRow(Ditto3dStrings.paintOpacity(), "Overall transparency of the selected layer across all its enabled channels.") {
-                DpiMatchedSlider(
+                DpiPercentSlider(
                     value = selectedLayer.opacity,
-                    range = 0.0..1.0,
                     onChange = { op -> doc.paint.updateLayerProps(selectedLayer.id, op, selectedLayer.blendMode) },
                     modifier = Modifier.weight(1f),
                 )
@@ -303,17 +299,17 @@ private fun FillLayerPropertiesSection(doc: Ditto3dDocument, layerId: Int) {
             )
             TippedFieldRow(
                 Ditto3dStrings.channelRoughness(),
-                "Microsurface roughness (0 = mirror polish, 1 = completely matte OpenPBR diffuse).",
+                "Microsurface roughness (0% = mirror polish, 100% = completely matte OpenPBR diffuse).",
             ) {
-                DpiMatchedSlider(cfg.roughness, 0.02..1.0, { v ->
+                DpiPercentSlider(cfg.roughness, { v ->
                     doc.paint.updateFillLayer(layerId) { it.copy(roughness = v) }
-                }, Modifier.weight(1f))
+                }, Modifier.weight(1f), 0.02..1.0)
             }
             TippedFieldRow(
                 Ditto3dStrings.channelMetallic(),
-                "Conductor metalness (0 = dielectric like plastic/stone, 1 = raw metal with F82-tint Fresnel).",
+                "Conductor metalness (0% = dielectric like plastic/stone, 100% = raw metal with F82-tint Fresnel).",
             ) {
-                DpiMatchedSlider(cfg.metallic, 0.0..1.0, { v ->
+                DpiPercentSlider(cfg.metallic, { v ->
                     doc.paint.updateFillLayer(layerId) { it.copy(metallic = v) }
                 }, Modifier.weight(1f))
             }
@@ -684,6 +680,7 @@ private fun PaintBrushSection(doc: Ditto3dDocument) {
     val brush = doc.state.paintBrush
 
     InspectorSection(title = "Brush", icon = Icons.Paint) {
+        BrushPresetShelfFieldRow(doc)
         if (brush.tool == PaintToolKind.PolygonFill) {
             TippedFieldRow(
                 "Fill Scope",
@@ -711,44 +708,81 @@ private fun PaintBrushSection(doc: Ditto3dDocument) {
             }
         }
         TippedFieldRow(Ditto3dStrings.brushRadius(), "World-space radius of the paint brush ([ / ] or Ctrl+Alt drag).") {
-            DpiMatchedSlider(brush.radius, 0.03..2.5, { v -> doc.paint.updateBrush { it.copy(radius = v) } }, Modifier.weight(1f))
+            DpiMatchedSlider(
+                brush.radius,
+                0.002..2.5,
+                { v -> doc.paint.updateBrush { it.copy(radius = v) } },
+                Modifier.weight(1f),
+                decimals = 3,
+            )
         }
         TippedFieldRow(Ditto3dStrings.brushStrength(), "Maximum opacity applied by a single stroke before overlapping dabs saturate.") {
-            DpiMatchedSlider(brush.strength, 0.05..1.0, { v -> doc.paint.updateBrush { it.copy(strength = v) } }, Modifier.weight(1f))
+            DpiPercentSlider(brush.strength, { v -> doc.paint.updateBrush { it.copy(strength = v) } }, Modifier.weight(1f), 0.05..1.0)
         }
         TippedFieldRow(Ditto3dStrings.brushFlow(), "Amount of paint deposited per stamp; lower flow builds up smoothly like an airbrush.") {
-            DpiMatchedSlider(brush.flow, 0.05..1.0, { v -> doc.paint.updateBrush { it.copy(flow = v) } }, Modifier.weight(1f))
+            DpiPercentSlider(brush.flow, { v -> doc.paint.updateBrush { it.copy(flow = v) } }, Modifier.weight(1f), 0.05..1.0)
         }
-        TippedFieldRow(Ditto3dStrings.brushFalloff(), "Hardness curve controlling how brush opacity fades from center to outer edge.") {
-            DittoDropdown(
-                selected = FalloffCurve.entries.getOrElse(brush.falloffOrdinal) { FalloffCurve.Smooth },
-                options = FalloffCurve.entries,
-                label = { it.name },
-                onSelect = { curve -> doc.paint.updateBrush { it.copy(falloffOrdinal = curve.ordinal) } },
-                modifier = Modifier.weight(1f),
-            )
+        TippedFieldRow(Ditto3dStrings.brushFalloff(), "Falloff curve and hardness (0% soft taper to 100% hard edge).") {
+            Row(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
+                DittoDropdown(
+                    selected = FalloffCurve.entries.getOrElse(brush.falloffOrdinal) { FalloffCurve.Smooth },
+                    options = FalloffCurve.entries,
+                    label = { it.name },
+                    onSelect = { curve -> doc.paint.updateBrush { it.copy(falloffOrdinal = curve.ordinal) } },
+                    modifier = Modifier.weight(1f),
+                )
+                DpiPercentSlider(
+                    value = brush.falloffHardness,
+                    onChange = { h -> doc.paint.updateBrush { it.copy(falloffHardness = h) } },
+                    modifier = Modifier.weight(0.75f),
+                )
+            }
         }
         TippedFieldRow(
             Ditto3dStrings.brushSpacing(),
-            "Gap between brush stamps as a fraction of radius. Lower values make continuous strokes smoother.",
+            "Gap between brush stamps as a percentage of radius. Lower values make continuous strokes smoother.",
         ) {
-            DpiMatchedSlider(brush.spacing, 0.03..0.60, { v -> doc.paint.updateBrush { it.copy(spacing = v) } }, Modifier.weight(1f))
+            DpiPercentSlider(brush.spacing, { v -> doc.paint.updateBrush { it.copy(spacing = v) } }, Modifier.weight(1f), 0.03..0.60)
         }
-        TippedFieldRow("Alpha", "Shape mask stamped by the brush tip (Soft, Hard, Square, Grunge, Scratches, Rivets, etc.).") {
-            DittoDropdown(
-                selected = brush.alphaPreset,
-                options = PaintAlphaPreset.entries,
-                label = { it.label },
-                onSelect = { preset -> Ditto3dSubstanceParity.applyPaintAlpha(doc, preset) },
-                modifier = Modifier.weight(1f),
-            )
+        TippedFieldRow("Alpha", "Brush tip shape mask: pick a preset or load any PNG, WebP, or TGA alpha image.") {
+            val customAlpha = brush.customAlphaName
+            Row(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
+                if (customAlpha != null) {
+                    Label(
+                        text = customAlpha,
+                        style = LocalType.current.small,
+                        color = LocalColors.current.text,
+                        modifier = Modifier.weight(1f),
+                    )
+                    IconButton(Icons.Close, "Clear custom alpha", size = 20.dp, iconSize = 10.dp) {
+                        Ditto3dImageCodec.clearCustomPaintAlpha(doc)
+                    }
+                } else {
+                    DittoDropdown(
+                        selected = brush.alphaPreset,
+                        options = PaintAlphaPreset.entries,
+                        label = { it.label },
+                        onSelect = { preset -> Ditto3dSubstanceParity.applyPaintAlpha(doc, preset) },
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+                IconButton(Icons.Directory, "Load custom PNG / WebP / TGA alpha image", size = Metrics.fieldHeight, iconSize = 12.dp) {
+                    Ditto3dImageCodec.pickAndLoadPaintAlpha(doc)
+                }
+            }
         }
-        if (brush.alphaPreset != PaintAlphaPreset.None) {
+        if (brush.alphaPreset != PaintAlphaPreset.None || brush.customAlphaName != null) {
             TippedFieldRow("Angle", "Rotation angle of the brush alpha stamp in degrees.") {
                 DpiMatchedSlider(
                     value = brush.angleDeg,
                     range = 0.0..360.0,
-                    onChange = { deg -> Ditto3dSubstanceParity.applyPaintAlpha(doc, brush.alphaPreset, deg) },
+                    onChange = { deg ->
+                        if (brush.customAlphaName != null) {
+                            Ditto3dImageCodec.reapplyCustomPaintAlphaAngle(doc, deg)
+                        } else {
+                            Ditto3dSubstanceParity.applyPaintAlpha(doc, brush.alphaPreset, deg)
+                        }
+                    },
                     modifier = Modifier.weight(1f),
                     decimals = 0,
                     suffix = "°",
@@ -757,13 +791,13 @@ private fun PaintBrushSection(doc: Ditto3dDocument) {
         }
         TippedFieldRow(
             "Lazy Mouse",
-            "Trails the brush smoothly behind your pointer to remove hand wobble on crisp lines and curves (0 = off).",
+            "Trails the brush smoothly behind your pointer to remove hand wobble on crisp lines and curves (0% = off).",
         ) {
-            DpiMatchedSlider(
+            DpiPercentSlider(
                 value = brush.lazySmoothing,
-                range = 0.0..0.90,
                 onChange = { v -> doc.paint.updateBrush { it.copy(lazySmoothing = v) } },
                 modifier = Modifier.weight(1f),
+                range = 0.0..0.90,
             )
         }
         TippedFieldRow(
@@ -833,15 +867,15 @@ private fun PaintBrushMaterialSection(doc: Ditto3dDocument) {
         )
         TippedFieldRow(
             Ditto3dStrings.channelRoughness(),
-            "Microsurface roughness painted by the brush (0 = mirror glossy, 1 = fully matte OpenPBR diffuse).",
+            "Microsurface roughness painted by the brush (0% = mirror glossy, 100% = fully matte OpenPBR diffuse).",
         ) {
-            DpiMatchedSlider(brush.roughness, 0.02..1.0, { v -> doc.paint.updateBrush { it.copy(roughness = v) } }, Modifier.weight(1f))
+            DpiPercentSlider(brush.roughness, { v -> doc.paint.updateBrush { it.copy(roughness = v) } }, Modifier.weight(1f), 0.02..1.0)
         }
         TippedFieldRow(
             Ditto3dStrings.channelMetallic(),
-            "Metallic factor painted by the brush (0 = dielectric, 1 = raw conductor metal).",
+            "Metallic factor painted by the brush (0% = dielectric, 100% = raw conductor metal).",
         ) {
-            DpiMatchedSlider(brush.metallic, 0.0..1.0, { v -> doc.paint.updateBrush { it.copy(metallic = v) } }, Modifier.weight(1f))
+            DpiPercentSlider(brush.metallic, { v -> doc.paint.updateBrush { it.copy(metallic = v) } }, Modifier.weight(1f))
         }
         TippedFieldRow(
             Ditto3dStrings.channelHeight(),
@@ -852,9 +886,9 @@ private fun PaintBrushMaterialSection(doc: Ditto3dDocument) {
         if (brush.paintOpacity) {
             TippedFieldRow(
                 Ditto3dStrings.paintOpacity(),
-                "Target surface opacity painted onto the mesh (0 = fully transparent, 1 = fully opaque).",
+                "Target surface opacity painted onto the mesh (0% = fully transparent, 100% = fully opaque).",
             ) {
-                DpiMatchedSlider(brush.opacity, 0.0..1.0, { v -> doc.paint.updateBrush { it.copy(opacity = v) } }, Modifier.weight(1f))
+                DpiPercentSlider(brush.opacity, { v -> doc.paint.updateBrush { it.copy(opacity = v) } }, Modifier.weight(1f))
             }
         }
         if (brush.paintEmissive) {

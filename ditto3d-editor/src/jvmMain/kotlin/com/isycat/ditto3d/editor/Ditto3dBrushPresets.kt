@@ -6,9 +6,6 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.hoverable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -17,12 +14,15 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshots.SnapshotStateList
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.PointerIcon
 import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.unit.dp
@@ -32,27 +32,36 @@ import com.isycat.ditto3d.core.BrushEmissionMode
 import com.isycat.ditto3d.core.BrushPreset
 import com.isycat.ditto3d.core.BrushStrokePresetParams
 import com.isycat.ditto3d.core.PaintAlphaPreset
-import com.isycat.ditto3d.core.PaintToolKind
 import com.isycat.ditto3d.core.ParticleBrushKind
 import com.isycat.ditto3d.core.defaultBrushPresets
 import com.isycat.ditto3d.i18n.Ditto3dStrings
+import com.isycat.ditto3d.viewport.ActionBarPopupMenu
 import com.isycat.ditto3d.viewport.DittoDropdown
-import com.isycat.ditto3d.viewport.FlatSegmentItem
-import com.isycat.ditto3d.viewport.FlatSegmentedRail
 import com.isycat.ditto3d.viewport.TippedFieldRow
 import com.isycat.dittomat.DittoMatRegistry
 import toolkit.ui.Icon
+import toolkit.ui.IconButton
 import toolkit.ui.Icons
 import toolkit.ui.Label
 import toolkit.ui.LocalColors
 import toolkit.ui.LocalType
+import toolkit.ui.MenuItem
+import toolkit.ui.Metrics
 import toolkit.ui.rememberHover
 import java.io.File
 import java.util.Properties
 
 private const val MAX_JITTER_ANGLE = 180.0
-private const val PRESET_CHIP_CORNER = 5
+private const val PRESET_CHIP_CORNER = 4
 private val PRESET_FILE = File(File(System.getProperty("user.home", "."), ".ditto3d"), "brushes.properties")
+
+private enum class PhysicsSimOption(val label: String, val kind: ParticleBrushKind?) {
+    Off("Off", null),
+    RainDrips("Rain Drips", ParticleBrushKind.RainDrips),
+    Leaks("Leaks", ParticleBrushKind.Leaks),
+    Dust("Dust", ParticleBrushKind.Dust),
+    Fracture("Fracture", ParticleBrushKind.Fracture),
+}
 
 /**
  * Persistent Substance-style Brush Preset store (built-in + user-saved presets with optional material links).
@@ -189,91 +198,99 @@ private fun readChannelParams(props: Properties, prefix: String): BrushChannelPr
 private inline fun <reified E : Enum<E>> enumOrDefault(raw: String?, fallback: E): E =
     raw?.let { name -> enumValues<E>().firstOrNull { it.name == name } } ?: fallback
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
-internal fun PaintBrushPresetsSection(doc: Ditto3dDocument) {
+internal fun BrushPresetShelfFieldRow(doc: Ditto3dDocument) {
     val colors = LocalColors.current
     val type = LocalType.current
-    val brush = doc.state.paintBrush
     val activePresetName = doc.activeBrushPresetName
-    val chipShape = RoundedCornerShape(PRESET_CHIP_CORNER.dp)
+    val activePreset = doc.brushPresets.presets.firstOrNull { it.name == activePresetName }
+    var menuOpen by remember { mutableStateOf(false) }
+    val hover = rememberHover()
+    val shape = RoundedCornerShape(PRESET_CHIP_CORNER.dp)
 
-    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(5.dp)) {
-        FlowRow(
-            modifier = Modifier.fillMaxWidth(),
+    TippedFieldRow(
+        "Brush Preset",
+        "Select a saved brush preset (with alpha, dynamics, and optional linked material) or save the current brush.",
+    ) {
+        Row(
+            modifier = Modifier.weight(1f),
             horizontalArrangement = Arrangement.spacedBy(4.dp),
-            verticalArrangement = Arrangement.spacedBy(4.dp),
+            verticalAlignment = Alignment.CenterVertically,
         ) {
-            for (preset in doc.brushPresets.presets) {
-                BrushPresetChip(
-                    preset = preset,
-                    selected = activePresetName == preset.name,
-                    shape = chipShape,
-                    onSelect = { applyBrushPreset(doc, preset) },
-                    onDelete = if (!preset.builtIn) {
-                        {
-                            doc.brushPresets.deletePreset(preset.name)
-                            if (doc.activeBrushPresetName == preset.name) doc.activeBrushPresetName = null
+            Box(Modifier.weight(1f)) {
+                val dotColor = when {
+                    activePreset?.emissionMode == BrushEmissionMode.Particle -> colors.warning
+                    activePreset?.materialRef != null -> colors.axisZ
+                    else -> colors.accent
+                }
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(Metrics.fieldHeight)
+                        .clip(shape)
+                        .background(if (hover.hovered || menuOpen) colors.hover else colors.field)
+                        .border(1.dp, if (menuOpen) colors.accent else colors.border, shape)
+                        .hoverable(hover.source)
+                        .clickable(hover.source, indication = null) { menuOpen = true }
+                        .pointerHoverIcon(PointerIcon.Hand)
+                        .padding(horizontal = 7.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Box(Modifier.size(6.dp).clip(CircleShape).background(dotColor))
+                    Label(
+                        text = activePresetName ?: "Custom Brush",
+                        style = type.small,
+                        color = if (activePresetName != null) colors.text else colors.textSecondary,
+                        modifier = Modifier.weight(1f),
+                    )
+                    Icon(Icons.ChevronDown, size = 10.dp, tint = colors.textMuted)
+                }
+                if (menuOpen) {
+                    val items = buildList {
+                        for (preset in doc.brushPresets.presets) {
+                            add(
+                                MenuItem(
+                                    label = preset.name,
+                                    checked = activePresetName == preset.name,
+                                ) { applyBrushPreset(doc, preset) },
+                            )
                         }
-                    } else {
-                        null
-                    },
-                )
-            }
-            val addHover = rememberHover()
-            Row(
-                modifier = Modifier
-                    .height(22.dp)
-                    .clip(chipShape)
-                    .background(if (addHover.hovered) colors.hover else colors.field)
-                    .border(1.dp, if (addHover.hovered) colors.accent else colors.border, chipShape)
-                    .hoverable(addHover.source)
-                    .clickable(addHover.source, indication = null) { doc.saveBrushDialogOpen = true }
-                    .pointerHoverIcon(PointerIcon.Hand)
-                    .padding(horizontal = 7.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(4.dp),
-            ) {
-                Icon(Icons.Plus, size = 10.dp, tint = colors.accent)
-                Label("Save", style = type.small, color = colors.text)
-            }
-        }
-        if (brush.tool == PaintToolKind.Brush) {
-            TippedFieldRow("Brush Mode", "Switch between standard surface dab painting and physics-driven particle trails.") {
-                FlatSegmentedRail(Modifier.weight(1f)) {
-                    for (mode in BrushEmissionMode.entries) {
-                        FlatSegmentItem(mode.label, brush.emissionMode == mode) {
-                            doc.paint.updateBrush { it.copy(emissionMode = mode) }
+                        if (activePreset != null && !activePreset.builtIn) {
+                            add(MenuItem.SEPARATOR)
+                            add(
+                                MenuItem(label = "Delete \"${activePreset.name}\"", icon = Icons.Trash) {
+                                    doc.brushPresets.deletePreset(activePreset.name)
+                                    doc.activeBrushPresetName = null
+                                },
+                            )
                         }
                     }
-                }
-            }
-            if (brush.emissionMode == BrushEmissionMode.Particle) {
-                TippedFieldRow(
-                    "Particle Type",
-                    "Physics emitter behavior along surface normals and gravity (Rain Drips, Leaks, Dust, Fracture).",
-                ) {
-                    DittoDropdown(
-                        selected = brush.particleKind,
-                        options = ParticleBrushKind.entries,
-                        label = ::particleKindLabel,
-                        onSelect = { kind -> doc.paint.updateBrush { it.copy(particleKind = kind) } },
-                        modifier = Modifier.weight(1f),
+                    ActionBarPopupMenu(
+                        onDismiss = { menuOpen = false },
+                        preferAbove = false,
+                        items = items,
                     )
                 }
             }
+            IconButton(
+                icon = Icons.Plus,
+                tooltip = "Save current brush as preset",
+                size = Metrics.fieldHeight,
+                iconSize = 12.dp,
+            ) { doc.saveBrushDialogOpen = true }
         }
     }
 }
 
 @Composable
-internal fun PaintBrushJitterRows(doc: Ditto3dDocument) {
+internal fun PaintBrushDynamicsRows(doc: Ditto3dDocument) {
     val brush = doc.state.paintBrush
     TippedFieldRow("Size Jitter", "Randomizes brush radius per stamp for organic variation.") {
-        DpiMatchedSlider(brush.sizeJitter, 0.0..1.0, { v -> doc.paint.updateBrush { it.copy(sizeJitter = v) } }, Modifier.weight(1f))
+        DpiPercentSlider(brush.sizeJitter, { v -> doc.paint.updateBrush { it.copy(sizeJitter = v) } }, Modifier.weight(1f))
     }
     TippedFieldRow("Flow Jitter", "Randomizes paint flow per stamp for textured build-up.") {
-        DpiMatchedSlider(brush.flowJitter, 0.0..1.0, { v -> doc.paint.updateBrush { it.copy(flowJitter = v) } }, Modifier.weight(1f))
+        DpiPercentSlider(brush.flowJitter, { v -> doc.paint.updateBrush { it.copy(flowJitter = v) } }, Modifier.weight(1f))
     }
     TippedFieldRow("Angle Jitter", "Randomizes brush alpha rotation per stamp in degrees.") {
         DpiMatchedSlider(
@@ -285,59 +302,31 @@ internal fun PaintBrushJitterRows(doc: Ditto3dDocument) {
             suffix = "°",
         )
     }
-}
-
-@Composable
-private fun BrushPresetChip(
-    preset: BrushPreset,
-    selected: Boolean,
-    shape: RoundedCornerShape,
-    onSelect: () -> Unit,
-    onDelete: (() -> Unit)?,
-) {
-    val colors = LocalColors.current
-    val type = LocalType.current
-    val hover = rememberHover()
-    val bg = when {
-        selected -> colors.selection
-        hover.hovered -> colors.hover
-        else -> colors.field
+    TippedFieldRow("Scatter", "Scatters stamps randomly around the stroke path proportional to brush radius.") {
+        DpiPercentSlider(brush.scatter, { v -> doc.paint.updateBrush { it.copy(scatter = v) } }, Modifier.weight(1f))
     }
-    val dotColor = when {
-        preset.emissionMode == BrushEmissionMode.Particle -> colors.warning
-        preset.materialRef != null -> colors.axisZ
-        else -> colors.accent
+    val curPhysics = if (brush.emissionMode == BrushEmissionMode.Particle) {
+        PhysicsSimOption.entries.firstOrNull { it.kind == brush.particleKind } ?: PhysicsSimOption.RainDrips
+    } else {
+        PhysicsSimOption.Off
     }
-    Row(
-        modifier = Modifier
-            .height(22.dp)
-            .clip(shape)
-            .background(bg)
-            .border(1.dp, if (selected) colors.accent else colors.border, shape)
-            .hoverable(hover.source)
-            .clickable(hover.source, indication = null, onClick = onSelect)
-            .pointerHoverIcon(PointerIcon.Hand)
-            .padding(start = 7.dp, end = if (onDelete != null) 4.dp else 7.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(5.dp),
+    TippedFieldRow(
+        "Physics Sim",
+        "Optional surface physics simulation (Rain Drips, Leaks, Dust, Fracture) driven by gravity and surface normals.",
     ) {
-        Box(Modifier.size(5.dp).clip(CircleShape).background(dotColor))
-        Label(preset.name, style = type.small, color = if (selected) colors.text else colors.textSecondary)
-        if (onDelete != null) {
-            val delHover = rememberHover()
-            Box(
-                modifier = Modifier
-                    .size(14.dp)
-                    .clip(CircleShape)
-                    .background(if (delHover.hovered) colors.error.copy(alpha = 0.25f) else Color.Transparent)
-                    .hoverable(delHover.source)
-                    .clickable(delHover.source, indication = null, onClick = onDelete)
-                    .pointerHoverIcon(PointerIcon.Hand),
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(Icons.Close, size = 9.dp, tint = if (delHover.hovered) colors.error else colors.textMuted)
-            }
-        }
+        DittoDropdown(
+            selected = curPhysics,
+            options = PhysicsSimOption.entries,
+            label = { it.label },
+            onSelect = { opt ->
+                if (opt.kind == null) {
+                    doc.paint.updateBrush { it.copy(emissionMode = BrushEmissionMode.Standard) }
+                } else {
+                    doc.paint.updateBrush { it.copy(emissionMode = BrushEmissionMode.Particle, particleKind = opt.kind) }
+                }
+            },
+            modifier = Modifier.weight(1f),
+        )
     }
 }
 
@@ -349,11 +338,4 @@ internal fun applyBrushPreset(doc: Ditto3dDocument, preset: BrushPreset) {
         doc.paint.loadPresetIntoBrush(DittoMatRegistry.findByName(matName))
     }
     doc.announce("Brush: ${preset.name}")
-}
-
-private fun particleKindLabel(kind: ParticleBrushKind): String = when (kind) {
-    ParticleBrushKind.RainDrips -> Ditto3dStrings.particleRain()
-    ParticleBrushKind.Leaks -> Ditto3dStrings.particleLeaks()
-    ParticleBrushKind.Dust -> Ditto3dStrings.particleDust()
-    ParticleBrushKind.Fracture -> Ditto3dStrings.particleFracture()
 }

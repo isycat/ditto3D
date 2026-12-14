@@ -67,11 +67,16 @@ internal object Ditto3dBlenderMenus {
             label = "Clean Up",
             enabled = en,
             children = listOf(
+                MenuItem("Clean Up Tool…", enabled = en) { doc.openActionTool(ActionToolKind.CleanUp) },
+                MenuItem.SEPARATOR,
                 MenuItem("Delete Loose", enabled = en) { Ditto3dBlenderDispatcher.runTopologyAction(doc, "delete-loose") },
                 MenuItem("Make Planar Faces", enabled = en) { Ditto3dBlenderDispatcher.runTopologyAction(doc, "make-planar") },
                 MenuItem("Fill Holes", enabled = en) { Ditto3dBlenderDispatcher.runTopologyAction(doc, "fill-holes") },
-                MenuItem("Merge by Distance", enabled = en) { Ditto3dBlenderDispatcher.runTopologyAction(doc, "merge-dist") },
-                MenuItem("Limited Dissolve", enabled = en) { Ditto3dBlenderDispatcher.runTopologyAction(doc, "limited-dissolve") },
+                MenuItem("Merge by Distance…", enabled = en) { doc.openActionTool(ActionToolKind.CleanUp) },
+                MenuItem("Limited Dissolve…", enabled = en) {
+                    doc.openActionTool(ActionToolKind.CleanUp)
+                    doc.activeActionTool = doc.activeActionTool?.copy(cleanLimitedDissolve = true, cleanMergeByDist = false)
+                },
             ),
         )
     }
@@ -182,8 +187,8 @@ internal object Ditto3dBlenderMenus {
             label = "Remesh & Subdivision",
             enabled = en,
             children = listOf(
-                MenuItem("Voxel Remesh", shortcut = "Ctrl+R", enabled = en) { doc.actions.applyModifier("voxel") },
-                MenuItem("Decimate", enabled = en) { doc.actions.applyModifier("decimate") },
+                MenuItem("Voxel Remesh…", enabled = en) { doc.openActionTool(ActionToolKind.VoxelRemesh) },
+                MenuItem("Decimate…", enabled = en) { doc.openActionTool(ActionToolKind.Decimate) },
                 MenuItem("Detail Flood Fill", enabled = en) { doc.actions.dyntopoFloodFill() },
                 MenuItem.SEPARATOR,
                 MenuItem("Add Multires Level", enabled = en) { Ditto3dBlenderDispatcher.runSculptMenuAction(doc, "multires-add") },
@@ -198,9 +203,9 @@ internal object Ditto3dBlenderMenus {
             label = "Deform & Filter",
             enabled = en,
             children = listOf(
-                MenuItem("Solidify", enabled = en) { doc.actions.applyModifier("solidify") },
-                MenuItem("Mirror", enabled = en) { doc.actions.applyModifier("mirror") },
-                MenuItem("Smooth", enabled = en) { doc.actions.applyModifier("smooth") },
+                MenuItem("Solidify…", enabled = en) { doc.openActionTool(ActionToolKind.Solidify) },
+                MenuItem("Mirror…", enabled = en) { doc.openActionTool(ActionToolKind.Mirror) },
+                MenuItem("Smooth…", enabled = en) { doc.openActionTool(ActionToolKind.SmoothMesh) },
                 MenuItem.SEPARATOR,
                 MenuItem("Polish Surface", enabled = en) { Ditto3dBlenderDispatcher.runSculptMenuAction(doc, "filter-smooth") },
                 MenuItem("Inflate", enabled = en) { Ditto3dBlenderDispatcher.runSculptMenuAction(doc, "filter-inflate") },

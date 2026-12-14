@@ -18,6 +18,8 @@ private const val LINE_ORIGIN_CROSS_SCALE = 0.65f
 private const val NORMAL_TICK_RATIO = 0.32f
 private const val BONE_WIDTH_RATIO = 0.11f
 private const val BONE_SHOULDER_T = 0.22f
+private const val BONE_HEAD_CROSS_SCALE = 0.55f
+private const val BONE_TAIL_CROSS_SCALE = 0.35f
 private const val MEASURE_TICK_SIZE = 0.08f
 private const val NORMAL_EPS = 1e-5f
 
@@ -90,7 +92,8 @@ internal object GpuSceneExtrasOverlayBatch {
         val c1 = shoulder + v * w
         val c2 = shoulder - u * w
         val c3 = shoulder - v * w
-        val col = if (bone.selected) floatArrayOf(1.0f, 0.72f, 0.24f, 1.0f) else floatArrayOf(0.84f, 0.88f, 1.0f, 0.90f)
+        val col = if (bone.selected) floatArrayOf(1.0f, 0.78f, 0.22f, 1.0f) else floatArrayOf(0.56f, 0.84f, 1.0f, 0.94f)
+        val jointCol = if (bone.selected) floatArrayOf(1.0f, 0.94f, 0.56f, 1.0f) else floatArrayOf(0.84f, 0.94f, 1.0f, 0.95f)
         val corners = listOf(c0, c1, c2, c3)
         for (i in 0 until 4) {
             val cur = corners[i]
@@ -99,6 +102,10 @@ internal object GpuSceneExtrasOverlayBatch {
             pushLine(out, cur, bone.tail, col)
             pushLine(out, cur, nxt, col)
         }
+        // Center bone spine + joint crosshairs at head and tail for clear 3D readability inside meshes.
+        pushLine(out, bone.head, bone.tail, jointCol)
+        appendCrosshair(out, bone.head, w * BONE_HEAD_CROSS_SCALE, jointCol)
+        appendCrosshair(out, bone.tail, w * BONE_TAIL_CROSS_SCALE, jointCol)
     }
 
     private fun appendMeasure(out: MutableList<Float>, m: MeasureOverlayData) {

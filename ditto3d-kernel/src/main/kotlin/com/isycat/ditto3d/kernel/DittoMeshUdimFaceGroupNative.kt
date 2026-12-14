@@ -205,6 +205,11 @@ class DittoMeshUdimFaceGroupNative internal constructor(private val linker: Link
         ),
     )
 
+    val dmMatStackSetBrushHardness: MethodHandle = downcall(
+        "dm_mat_stack_set_brush_hardness",
+        FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.JAVA_FLOAT),
+    )
+
     val dmMatStackSetBrushSymmetryFrame: MethodHandle = downcall(
         "dm_mat_stack_set_brush_symmetry_frame",
         FunctionDescriptor.of(
@@ -271,6 +276,41 @@ class DittoMeshUdimFaceGroupNative internal constructor(private val linker: Link
             ValueLayout.JAVA_INT,
             ValueLayout.JAVA_INT,
         ),
+    )
+
+    val dmMatStackPushUndoSnapshot: MethodHandle = downcall(
+        "dm_mat_stack_push_undo_snapshot",
+        FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS),
+    )
+
+    val dmWeightPaintDab: MethodHandle = downcall(
+        "dm_weight_paint_dab",
+        FunctionDescriptor.of(
+            ValueLayout.JAVA_INT,
+            ValueLayout.ADDRESS,
+            ValueLayout.JAVA_LONG,
+            ValueLayout.JAVA_FLOAT,
+            ValueLayout.JAVA_FLOAT,
+            ValueLayout.JAVA_FLOAT,
+            ValueLayout.JAVA_FLOAT,
+            ValueLayout.JAVA_FLOAT,
+            ValueLayout.JAVA_FLOAT,
+            ValueLayout.JAVA_SHORT,
+            ValueLayout.JAVA_INT,
+            ValueLayout.JAVA_INT,
+            ValueLayout.JAVA_INT,
+            ValueLayout.JAVA_INT,
+            ValueLayout.JAVA_FLOAT,
+            ValueLayout.JAVA_FLOAT,
+            ValueLayout.JAVA_FLOAT,
+            ValueLayout.JAVA_INT,
+            ValueLayout.JAVA_INT,
+        ),
+    )
+
+    val dmWeightPreviewToColor0: MethodHandle = downcall(
+        "dm_weight_preview_to_color0",
+        FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.JAVA_LONG, ValueLayout.JAVA_INT),
     )
 
     val dmMatStackPackDirtyPbrTiles: MethodHandle = downcall(

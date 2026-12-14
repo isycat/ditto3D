@@ -5,6 +5,7 @@ import com.isycat.ditto3d.core.ShadingMode
 import com.isycat.ditto3d.core.Vec3
 import com.isycat.ditto3d.core.facing
 import org.lwjgl.opengl.GL11.GL_BLEND
+import org.lwjgl.opengl.GL11.GL_CULL_FACE
 import org.lwjgl.opengl.GL11.GL_DEPTH_TEST
 import org.lwjgl.opengl.GL11.GL_FLOAT
 import org.lwjgl.opengl.GL11.GL_LINES
@@ -61,14 +62,19 @@ internal class GpuOverlayRenderer {
     private var lineProg: Int = 0
     private var wireProg: Int = 0
     private var pointProg: Int = 0
+    private var symPlaneProg: Int = 0
     private var lineViewProjLoc: Int = -1
     private var wireViewProjLoc: Int = -1
     private var wireCamDirLoc: Int = -1
     private var wireCullLoc: Int = -1
     private var pointViewProjLoc: Int = -1
     private var pointViewportSizeLoc: Int = -1
+    private var symPlaneViewProjLoc: Int = -1
+    private var symPlaneCamDirLoc: Int = -1
     private var lineVao: Int = 0
     private var lineVbo: Int = 0
+    private var symPlaneVao: Int = 0
+    private var symPlaneVbo: Int = 0
     private var wireVao: Int = 0
     private var wireVbo: Int = 0
     private var wireCacheKey: Long = Long.MIN_VALUE
@@ -96,18 +102,24 @@ internal class GpuOverlayRenderer {
         lineProg = GpuViewportShaders.compileProgram(GpuViewportShaders.LINE_VERT, GpuViewportShaders.LINE_FRAG)
         wireProg = GpuViewportShaders.compileProgram(GpuViewportShaders.WIRE_VERT, GpuViewportShaders.WIRE_FRAG)
         pointProg = GpuViewportShaders.compileProgram(GpuViewportShaders.POINT_VERT, GpuViewportShaders.POINT_FRAG)
+        symPlaneProg = GpuViewportShaders.compileProgram(GpuViewportShaders.SYM_PLANE_VERT, GpuViewportShaders.SYM_PLANE_FRAG)
         lineViewProjLoc = glGetUniformLocation(lineProg, "uViewProj")
         wireViewProjLoc = glGetUniformLocation(wireProg, "uViewProj")
         wireCamDirLoc = glGetUniformLocation(wireProg, "uCameraViewDir")
         wireCullLoc = glGetUniformLocation(wireProg, "uCullBackfaces")
         pointViewProjLoc = glGetUniformLocation(pointProg, "uViewProj")
         pointViewportSizeLoc = glGetUniformLocation(pointProg, "uViewportSize")
+        symPlaneViewProjLoc = glGetUniformLocation(symPlaneProg, "uViewProj")
+        symPlaneCamDirLoc = glGetUniformLocation(symPlaneProg, "uCameraViewDir")
         lineVao = glGenVertexArrays()
         lineVbo = glGenBuffers()
         configureLineVao()
         pointVao = glGenVertexArrays()
         pointVbo = glGenBuffers()
         configurePointVao(pointVao, pointVbo)
+        symPlaneVao = glGenVertexArrays()
+        symPlaneVbo = glGenBuffers()
+        configureSymPlaneVao()
     }
 
     var deferredUpload: Boolean = false
@@ -137,10 +149,17 @@ internal class GpuOverlayRenderer {
             if (req.editContext == EditContext.Vertex) {
                 drawCachedIdleVertexPoints(req.meshes, req.editContext, ctx)
             }
+            val seamEdges = GpuOverlayBatch.buildUvSeamEdges(req.meshes)
+            if (seamEdges.isNotEmpty()) {
+                glDepthRange(0.0, SEL_EDGE_DEPTH_FAR)
+                flushPrimitiveBatch(seamEdges, viewProj, depthTest = cullBackfaces, mode = GL_LINES, lineWidth = SEL_EDGE_LINE_WIDTH)
+                glDepthRange(0.0, 1.0)
+            }
             drawCachedSelectedEdges(req.meshes, viewProj, syncLock, depthTest = cullBackfaces)
             drawCachedSelectedPoints(req.meshes, ctx)
         }
-        val fg = GpuOverlayBatch.buildForeground(req.sculptCursor, req.symmetryOverlay)
+        drawSymmetryPlanes(req.symmetryOverlay, ctx)
+        val fg = GpuOverlayBatch.buildForeground(req.sculptCursor)
         if (fg.isNotEmpty()) flushPrimitiveBatch(fg, viewProj, depthTest = false, mode = GL_LINES)
         val extras = GpuSceneExtrasOverlayBatch.build(req.constructionOverlays, req.boneSegments, req.measureOverlay)
         if (extras.isNotEmpty()) flushPrimitiveBatch(extras, viewProj, depthTest = false, mode = GL_LINES)
@@ -168,6 +187,41 @@ internal class GpuOverlayRenderer {
         glEnableVertexAttribArray(ATTR_SIZE)
         glVertexAttribPointer(ATTR_SIZE, 1, GL_FLOAT, false, GpuOverlayBatch.POINT_VERTEX_BYTES, GpuOverlayBatch.POINT_SIZE_OFFSET)
         glBindVertexArray(0)
+    }
+
+    private fun configureSymPlaneVao() {
+        glBindVertexArray(symPlaneVao)
+        glBindBuffer(GL_ARRAY_BUFFER, symPlaneVbo)
+        glEnableVertexAttribArray(0)
+        glVertexAttribPointer(0, VEC3_LEN, GL_FLOAT, false, GpuSymmetryPlaneBatch.VERTEX_BYTES, 0L)
+        glEnableVertexAttribArray(1)
+        glVertexAttribPointer(1, VEC3_LEN, GL_FLOAT, false, GpuSymmetryPlaneBatch.VERTEX_BYTES, GpuSymmetryPlaneBatch.NORMAL_OFFSET)
+        glEnableVertexAttribArray(ATTR_COLOR)
+        glVertexAttribPointer(ATTR_COLOR, 2, GL_FLOAT, false, GpuSymmetryPlaneBatch.VERTEX_BYTES, GpuSymmetryPlaneBatch.UV_OFFSET)
+        glEnableVertexAttribArray(ATTR_SIZE)
+        glVertexAttribPointer(ATTR_SIZE, VEC4_LEN, GL_FLOAT, false, GpuSymmetryPlaneBatch.VERTEX_BYTES, GpuSymmetryPlaneBatch.COLOR_OFFSET)
+        glBindVertexArray(0)
+    }
+
+    private fun drawSymmetryPlanes(sym: SymmetryPlaneOverlay?, ctx: OverlayPassCtx) {
+        val verts = GpuSymmetryPlaneBatch.buildTriangles(sym)
+        val count = verts.size / GpuSymmetryPlaneBatch.VERTEX_FLOATS
+        if (count <= 0) return
+        glBindBuffer(GL_ARRAY_BUFFER, symPlaneVbo)
+        glBufferData(GL_ARRAY_BUFFER, verts, GL_DYNAMIC_DRAW)
+        glEnable(GL_DEPTH_TEST)
+        glDepthMask(false)
+        glDisable(GL_CULL_FACE)
+        glEnable(GL_BLEND)
+        glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA)
+        glUseProgram(symPlaneProg)
+        glUniformMatrix4fv(symPlaneViewProjLoc, false, ctx.viewProj)
+        glUniform3f(symPlaneCamDirLoc, ctx.cameraFacing.x, ctx.cameraFacing.y, ctx.cameraFacing.z)
+        glBindVertexArray(symPlaneVao)
+        glDrawArrays(GL_TRIANGLES, 0, count)
+        glBindVertexArray(0)
+        glDepthMask(true)
+        glDisable(GL_BLEND)
     }
 
     private fun ensureWireframeVao() {
@@ -391,12 +445,18 @@ internal class GpuOverlayRenderer {
         glDisable(GL_BLEND)
     }
 
-    private fun flushPrimitiveBatch(verts: FloatArray, viewProj: FloatArray, depthTest: Boolean, mode: Int) {
+    private fun flushPrimitiveBatch(
+        verts: FloatArray,
+        viewProj: FloatArray,
+        depthTest: Boolean,
+        mode: Int,
+        lineWidth: Float = OVERLAY_LINE_WIDTH,
+    ) {
         val count = verts.size / GpuOverlayBatch.LINE_VERTEX_FLOATS
         if (count <= 0) return
         glBindBuffer(GL_ARRAY_BUFFER, lineVbo)
         glBufferData(GL_ARRAY_BUFFER, verts, GL_DYNAMIC_DRAW)
-        drawLineVao(lineVao, count, viewProj, depthTest, mode)
+        drawLineVao(lineVao, count, viewProj, depthTest, mode, lineWidth = lineWidth)
     }
 
     private fun drawLineVao(
@@ -464,12 +524,20 @@ internal class GpuOverlayRenderer {
             selPointsVao = 0
             selPointsVbo = 0
         }
+        if (symPlaneVao != 0) {
+            glDeleteVertexArrays(symPlaneVao)
+            glDeleteBuffers(symPlaneVbo)
+            symPlaneVao = 0
+            symPlaneVbo = 0
+        }
         if (lineProg != 0) glDeleteProgram(lineProg)
         if (wireProg != 0) glDeleteProgram(wireProg)
         if (pointProg != 0) glDeleteProgram(pointProg)
+        if (symPlaneProg != 0) glDeleteProgram(symPlaneProg)
         lineProg = 0
         wireProg = 0
         pointProg = 0
+        symPlaneProg = 0
     }
 
     private companion object {

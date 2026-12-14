@@ -94,6 +94,9 @@ internal object Ditto3dRound3Actions {
                     rig.poseBoneEulerAndSkin(mid, boneIndex.toShort(), pitchDeg, yawDeg, rollDeg)
                 }
             }
+            if (skelId != null) {
+                Ditto3dRigWeightOps.refreshWorldBones(doc, skelId)
+            }
             if (skinned > 0) {
                 doc.requestRender()
             }

@@ -1,6 +1,7 @@
 package com.isycat.ditto3d.viewport
 
 import com.isycat.ditto3d.core.EditContext
+import com.isycat.ditto3d.core.SymmetryKind
 import com.isycat.ditto3d.core.Vec3
 import com.isycat.ditto3d.kernel.DittoMeshNative
 import com.isycat.ditto3d.kernel.EditOverlayView
@@ -13,16 +14,23 @@ import kotlin.math.cos
 import kotlin.math.sin
 import kotlin.math.sqrt
 
-/** Optional 3D symmetry plane indicator drawn over the viewport when symmetry is enabled. */
+/** Optional 3D symmetry plane / radial sector indicator drawn depth-tested through meshes. */
 data class SymmetryPlaneOverlay(
+    val kind: SymmetryKind = SymmetryKind.Planar,
     val mirrorX: Boolean = false,
     val mirrorY: Boolean = false,
     val mirrorZ: Boolean = false,
+    val radialCount: Int = 0,
+    val radialAxis: Int = 1,
     val origin: Vec3 = Vec3.ZERO,
     val extent: Float = 1.6f,
     val showPlane: Boolean = false,
 ) {
-    val anyActive: Boolean get() = showPlane && (mirrorX || mirrorY || mirrorZ)
+    val anyActive: Boolean
+        get() = showPlane && (
+            (kind == SymmetryKind.Planar && (mirrorX || mirrorY || mirrorZ)) ||
+                (kind == SymmetryKind.Radial && radialCount >= 2)
+            )
 }
 
 /**
@@ -71,6 +79,13 @@ internal object GpuOverlayBatch {
     private const val SELECTION_MAGENTA_R = 1.0f
     private const val SELECTION_MAGENTA_G = 0.22f
     private const val SELECTION_MAGENTA_B = 0.84f
+    private const val SEAM_RED_R = 1.0f
+    private const val SEAM_RED_G = 0.22f
+    private const val SEAM_RED_B = 0.22f
+    private const val UV_CUT_ORANGE_R = 1.0f
+    private const val UV_CUT_ORANGE_G = 0.56f
+    private const val UV_CUT_ORANGE_B = 0.22f
+    private const val UV_CUT_ALPHA = 0.92f
     private const val EDGE_KEY_SHIFT = 32
     private const val EDGE_KEY_MASK = 0xFFFFFFFFL
     private const val WIRE_DARK_SCALE = 0.5f
@@ -78,7 +93,6 @@ internal object GpuOverlayBatch {
     private const val WIRE_SHADED_UNSEL_ALPHA = 0.48f
     private const val WIRE_VOID_ALPHA = 0.86f
     private const val WIRE_UNSEL_ALPHA = 0.45f
-    private const val SYM_PLANE_ALPHA = 0.55f
     private const val MAX_IDLE_VERTEX_MARKERS = 16384
     private const val WORD_SHIFT = 6
     private const val WORD_MASK = 63
@@ -129,6 +143,8 @@ internal object GpuOverlayBatch {
         // into mid-grey highlights; bright lavender wires when viewing pure Wireframe over dark void.
         val (selWire, idleWire) = wireEdgeColors(onSolidMesh)
         val pickedEdge = selectionMagentaRgba(1f)
+        val seamEdge = Rgba(SEAM_RED_R, SEAM_RED_G, SEAM_RED_B, 1f)
+        val uvCutEdge = Rgba(UV_CUT_ORANGE_R, UV_CUT_ORANGE_G, UV_CUT_ORANGE_B, 1f)
         for (mesh in meshes) {
             val ov = mesh.overlayView ?: continue
             val rv = mesh.overlayRenderView ?: continue
@@ -143,9 +159,41 @@ internal object GpuOverlayBatch {
                 val c = pairs.get(ValueLayout.JAVA_INT, base + INT_BYTES)
                 if (a !in 0 until rv.vertexCount || c !in 0 until rv.vertexCount) continue
                 val edgeFlag = flags.get(ValueLayout.JAVA_BYTE, e.toLong()).toInt()
-                val col = if ((edgeFlag and EditOverlayView.EDGE_SELECTED_BIT) != 0) pickedEdge else baseCol
+                val col = when {
+                    (edgeFlag and EditOverlayView.EDGE_SELECTED_BIT) != 0 -> pickedEdge
+                    (edgeFlag and EditOverlayView.EDGE_SEAM_BIT) != 0 -> seamEdge
+                    (edgeFlag and EditOverlayView.EDGE_UV_CUT_BIT) != 0 -> uvCutEdge
+                    else -> baseCol
+                }
                 pushWireVertex(out, readPos(vSeg, a, stride), readOctNormal(vSeg, a, stride), col)
                 pushWireVertex(out, readPos(vSeg, c, stride), readOctNormal(vSeg, c, stride), col)
+            }
+        }
+        return out.toArray()
+    }
+
+    /** Builds bright 3D UV seam & active UV-cut boundary edges rendered clearly on top of meshes. */
+    fun buildUvSeamEdges(meshes: List<RenderMeshInput>): FloatArray {
+        val out = FloatBatch(256)
+        val seamCol = Rgba(SEAM_RED_R, SEAM_RED_G, SEAM_RED_B, 1f)
+        val cutCol = Rgba(UV_CUT_ORANGE_R, UV_CUT_ORANGE_G, UV_CUT_ORANGE_B, UV_CUT_ALPHA)
+        for (mesh in meshes) {
+            val ov = mesh.overlayView ?: continue
+            val rv = mesh.overlayRenderView ?: continue
+            val stride = DittoMeshNative.MOONSHINE_VERTEX_BYTES
+            val vSeg = rv.moonshineVertices
+            val pairs = ov.edges.edgePairs
+            val flags = ov.edges.edgeFlags
+            for (e in 0 until ov.edges.edgeCount) {
+                val edgeFlag = flags.get(ValueLayout.JAVA_BYTE, e.toLong()).toInt()
+                val isSeam = (edgeFlag and EditOverlayView.EDGE_SEAM_BIT) != 0
+                val isCut = (edgeFlag and EditOverlayView.EDGE_UV_CUT_BIT) != 0
+                if (!isSeam && !isCut) continue
+                val base = e.toLong() * EDGE_PAIR_BYTES
+                val a = pairs.get(ValueLayout.JAVA_INT, base)
+                val c = pairs.get(ValueLayout.JAVA_INT, base + INT_BYTES)
+                if (a !in 0 until rv.vertexCount || c !in 0 until rv.vertexCount) continue
+                pushLine(out, readPos(vSeg, a, stride), readPos(vSeg, c, stride), if (isSeam) seamCol else cutCol)
             }
         }
         return out.toArray()
@@ -345,44 +393,11 @@ internal object GpuOverlayBatch {
         counts[key] = (counts[key] ?: 0) + 1
     }
 
-    fun buildForeground(cursor: SculptCursorState?, symmetry: SymmetryPlaneOverlay? = null): FloatArray {
-        val hasSym = symmetry != null && symmetry.anyActive
-        if (cursor == null && !hasSym) return FloatArray(0)
+    fun buildForeground(cursor: SculptCursorState?): FloatArray {
+        if (cursor == null) return FloatArray(0)
         val out = FloatBatch(1024)
-        if (hasSym) appendSymmetryPlanes(symmetry, out)
-        if (cursor != null) appendSculptCursor(cursor, out)
+        appendSculptCursor(cursor, out)
         return out.toArray()
-    }
-
-    private fun appendSymmetryPlanes(sym: SymmetryPlaneOverlay, out: FloatBatch) {
-        val c = Ditto3dTheme.colors
-        val o = sym.origin
-        val e = sym.extent
-        if (sym.mirrorX) {
-            val col = Rgba(c.axisX.red, c.axisX.green, c.axisX.blue, SYM_PLANE_ALPHA)
-            appendPlaneFrame(out, o, Vec3.UNIT_Y * e, Vec3.UNIT_Z * e, col)
-        }
-        if (sym.mirrorY) {
-            val col = Rgba(c.axisY.red, c.axisY.green, c.axisY.blue, SYM_PLANE_ALPHA)
-            appendPlaneFrame(out, o, Vec3.UNIT_X * e, Vec3.UNIT_Z * e, col)
-        }
-        if (sym.mirrorZ) {
-            val col = Rgba(c.axisZ.red, c.axisZ.green, c.axisZ.blue, SYM_PLANE_ALPHA)
-            appendPlaneFrame(out, o, Vec3.UNIT_X * e, Vec3.UNIT_Y * e, col)
-        }
-    }
-
-    private fun appendPlaneFrame(out: FloatBatch, o: Vec3, u: Vec3, v: Vec3, col: Rgba) {
-        val p0 = o - u - v
-        val p1 = o + u - v
-        val p2 = o + u + v
-        val p3 = o - u + v
-        pushLine(out, p0, p1, col)
-        pushLine(out, p1, p2, col)
-        pushLine(out, p2, p3, col)
-        pushLine(out, p3, p0, col)
-        pushLine(out, o - u, o + u, col)
-        pushLine(out, o - v, o + v, col)
     }
 
     private fun readPos(vSeg: MemorySegment, idx: Int, stride: Long): Vec3 {

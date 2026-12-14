@@ -41,6 +41,7 @@ import com.isycat.ditto3d.core.LengthUnit
 import com.isycat.ditto3d.core.NormalMapFormat
 import com.isycat.ditto3d.core.NormalMixingMode
 import com.isycat.ditto3d.viewport.DittoDropdown
+import com.isycat.ditto3d.viewport.DittoPillSegmented
 import com.isycat.ditto3d.viewport.HintedScrollColumn
 import com.isycat.ditto3d.viewport.TippedFieldRow
 import com.isycat.ditto3d.viewport.trackFocusedInput
@@ -190,15 +191,14 @@ private fun ProjectSettingsDialog(doc: Ditto3dDocument, dialogState: ProjectSett
 private fun ProjectGeneralSection(doc: Ditto3dDocument) {
     val ps = doc.state.projectSettings
     val brush = doc.state.paintBrush
+    val unitOptions: List<LengthUnit?> = listOf(null) + LengthUnit.METRIC_OPTIONS
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        TippedFieldRow("Display Units", "Measurement units shown for dimensions, distances, and grid scale.") {
-            DittoDropdown(
-                selected = doc.state.viewportPrefs.lengthUnit,
-                options = LengthUnit.entries,
-                label = { "${it.name} (${it.suffix})" },
-                onSelect = { unit ->
-                    doc.state = doc.state.copy(viewportPrefs = doc.state.viewportPrefs.copy(lengthUnit = unit))
-                },
+        TippedFieldRow("Document Units", "Per-document display unit override (Default inherits your app Preferences unit).") {
+            DittoPillSegmented(
+                selected = ps.lengthUnitOverride,
+                options = unitOptions,
+                label = { it?.suffix ?: "Default" },
+                onSelect = { unit -> doc.updateProjectSettings { it.copy(lengthUnitOverride = unit) } },
                 modifier = Modifier.weight(1f),
             )
         }

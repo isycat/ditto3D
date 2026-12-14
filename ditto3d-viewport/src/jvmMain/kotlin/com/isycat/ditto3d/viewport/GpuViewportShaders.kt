@@ -459,6 +459,8 @@ internal object GpuViewportShaders {
     val WIRE_FRAG: String get() = GpuOverlayShaderSources.WIRE_FRAG
     val POINT_VERT: String get() = GpuOverlayShaderSources.POINT_VERT
     val POINT_FRAG: String get() = GpuOverlayShaderSources.POINT_FRAG
+    val SYM_PLANE_VERT: String get() = GpuOverlayShaderSources.SYM_PLANE_VERT
+    val SYM_PLANE_FRAG: String get() = GpuOverlayShaderSources.SYM_PLANE_FRAG
 }
 
 private object GpuOverlayShaderSources {
@@ -693,6 +695,50 @@ private object GpuOverlayShaderSources {
             float border = smoothstep(0.60, 0.88, r);
             vec3 rgb = mix(vColor.rgb, vColor.rgb * 0.25, border * 0.65);
             fragColor = vec4(rgb, vColor.a * edge);
+        }
+    """
+
+    // Depth-tested soft-edged translucent mirror-glass symmetry plane shader that cuts cleanly through 3D meshes.
+    const val SYM_PLANE_VERT: String = """
+        #version 330 core
+        layout(location = 0) in vec3 aPos;
+        layout(location = 1) in vec3 aNormal;
+        layout(location = 2) in vec2 aPlaneUv;
+        layout(location = 3) in vec4 aColor;
+        uniform mat4 uViewProj;
+        out vec3 vNormal;
+        out vec2 vPlaneUv;
+        out vec4 vColor;
+        void main() {
+            vNormal = aNormal;
+            vPlaneUv = aPlaneUv;
+            vColor = aColor;
+            vec4 clip = uViewProj * vec4(aPos, 1.0);
+            clip.y = -clip.y;
+            gl_Position = clip;
+        }
+    """
+
+    const val SYM_PLANE_FRAG: String = """
+        #version 330 core
+        in vec3 vNormal;
+        in vec2 vPlaneUv;
+        in vec4 vColor;
+        uniform vec3 uCameraViewDir;
+        out vec4 fragColor;
+        void main() {
+            float r = length(vPlaneUv);
+            float edgeFade = smoothstep(1.0, 0.28, r);
+            if (edgeFade < 0.004) discard;
+            float ndv = abs(dot(normalize(vNormal), normalize(uCameraViewDir)));
+            float fresnel = pow(1.0 - clamp(ndv, 0.0, 1.0), 2.1);
+            float bandA = smoothstep(0.62, 0.96, sin((vPlaneUv.x * 2.2 + vPlaneUv.y * 1.7) * 3.14159) * 0.5 + 0.5);
+            float bandB = smoothstep(0.84, 0.99, sin((vPlaneUv.x * 4.8 + vPlaneUv.y * 3.6 + 0.7) * 3.14159) * 0.5 + 0.5);
+            float sheen = bandA * 0.18 + bandB * 0.20;
+            float spine = exp(-min(abs(vPlaneUv.x), abs(vPlaneUv.y)) * 22.0) * 0.12;
+            vec3 mirrorTint = mix(vColor.rgb, vec3(0.90, 0.95, 1.0), clamp(fresnel * 0.55 + sheen * 0.95, 0.0, 0.85));
+            float alpha = (vColor.a + fresnel * 0.14 + sheen * 0.18 + spine) * edgeFade;
+            fragColor = vec4(mirrorTint, clamp(alpha, 0.0, 0.55));
         }
     """
 }

@@ -104,6 +104,7 @@ data class ProjectSettingsState(
     val channels: List<ChannelSettings> = defaultProjectChannels(),
     val normalMapFormat: NormalMapFormat = NormalMapFormat.OpenGl,
     val normalMixing: NormalMixingMode = NormalMixingMode.Combine,
+    val lengthUnitOverride: LengthUnit? = null,
 ) {
     fun customChannels(): List<ChannelSettings> = channels.filterNot { it.builtIn }
 

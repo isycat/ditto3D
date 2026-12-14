@@ -85,6 +85,14 @@ internal fun addPrimitivesSubmenu(doc: Ditto3dDocument): MenuItem = MenuItem(
         MenuItem(Ditto3dDocument.stripMnemonic(Ditto3dStrings.actionAddTorus())) { doc.actions.addPrimitive("torus") },
         MenuItem(Ditto3dDocument.stripMnemonic(Ditto3dStrings.actionAddSculptGrid())) { doc.actions.addPrimitive("grid") },
         MenuItem.SEPARATOR,
+        MenuItem(
+            label = "Procedural",
+            children = listOf(
+                MenuItem(Ditto3dStrings.nodeNoiseSphere()) { doc.studio.evaluateNodePreset("noise") },
+                MenuItem(Ditto3dStrings.nodeHelixPipe()) { doc.studio.evaluateNodePreset("helix") },
+                MenuItem(Ditto3dStrings.nodeScatterCubes()) { doc.studio.evaluateNodePreset("scatter") },
+            ),
+        ),
         Ditto3dConstructionOps.constructionAddSubmenu(doc),
         MenuItem("Group (Folder)") { Ditto3dHierarchyOps.addEmptyGroup(doc) },
         MenuItem("Skeleton (Armature)") { Ditto3dHierarchyOps.addSkeletonObject(doc) },

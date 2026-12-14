@@ -16,6 +16,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
@@ -70,6 +71,8 @@ fun FlatModeTab(label: String, selected: Boolean, onClick: () -> Unit, modifier:
             .padding(horizontal = 12.dp),
         contentAlignment = Alignment.Center,
     ) {
+        // Reserve the bold selected width invisibly so switching modes never jiggles tab positions.
+        Label(label, style = type.heading, color = fg, modifier = Modifier.alpha(0f))
         Label(label, style = if (selected) type.heading else type.body, color = fg)
     }
 }

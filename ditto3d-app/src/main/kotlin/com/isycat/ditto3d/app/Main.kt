@@ -212,6 +212,7 @@ private fun launchDesktopApp(cli: HeadlessCliOptions) {
             ).also { docs ->
                 Ditto3dHostHooks.onNewScene = { docs.newDocument() }
                 Ditto3dHostHooks.onPickImportFile = ::pickImportMeshFile
+                Ditto3dHostHooks.onPickImageFile = ::pickImageFile
                 DittoMatHostHooks.onOpenDocument = { matDoc -> docs.show(matDoc) }
                 initialFile?.let { docs.open(it.filePath) }
             }
@@ -280,13 +281,18 @@ private fun showOpeningSplash(): OpeningCard {
 }
 
 private val IMPORT_EXTENSIONS = setOf("ditto3d", "glb", "gltf", "usd", "usda", "fbx", "obj", "3mf", "stl")
+private val IMAGE_EXTENSIONS = setOf("png", "webp", "tga", "jpg", "jpeg", "bmp")
 
-private fun pickImportMeshFile(): toolkit.files.FilePath? {
-    val dialog = FileDialog(null as Frame?, "Import 3D Mesh", FileDialog.LOAD)
-    dialog.file = "*.ditto3d;*.glb;*.gltf;*.usd;*.usda;*.fbx;*.obj;*.3mf;*.stl"
+private fun pickImportMeshFile(): toolkit.files.FilePath? = pickFileWithExtensions("Import 3D Mesh", IMPORT_EXTENSIONS)
+
+private fun pickImageFile(): toolkit.files.FilePath? = pickFileWithExtensions("Load Image (PNG, WebP, TGA)", IMAGE_EXTENSIONS)
+
+private fun pickFileWithExtensions(title: String, extensions: Set<String>): toolkit.files.FilePath? {
+    val dialog = FileDialog(null as Frame?, title, FileDialog.LOAD)
+    dialog.file = extensions.joinToString(";") { "*.$it" }
     dialog.setFilenameFilter { _, name ->
         val ext = name.substringAfterLast('.', "").lowercase()
-        ext in IMPORT_EXTENSIONS
+        ext in extensions
     }
     dialog.isVisible = true
     val dir = dialog.directory ?: return null

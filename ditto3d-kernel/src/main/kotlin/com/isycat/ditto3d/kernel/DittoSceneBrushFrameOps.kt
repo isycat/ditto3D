@@ -30,6 +30,12 @@ fun DittoSceneMaterialStack.setBrushFrontFace(enabled: Boolean, nx: Float, ny: F
     ) as Int
     ) != 0
 
+fun DittoSceneMaterialStack.setBrushHardness(hardness: Float): Boolean =
+    (scene.native.udimFaceGroup.dmMatStackSetBrushHardness.invokeExact(stackPtr, hardness.coerceIn(0f, 1f)) as Int) != 0
+
+fun DittoSceneMaterialStack.pushUndoSnapshot(): Boolean =
+    (scene.native.udimFaceGroup.dmMatStackPushUndoSnapshot.invokeExact(stackPtr) as Int) != 0
+
 fun DittoSceneMaterialStack.setBrushSymmetryFrame(
     originX: Float,
     originY: Float,

@@ -10,10 +10,12 @@ import kotlin.math.exp
 private const val RADIUS_EXP_PER_PX = 0.0055f
 private const val LINEAR_PER_PX = 0.0035f
 private const val SPACING_PER_PX = 0.0018f
-private const val MIN_SCULPT_R = 0.05f
+private const val MIN_SCULPT_R = 0.002f
 private const val MAX_SCULPT_R = 3.0f
-private const val MIN_PAINT_R = 0.03f
+private const val MIN_PAINT_R = 0.002f
 private const val MAX_PAINT_R = 2.5f
+private const val FINE_RADIUS_THRESHOLD = 0.05f
+private const val FINE_RADIUS_DECIMALS = 3
 private const val MIN_STRENGTH = 0.05f
 private const val MIN_SPACING = 0.04f
 private const val MAX_SPACING = 0.60f
@@ -121,7 +123,8 @@ internal object Ditto3dBrushGesture {
     }
 
     private fun formatHud(radius: Float, strength: Float, flow: Float?): String {
-        val rStr = NumberFormatter.decimal(radius.toDouble(), 2)
+        val decimals = if (radius < FINE_RADIUS_THRESHOLD) FINE_RADIUS_DECIMALS else 2
+        val rStr = NumberFormatter.decimal(radius.toDouble(), decimals)
         val sStr = NumberFormatter.decimal(strength.toDouble(), 2)
         return if (flow != null) {
             "Radius $rStr · Strength $sStr · Flow ${NumberFormatter.decimal(flow.toDouble(), 2)}"
