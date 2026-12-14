@@ -6,7 +6,7 @@ expect val verticalResizeCursor: PointerIcon
 
 internal expect val horizontalResizeCursor: PointerIcon
 
-internal expect fun formatFixed(value: Float, decimals: Int): String
+expect fun formatFixed(value: Float, decimals: Int): String
 
 internal expect fun motionTimeNanos(): Long
 internal expect fun platformWindowFocused(): Boolean

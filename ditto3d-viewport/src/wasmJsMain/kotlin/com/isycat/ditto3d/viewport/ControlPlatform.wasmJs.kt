@@ -8,7 +8,7 @@ actual val verticalResizeCursor = PointerIcon.Hand
 
 internal actual val horizontalResizeCursor = PointerIcon.Hand
 
-internal actual fun formatFixed(value: Float, decimals: Int): String = js("value.toFixed(decimals)")
+actual fun formatFixed(value: Float, decimals: Int): String = js("value.toFixed(decimals)")
 
 private const val NANOS_PER_MILLISECOND = 1_000_000
 

@@ -44,6 +44,7 @@ import com.isycat.ditto3d.viewport.DittoSettingRow
 import com.isycat.ditto3d.viewport.DittoSwitch
 import com.isycat.ditto3d.viewport.HintedScrollColumn
 import com.isycat.ditto3d.viewport.canvasPointerDrag
+import com.isycat.ditto3d.viewport.formatFixed
 import toolkit.appshell.PreferencesPage
 import toolkit.ui.Icons
 import toolkit.ui.Label
@@ -154,7 +155,7 @@ private fun MouseBrushGestureSection(
                 value = gesture.sensitivity,
                 range = 0.25f..3.0f,
                 onChange = { v -> update { it.copy(sensitivity = v) } },
-                formatValue = { v -> "${"%.2f".format(java.util.Locale.US, v)}x" },
+                formatValue = { v -> "${formatFixed(v, 2)}x" },
             )
         }
     }
@@ -366,7 +367,7 @@ private fun LivePenTestPad(prefs: PenTabletPreferences) {
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         Label(Ditto3dStrings.prefPenTestPad(), style = type.heading, color = colors.text, modifier = Modifier.weight(1f))
         Label(
-            text = "$pPct%  ·  R $rPct%  ·  S $sPct%${if (lastStylus) " (Stylus)" else ""}",
+            text = "$pPct%  Â·  R $rPct%  Â·  S $sPct%${if (lastStylus) " (Stylus)" else ""}",
             style = type.small,
             color = colors.textMuted,
         )
