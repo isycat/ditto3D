@@ -24,7 +24,9 @@ internal object HidMotion {
         stopping = true
     }
 
-    fun started(): MotionInput = MotionInput().also { input ->
+    fun started(): MotionInput = MotionInput().also(::start)
+
+    fun start(input: MotionInput) {
         stopping = false
         thread(isDaemon = true, name = "ditto3d-spacemouse", priority = Thread.MAX_PRIORITY) {
             runCatching { readLoop(input) }.onFailure { err ->

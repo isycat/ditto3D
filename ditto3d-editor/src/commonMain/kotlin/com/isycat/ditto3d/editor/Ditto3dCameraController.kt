@@ -221,4 +221,4 @@ private fun closestPointOnBoundsToRay(bounds: BoundingBox, ray: Ray3): Vec3 {
     )
 }
 
-private fun Ray3.toQuery(): RayQuery = RayQuery(origin.x, origin.y, origin.z, direction.x, direction.y, direction.z)
+internal fun Ray3.toQuery(): RayQuery = RayQuery(origin.x, origin.y, origin.z, direction.x, direction.y, direction.z)

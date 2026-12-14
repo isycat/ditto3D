@@ -6,7 +6,7 @@ import java.util.Locale
 
 actual val verticalResizeCursor = PointerIcon(Cursor.getPredefinedCursor(Cursor.N_RESIZE_CURSOR))
 
-internal actual val horizontalResizeCursor = PointerIcon(Cursor.getPredefinedCursor(Cursor.E_RESIZE_CURSOR))
+actual val horizontalResizeCursor = PointerIcon(Cursor.getPredefinedCursor(Cursor.E_RESIZE_CURSOR))
 
 actual fun formatFixed(value: Float, decimals: Int): String = "%.${decimals}f".format(Locale.US, value)
 

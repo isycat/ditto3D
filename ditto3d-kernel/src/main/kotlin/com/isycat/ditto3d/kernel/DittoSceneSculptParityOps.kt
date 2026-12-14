@@ -18,17 +18,6 @@ fun DittoSceneSculpt.bakeAllSculptLayers(meshId: Long): Boolean =
 fun DittoSceneSculpt.maskByFaceSet(meshId: Long, faceSetId: Int, value: Float = 1f): Int =
     scene.native.parity.dmSculptMaskByFaceSet.invokeExact(scene.scenePtr, meshId, faceSetId, value) as Int
 
-data class TopologyRakeParams(
-    val cx: Float,
-    val cy: Float,
-    val cz: Float,
-    val dx: Float,
-    val dy: Float,
-    val dz: Float,
-    val radius: Float,
-    val strength: Float,
-)
-
 fun DittoSceneSculpt.topologyRake(meshId: Long, p: TopologyRakeParams): Int = scene.native.parity.dmSculptTopologyRake.invokeExact(
     scene.scenePtr,
     meshId,

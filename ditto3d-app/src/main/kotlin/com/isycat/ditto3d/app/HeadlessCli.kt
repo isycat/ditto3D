@@ -51,6 +51,7 @@ import javax.swing.SwingUtilities
 data class HeadlessCliOptions(
     val smoke: Boolean = false,
     val offScreen: Boolean = false,
+    val timed: Boolean = false,
     val newScene: Boolean = false,
     val openMaterial: Boolean = false,
     val sculptDemo: Boolean = false,
@@ -82,6 +83,7 @@ data class HeadlessCliOptions(
 private class OptionsBuilder {
     private var smoke = false
     private var offScreen = false
+    private var timed = false
     private var newScene = false
     private var openMaterial = false
     private var sculptDemo = false
@@ -108,6 +110,10 @@ private class OptionsBuilder {
         "--sculpt-demo" -> true.also { sculptDemo = true }
         "--off-screen" -> true.also {
             offScreen = true
+            forward += arg
+        }
+        "--timed" -> true.also {
+            timed = true
             forward += arg
         }
         else -> false
@@ -174,6 +180,7 @@ private class OptionsBuilder {
     fun build(): HeadlessCliOptions = HeadlessCliOptions(
         smoke = smoke,
         offScreen = offScreen,
+        timed = timed,
         newScene = newScene,
         openMaterial = openMaterial,
         sculptDemo = sculptDemo,
@@ -214,7 +221,7 @@ object HeadlessCli {
     private const val NANOS_PER_MS = 1_000_000.0
 
     fun runSmoke(): String {
-        val extensions = ServiceLoader.load(EditorExtension::class.java).toList()
+        val extensions = ditto3dEditors(ServiceLoader.load(EditorExtension::class.java))
         check(extensions.any { it.id == "com.isycat.ditto3d" }) {
             "Ditto3dExtension not registered in META-INF/services"
         }
@@ -320,7 +327,7 @@ object HeadlessCli {
     }
 
     private fun createCaptureDocuments(program: com.isycat.editormodule.host.EditorProgram, options: HeadlessCliOptions): HostDocuments {
-        val extensions = HostExtensions.of(ServiceLoader.load(EditorExtension::class.java).toList())
+        val extensions = HostExtensions.of(ditto3dEditors(ServiceLoader.load(EditorExtension::class.java)))
         val settings = HostSettings(null, Command.STANDARD + Command.LEFT_PANELS, program.keyScopes, program.mainView)
         val initialFile = options.openFile?.toAbsolutePath()?.normalize()
         var docsRef: HostDocuments? = null

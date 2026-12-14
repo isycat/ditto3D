@@ -1,0 +1,165 @@
+package com.isycat.ditto3d.editor
+
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import com.isycat.ditto3d.core.Ditto3dKeys
+import com.isycat.ditto3d.core.EditContext
+import com.isycat.ditto3d.core.GizmoMode
+import com.isycat.ditto3d.core.MacroMode
+import com.isycat.ditto3d.core.ModelToolMode
+import com.isycat.ditto3d.core.ViewPreset
+import com.isycat.ditto3d.i18n.Ditto3dStrings
+import com.isycat.ditto3d.viewport.Ditto3dTheme
+import com.isycat.ditto3d.viewport.SculptCursorState
+import com.isycat.editormodule.Command
+import com.isycat.editormodule.extension.DocumentContext
+import toolkit.appshell.keys.KeyAction
+import toolkit.files.FilePath
+import toolkit.ui.Icons
+import toolkit.ui.MenuItem
+
+class Ditto3dDocument(context: DocumentContext, initialFile: FilePath, isUntitled: Boolean, titleOverride: String? = null) :
+    SceneEditorDocument(context, initialFile, isUntitled, titleOverride) {
+    internal val platform = SceneRuntime(this)
+    internal val interaction = Ditto3dInteractionController(this)
+    internal val paint = Ditto3dPaintController(this)
+    val actions = Ditto3dDocumentActions(this)
+    val studio = Ditto3dStudioActions(this)
+    val hasRenderedFrame get() = platform.hasRenderedFrame
+    override val viewportPresentation get() = platform.viewportPresentation
+    override val primitives get() = platform.primitives
+    override val projectLayers: Ditto3dPaintController get() = paint
+    override val sceneFiles get() = platform.sceneFiles
+    override val raycaster get() = platform.raycaster
+    override val meshExporter get() = platform.meshExporter
+    override suspend fun exportProject() = platform.exportProject()
+    override suspend fun readUvPreview(meshId: Long) = platform.readUvPreview(meshId)
+    override fun requestFastRender() = platform.requestFastRender()
+    override fun requestRender() = platform.requestRender()
+    override fun clearHoverCursor() = interaction.clearHoverCursor()
+    override fun updateBrushCursor(cursor: SculptCursorState?) = platform.updateBrushCursor(cursor)
+    override fun syncPaintLayers() = paint.syncActiveMeshLayers()
+    override fun close() = platform.close()
+
+    var sculptLayers: List<SculptLayerItem> by mutableStateOf(emptyList())
+        internal set
+
+    internal val brushPresets: Ditto3dBrushPresetStore = Ditto3dBrushPresetStore
+    internal var projectSettingsDialog: ProjectSettingsDialogState? by mutableStateOf(null)
+    internal var addChannelDialogOpen: Boolean by mutableStateOf(false)
+    internal var pendingDeleteChannel: String? by mutableStateOf(null)
+    internal var saveBrushDialogOpen: Boolean by mutableStateOf(false)
+    override fun commands(): List<MenuItem> = listOf(
+        MenuItem(
+            label = Ditto3dStrings.actionMenuAdd(),
+            icon = Icons.Plus,
+            children = (addPrimitivesSubmenu(this).children.orEmpty()) + listOf(
+                MenuItem.SEPARATOR,
+                MenuItem(Ditto3dStrings.actionImportMeshFile(), icon = Icons.Directory) { importMeshFile() },
+            ),
+        ),
+        Ditto3dBlenderMenus.selectSubmenu(this),
+        Ditto3dBooleanMenuOps.booleanMenu(this),
+        MenuItem(
+            label = Ditto3dStrings.actionMenuMesh(),
+            icon = Icons.Tools,
+            children = listOf(
+                MenuItem(Ditto3dStrings.actionExtrude(), shortcut = shortcutHint(Ditto3dKeys.extrude)) { actions.extrudeActive() },
+                MenuItem(Ditto3dStrings.actionInset(), shortcut = shortcutHint(Ditto3dKeys.inset)) { actions.insetActive() },
+                MenuItem(Ditto3dStrings.actionBevel(), shortcut = shortcutHint(Ditto3dKeys.bevel)) { actions.bevelActive() },
+                MenuItem(stripMnemonic(Ditto3dStrings.actionSubdivide()), shortcut = shortcutHint(Ditto3dKeys.subdivide)) {
+                    actions.subdivideActive()
+                },
+                MenuItem(Ditto3dStrings.actionSmoothSubdivide()) { actions.smoothSubdivideActive() },
+                MenuItem(Ditto3dStrings.actionTrisToQuads(), shortcut = "Alt+J") {
+                    Ditto3dBlenderDispatcher.runTopologyAction(this, "tris-to-quads")
+                },
+                MenuItem.SEPARATOR,
+                Ditto3dBlenderMenus.normalsSubmenu(this),
+                Ditto3dBlenderMenus.shadingSubmenu(this),
+                Ditto3dBlenderMenus.vertexSubmenu(this),
+                Ditto3dBlenderMenus.edgeSubmenu(this),
+                Ditto3dBlenderMenus.faceSubmenu(this),
+                Ditto3dBlenderMenus.cleanUpSubmenu(this),
+                Ditto3dBlenderMenus.meshExtraSubmenu(this),
+                MenuItem.SEPARATOR,
+                Ditto3dBlenderMenus.remeshSubmenu(this),
+                Ditto3dBlenderMenus.deformSubmenu(this),
+            ),
+        ),
+        Ditto3dModeMenus.uvMenu(this),
+        MenuItem(
+            label = Ditto3dStrings.macroRig(),
+            icon = Icons.Animation,
+            children = Ditto3dModeMenus.rigMenus(this),
+        ),
+    ) + documentUtilityMenuItems(this)
+
+    override fun perform(command: Command): Boolean = when (command) {
+        Command.COPY -> true.also { actions.copyActive() }
+        Command.PASTE -> true.also { actions.pasteClipboard() }
+        Command.DUPLICATE -> true.also { actions.duplicateActive() }
+        Command.DELETE -> true.also { actions.deleteInContext() }
+        Command.FRAME -> true.also { view.frameSelection() }
+        Command.SELECT_ALL -> true.also { actions.selectAllInContext() }
+        else -> false
+    }
+
+    override val keyActions: List<KeyAction>
+        get() = listOf(
+            KeyAction(Ditto3dKeys.toggleEditSculpt) { studio.toggleEditSculptMode() },
+            KeyAction(Ditto3dKeys.toolMove) { view.setGizmoMode(GizmoMode.Move) },
+            KeyAction(Ditto3dKeys.toolRotate) { view.setGizmoMode(GizmoMode.Rotate) },
+            KeyAction(Ditto3dKeys.toolScale) { view.setGizmoMode(GizmoMode.Scale) },
+            KeyAction(Ditto3dKeys.sculptToggle) {
+                if (state.macroMode == MacroMode.Model && state.toolMode == ModelToolMode.Paint) {
+                    paint.updateBrush { it.copy(tool = com.isycat.ditto3d.core.PaintToolKind.Brush) }
+                } else {
+                    studio.setToolMode(ModelToolMode.Sculpt)
+                }
+            },
+            KeyAction(Ditto3dKeys.paintToggle) { studio.setToolMode(ModelToolMode.Paint) },
+            KeyAction(Ditto3dKeys.extrude) {
+                if (state.macroMode == MacroMode.Model && state.toolMode == ModelToolMode.Paint) {
+                    paint.updateBrush { it.copy(tool = com.isycat.ditto3d.core.PaintToolKind.Eraser) }
+                } else {
+                    actions.extrudeActive()
+                }
+            },
+            KeyAction(Ditto3dKeys.inset) { actions.insetActive() },
+            KeyAction(Ditto3dKeys.bevel) { actions.bevelActive() },
+            KeyAction(Ditto3dKeys.dissolve) { actions.dissolveActive() },
+            KeyAction(Ditto3dKeys.selectInvert) { actions.invertSelection() },
+            KeyAction(Ditto3dKeys.domainObject) { view.setEditContext(EditContext.Object) },
+            KeyAction(Ditto3dKeys.domainVertex) { view.setEditContext(EditContext.Vertex) },
+            KeyAction(Ditto3dKeys.domainEdge) { view.setEditContext(EditContext.Edge) },
+            KeyAction(Ditto3dKeys.domainFace) { view.setEditContext(EditContext.Face) },
+            KeyAction(Ditto3dKeys.subdivide) { actions.subdivideActive() },
+            KeyAction(Ditto3dKeys.smoothSubdivide) { actions.smoothSubdivideActive() },
+            KeyAction(Ditto3dKeys.frameSelection) { view.frameSelection() },
+            KeyAction(Ditto3dKeys.toggleWireframe) { view.toggleWireframeOverlay() },
+            KeyAction(Ditto3dKeys.toggleXRay) { view.toggleXRay() },
+            KeyAction(Ditto3dKeys.viewFront) { view.snapCamera(ViewPreset.Front) },
+            KeyAction(Ditto3dKeys.viewRight) { view.snapCamera(ViewPreset.Right) },
+            KeyAction(Ditto3dKeys.viewTop) { view.snapCamera(ViewPreset.Top) },
+            KeyAction(Ditto3dKeys.toggleProjection) { view.toggleProjection() },
+            KeyAction(Ditto3dKeys.selectionBack) { navigation.back() },
+            KeyAction(Ditto3dKeys.selectionForward) { navigation.forward() },
+        )
+
+    @Composable
+    override fun Content(modifier: Modifier) {
+        Ditto3dTheme {
+            Ditto3dWorkspace(doc = this, modifier = modifier)
+        }
+    }
+
+    companion object {
+        fun createEmpty(context: DocumentContext, titleOverride: String? = null) =
+            Ditto3dDocument(context, FilePath.of("Untitled.ditto3d"), isUntitled = true, titleOverride = titleOverride)
+        fun stripMnemonic(text: String): String = com.isycat.ditto3d.editor.stripMnemonic(text)
+    }
+}

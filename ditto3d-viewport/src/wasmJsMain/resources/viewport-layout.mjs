@@ -1,4 +1,5 @@
 export const shapes = {
+    grid: {},
     mesh: {
         stride: 48,
         attrs: [
@@ -39,12 +40,3 @@ export async function shader(name) {
     if (!response.ok) throw Error(response.statusText);
     return response.text();
 }
-export const plane = new Float32Array([
-    [-1, -1],
-    [1, -1],
-    [-1, 1],
-    [-1, 1],
-    [1, -1],
-    [1, 1]
-].flatMap(
-    ([u, v]) => [0, u, v, 1, 0, 0, u, v, 0.3, 0.65, 0.95, 0.25]));

@@ -1,0 +1,59 @@
+package com.isycat.ditto3d.web
+
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.ExperimentalComposeUiApi
+import androidx.compose.ui.graphics.vector.rememberVectorPainter
+import androidx.compose.ui.window.ComposeViewport
+import com.isycat.ditto3d.app.Ditto3dApplication
+import com.isycat.ditto3d.editor.Ditto3dActionIcons
+import com.isycat.ditto3d.viewport.Ditto3dTheme
+import com.isycat.editormodule.frame.BrowserScreen
+import com.isycat.editormodule.host.sessionHome
+import kotlinx.browser.document
+import kotlinx.browser.window
+import org.w3c.dom.events.Event
+import toolkit.files.FilePath
+import toolkit.ui.EditorTheme
+import toolkit.ui.LocalAppIcon
+import toolkit.ui.LocalInterfaceSize
+
+@OptIn(ExperimentalComposeUiApi::class)
+fun main() {
+    focusCanvasOnPress()
+    val app = Ditto3dApplication()
+    ComposeViewport(checkNotNull(document.body)) {
+        val scope = rememberCoroutineScope()
+        val documents = remember {
+            val files = BrowserDocumentFiles()
+            val home = sessionHome(FilePath.of("/"), app.program.id, scope)
+            app.documents(scope, files, home, files, onQuit = {})
+        }
+        if (documents.documents.any { documents.unsaved(it) }) {
+            DisposableEffect(Unit) {
+                val warn: (Event) -> Unit = { it.preventDefault() }
+                window.addEventListener("beforeunload", warn)
+                onDispose { window.removeEventListener("beforeunload", warn) }
+            }
+        }
+        CompositionLocalProvider(
+            LocalAppIcon provides rememberVectorPainter(Ditto3dActionIcons.brandMark),
+            LocalInterfaceSize provides documents.settings.interfaceSize.toFloat(),
+        ) {
+            EditorTheme { Ditto3dTheme { BrowserScreen(documents, app.program) } }
+        }
+    }
+}
+
+// A press that first transfers focus to Compose can otherwise be lost after a file dialog.
+@OptIn(ExperimentalWasmJsInterop::class)
+private fun focusCanvasOnPress(): Unit = js(
+    """{
+        window.addEventListener('pointerdown', event => {
+            const canvas = event.composedPath().find(node => node instanceof HTMLCanvasElement);
+            if (canvas && canvas.getRootNode().activeElement !== canvas) canvas.focus({preventScroll: true});
+        }, {capture: true});
+    }""",
+)

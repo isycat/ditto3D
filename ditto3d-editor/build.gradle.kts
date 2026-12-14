@@ -40,9 +40,11 @@ kotlin {
             implementation(libs.toolkit.files)
         }
         jvmMain.dependencies {
+            implementation(libs.xmlutil.stax)
             api(project(":ditto3d-kernel"))
             implementation(libs.toolkit.ui)
         }
+        wasmJsMain.dependencies { implementation(libs.kotlinx.serialization.json) }
         jvmTest.dependencies {
             implementation(kotlin("test"))
             implementation(skikoRuntime)

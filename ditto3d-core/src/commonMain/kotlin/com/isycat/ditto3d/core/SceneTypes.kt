@@ -554,6 +554,7 @@ data class PaintBrushState(
     }
 }
 
+@kotlinx.serialization.Serializable
 data class FillLayerConfig(
     val materialPresetName: String? = null,
     val baseR: Float = 0.72f,

@@ -8,7 +8,8 @@ import {
 export async function createGpu(canvas) {
     const adapter = await navigator.gpu?.requestAdapter();
     if (!adapter) return null;
-    const device = await adapter.requestDevice();
+    const device = await adapter.requestDevice().catch(() => null);
+    if (!device) return null;
     const format = navigator.gpu.getPreferredCanvasFormat();
     const pipelines = {},
         groups = {},
@@ -54,22 +55,22 @@ export async function createGpu(canvas) {
                     "\n"));
                 return module;
             }));
-            const vertexParams = buffer(80, GPUBufferUsage.UNIFORM),
-                fragmentParams = buffer(80, GPUBufferUsage.UNIFORM);
+            const vertexParams = attrs && buffer(80, GPUBufferUsage.UNIFORM);
+            const fragmentParams = buffer(name === "grid" ? 208 : 80, GPUBufferUsage.UNIFORM);
             uniforms[name] = [vertexParams, fragmentParams];
             const descriptor = {
                 layout: "auto",
                 vertex: {
                     module: vertex,
                     entryPoint: "main",
-                    buffers: [{
+                    buffers: attrs ? [{
                         arrayStride: stride,
                         attributes: attrs.map(([format, offset], shaderLocation) => ({
                             shaderLocation,
                             format,
                             offset
                         }))
-                    }]
+                    }] : []
                 },
                 fragment: {
                     module: fragment,
@@ -103,13 +104,25 @@ export async function createGpu(canvas) {
                 descriptor.depthStencil.depthWriteEnabled = depth;
                 const pipe = await device.createRenderPipelineAsync(descriptor);
                 pipelines[key] = pipe;
-                const entries = [{
+                if (name === "line") {
+                    // The brush cursor and editor handles are foreground lines, as on the desktop.
+                    const overlay = await device.createRenderPipelineAsync({
+                        ...descriptor,
+                        depthStencil: { ...descriptor.depthStencil, depthCompare: "always" }
+                    });
+                    pipelines.foreground = overlay;
+                    groups.foreground = device.createBindGroup({
+                        layout: overlay.getBindGroupLayout(0),
+                        entries: [{ binding: 0, resource: { buffer: vertexParams } }]
+                    });
+                }
+                const entries = vertexParams ? [{
                     binding: 0,
                     resource: {
                         buffer: vertexParams
                     }
-                }];
-                if (name === "mesh" || name === "sym_plane") entries.push({
+                }] : [];
+                if (name === "mesh" || name === "sym_plane" || name === "grid") entries.push({
                     binding: 1,
                     resource: {
                         buffer: fragmentParams
@@ -181,6 +194,7 @@ export async function createGpu(canvas) {
     }
     return {
         name: "WebGPU",
+        submitted: () => device.queue.onSubmittedWorkDone(),
         geometry(name, data, indices) {
             return {
                 name,
@@ -189,10 +203,39 @@ export async function createGpu(canvas) {
                 count: indices ? indices.byteLength / 4 : data.byteLength / shapes[name].stride
             };
         },
+        foreground(batch, data) {
+            if (data) {
+                if (!batch || batch.vertices.size < data.byteLength) {
+                    if (batch) this.release(batch);
+                    batch = this.geometry("line", data);
+                } else {
+                    if (data.byteLength) device.queue.writeBuffer(batch.vertices, 0, data);
+                    batch.count = data.byteLength / shapes.line.stride;
+                }
+            }
+            if (batch?.count) {
+                pass.setPipeline(pipelines.foreground);
+                pass.setBindGroup(0, groups.foreground);
+                pass.setVertexBuffer(0, batch.vertices);
+                pass.draw(batch.count);
+            }
+            return batch;
+        },
         texture(batch, slot, width, height, rgba) {
             if (!batch.maps) {
                 batch.maps = Array(4).fill(white);
                 batch.params = buffer(80, GPUBufferUsage.UNIFORM);
+            }
+            if (!rgba) {
+                if (materialTextures.delete(batch.maps[slot])) batch.maps[slot].destroy();
+                batch.maps[slot] = white;
+                bindMaterial(batch);
+                return;
+            }
+            const existing = batch.maps[slot];
+            if (materialTextures.has(existing) && existing.width === width && existing.height === height) {
+                device.queue.writeTexture({texture: existing}, rgba, {bytesPerRow: width * 4}, [width, height]);
+                return;
             }
             const texture = device.createTexture({
                 size: [width, height],
@@ -216,6 +259,12 @@ export async function createGpu(canvas) {
             current.maps = previous.maps;
             current.params = previous.params;
         },
+        release(batch) {
+            for (const b of [batch.vertices, batch.indices, batch.params])
+                if (resources.delete(b)) b.destroy();
+            for (const texture of batch.maps || [])
+                if (materialTextures.delete(texture)) texture.destroy();
+        },
         begin(frame) {
             if (depthTexture?.width !== canvas.width || depthTexture?.height !== canvas.height) {
                 depthTexture?.destroy();
@@ -230,11 +279,14 @@ export async function createGpu(canvas) {
             vertex.set([canvas.width, canvas.height], 16);
             const fragment = new Float32Array(20);
             fragment.set(frame.direction);
+            fragment.set(frame.eye, 4);
             fragment[7] = frame.opacity;
             const modes = new Int32Array(fragment.buffer);
-            modes[8] = 1;
-            modes[9] = frame.xray ? 3 : 0;
+            modes[8] = Number(frame.orthographic);
+            modes[9] = frame.shading;
+            modes[10] = frame.solo;
             for (const [v, f] of Object.values(uniforms)) {
+                if (!v) continue;
                 device.queue.writeBuffer(v, 0, vertex);
                 device.queue.writeBuffer(f, 0, fragment);
             }
@@ -242,7 +294,7 @@ export async function createGpu(canvas) {
             pass = encoder.beginRenderPass({
                 colorAttachments: [{
                     view: context.getCurrentTexture().createView(),
-                    clearValue: [.15, .16, .18, 1],
+                    clearValue: frame.background,
                     loadOp: "clear",
                     storeOp: "store"
                 }],
@@ -260,9 +312,11 @@ export async function createGpu(canvas) {
                 const params = new Float32Array(20),
                     modes = new Int32Array(params.buffer);
                 params.set(frame.direction);
+                params.set(frame.eye, 4);
                 params[7] = frame.opacity;
-                modes[8] = 1;
-                modes[9] = frame.xray ? 3 : 0;
+                modes[8] = Number(frame.orthographic);
+                modes[9] = frame.shading;
+                modes[10] = frame.solo;
                 batch.maps.forEach((tex, i) => modes[11 + i] = Number(tex !== white));
                 device.queue.writeBuffer(batch.params, 0, params);
             }
@@ -273,6 +327,12 @@ export async function createGpu(canvas) {
                 pass.setIndexBuffer(batch.indices, "uint32");
                 pass.drawIndexed(batch.count);
             } else pass.draw(batch.count);
+        },
+        grid(parameters) {
+            device.queue.writeBuffer(uniforms.grid[1], 0, parameters);
+            pass.setPipeline(pipelines.grid);
+            pass.setBindGroup(0, groups.grid);
+            pass.draw(3);
         },
         end(frame, meshes) {
             pass.end();

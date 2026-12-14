@@ -102,13 +102,7 @@ import org.lwjgl.opengl.GL30.glRenderbufferStorageMultisample
 import org.lwjgl.system.MemoryUtil
 import java.lang.foreign.ValueLayout
 import java.util.concurrent.locks.ReentrantLock
-import kotlin.math.PI
-import kotlin.math.abs
-import kotlin.math.floor
-import kotlin.math.log10
 import kotlin.math.max
-import kotlin.math.pow
-import kotlin.math.tan
 
 data class ViewportRenderRequest(
     val width: Int,
@@ -753,41 +747,20 @@ class GpuViewportRenderer : AutoCloseable {
         glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA)
         glUseProgram(gridProg)
 
-        val aspect = w.toFloat() / h.toFloat()
-        val halfH = tan(camera.fovDegrees * HALF * DEG_TO_RAD)
-        val halfW = halfH * aspect
-        val eye = camera.eye
-        val fwd = camera.forward()
-        val right = camera.right()
-        val up = camera.up()
-        val isOrtho = camera.isOrthographic
-        // Match dittoCAD Grid.kt: groundDepth = abs(eye.y) / max(abs(fwd.y), 0.02), centered on ground hit.
-        val groundDepth = if (isOrtho) {
-            camera.distance.toDouble()
-        } else {
-            abs(eye.y.toDouble()) / max(abs(fwd.y.toDouble()), GRID_LEVEL_MIN)
-        }
-        val worldPerPixel = (2.0 * halfH * groundDepth) / max(h, 1).toDouble()
-        val rawStep = max(worldPerPixel * GRID_TARGET_PX, MIN_GRID_STEP)
-        val decade = TEN.pow(floor(log10(rawStep)))
-        val minorStep = (GRID_STEPS.first { it * decade >= rawStep } * decade).toFloat()
-        val fadeRadius = minorStep * GRID_LINES_HALF
-        val hitT = if (abs(fwd.y) > GRID_GRAZING_EPS) -eye.y / fwd.y else -1f
-        val centerX = if (hitT >= 0f) eye.x + fwd.x * hitT else eye.x
-        val centerZ = if (hitT >= 0f) eye.z + fwd.z * hitT else eye.z
+        val grid = GroundGrid(camera, w, h)
         val colors = Ditto3dTheme.colors
         val u = gridUniforms ?: return
 
-        glUniform3f(u.eye, eye.x, eye.y, eye.z)
-        glUniform3f(u.fwd, fwd.x, fwd.y, fwd.z)
-        glUniform3f(u.right, right.x, right.y, right.z)
-        glUniform3f(u.up, up.x, up.y, up.z)
-        glUniform2f(u.halfSize, halfW, halfH)
-        glUniform1i(u.ortho, if (isOrtho) 1 else 0)
+        glUniform3f(u.eye, grid.eye.x, grid.eye.y, grid.eye.z)
+        glUniform3f(u.fwd, grid.fwd.x, grid.fwd.y, grid.fwd.z)
+        glUniform3f(u.right, grid.right.x, grid.right.y, grid.right.z)
+        glUniform3f(u.up, grid.up.x, grid.up.y, grid.up.z)
+        glUniform2f(u.halfSize, grid.halfW, grid.halfH)
+        glUniform1i(u.ortho, if (camera.isOrthographic) 1 else 0)
         glUniform1f(u.distance, camera.distance)
-        glUniform1f(u.minorStep, minorStep)
-        glUniform1f(u.fadeRadius, fadeRadius)
-        glUniform2f(u.centerXZ, centerX, centerZ)
+        glUniform1f(u.minorStep, grid.minorStep)
+        glUniform1f(u.fadeRadius, grid.fadeRadius)
+        glUniform2f(u.centerXZ, grid.centerX, grid.centerZ)
         glUniformMatrix4fv(u.viewProj, false, viewProj)
         glUniform3f(u.lineColor, colors.textSecondary.red, colors.textSecondary.green, colors.textSecondary.blue)
         glUniform3f(u.axisXColor, colors.axisX.red, colors.axisX.green, colors.axisX.blue)
@@ -856,17 +829,8 @@ class GpuViewportRenderer : AutoCloseable {
         const val ATTR_COLOR = 2
         const val ATTR_UV = 3
 
-        const val HALF = 0.5f
-        const val DEG_TO_RAD = (PI / 180.0).toFloat()
-        const val TEN = 10.0
-        const val MIN_GRID_STEP = 0.01
-        const val GRID_TARGET_PX = 28.0
-        const val GRID_LINES_HALF = 40f
-        const val GRID_LEVEL_MIN = 0.02
-        const val GRID_GRAZING_EPS = 1e-6f
         const val POLY_OFFSET_FACTOR = 2.0f
         const val POLY_OFFSET_UNITS = 2.0f
         const val NORMAL_TEX_UNIT = 3
-        val GRID_STEPS = doubleArrayOf(1.0, 2.0, 5.0, 10.0)
     }
 }

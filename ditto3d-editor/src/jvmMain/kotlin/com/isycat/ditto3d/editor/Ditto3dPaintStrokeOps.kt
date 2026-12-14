@@ -1,7 +1,5 @@
 package com.isycat.ditto3d.editor
 
-import com.isycat.ditto3d.core.FillLayerConfig
-import com.isycat.ditto3d.core.PaintBrushState
 import com.isycat.ditto3d.core.PaintToolKind
 import com.isycat.ditto3d.core.Vec3
 import com.isycat.ditto3d.kernel.DittoScene
@@ -13,15 +11,6 @@ import com.isycat.ditto3d.viewport.PbrTextureSet
 import com.isycat.ditto3d.viewport.Texture2D
 import java.lang.foreign.MemorySegment
 import java.lang.foreign.ValueLayout
-
-internal fun Ditto3dPaintController.fillConfigFor(layerId: Int): FillLayerConfig {
-    val meshId = doc.state.activeObjectId ?: return FillLayerConfig()
-    return fillConfigs[meshId to layerId] ?: FillLayerConfig()
-}
-
-internal fun Ditto3dPaintController.invalidateMaterialCache(presetName: String) {
-    cachedMaterialMaps.remove(presetName)
-}
 
 internal fun Ditto3dPaintController.paintAtSync(
     scene: DittoScene,
@@ -42,12 +31,6 @@ internal fun Ditto3dPaintController.paintAtSync(
     isStylus = isStylus,
     isEraser = isEraser,
 )
-
-internal fun Ditto3dPaintController.updateBrush(transform: (PaintBrushState) -> PaintBrushState) {
-    doc.state = doc.state.copy(paintBrush = transform(doc.state.paintBrush))
-    doc.sculptCursor = doc.sculptCursor?.copy(radius = doc.state.paintBrush.radius)
-    doc.requestFastRender()
-}
 
 internal fun Ditto3dPaintController.resolveTargetLayerId(stack: DittoSceneMaterialStack, tool: PaintToolKind): Int {
     val chosen = doc.activePaintLayerId

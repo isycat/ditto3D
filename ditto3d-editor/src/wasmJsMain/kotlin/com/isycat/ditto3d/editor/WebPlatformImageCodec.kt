@@ -4,6 +4,8 @@ package com.isycat.ditto3d.editor
 
 import com.isycat.ditto3d.core.DecodedRgbaImage
 import com.isycat.ditto3d.core.PlatformImageCodec
+import com.isycat.ditto3d.core.toBytes
+import com.isycat.ditto3d.core.toJsBytes
 import kotlinx.coroutines.await
 import kotlin.js.Promise
 

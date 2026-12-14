@@ -4,9 +4,17 @@ import com.isycat.ditto3d.kernel.DittoMeshLibrary
 import com.isycat.ditto3d.kernel.DittoScene
 import com.isycat.ditto3d.kernel.MeshExportFormat
 import com.isycat.ditto3d.kernel.MeshExporter
+import com.isycat.ditto3d.kernel.MeshMode
 import com.isycat.ditto3d.kernel.RayQuery
 import com.isycat.ditto3d.kernel.SceneRayHit
 import com.isycat.ditto3d.kernel.SceneRaycaster
+import com.isycat.ditto3d.kernel.SelectionDomain
+import com.isycat.ditto3d.kernel.convertSelection
+import com.isycat.ditto3d.kernel.listFaceGroups
+import com.isycat.ditto3d.kernel.setWeightPreview
+import com.isycat.ditto3d.kernel.subdivideCatmullClark
+import com.isycat.ditto3d.kernel.transformSelectedMat4
+import com.isycat.ditto3d.kernel.translateSelected
 import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.withContext
 import java.nio.file.Path
@@ -37,8 +45,12 @@ data class MeshSummary(
  */
 class JvmSceneActor(private val libraryPath: Path = DittoMeshLibrary.locate()) :
     AutoCloseable,
+    ScenePrimitives,
+    SceneFileReader,
     MeshExporter,
     SceneRaycaster {
+    override val uv: SceneUvOperations = JvmSceneUvOperations(this)
+
     private val executor = Executors.newSingleThreadExecutor { runnable ->
         Thread(runnable, "ditto3d-kernel").apply { isDaemon = true }
     }
@@ -51,6 +63,113 @@ class JvmSceneActor(private val libraryPath: Path = DittoMeshLibrary.locate()) :
 
     private fun ensureScene(): DittoScene = scene ?: DittoScene.open(libraryPath).also { scene = it }
 
+    override suspend fun ingestCadTessellation(
+        bodyId: Long,
+        positions: FloatArray,
+        normals: FloatArray?,
+        indices: IntArray,
+        cadFaceIds: IntArray,
+    ) = runOnKernel { it.primitives.ingestCadTessellation(bodyId, positions, normals, indices, cadFaceIds) }
+
+    override suspend fun evaluateNodes(preset: String) = runOnKernel {
+        when (preset) {
+            "helix" -> it.nodes.evaluateHelixPipe()
+            "scatter" -> it.nodes.evaluateScatteredCubes()
+            else -> it.nodes.evaluateNoiseSphere()
+        }
+    }
+
+    override suspend fun cube(size: Float) = runOnKernel { it.primitives.createCube(size) }
+    override suspend fun sphere(radius: Float, segments: Int, rings: Int) =
+        runOnKernel { it.primitives.createUvSphere(radius, segments, rings) }
+    override suspend fun icosphere(radius: Float, subdivisions: Int) = runOnKernel { it.primitives.createIcosphere(radius, subdivisions) }
+    override suspend fun cylinder(radius: Float, depth: Float, vertices: Int, capEnds: Boolean) =
+        runOnKernel { it.primitives.createCylinder(radius, depth, vertices, capEnds) }
+    override suspend fun torus(major: Float, minor: Float, segments: Int, rings: Int) =
+        runOnKernel { it.primitives.createTorus(major, minor, segments, rings) }
+    override suspend fun grid(width: Float, depth: Float, columns: Int, rows: Int) =
+        runOnKernel { it.primitives.createSculptGrid(width, depth, columns, rows) }
+    override suspend fun solidify(meshId: Long, thickness: Float, offset: Float) {
+        runOnKernel { it.modifiers.solidify(meshId, thickness, offset) }
+    }
+    override suspend fun mirror(meshId: Long, axis: Int, bisect: Boolean, weld: Float) {
+        runOnKernel { it.modifiers.mirror(meshId, axis, bisect, weld) }
+    }
+    override suspend fun smooth(meshId: Long, factor: Float, iterations: Int) {
+        runOnKernel { it.modifiers.smoothVertices(meshId, factor, iterations) }
+    }
+    override suspend fun decimate(meshId: Long, ratio: Float, preserveBoundaries: Boolean) {
+        runOnKernel { it.modifiers.decimate(meshId, ratio, preserveBoundaries) }
+    }
+    override suspend fun remesh(meshId: Long, voxel: Float, iterations: Int) {
+        runOnKernel { it.modifiers.voxelRemesh(meshId, voxel, iterations) }
+    }
+    override suspend fun applyTransform(meshId: Long, matrix: FloatArray, wholeMesh: Boolean, drag: Boolean) {
+        runOnKernel { scene ->
+            if (wholeMesh) {
+                for (domain in SelectionDomain.entries) scene.edit.clearSelection(meshId, domain)
+            } else {
+                scene.setMode(meshId, MeshMode.Edit)
+            }
+            if (drag) {
+                scene.edit.beginTransformDrag(meshId)
+                scene.edit.updateTransformDrag(meshId, matrix)
+                scene.edit.endTransformDrag(meshId)
+            } else {
+                scene.edit.transformSelectedMat4(meshId, matrix)
+            }
+        }
+    }
+
+    override val meshTools: SceneMeshTools = JvmSceneMeshTools(this)
+
+    override suspend fun stepHistory(meshId: Long, forward: Boolean) {
+        runOnKernel { if (forward) it.history.redo(meshId) else it.history.undo(meshId) }
+    }
+
+    override suspend fun subdivide(meshId: Long, levels: Int) {
+        runOnKernel { it.edit.subdivideCatmullClark(meshId, levels) }
+    }
+    override suspend fun setMode(meshId: Long, mode: MeshMode) = runOnKernel { it.setMode(meshId, mode) }
+    override suspend fun selectAll(meshId: Long, domain: SelectionDomain) {
+        runOnKernel { it.edit.selectAll(meshId, domain) }
+    }
+    override suspend fun translateSelected(meshId: Long, x: Float, y: Float, z: Float) {
+        runOnKernel { it.edit.translateSelected(meshId, x, y, z) }
+    }
+    override suspend fun clearSelection(meshId: Long, domain: SelectionDomain) {
+        runOnKernel { it.edit.clearSelection(meshId, domain) }
+    }
+    override suspend fun convertSelection(meshId: Long, from: SelectionDomain, to: SelectionDomain) {
+        runOnKernel { it.edit.convertSelection(meshId, from, to) }
+    }
+    override suspend fun setWeightPreview(meshId: Long, boneId: Int) {
+        runOnKernel { it.setWeightPreview(meshId, boneId) }
+    }
+    override suspend fun duplicate(meshId: Long) = runOnKernel { it.duplicateMesh(meshId) }
+    override suspend fun setVisible(meshId: Long, visible: Boolean) {
+        runOnKernel { it.setVisible(meshId, visible) }
+    }
+    override suspend fun listFaceGroups(meshId: Long) = runOnKernel { it.listFaceGroups(meshId) }
+    override suspend fun smartProject(meshId: Long, angle: Float, margin: Float) {
+        runOnKernel { it.uv.smartProject(meshId, angle, margin) }
+    }
+    override suspend fun setVertexColors(meshId: Long, rgba: FloatArray): Boolean = runOnKernel { scene ->
+        scene.primitives.setVertexColors(meshId, rgba)
+    }
+    override suspend fun objectInfo(meshId: Long, name: String): SceneObjectInfo = runOnKernel { scene ->
+        val summary = summarizeSync(scene, meshId)
+        SceneObjectInfo(
+            id = meshId,
+            name = name,
+            location = summary.bounds.center,
+            vertexCount = summary.vertexCount,
+            triangleCount = summary.triangleCount,
+            edgeCount = summary.edgeCount,
+            bounds = summary.bounds,
+        )
+    }
+
     override suspend fun raycastScene(ray: RayQuery): SceneRayHit? = runOnKernel { it.views.raycastScene(ray) }
 
     override suspend fun exportMesh(meshId: Long, format: MeshExportFormat): ByteArray = runOnKernel { scene ->
@@ -60,6 +179,15 @@ class JvmSceneActor(private val libraryPath: Path = DittoMeshLibrary.locate()) :
             MeshExportFormat.Fbx -> scene.interchange.exportFbxBinary(meshId)
             MeshExportFormat.Usda -> scene.interchange.exportUsda(meshId)
         }
+    }
+
+    override suspend fun readSceneFile(extension: String, bytes: ByteArray): List<SceneFileMesh> = runOnKernel { scene ->
+        val ids = if (extension == "ditto3d") {
+            scene.interchange.importD3d(bytes).meshIds.also { check(scene.surface.lastError().isEmpty()) { scene.surface.lastError() } }
+        } else {
+            longArrayOf(scene.interchange.importBytes(extension, bytes)).also { check(it.single() > 0) { scene.surface.lastError() } }
+        }
+        ids.map { id -> SceneFileMesh(id, scene.surface.meshName(id), scene.surface.materialNames(id)) }
     }
 
     fun nextRevision(): Long = revisionCounter.incrementAndGet()

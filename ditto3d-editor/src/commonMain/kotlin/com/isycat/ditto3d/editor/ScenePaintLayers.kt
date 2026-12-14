@@ -1,0 +1,191 @@
+package com.isycat.ditto3d.editor
+
+import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateMapOf
+import com.isycat.ditto3d.core.FillLayerConfig
+import com.isycat.ditto3d.core.MacroMode
+import com.isycat.ditto3d.core.PaintBrushState
+import com.isycat.ditto3d.core.Vec3
+import com.isycat.ditto3d.i18n.Ditto3dStrings
+import com.isycat.ditto3d.viewport.PbrTextureSet
+import com.isycat.dittomat.DittoMatData
+import kotlinx.coroutines.launch
+
+internal expect class Ditto3dPaintController(doc: Ditto3dDocument) : ScenePaintLayers
+
+internal suspend fun Ditto3dDocument.syncPaintAfterUvChange(id: Long) {
+    paint.reprojectAfterUvChange(id)?.let { paint.attachTexture(id, it) }
+}
+
+internal data class PaintTileShape(val tileSize: Int, val columns: Int)
+
+internal interface PaintStrokes {
+    suspend fun beginPaintStroke(meshId: Long)
+    suspend fun endPaintStroke(meshId: Long): Pair<Boolean, Int?>
+    suspend fun paintRibbon(
+        meshId: Long,
+        points: List<Vec3>,
+        triIndex: Int,
+        recordUndo: Boolean,
+        pressure: Float = 1f,
+        isStylus: Boolean = false,
+        isEraser: Boolean = false,
+    ): PbrTextureSet
+}
+
+internal abstract class ScenePaintLayers(internal val doc: Ditto3dDocument) : PaintStrokes {
+    internal val fillConfigs = mutableStateMapOf<Pair<Long, Int>, FillLayerConfig>()
+    internal val customChannels = mutableStateListOf<String>()
+
+    internal abstract suspend fun readStack(meshId: Long): Pair<List<MaterialLayerItem>, PbrTextureSet>
+    internal abstract suspend fun resizeStack(meshId: Long, resolution: Int): Pair<Int, PbrTextureSet>
+    internal abstract suspend fun displace(meshId: Long, strength: Float, midlevel: Float): Int
+    internal abstract suspend fun setAlpha(meshId: Long, width: Int, height: Int, values: FloatArray?, angle: Float)
+    internal var customAlpha: DecodedBrushAlpha? = null
+
+    internal abstract suspend fun reprojectAfterUvChange(meshId: Long): PbrTextureSet?
+    internal abstract fun attachTexture(meshId: Long, textures: PbrTextureSet)
+    internal abstract suspend fun executeEdit(meshId: Long, edit: LayerEdit, saveUndo: Boolean): LayerEditResult
+
+    private val pending = mutableMapOf<Pair<Long, Int>, LayerEdit>()
+    private var draining = false
+
+    internal fun updateLive(meshId: Long, slot: Int, edit: LayerEdit) {
+        val key = meshId to slot
+        val previous = pending[key]
+        pending[key] = if (edit is LayerEdit.ConfigureFill && previous is LayerEdit.ConfigureFill && previous.changeMaps) {
+            edit.copy(changeMaps = true)
+        } else {
+            edit
+        }
+        if (draining) return
+        draining = true
+        doc.context.scope.launch {
+            try {
+                while (pending.isNotEmpty()) {
+                    val key = pending.keys.first()
+                    val next = pending.remove(key) ?: continue
+                    val result = executeEdit(key.first, next, saveUndo = false)
+                    attachTexture(key.first, result.textures)
+                    if (doc.state.macroMode == MacroMode.Uv) doc.refreshUvPreview()
+                }
+            } finally {
+                draining = false
+            }
+        }
+    }
+
+    internal fun paintTileShape(detectedColumns: Int): PaintTileShape {
+        val columns = detectedColumns.coerceIn(1, doc.state.uvPrefs.udimTiles.coerceAtLeast(1))
+        val requested = doc.state.paintBrush.textureResolution.coerceIn(MIN_TILE_RES, MAX_TILE_RES)
+        return PaintTileShape(if (columns > LARGE_UDIM_THRESHOLD) requested.coerceAtMost(LARGE_UDIM_TILE_RES) else requested, columns)
+    }
+
+    internal inline fun initializePaintLayers(meshId: Long, addFill: (FillLayerConfig) -> Int, addPaint: () -> Int): Int {
+        val fill =
+            FillLayerConfig(
+                baseR = DEFAULT_BASE_R,
+                baseG = DEFAULT_BASE_G,
+                baseB = DEFAULT_BASE_B,
+                metallic = 0f,
+                roughness = DEFAULT_ROUGH,
+            )
+        val fillId = addFill(fill)
+        fillConfigs[meshId to fillId] = fill
+        val paintId = addPaint()
+        if (doc.state.activeObjectId == meshId) doc.activePaintLayerId = paintId
+        return paintId
+    }
+
+    internal companion object {
+        const val MAT_MAP_SIZE = 256
+        const val OPAQUE_ALPHA = 0xFF shl 24
+        const val DEFAULT_GREY_ARGB = 0xFFB8B8BF.toInt()
+        const val DEFAULT_AORM_ARGB = 0x80FF7A00.toInt()
+        const val SMART_ANGLE_RAD = 0.95f
+        const val SMART_MARGIN = 0.02f
+        const val KIND_PAINT = 1
+        const val MIN_TILE_RES = 256
+        const val MAX_TILE_RES = 2048
+        const val LARGE_UDIM_THRESHOLD = 4
+        const val LARGE_UDIM_TILE_RES = 512
+        const val DEFAULT_BASE_R = 0.462f
+        const val DEFAULT_BASE_G = 0.476f
+        const val DEFAULT_BASE_B = 0.506f
+        const val DEFAULT_ROUGH = 0.48f
+    }
+}
+
+internal fun Ditto3dPaintController.fillConfigFor(layerId: Int): FillLayerConfig {
+    val meshId = doc.state.activeObjectId ?: return FillLayerConfig()
+    return fillConfigs[meshId to layerId] ?: FillLayerConfig()
+}
+
+internal fun Ditto3dPaintController.updateBrush(transform: (PaintBrushState) -> PaintBrushState) {
+    doc.state = doc.state.copy(paintBrush = transform(doc.state.paintBrush))
+    doc.sculptCursor = doc.sculptCursor?.copy(radius = doc.state.paintBrush.radius)
+    doc.requestFastRender()
+}
+
+internal fun Ditto3dPaintController.loadPresetIntoBrush(material: DittoMatData) {
+    val first = material.layers.firstOrNull()?.let { if (it.children.isNotEmpty()) it.children.first() else it }
+    doc.state = doc.state.copy(
+        activeMaterialName = material.name,
+        paintBrush = doc.state.paintBrush.copy(
+            materialPresetName = material.name,
+            baseR = first?.baseR ?: doc.state.paintBrush.baseR,
+            baseG = first?.baseG ?: doc.state.paintBrush.baseG,
+            baseB = first?.baseB ?: doc.state.paintBrush.baseB,
+            metallic = first?.metallic ?: doc.state.paintBrush.metallic,
+            roughness = first?.roughness ?: doc.state.paintBrush.roughness,
+            height = first?.height ?: doc.state.paintBrush.height,
+        ),
+    )
+}
+
+internal fun ScenePaintLayers.reprojectActiveResolution(tileResolution: Int) {
+    val meshId = doc.state.activeObjectId ?: return
+    val res = tileResolution.coerceIn(ScenePaintLayers.MIN_TILE_RES, ScenePaintLayers.MAX_TILE_RES)
+    doc.state = doc.state.copy(paintBrush = doc.state.paintBrush.copy(textureResolution = res))
+    doc.context.scope.launch {
+        val (replayed, tex) = resizeStack(meshId, res)
+        attachTexture(meshId, tex)
+        doc.announce(Ditto3dStrings.paintReprojected(count = replayed, size = res))
+    }
+}
+
+internal fun ScenePaintLayers.applyCrackFreeDisplacement() {
+    val meshId = doc.state.activeObjectId ?: return
+    val strength = doc.state.paintBrush.displacementStrength
+    doc.context.scope.launch {
+        if (displace(meshId, strength, midlevel = .5f) > 0) doc.refreshGeometryAfterEdit(meshId, Ditto3dStrings.paintHeightDisplacement())
+    }
+}
+
+internal fun Ditto3dStudioActions.bakeMaterialMaps() {
+    val meshId = doc.state.activeObjectId ?: return
+    doc.context.scope.launch {
+        val result = doc.paint.executeEdit(meshId, LayerEdit.Bake(), saveUndo = false)
+        doc.paint.attachTexture(meshId, result.textures)
+        doc.announce(Ditto3dStrings.paintBaked())
+    }
+}
+
+internal fun ScenePaintLayers.syncActiveMeshLayers() {
+    val meshId = doc.state.activeObjectId ?: run {
+        doc.materialLayers = emptyList()
+        doc.activePaintLayerId = null
+        return
+    }
+    doc.context.scope.launch {
+        val (layers, tex) = readStack(meshId)
+        if (doc.state.activeObjectId != meshId) return@launch
+        doc.materialLayers = layers
+        if (doc.texturesByMesh[meshId].isNullOrEmpty()) {
+            attachTexture(meshId, tex)
+        }
+        if (doc.activePaintLayerId == null || layers.none { it.id == doc.activePaintLayerId }) {
+            doc.activePaintLayerId = layers.lastOrNull { it.kind == "Paint" }?.id ?: layers.lastOrNull()?.id
+        }
+    }
+}

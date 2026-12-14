@@ -2,7 +2,7 @@
 
 package com.isycat.ditto3d.web
 
-import com.isycat.ditto3d.editor.WasmBinaryBufferView
+import com.isycat.ditto3d.core.WasmBinaryBufferView
 import com.isycat.ditto3d.viewport.PerFrameCoalescer
 import kotlin.test.Test
 import kotlin.test.assertEquals

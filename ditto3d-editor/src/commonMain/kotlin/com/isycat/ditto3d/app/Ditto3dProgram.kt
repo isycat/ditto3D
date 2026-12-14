@@ -22,8 +22,9 @@ import toolkit.ui.LocalColors
 import toolkit.ui.LocalType
 import toolkit.ui.PreferencesPageHeader
 
-fun buildDitto3dProgram(actions: StartPageActions): EditorProgram = EditorProgram(
+fun buildDitto3dProgram(): EditorProgram = EditorProgram(
     id = "ditto3d",
+    newMakesDocument = true,
     name = Ditto3dStrings.appName(),
     icon = Ditto3dActionIcons.brandMark,
     accent = Ditto3dTheme.colors.accent,
@@ -37,7 +38,7 @@ fun buildDitto3dProgram(actions: StartPageActions): EditorProgram = EditorProgra
             ) { modifier -> GeneralPreferencesPage(state, modifier) },
         )
     },
-    start = { documents -> Ditto3dStartPage(documents, actions) },
+    start = { documents -> Ditto3dStartPage(documents) },
 )
 
 @Composable

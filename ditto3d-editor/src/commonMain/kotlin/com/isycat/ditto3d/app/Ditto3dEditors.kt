@@ -1,0 +1,48 @@
+package com.isycat.ditto3d.app
+
+import com.isycat.ditto3d.editor.Ditto3dDocumentType
+import com.isycat.ditto3d.editor.Ditto3dExtension
+import com.isycat.ditto3d.editor.Ditto3dHostHooks
+import com.isycat.ditto3d.i18n.Ditto3dStrings
+import com.isycat.dittomat.DittoMatExtension
+import com.isycat.dittomat.DittoMatHostHooks
+import com.isycat.editormodule.Command
+import com.isycat.editormodule.extension.EditorExtension
+import com.isycat.editormodule.host.EditorProgram
+import com.isycat.editormodule.host.EditorSession
+import com.isycat.editormodule.host.HostDialogs
+import com.isycat.editormodule.host.HostDocuments
+import com.isycat.editormodule.host.HostPlatform
+import com.isycat.editormodule.host.HostSettings
+import com.isycat.editormodule.host.SessionHome
+import kotlinx.coroutines.CoroutineScope
+import toolkit.files.Preferences
+
+/** Installed by every standalone ditto3D host. Embedded hosts can also discover each extension independently. */
+fun ditto3dEditors(additional: Iterable<EditorExtension> = emptyList()): List<EditorExtension> =
+    (listOf(Ditto3dExtension(), DittoMatExtension()) + additional).distinctBy { it.id }
+
+class Ditto3dApplication(additional: Iterable<EditorExtension> = emptyList(), preferences: Preferences? = Preferences.shared()) {
+    val program: EditorProgram = buildDitto3dProgram()
+    private val modules = ditto3dEditors(additional)
+    private val settings = HostSettings(preferences, Command.STANDARD + Command.LEFT_PANELS, program.keyScopes, program.mainView)
+
+    fun documents(
+        scope: CoroutineScope,
+        dialogs: HostDialogs,
+        home: SessionHome,
+        platform: HostPlatform,
+        onQuit: () -> Unit,
+    ): HostDocuments = EditorSession(program, modules, scope, dialogs, home, onQuit, platform, shared = settings).documents.also {
+        bindDitto3dDocuments(it, dialogs)
+    }
+}
+
+private fun bindDitto3dDocuments(documents: HostDocuments, dialogs: HostDialogs) {
+    suspend fun pick(title: String, extensions: List<String>) = dialogs.openFile(title, null, extensions.map { "*.$it" }, title)
+    val scenes = documents.extensions.files.filterIsInstance<Ditto3dDocumentType>().single()
+    Ditto3dHostHooks.onNewScene = { documents.new(scenes) }
+    DittoMatHostHooks.onOpenDocument = documents::show
+    Ditto3dHostHooks.onPickImportFile = { pick(Ditto3dStrings.pickImportMesh(), scenes.extensions + scenes.imports) }
+    Ditto3dHostHooks.onPickImageFile = { pick(Ditto3dStrings.pickAlphaImage(), listOf("png", "webp", "tga", "jpg", "jpeg", "bmp")) }
+}

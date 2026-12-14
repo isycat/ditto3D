@@ -23,24 +23,12 @@ import com.isycat.ditto3d.viewport.nativeTexture2D
 import kotlinx.coroutines.launch
 import java.lang.foreign.ValueLayout
 
-private const val MAX_SEAM_BLEND_PX = 8
-private const val DISPLACE_MIDLEVEL = 0.5f
-
 internal fun Ditto3dPaintController.syncAfterUvChangeSync(scene: DittoScene, meshId: Long): PbrTextureSet? {
     val stack = stacks[meshId] ?: return null
-    val allowedCols = doc.state.uvPrefs.udimTiles.coerceAtLeast(1)
-    val (detectedCols, _) = scene.detectUdimGrid(meshId)
-    val cols = detectedCols.coerceIn(1, allowedCols)
+    val shape = paintTileShape(scene.detectUdimGrid(meshId).first)
+    val cols = shape.columns
     val rows = 1
-    val baseRes = doc.state.paintBrush.textureResolution.coerceIn(
-        Ditto3dPaintController.MIN_TILE_RES,
-        Ditto3dPaintController.MAX_TILE_RES,
-    )
-    val tileRes = if (cols * rows > Ditto3dPaintController.LARGE_UDIM_THRESHOLD) {
-        baseRes.coerceAtMost(Ditto3dPaintController.LARGE_UDIM_TILE_RES)
-    } else {
-        baseRes
-    }
+    val tileRes = shape.tileSize
     bakedMeshes.remove(meshId)
     stack.reprojectStrokes(ReprojectStrokesParams(meshId, tileRes, tileRes, cols, rows))
     reusableTextures.remove(meshId)
@@ -132,41 +120,3 @@ private fun Ditto3dPaintController.resolveStagingBuffers(
             rectSeg = mapArena.allocate(ValueLayout.JAVA_INT, Ditto3dPaintController.RECT_INT_COUNT),
         ),
     ).also { packBuffers[meshId] = it }
-
-internal fun Ditto3dPaintController.setSeamBlendPx(seamBlendPx: Int) {
-    val clamped = seamBlendPx.coerceIn(0, MAX_SEAM_BLEND_PX)
-    doc.state = doc.state.copy(paintBrush = doc.state.paintBrush.copy(seamBlendPx = clamped))
-    scheduleLiveStackMutation { stack -> stack.setSeamBlendPx(clamped) }
-}
-
-internal fun Ditto3dPaintController.reprojectActiveResolution(tileResolution: Int) {
-    val meshId = doc.state.activeObjectId ?: return
-    val res = tileResolution.coerceIn(Ditto3dPaintController.MIN_TILE_RES, Ditto3dPaintController.MAX_TILE_RES)
-    doc.state = doc.state.copy(paintBrush = doc.state.paintBrush.copy(textureResolution = res))
-    doc.context.scope.launch {
-        val (replayed, tex) = doc.actor.runOnKernel { scene ->
-            val stack = ensureStackSync(scene, meshId)
-            val (cols, rows) = scene.detectUdimGrid(meshId)
-            val dabs = stack.reprojectStrokes(ReprojectStrokesParams(meshId, res, res, cols, rows))
-            dabs to packStackTextures(meshId, stack)
-        }
-        doc.attachMeshTexture(meshId, tex)
-        doc.announce("Re-projected $replayed dabs @ ${res}px")
-    }
-}
-
-internal fun Ditto3dPaintController.applyCrackFreeDisplacement() {
-    val meshId = doc.state.activeObjectId ?: return
-    val strength = doc.state.paintBrush.displacementStrength
-    doc.context.scope.launch {
-        val (moved, summary) = doc.actor.runOnKernel { scene ->
-            val stack = ensureStackSync(scene, meshId)
-            stack.evaluateDirty()
-            val cnt = stack.displaceMeshFromHeight(meshId, strength = strength, midlevel = DISPLACE_MIDLEVEL)
-            cnt to doc.actor.summarizeSync(scene, meshId)
-        }
-        if (moved > 0) {
-            doc.actions.applySummary(meshId, "Height Displacement", summary, announceOp = true)
-        }
-    }
-}

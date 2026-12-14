@@ -4,7 +4,7 @@ import androidx.compose.ui.input.pointer.PointerIcon
 
 expect val verticalResizeCursor: PointerIcon
 
-internal expect val horizontalResizeCursor: PointerIcon
+expect val horizontalResizeCursor: PointerIcon
 
 expect fun formatFixed(value: Float, decimals: Int): String
 

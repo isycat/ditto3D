@@ -1,0 +1,104 @@
+package com.isycat.ditto3d.editor
+
+import com.isycat.ditto3d.core.SceneUvOperations
+import com.isycat.ditto3d.core.UvPreferencesState
+import com.isycat.ditto3d.core.UvSelectionBox
+import com.isycat.ditto3d.core.UvTransformStep
+import com.isycat.ditto3d.i18n.Ditto3dStrings
+import com.isycat.ditto3d.kernel.SelectionOp
+import com.isycat.ditto3d.kernel.UvSculptDabSpec
+import kotlinx.coroutines.launch
+import kotlin.math.PI
+
+internal fun Ditto3dDocument.updateUvPrefs(transform: (UvPreferencesState) -> UvPreferencesState) {
+    state = state.copy(uvPrefs = transform(state.uvPrefs))
+}
+
+internal fun Ditto3dStudioActions.updateUvPrefs(transform: (UvPreferencesState) -> UvPreferencesState) = doc.updateUvPrefs(transform)
+
+internal fun Ditto3dDocument.syncPaintUdimGrid() {
+    val id = state.activeObjectId ?: return
+    context.scope.launch {
+        syncPaintAfterUvChange(id)
+        requestRender()
+    }
+}
+
+internal fun Ditto3dDocument.selectUvIslandAt(u: Float, v: Float, additive: Boolean) =
+    updateUvOverlay { id -> selectIslandAt(id, u, v, additive) }
+
+internal fun Ditto3dDocument.selectUvBox(minU: Float, minV: Float, maxU: Float, maxV: Float, additive: Boolean) = updateUvOverlay { id ->
+    selectBox(id, UvSelectionBox(minU, minV, maxU, maxV), if (additive) SelectionOp.Add else SelectionOp.Replace)
+}
+
+internal fun Ditto3dDocument.transformSelectedUvs(step: UvTransformStep) = updateUvOverlay { id -> transformSelected(id, step) }
+
+internal fun Ditto3dDocument.runUvSculptDab(spec: UvSculptDabSpec) = updateUvOverlay(fast = true) { id -> sculptDab(id, spec) }
+
+private fun Ditto3dDocument.updateUvOverlay(fast: Boolean = false, change: suspend SceneUvOperations.(Long) -> Unit) {
+    val id = state.activeObjectId ?: return
+    context.scope.launch {
+        primitives.uv.change(id)
+        val snapshot = platform.readUvOverlay(id)
+        if (state.activeObjectId == id) {
+            uvOverlaySnapshot = snapshot
+            if (fast) requestFastRender() else requestRender()
+        }
+    }
+}
+
+internal fun Ditto3dDocument.finishUvTransform() {
+    val id = state.activeObjectId ?: return
+    context.scope.launch {
+        syncPaintAfterUvChange(id)
+        recordGeometryEdit(id, Ditto3dStrings.uvTransform())
+        refreshUvPreview()
+        requestRender()
+    }
+}
+
+internal fun Ditto3dDocument.runUvAction(action: String) {
+    val id = state.activeObjectId ?: return
+    val prefs = state.uvPrefs
+    val angleRad = (prefs.angleLimitDeg * PI / 180.0).toFloat()
+    val label = when (action) {
+        "seams" -> Ditto3dStrings.uvAutoSeams()
+        "mark-seam" -> Ditto3dStrings.uvMarkSeam()
+        "clear-seam" -> Ditto3dStrings.uvClearSeam()
+        "unwrap" -> Ditto3dStrings.uvUnwrap()
+        "lscm" -> Ditto3dStrings.uvUnwrapLscm()
+        "smart" -> Ditto3dStrings.uvSmartProject()
+        "box" -> Ditto3dStrings.uvProjectBox()
+        "cylinder" -> Ditto3dStrings.uvProjectCyl()
+        "sphere" -> Ditto3dStrings.uvProjectSph()
+        "reset" -> Ditto3dStrings.uvReset()
+        "orient" -> Ditto3dStrings.uvOrient()
+        "avg-scale" -> Ditto3dStrings.uvEqualize()
+        "relax" -> Ditto3dStrings.uvRelax()
+        "pack" -> Ditto3dStrings.uvPackUdim()
+        else -> return
+    }
+    context.scope.launch {
+        when (action) {
+            "seams" -> primitives.uv.autoSeams(id, angleDeg = prefs.angleLimitDeg)
+            "mark-seam" -> primitives.uv.markSelectedSeams(id, seam = true)
+            "clear-seam" -> primitives.uv.markSelectedSeams(id, seam = false)
+            "unwrap" -> primitives.uv.unwrapSlim(id, iterations = prefs.relaxIterations, margin = prefs.islandMargin)
+            "lscm" -> primitives.uv.unwrapLscm(id, margin = prefs.islandMargin, relaxIters = prefs.relaxIterations)
+            "smart" -> primitives.smartProject(id, angle = angleRad, margin = prefs.islandMargin)
+            "box" -> primitives.uv.projectBox(id, scale = 1f)
+            "cylinder" -> primitives.uv.projectCylindrical(id)
+            "sphere" -> primitives.uv.projectSpherical(id)
+            "reset" -> primitives.uv.resetUvs(id)
+            "orient" -> primitives.uv.orientSelected(id)
+            "avg-scale" -> primitives.uv.averageIslandsScale(id)
+            "relax" -> primitives.uv.relaxUvs(id, iterations = prefs.relaxIterations)
+            "pack" -> primitives.uv.packUdim(id, tileCount = prefs.udimTiles, margin = prefs.islandMargin)
+        }
+        if (action !in setOf("seams", "mark-seam", "clear-seam")) syncPaintAfterUvChange(id)
+        recordGeometryEdit(id, label)
+        announce(label)
+        refreshUvPreview()
+        requestRender()
+    }
+}

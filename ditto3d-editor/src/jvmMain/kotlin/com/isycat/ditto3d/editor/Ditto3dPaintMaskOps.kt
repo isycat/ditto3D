@@ -12,11 +12,7 @@ import com.isycat.ditto3d.kernel.MaterialDab3dParams
 import com.isycat.ditto3d.kernel.PaintDab3dParams
 import com.isycat.ditto3d.kernel.ParticleDab3dParams
 import com.isycat.ditto3d.kernel.SmudgeDabParams
-import com.isycat.ditto3d.kernel.addMaskFill
-import com.isycat.ditto3d.kernel.clearMask
-import com.isycat.ditto3d.kernel.duplicateLayer
 import com.isycat.ditto3d.kernel.exportChannelPng
-import com.isycat.ditto3d.kernel.invertMask
 import com.isycat.ditto3d.kernel.paint3dMaterialRibbon
 import com.isycat.ditto3d.kernel.paint3dSmudge
 import com.isycat.ditto3d.kernel.paintMask3dRibbon
@@ -32,10 +28,6 @@ import java.nio.file.Files
 import java.nio.file.Path
 
 private const val MIN_PICK_ROUGHNESS = 0.02f
-private const val PARTICLE_SEED_X = 997f
-private const val PARTICLE_SEED_Y = 577f
-private const val PARTICLE_SEED_Z = 313f
-
 internal fun Ditto3dPaintController.pickSurfaceMaterialSync(stack: DittoSceneMaterialStack, meshId: Long, hitPos: Vec3) {
     val brush = doc.state.paintBrush
     stack.samplePbrAtWorld(meshId, hitPos.x, hitPos.y, hitPos.z)?.let { picked ->
@@ -60,15 +52,6 @@ internal data class PaintDispatchSpec(
     val prevPos: Vec3,
     val hitPos: Vec3,
     val dab: PaintDab3dParams,
-    val sym: SymmetrySettings,
-    val useEraser: Boolean,
-)
-
-internal data class PaintRibbonSpec(
-    val meshId: Long,
-    val points: List<Vec3>,
-    val triIndex: Int,
-    val baseDab: PaintDab3dParams,
     val sym: SymmetrySettings,
     val useEraser: Boolean,
 )
@@ -107,16 +90,7 @@ private fun Ditto3dPaintController.dispatchBrushRibbonSync(stack: DittoSceneMate
     val scatteredPts = applyBrushScatter(spec.points, spec.baseDab.radius, brush.scatter)
     val count = copyPointsToRibbonSeg(scatteredPts)
     val matMaps = brush.materialPresetName?.let(::resolveNativeMaterialMaps)
-    val alignCode = when (brush.alignmentMode) {
-        BrushAlignmentMode.MaterialDefault ->
-            brush.materialPresetName?.let { DittoMatRegistry.findByName(it).alignment.code }
-                ?: MatAlignment.ModelAligned.code
-        BrushAlignmentMode.BrushAligned -> MatAlignment.BrushAligned.code
-        BrushAlignmentMode.ModelAligned -> MatAlignment.ModelAligned.code
-        BrushAlignmentMode.WorldAligned -> MatAlignment.WorldAligned.code
-        BrushAlignmentMode.Uv -> MatAlignment.Uv.code
-    }
-    stack.setBrushAlignment(alignCode)
+    stack.setBrushAlignment(brush.alignmentCode())
     val jitteredDab = applyBrushJitter(spec.baseDab, brush.sizeJitter, brush.flowJitter)
     val matParams = MaterialDab3dParams(
         dab = jitteredDab,
@@ -189,43 +163,9 @@ internal fun Ditto3dPaintController.dispatchPaintToolSync(stack: DittoSceneMater
     }
 }
 
-private const val JITTER_EPS = 1e-4f
-private const val JITTER_LCG_A1 = 1103515245
-private const val JITTER_LCG_C1 = 12345
-private const val JITTER_LCG_A2 = 1664525
-private const val JITTER_LCG_C2 = 1013904223
-private const val JITTER_SHIFT = 16
-private const val JITTER_MASK = 0x7fff
-private const val JITTER_NORM = 32767f
-private const val JITTER_MIN_RADIUS_SCALE = 0.15f
-private const val JITTER_MAX_RADIUS_SCALE = 1.5f
-private const val JITTER_MIN_STRENGTH = 0.01f
-
-private fun applyBrushScatter(points: List<Vec3>, radius: Float, scatter: Float): List<Vec3> {
-    if (scatter <= JITTER_EPS || points.isEmpty()) return points
-    val amp = radius * scatter
-    return points.mapIndexed { idx, pt ->
-        val h = ((pt.x * PARTICLE_SEED_X + pt.y * PARTICLE_SEED_Y + pt.z * PARTICLE_SEED_Z).toInt() xor (idx * JITTER_LCG_A1))
-        val ux = (((h * JITTER_LCG_A1 + JITTER_LCG_C1) ushr JITTER_SHIFT) and JITTER_MASK) / JITTER_NORM * 2f - 1f
-        val uy = (((h * JITTER_LCG_A2 + JITTER_LCG_C2) ushr JITTER_SHIFT) and JITTER_MASK) / JITTER_NORM * 2f - 1f
-        val uz = ((((h xor JITTER_LCG_C2) * JITTER_LCG_A1 + JITTER_LCG_C1) ushr JITTER_SHIFT) and JITTER_MASK) / JITTER_NORM * 2f - 1f
-        Vec3(pt.x + ux * amp, pt.y + uy * amp, pt.z + uz * amp)
-    }
-}
-
-private fun applyBrushJitter(dab: PaintDab3dParams, sizeJitter: Float, flowJitter: Float): PaintDab3dParams {
-    if (sizeJitter <= JITTER_EPS && flowJitter <= JITTER_EPS) return dab
-    val h = (dab.cx * PARTICLE_SEED_X + dab.cy * PARTICLE_SEED_Y + dab.cz * PARTICLE_SEED_Z).toInt()
-    val u1 = (((h * JITTER_LCG_A1 + JITTER_LCG_C1) ushr JITTER_SHIFT) and JITTER_MASK) / JITTER_NORM
-    val u2 = (((h * JITTER_LCG_A2 + JITTER_LCG_C2) ushr JITTER_SHIFT) and JITTER_MASK) / JITTER_NORM
-    val rScale = (1f - sizeJitter * u1).coerceIn(JITTER_MIN_RADIUS_SCALE, JITTER_MAX_RADIUS_SCALE)
-    val sScale = (1f - flowJitter * u2).coerceIn(JITTER_MIN_RADIUS_SCALE, 1f)
-    return dab.copy(radius = dab.radius * rScale, strength = (dab.strength * sScale).coerceIn(JITTER_MIN_STRENGTH, 1f))
-}
-
 private fun Ditto3dPaintController.paintParticleSync(stack: DittoSceneMaterialStack, spec: PaintDispatchSpec) {
     val brush = doc.state.paintBrush
-    val seed = (spec.hitPos.x * PARTICLE_SEED_X + spec.hitPos.y * PARTICLE_SEED_Y + spec.hitPos.z * PARTICLE_SEED_Z).toInt()
+    val seed = spec.hitPos.particleSeed()
     stack.paintParticleBrush(
         spec.meshId,
         ParticleDab3dParams(
@@ -245,63 +185,4 @@ private fun Ditto3dPaintController.paintParticleSync(stack: DittoSceneMaterialSt
             seed = seed,
         ),
     )
-}
-
-internal fun Ditto3dPaintController.duplicateActiveLayer(layerId: Int) {
-    val meshId = doc.state.activeObjectId ?: return
-    val srcFill = fillConfigs[meshId to layerId]
-    mutateActiveStack(Ditto3dStrings.paintLayerDuplicate()) { stack ->
-        val newId = stack.duplicateLayer(layerId)
-        if (newId > 0) {
-            if (srcFill != null) fillConfigs[meshId to newId] = srcFill
-            doc.activePaintLayerId = newId
-        }
-    }
-}
-
-internal fun Ditto3dPaintController.addMaskFill(layerId: Int, white: Boolean) {
-    val label = if (white) Ditto3dStrings.paintMaskWhite() else Ditto3dStrings.paintMaskBlack()
-    mutateActiveStack(label) { stack -> stack.addMaskFill(layerId, white = white) }
-}
-
-internal fun Ditto3dPaintController.invertLayerMask(layerId: Int) {
-    mutateActiveStack(Ditto3dStrings.paintMaskInvert()) { stack -> stack.invertMask(layerId) }
-}
-
-internal fun Ditto3dPaintController.clearLayerMask(layerId: Int) {
-    mutateActiveStack(Ditto3dStrings.paintMaskClear()) { stack -> stack.clearMask(layerId) }
-}
-
-internal fun Ditto3dPaintController.exportPbrMaps() {
-    val meshId = doc.state.activeObjectId ?: return
-    val baseName = (doc.state.activeObject()?.name ?: "mesh").replace(Regex("[^A-Za-z0-9_-]"), "_")
-    val exportDir = Path.of(System.getProperty("user.home"), "ditto3D-exports", baseName)
-    doc.context.scope.launch {
-        val written = doc.actor.runOnKernel { scene ->
-            val stack = ensureStackSync(scene, meshId)
-            stack.evaluateDirty()
-            Files.createDirectories(exportDir)
-            val maps = listOf(
-                0 to "BaseColor",
-                1 to "Metallic",
-                2 to "Roughness",
-                3 to "Height",
-                4 to "Normal",
-                5 to "Emissive",
-                6 to "AO",
-            )
-            var count = 0
-            for ((idx, suffix) in maps) {
-                val png = stack.exportChannelPng(idx, srgb = idx == 0)
-                if (png.isNotEmpty()) {
-                    Files.write(exportDir.resolve("${baseName}_$suffix.png"), png)
-                    count++
-                }
-            }
-            count
-        }
-        if (written > 0) {
-            doc.announce("${Ditto3dStrings.paintExportedMaps()} ($written)")
-        }
-    }
 }

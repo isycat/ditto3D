@@ -1,4 +1,5 @@
 [versions]
+xmlutil = "0.91.3"
 jdk = "25"
 kotlin = "2.3.20"
 compose = "1.12.2"
@@ -7,13 +8,15 @@ skiko = "0.150.2"
 kotlinx-coroutines = "1.10.2"
 kotlinx-serialization = "1.9.0"
 lwjgl = "3.3.6"
-isycat-host = "0.16.2"
+isycat-host = "0.20.1"
 isycat-fluent = "0.2.0"
 ktlint-gradle = "14.2.0"
 ktlint = "1.8.0"
 detekt = "1.23.8"
 
 [libraries]
+xmlutil-core = { module = "io.github.pdvrieze.xmlutil:core", version.ref = "xmlutil" }
+xmlutil-stax = { module = "io.github.pdvrieze.xmlutil:core-jdk", version.ref = "xmlutil" }
 # Standard Host / Frame / Editor Module Framework (KMP: JVM + WasmJS)
 editor-module-api = { module = "com.isycat:editor-module-api", version.ref = "isycat-host" }
 editor-module-api-ui = { module = "com.isycat:editor-module-api-ui", version.ref = "isycat-host" }

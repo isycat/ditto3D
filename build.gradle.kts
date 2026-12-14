@@ -126,3 +126,5 @@ tasks.named("check") {
     description = "Runs unit tests, platform-code check, WebAssembly compilation, ktlint, and detekt across every module."
     dependsOn(unitTests, lint, wasmCheck)
 }
+
+apply(from = "hosting/hosting.gradle.kts")

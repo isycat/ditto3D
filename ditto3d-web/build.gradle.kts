@@ -43,11 +43,15 @@ tasks.named<Detekt>("detekt") {
 dependencies {
     pageLibraries("org.jetbrains.skiko:skiko-js-wasm-runtime:${libs.versions.skiko.get()}")
     pageLibraries("org.webjars.npm:js-joda__core:3.2.0")
+    pageLibraries("org.webjars.npm:fflate:0.8.2")
 }
 
 apply(from = rootProject.file("gradle/d8-skiko.gradle.kts"))
 
 tasks.named<ProcessResources>("wasmJsTestProcessResources") {
+    from(project(":dittomat-editor").file("src/wasmJsMain/resources"))
+    from(project(":ditto3d-viewport").file("src/wasmJsMain/resources"))
+    from(project(":ditto3d-core").file("src/wasmJsMain/resources"))
     from(project(":ditto3d-editor").file("src/wasmJsMain/resources"))
 }
 
@@ -59,24 +63,46 @@ val kernel = tasks.register<Exec>("buildKernel") {
     environment("CARGO_TARGET_DIR", kernelTarget.get().asFile)
     commandLine("cargo", "build", "--locked", "--release", "--target", "wasm32-unknown-unknown", "-p", "dittomesh-wasm")
 }
-val site = tasks.register<Sync>("site") {
+fun registerSite(siteName: String, variant: String) = tasks.register<Sync>(siteName) {
     group = "build"
-    dependsOn(kernel, "wasmJsProductionExecutableCompileSync")
-    val output = "compileSync/wasmJs/main/productionExecutable"
-    from(layout.buildDirectory.dir("$output/kotlin")) { include("*.mjs") }
-    from(layout.buildDirectory.dir("$output/optimized")) { include("*.wasm") }
+    val compile = "wasmJs${variant.replaceFirstChar { it.uppercase() }}ExecutableCompileSync"
+    dependsOn(kernel, compile, ":dittomat-worker:$compile")
+    val output = "compileSync/wasmJs/main/${variant}Executable"
+    val binary = if (variant == "production") "optimized" else "kotlin"
+    from(layout.buildDirectory.dir("$output/kotlin")) { include("*.mjs", "custom-formatters.js") }
+    from(layout.buildDirectory.dir("$output/$binary")) { include("*.wasm") }
+    val worker = project(":dittomat-worker").layout.buildDirectory.dir(output)
+    from(worker.map { it.dir("kotlin") }) { include("dittomat-worker*.mjs") }
+    from(worker.map { it.dir(binary) }) { include("dittomat-worker*.wasm") }
+    from(project(":dittomat-editor").file("src/wasmJsMain/resources"))
     from(kernelTarget.map { it.file("wasm32-unknown-unknown/release/dittomesh_wasm.wasm") })
+    from(project(":ditto3d-core").file("src/wasmJsMain/resources"))
     from(project(":ditto3d-editor").file("src/wasmJsMain/resources"))
     from(project(":ditto3d-viewport").file("src/wasmJsMain/resources"))
     val archives = serviceOf<ArchiveOperations>()
     from(pageLibraries.elements.map { files -> files.map { archives.zipTree(it.asFile) } }) {
         include("skiko.mjs", "skiko.wasm", "js-reexport-symbols.mjs", "**/dist/js-joda.esm.js", "**/js-joda__core/*/LICENSE")
-        eachFile { if ("webjars" in relativePath.segments) path = "js-joda/$name" }
+        include("**/fflate/*/esm/browser.js", "**/fflate/*/LICENSE")
+        eachFile {
+            if ("fflate" in relativePath.segments) {
+                path = if (name == "browser.js") "fflate/browser.mjs" else "fflate/$name"
+            } else if ("webjars" in relativePath.segments) {
+                path = "js-joda/$name"
+            }
+        }
         includeEmptyDirs = false
     }
     from("page")
-    into(layout.buildDirectory.dir("site"))
+    dependsOn(":ditto3d-app:appIcons")
+    from(project(":ditto3d-app").layout.buildDirectory.dir("icons")) {
+        include("ditto3d.ico")
+        rename { "favicon.ico" }
+    }
+    into(layout.buildDirectory.dir(siteName))
 }
+
+val site = registerSite("site", "production")
+registerSite("developmentSite", "development")
 
 tasks.register<Exec>("serve") {
     group = "application"

@@ -4,6 +4,8 @@ import androidx.compose.ui.graphics.toPixelMap
 import com.isycat.ditto3d.core.OrbitCamera
 import com.isycat.ditto3d.core.ShadingMode
 import com.isycat.ditto3d.core.Vec3
+import com.isycat.ditto3d.core.exchange.ThreeMfColorDecoder
+import com.isycat.ditto3d.core.exchange.ThreeMfImporter
 import com.isycat.ditto3d.kernel.BrushKind
 import com.isycat.ditto3d.kernel.DittoScene
 import com.isycat.ditto3d.kernel.transformSelectedMat4

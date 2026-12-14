@@ -5,39 +5,6 @@ import java.lang.foreign.MemorySegment
 import java.lang.foreign.SegmentAllocator
 import java.lang.foreign.ValueLayout
 
-data class ProportionalMoveSpec(
-    val dx: Float,
-    val dy: Float,
-    val dz: Float,
-    val radius: Float,
-    val falloff: FalloffCurve = FalloffCurve.Smooth,
-    val connectedOnly: Boolean = false,
-)
-
-data class BisectPlaneSpec(
-    val ox: Float,
-    val oy: Float,
-    val oz: Float,
-    val nx: Float,
-    val ny: Float,
-    val nz: Float,
-    val clearInner: Boolean = false,
-    val clearOuter: Boolean = false,
-    val fillCap: Boolean = true,
-)
-
-data class UvSculptDabSpec(
-    val brushKind: Int,
-    val cu: Float,
-    val cv: Float,
-    val du: Float,
-    val dv: Float,
-    val radius: Float = 0.14f,
-    val strength: Float = 0.45f,
-    val falloff: FalloffCurve = FalloffCurve.Smooth,
-    val lockBorders: Boolean = true,
-)
-
 fun DittoSceneEdit.loopCutMulti(meshId: Long, startEdge: Int = 0, cuts: Int = 1, offset: Float = 0f): EditResult =
     Arena.ofConfined().use { arena ->
         readEditResult(

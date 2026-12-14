@@ -25,9 +25,10 @@ for name, raw in sources:
         source = source.replace("uniform int uCameraOrtho;", "uniform float uOpacity;\nuniform int uCameraOrtho;")
         source = source.replace(", texAlpha);", ", texAlpha * uOpacity);").replace(", alpha);", ", alpha * uOpacity);")
     source = "\n".join(line.rstrip() for line in source.splitlines())
-    es = source.replace("#version 330 core", "#version 300 es\nprecision highp float;\nprecision highp int;")
-    (out / stem).write_text(es + "\n", encoding="utf-8")
     gpu = source.replace("#version 330 core", "#version 450").replace("gl_VertexID", "gl_VertexIndex")
+    if name == "GRID_VERT":
+        # Camera.screenRay and the mesh vertex stage both use +Y at the top.
+        gpu = gpu.replace("vNdc = vec2(p.x, -p.y);", "vNdc = p;")
     if name == "BACKDROP_VERT":
         gpu = gpu.replace("vUv = p * 0.5 + 0.5;", "vUv = p * vec2(0.5, -0.5) + 0.5;")
     if name == "MESH_FRAG":

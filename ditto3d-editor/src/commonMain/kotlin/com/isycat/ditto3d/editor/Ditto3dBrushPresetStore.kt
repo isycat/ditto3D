@@ -1,0 +1,151 @@
+package com.isycat.ditto3d.editor
+
+import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.snapshots.SnapshotStateList
+import com.isycat.ditto3d.core.BrushAlignmentMode
+import com.isycat.ditto3d.core.BrushChannelPresetParams
+import com.isycat.ditto3d.core.BrushEmissionMode
+import com.isycat.ditto3d.core.BrushPreset
+import com.isycat.ditto3d.core.BrushStrokePresetParams
+import com.isycat.ditto3d.core.PaintAlphaPreset
+import com.isycat.ditto3d.core.ParticleBrushKind
+import com.isycat.ditto3d.core.defaultBrushPresets
+import kotlinx.coroutines.MainScope
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+
+/**
+ * Persistent Substance-style Brush Preset store (built-in + user-saved presets with optional material links).
+ */
+internal object Ditto3dBrushPresetStore {
+    val presets: SnapshotStateList<BrushPreset> = mutableStateListOf<BrushPreset>().apply { addAll(defaultBrushPresets()) }
+    private val scope = MainScope()
+    private val changes = Mutex()
+    private val loaded = scope.launch {
+        val props = readBrushProperties()
+        val count = props["count"]?.toIntOrNull() ?: 0
+        presets.addAll((0 until count).mapNotNull { readPresetProps(props, "p$it.") })
+    }
+
+    fun savePreset(preset: BrushPreset) {
+        if (preset.name.isBlank()) return
+        change {
+            val existing = presets.indexOfFirst { !it.builtIn && it.name.equals(preset.name, ignoreCase = true) }
+            val saved = preset.copy(builtIn = false)
+            if (existing < 0) presets.add(saved) else presets[existing] = saved
+            true
+        }
+    }
+
+    fun deletePreset(name: String) {
+        change { presets.removeAll { !it.builtIn && it.name.equals(name, ignoreCase = true) } }
+    }
+
+    private fun change(update: () -> Boolean) {
+        scope.launch {
+            loaded.join()
+            changes.withLock {
+                if (update()) {
+                    val custom = presets.filterNot { it.builtIn }
+                    val props = mutableMapOf("count" to custom.size.toString())
+                    custom.forEachIndexed { index, preset -> writePresetProps(props, "p$index.", preset) }
+                    writeBrushProperties(props)
+                }
+            }
+        }
+    }
+}
+
+internal expect suspend fun readBrushProperties(): Map<String, String>
+internal expect suspend fun writeBrushProperties(properties: Map<String, String>)
+
+private fun writePresetProps(props: MutableMap<String, String>, prefix: String, p: BrushPreset) {
+    props["${prefix}name"] = p.name
+    props["${prefix}emission"] = p.emissionMode.name
+    props["${prefix}particle"] = p.particleKind.name
+    p.materialRef?.let { props["${prefix}matRef"] = it }
+    val s = p.stroke
+    props["${prefix}radius"] = s.radius.toString()
+    props["${prefix}strength"] = s.strength.toString()
+    props["${prefix}flow"] = s.flow.toString()
+    props["${prefix}spacing"] = s.spacing.toString()
+    props["${prefix}angle"] = s.angleDeg.toString()
+    props["${prefix}falloff"] = s.falloffOrdinal.toString()
+    props["${prefix}alpha"] = s.alphaPreset.name
+    props["${prefix}align"] = s.alignmentMode.name
+    props["${prefix}lazy"] = s.lazySmoothing.toString()
+    props["${prefix}sizeJit"] = s.sizeJitter.toString()
+    props["${prefix}flowJit"] = s.flowJitter.toString()
+    props["${prefix}angleJit"] = s.angleJitter.toString()
+    props["${prefix}frontOnly"] = s.frontFacesOnly.toString()
+    val ch = p.channels ?: return
+    props["${prefix}hasCh"] = "true"
+    props["${prefix}chMask"] = listOf(ch.paintBaseColor, ch.paintMetallic, ch.paintRoughness, ch.paintHeight, ch.paintEmissive)
+        .joinToString(",")
+    props["${prefix}chVals"] = listOf(
+        ch.baseR, ch.baseG, ch.baseB, ch.metallic, ch.roughness, ch.height,
+        ch.emissiveR, ch.emissiveG, ch.emissiveB, ch.emissiveStrength,
+    ).joinToString(",")
+}
+
+private fun readPresetProps(props: Map<String, String>, prefix: String): BrushPreset? {
+    val name = props["${prefix}name"]?.takeIf { it.isNotBlank() } ?: return null
+    val emission = enumOrDefault(props["${prefix}emission"], BrushEmissionMode.Standard)
+    val particle = enumOrDefault(props["${prefix}particle"], ParticleBrushKind.RainDrips)
+    val stroke = BrushStrokePresetParams(
+        radius = props["${prefix}radius"]?.toFloatOrNull() ?: 0.30f,
+        strength = props["${prefix}strength"]?.toFloatOrNull() ?: 0.85f,
+        flow = props["${prefix}flow"]?.toFloatOrNull() ?: 1.0f,
+        spacing = props["${prefix}spacing"]?.toFloatOrNull() ?: 0.08f,
+        angleDeg = props["${prefix}angle"]?.toFloatOrNull() ?: 0f,
+        falloffOrdinal = props["${prefix}falloff"]?.toIntOrNull() ?: 0,
+        alphaPreset = enumOrDefault(props["${prefix}alpha"], PaintAlphaPreset.None),
+        alignmentMode = enumOrDefault(props["${prefix}align"], BrushAlignmentMode.MaterialDefault),
+        lazySmoothing = props["${prefix}lazy"]?.toFloatOrNull() ?: 0f,
+        sizeJitter = props["${prefix}sizeJit"]?.toFloatOrNull() ?: 0f,
+        flowJitter = props["${prefix}flowJit"]?.toFloatOrNull() ?: 0f,
+        angleJitter = props["${prefix}angleJit"]?.toFloatOrNull() ?: 0f,
+        frontFacesOnly = props["${prefix}frontOnly"]?.toBooleanStrictOrNull() ?: true,
+    )
+    val channels = if (props["${prefix}hasCh"] == "true") readChannelParams(props, prefix) else null
+    return BrushPreset(
+        name = name,
+        builtIn = false,
+        emissionMode = emission,
+        particleKind = particle,
+        materialRef = props["${prefix}matRef"]?.takeIf { it.isNotBlank() },
+        stroke = stroke,
+        channels = channels,
+    )
+}
+
+private fun readChannelParams(props: Map<String, String>, prefix: String): BrushChannelPresetParams {
+    val d = BrushChannelPresetParams()
+    val mask = props["${prefix}chMask"]?.split(",")?.map { it == "true" } ?: emptyList()
+    val vals = props["${prefix}chVals"]?.split(",")?.mapNotNull { it.toFloatOrNull() } ?: emptyList()
+    var mi = 0
+    var vi = 0
+    fun nextMask(fallback: Boolean) = mask.getOrElse(mi++) { fallback }
+    fun nextVal(fallback: Float) = vals.getOrElse(vi++) { fallback }
+    return BrushChannelPresetParams(
+        paintBaseColor = nextMask(d.paintBaseColor),
+        paintMetallic = nextMask(d.paintMetallic),
+        paintRoughness = nextMask(d.paintRoughness),
+        paintHeight = nextMask(d.paintHeight),
+        paintEmissive = nextMask(d.paintEmissive),
+        baseR = nextVal(d.baseR),
+        baseG = nextVal(d.baseG),
+        baseB = nextVal(d.baseB),
+        metallic = nextVal(d.metallic),
+        roughness = nextVal(d.roughness),
+        height = nextVal(d.height),
+        emissiveR = nextVal(d.emissiveR),
+        emissiveG = nextVal(d.emissiveG),
+        emissiveB = nextVal(d.emissiveB),
+        emissiveStrength = nextVal(d.emissiveStrength),
+    )
+}
+
+private inline fun <reified E : Enum<E>> enumOrDefault(raw: String?, fallback: E): E =
+    raw?.let { name -> enumValues<E>().firstOrNull { it.name == name } } ?: fallback

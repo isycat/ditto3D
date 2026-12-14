@@ -1,15 +1,20 @@
-export async function openSurface() {
+export async function openSurface(red, green, blue) {
+    if (!navigator.gpu) return null;
     const canvas = document.createElement("canvas");
     Object.assign(canvas.style, { position: "fixed", zIndex: "-1", pointerEvents: "none" });
     const worker = new Worker(new URL("./viewport-worker.mjs", import.meta.url), {type: "module"});
     try {
         const name = await new Promise((resolve, reject) => {
             worker.onerror = event => reject(Error(event.message));
-            worker.onmessage = ({ data }) => data.error ? reject(Error(data.error)) : resolve(data.name);
+            worker.onmessage = ({ data }) => data.error ? reject(Error(data.error)) : resolve(data.unavailable ? null : data.name);
             const surface = canvas.transferControlToOffscreen();
-            worker.postMessage({ op: "open", canvas: surface, preferGpu: !!navigator.gpu }, [surface]);
+            worker.postMessage({ op: "open", canvas: surface }, [surface]);
         });
-        return new Surface(canvas, worker, name);
+        if (name === null) {
+            worker.terminate();
+            return null;
+        }
+        return new Surface(canvas, worker, name, [red, green, blue, 1]);
     } catch (error) {
         worker.terminate();
         throw error;
@@ -17,7 +22,8 @@ export async function openSurface() {
 }
 
 class Surface {
-    constructor(canvas, worker, name) {
+    constructor(canvas, worker, name, background) {
+        this.background = background;
         this.canvas = canvas;
         this.worker = worker;
         this.name = name;
@@ -30,21 +36,28 @@ class Surface {
                 console.error(data.error);
                 return;
             }
+            const first = !this.hasFrame;
             this.hasFrame = true;
             this.drawMs = data.drawMs;
+            if (this.meshCount !== data.meshCount) {
+                this.meshCount = data.meshCount;
+                this.canvas.dataset.meshCount = String(data.meshCount);
+            }
             this.frames++;
             const time = performance.now();
             if (time - this.start >= 1000) {
                 this.fps = Math.round(1000 * this.frames / (time - this.start));
                 this.frames = 0;
                 this.start = time;
-                this.report?.(this.fps, this.drawMs);
             }
+            if (first || this.frames === 0) this.report?.(this.fps, this.drawMs);
             if (this.dirty) this.schedule();
         };
-        this.xray = false;
+        this.singleMesh = false;
+        this.showGrid = true;
+        this.solo = 0;
+        this.shading = 0;
         this.dots = false;
-        this.symmetry = false;
         this.hasFrame = false;
         this.drawMs = 0;
         this.fps = 0;
@@ -71,6 +84,12 @@ class Surface {
         this.direction = [x, y, z];
         this.invalidate();
     }
+    grid(values, orthographic) {
+        this.gridUniforms = new Float32Array(values);
+        this.eye = values.slice(0, 3);
+        this.orthographic = orthographic;
+        new Int32Array(this.gridUniforms.buffer)[18] = Number(orthographic);
+    }
     resize(w, h) {
         if (w === this.width && h === this.height) return;
         this.width = Math.max(1, w);
@@ -83,16 +102,33 @@ class Surface {
         this.invalidate();
     }
     texture(slot, width, height, rgba) {
-        const bytes = new Uint8Array(rgba.buffer, rgba.byteOffset, rgba.byteLength);
-        this.worker.postMessage({ op: "texture", id: this.active, slot, width, height, bytes }, [bytes.buffer]);
+        const bytes = rgba && new Uint8Array(rgba.buffer, rgba.byteOffset, rgba.byteLength);
+        this.worker.postMessage({ op: "texture", id: this.active, slot, width, height, bytes }, bytes ? [bytes.buffer] : []);
+        this.invalidate();
+    }
+    cursor(vertices) {
+        this.cursorVertices = new Float32Array(vertices);
+        this.invalidate();
+    }
+    overlays(symmetry, foreground) {
+        const planes = new Float32Array(symmetry), lines = new Float32Array(foreground);
+        this.worker.postMessage({ op: "overlays", planes, lines }, [planes.buffer, lines.buffer]);
         this.invalidate();
     }
     invalidate() {
         this.dirty = true;
         this.schedule();
     }
-    select(hit) {
-        this.active = hit.id;
+    select(id) {
+        this.active = id === null ? null : BigInt(id);
+        this.invalidate();
+    }
+    remove(id) {
+        this.worker.postMessage({ op: "remove", id: BigInt(id) });
+        this.invalidate();
+    }
+    visible(id, visible) {
+        this.worker.postMessage({ op: "visible", id: BigInt(id), visible });
         this.invalidate();
     }
     schedule() {
@@ -106,14 +142,22 @@ class Surface {
     }
     draw() {
         const frame = {
+            background: this.background,
             matrix: this.matrix,
+            grid: this.showGrid && !this.singleMesh ? this.gridUniforms : null,
             direction: this.direction,
+            eye: this.eye,
+            orthographic: this.orthographic,
             opacity: 1,
-            xray: this.xray
+            solo: this.solo,
+            singleMesh: this.singleMesh,
+            shading: this.shading
         };
-        Object.assign(frame, { width: this.width, height: this.height, active: this.active, dots: this.dots, symmetry: this.symmetry });
+        Object.assign(frame, { width: this.width, height: this.height, active: this.active, dots: this.dots });
         this.inFlight = true;
-        this.worker.postMessage({ op: "frame", frame });
+        const cursor = this.cursorVertices;
+        this.cursorVertices = undefined;
+        this.worker.postMessage({ op: "frame", frame, cursor }, cursor ? [cursor.buffer] : []);
     }
     dispose() {
         cancelAnimationFrame(this.tick);

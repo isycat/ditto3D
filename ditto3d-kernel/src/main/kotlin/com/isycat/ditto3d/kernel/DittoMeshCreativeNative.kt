@@ -182,6 +182,22 @@ class DittoMeshCreativeNative internal constructor(private val linker: Linker, p
     )
 
     // Material Layer Stack
+    val dmMatStackSerialize by lazy {
+        downcall("dm_mat_stack_serialize", FunctionDescriptor.of(ValueLayout.ADDRESS, ValueLayout.ADDRESS, ValueLayout.ADDRESS))
+    }
+    val dmMatStackDeserialize by lazy {
+        downcall(
+            "dm_mat_stack_deserialize",
+            FunctionDescriptor.of(
+                ValueLayout.ADDRESS,
+                ValueLayout.ADDRESS,
+                ValueLayout.JAVA_LONG,
+                ValueLayout.ADDRESS,
+                ValueLayout.JAVA_LONG,
+            ),
+        )
+    }
+
     val dmMatStackCreate: MethodHandle = downcall(
         "dm_mat_stack_create",
         FunctionDescriptor.of(ValueLayout.ADDRESS, ValueLayout.JAVA_INT, ValueLayout.JAVA_INT),

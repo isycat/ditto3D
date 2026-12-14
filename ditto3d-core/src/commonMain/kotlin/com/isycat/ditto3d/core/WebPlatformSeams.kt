@@ -3,7 +3,7 @@ package com.isycat.ditto3d.core
 /**
  * Pure `commonMain` seam interfaces defining the exact boundary between shared ditto3D
  * workspace/controller code and platform-specific implementations (desktop FFM + GPU presentation vs
- * WasmJS `dittomesh` + WebGL2/WebGPU).
+ * WasmJS `dittomesh` + WebGPU).
  *
  * Keeping these interfaces in `:ditto3d-core` allows a parallel web-port branch to build
  * `crates/dittomesh-wasm`, `:ditto3d-viewport/src/wasmJsMain`, `:ditto3d-editor/src/wasmJsMain`,
@@ -83,7 +83,7 @@ data class ViewportFrameMetrics(
 )
 
 /**
- * Lifecycle of the viewport renderer. Desktop targets Vulkan, and the browser uses WebGPU or WebGL2.
+ * Lifecycle of the viewport renderer. Desktop targets Vulkan, and the browser uses WebGPU.
  */
 interface ViewportGpuBackend {
     val backendName: String

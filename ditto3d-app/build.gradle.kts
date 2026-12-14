@@ -1,4 +1,8 @@
+import ditto.gradle.ClassArchive
+import ditto.gradle.HeadlessDisplay
 import ditto.gradle.Packaging
+import ditto.gradle.linuxFront
+import ditto.gradle.packagingToolJars
 import ditto.gradle.singleFileTask
 import java.util.concurrent.TimeUnit
 import java.util.zip.ZipFile
@@ -47,16 +51,23 @@ dependencies {
     testRuntimeOnly(skikoRuntime)
 }
 
+val appJvmOptions = listOf(
+    "--enable-native-access=ALL-UNNAMED",
+    "-Dtoolkit.product=ditto3d",
+    "-Dtoolkit.company=isycat",
+    "-Dsun.awt.noerasebackground=true",
+    "-Dsun.java2d.d3d=false",
+    "-XX:+ExplicitGCInvokesConcurrent",
+    "-XX:GCTimeRatio=4",
+    "-XX:MaxHeapFreeRatio=30",
+    "-XX:MinHeapFreeRatio=10",
+    "-XX:G1PeriodicGCInterval=5000",
+)
+
 application {
     mainClass.set("com.isycat.ditto3d.app.MainKt")
     applicationName = "ditto3D"
-    applicationDefaultJvmArgs = listOf(
-        "--enable-native-access=ALL-UNNAMED",
-        "-Dtoolkit.product=ditto3d",
-        "-Dtoolkit.company=isycat",
-        "-Dsun.awt.noerasebackground=true",
-        "-Dsun.java2d.d3d=false",
-    )
+    applicationDefaultJvmArgs = appJvmOptions
 }
 
 val javaModules = listOf(
@@ -101,7 +112,7 @@ val appSplash by tasks.registering(JavaExec::class) {
 
 val packageApp by tasks.registering(Exec::class) {
     group = "distribution"
-    description = "Packages standalone ditto3D with its own Java runtime into build/image/ditto3D."
+    description = "Packages standalone ditto3D with its own Java runtime and AOT class cache into build/image/ditto3D."
     dependsOn("packageJars", appIcons, appSplash)
     val lib = layout.buildDirectory.dir("package-jars")
     val icons = layout.buildDirectory.dir("icons")
@@ -109,6 +120,10 @@ val packageApp by tasks.registering(Exec::class) {
     val jdkVersion = libs.versions.jdk.get().toInt()
     val launcher = javaToolchains.launcherFor { languageVersion.set(JavaLanguageVersion.of(jdkVersion)) }
     val windows = System.getProperty("os.name").startsWith("Windows")
+    val mac = System.getProperty("os.name").startsWith("Mac")
+    val display = HeadlessDisplay.of(gradle)
+    usesService(display)
+    val tool = packagingToolJars()
     val imageName = Packaging.image("ditto3D")
     inputs.dir(lib)
     inputs.dir(icons)
@@ -124,6 +139,8 @@ val packageApp by tasks.registering(Exec::class) {
             "ditto3D",
             "--description",
             "ditto3D",
+            "--vendor",
+            "isycat",
             "--input",
             lib.get().asFile.absolutePath,
             "--main-jar",
@@ -132,16 +149,7 @@ val packageApp by tasks.registering(Exec::class) {
             "com.isycat.ditto3d.app.MainKt",
             "--icon",
             Packaging.icon(icons.get().asFile, "ditto3d").absolutePath,
-            "--java-options",
-            "--enable-native-access=ALL-UNNAMED",
-            "--java-options",
-            "-Dtoolkit.product=ditto3d",
-            "--java-options",
-            "-Dtoolkit.company=isycat",
-            "--java-options",
-            "-Dsun.awt.noerasebackground=true",
-            "--java-options",
-            "-Dsun.java2d.d3d=false",
+            *appJvmOptions.flatMap { listOf("--java-options", it) }.toTypedArray(),
             "--java-options",
             "-Xmx2g",
             "--java-options",
@@ -186,63 +194,43 @@ val packageApp by tasks.registering(Exec::class) {
                     }
             }
         }
-    }
-}
-
-val singleExeWindows by tasks.registering(Exec::class) {
-    group = "distribution"
-    description = "Packs standalone Windows ditto3D.exe (icon, splash, %LOCALAPPDATA% cache)."
-    dependsOn(packageApp, appIcons, appSplash)
-    val image = layout.buildDirectory.dir("image/${Packaging.image("ditto3D")}")
-    val icon = layout.buildDirectory.file("icons/ditto3d.ico")
-    val splash = layout.buildDirectory.file("splash/splash.png")
-    val script = rootProject.layout.projectDirectory.file("tools/package-windows.ps1")
-    val launcherSource = rootProject.layout.projectDirectory.file("tools/PortableLauncher.cs")
-    val outputExe = layout.buildDirectory.file("package/ditto3D.exe")
-    val appVersion = project.version.toString().substringBefore('-')
-    inputs.dir(image)
-    inputs.file(icon)
-    inputs.file(splash)
-    inputs.file(script)
-    inputs.file(launcherSource)
-    outputs.file(outputExe)
-    doFirst {
-        outputExe.get().asFile.parentFile.mkdirs()
-        executable = "powershell.exe"
-        args(
-            "-NoProfile",
-            "-ExecutionPolicy",
-            "Bypass",
-            "-File",
-            script.asFile.absolutePath,
-            "-Image",
-            image.get().asFile.absolutePath,
-            "-Out",
-            outputExe.get().asFile.absolutePath,
-            "-Icon",
-            icon.get().asFile.absolutePath,
-            "-Splash",
-            splash.get().asFile.absolutePath,
-            "-Version",
-            appVersion,
+        val bin = image.dir(
+            when {
+                windows -> "runtime/bin"
+                mac -> "Contents/runtime/Contents/Home/bin"
+                else -> "lib/runtime/bin"
+            },
         )
+        delete(
+            fileTree(bin) {
+                include(if (windows) "*.exe" else "*")
+                exclude(if (windows) "java.exe" else "java")
+            },
+        )
+        // Train Java 25 AOT class cache (matching dittoCODE's packageIde) so JVM classloading is pre-archived.
+        ClassArchive.train(
+            image.asFile,
+            "ditto3D",
+            temporaryDir.resolve("class-cache"),
+            display.get().display(),
+            ClassArchive.desktopProgram(tool.files, temporaryDir.resolve("desktop")),
+        ) {
+            listOf("--off-screen", "--timed")
+        }
+        Packaging.resign(image.asFile)
     }
+    linuxFront(output.map { it.dir("ditto3D") }, "ditto3D")
 }
 
-val singleExeUnix = singleFileTask(
-    name = "singleExeUnix",
+val singleExe = singleFileTask(
+    name = "singleExe",
     directory = packageApp.map { layout.buildDirectory.dir("image/${Packaging.image("ditto3D")}").get() },
     launcher = Packaging.launcher("ditto3D"),
     program = layout.buildDirectory.dir("package").map { it.file(Packaging.program("ditto3D")) },
-    product = "ditto3D",
+    product = "ditto3d",
     splash = appSplash.map { layout.buildDirectory.dir("splash").get() },
+    icon = appIcons.map { layout.buildDirectory.file("icons/ditto3d.ico").get() },
 )
-
-tasks.register("singleExe") {
-    group = "distribution"
-    description = "Builds the standalone single-file ditto3D executable for the current OS."
-    dependsOn(if ("win" in hostOs) singleExeWindows else singleExeUnix)
-}
 
 tasks.register("deployExe") {
     group = "distribution"

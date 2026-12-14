@@ -159,7 +159,7 @@ internal class GpuOverlayRenderer {
             drawCachedSelectedPoints(req.meshes, ctx)
         }
         drawSymmetryPlanes(req.symmetryOverlay, ctx)
-        val fg = GpuOverlayBatch.buildForeground(req.sculptCursor)
+        val fg = brushCursorVertices(req.sculptCursor)
         if (fg.isNotEmpty()) flushPrimitiveBatch(fg, viewProj, depthTest = false, mode = GL_LINES)
         val extras = GpuSceneExtrasOverlayBatch.build(req.constructionOverlays, req.boneSegments, req.measureOverlay)
         if (extras.isNotEmpty()) flushPrimitiveBatch(extras, viewProj, depthTest = false, mode = GL_LINES)

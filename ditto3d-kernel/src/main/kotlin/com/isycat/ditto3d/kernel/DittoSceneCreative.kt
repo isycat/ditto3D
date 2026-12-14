@@ -160,6 +160,7 @@ class DittoSceneMaterialStack internal constructor(
     tileHeight: Int,
     udimCols: Int = 1,
     udimRows: Int = 1,
+    restored: MemorySegment? = null,
 ) : AutoCloseable {
     var udimCols: Int = udimCols.coerceIn(1, MAX_UDIM_COLS)
         internal set
@@ -171,7 +172,7 @@ class DittoSceneMaterialStack internal constructor(
         internal set
     val tileWidth: Int get() = (width / udimCols).coerceAtLeast(1)
     val tileHeight: Int get() = (height / udimRows).coerceAtLeast(1)
-    internal val stackPtr: MemorySegment = if (this.udimCols == 1 && this.udimRows == 1) {
+    internal val stackPtr: MemorySegment = restored ?: if (this.udimCols == 1 && this.udimRows == 1) {
         scene.native.creative.dmMatStackCreate.invokeExact(tileWidth, tileHeight) as MemorySegment
     } else {
         scene.native.udimFaceGroup.dmMatStackCreateUdim.invokeExact(

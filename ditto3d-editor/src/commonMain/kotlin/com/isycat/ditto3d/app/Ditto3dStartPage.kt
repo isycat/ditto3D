@@ -4,6 +4,7 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.focusable
 import androidx.compose.foundation.hoverable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -19,9 +20,13 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -31,10 +36,15 @@ import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.isycat.ditto3d.editor.Ditto3dActionIcons
+import com.isycat.ditto3d.editor.Ditto3dDocumentType
+import com.isycat.ditto3d.editor.recentFileLocation
 import com.isycat.ditto3d.i18n.Ditto3dStrings
 import com.isycat.ditto3d.viewport.Ditto3dTheme
 import com.isycat.ditto3d.viewport.HintedScrollColumn
+import com.isycat.dittomat.DittoMatData
+import com.isycat.dittomat.DittoMatDocument
 import com.isycat.editormodule.host.HostDocuments
+import toolkit.files.FilePath
 import toolkit.ui.Button
 import toolkit.ui.Icon
 import toolkit.ui.Icons
@@ -49,20 +59,25 @@ import toolkit.ui.rememberHover
  * Recent files (always shown), and studio Samples.
  */
 @Composable
-fun Ditto3dStartPage(documents: HostDocuments, actions: StartPageActions) {
+fun Ditto3dStartPage(documents: HostDocuments) {
     Ditto3dTheme {
-        Ditto3dStartPageContent(documents, actions)
+        Ditto3dStartPageContent(documents)
     }
 }
 
 @Composable
-private fun Ditto3dStartPageContent(documents: HostDocuments, actions: StartPageActions) {
+private fun Ditto3dStartPageContent(documents: HostDocuments) {
     val colors = LocalColors.current
     val type = LocalType.current
 
+    val homeFocus = remember { FocusRequester() }
+    LaunchedEffect(documents) { homeFocus.requestFocus() }
+    val scenes = documents.extensions.files.filterIsInstance<Ditto3dDocumentType>().single()
     Box(
         modifier = Modifier
             .fillMaxSize()
+            .focusRequester(homeFocus)
+            .focusable()
             .background(colors.window),
         contentAlignment = Alignment.Center,
     ) {
@@ -99,14 +114,14 @@ private fun Ditto3dStartPageContent(documents: HostDocuments, actions: StartPage
                     title = Ditto3dStrings.startNewScene(),
                     detail = Ditto3dStrings.startNewSceneDetail(),
                     shortcut = "Ctrl+N",
-                    onClick = { documents.newDocument() },
+                    onClick = { documents.new(scenes) },
                 )
                 StartChoiceCard(
                     icon = Icons.Layers,
                     title = Ditto3dStrings.startNewMaterial(),
                     detail = Ditto3dStrings.startNewMaterialDetail(),
                     shortcut = null,
-                    onClick = { actions.openNewMaterial(documents) },
+                    onClick = { openNewMaterial(documents) },
                 )
                 StartChoiceCard(
                     icon = Icons.Directory,
@@ -131,7 +146,7 @@ private fun Ditto3dStartPageContent(documents: HostDocuments, actions: StartPage
                         StartChoiceCard(
                             icon = if (path.extension.equals("dittomat", ignoreCase = true)) Icons.Layers else Ditto3dActionIcons.brandMark,
                             title = path.name,
-                            detail = path.parent?.text.orEmpty(),
+                            detail = recentFileLocation(path),
                             shortcut = null,
                             onClick = { documents.open(path) },
                         )
@@ -146,14 +161,14 @@ private fun Ditto3dStartPageContent(documents: HostDocuments, actions: StartPage
                     title = Ditto3dStrings.startSampleSculpt(),
                     detail = Ditto3dStrings.startSampleSculptDetail(),
                     shortcut = null,
-                    onClick = { actions.openSculptSample(documents) },
+                    onClick = { documents.show(scenes.sculptSample(documents.documentContext), scenes) },
                 )
                 StartChoiceCard(
                     icon = Icons.BoxCollider,
                     title = Ditto3dStrings.startSampleHardsurface(),
                     detail = Ditto3dStrings.startSampleHardsurfaceDetail(),
                     shortcut = null,
-                    onClick = { actions.openHardSurfaceSample(documents) },
+                    onClick = { documents.show(scenes.hardSurfaceSample(documents.documentContext), scenes) },
                 )
             }
         }
@@ -236,8 +251,12 @@ private fun StartChoiceCard(icon: ImageVector, title: String, detail: String, sh
 
 private const val MAX_RECENT_ITEMS = 8
 
-class StartPageActions(
-    val openNewMaterial: (HostDocuments) -> Unit,
-    val openSculptSample: (HostDocuments) -> Unit,
-    val openHardSurfaceSample: (HostDocuments) -> Unit,
-)
+fun openNewMaterial(documents: HostDocuments) {
+    val doc = DittoMatDocument(
+        context = documents.documentContext,
+        initialFile = FilePath.of("Brushed_Copper.dittomat"),
+        isUntitled = true,
+        initialData = DittoMatData.defaultPresets().first { it.name == "Brushed Copper" },
+    )
+    documents.show(doc)
+}

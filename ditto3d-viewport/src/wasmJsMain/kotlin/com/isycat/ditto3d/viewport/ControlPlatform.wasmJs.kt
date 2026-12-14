@@ -6,7 +6,7 @@ import androidx.compose.ui.input.pointer.PointerIcon
 
 actual val verticalResizeCursor = PointerIcon.Hand
 
-internal actual val horizontalResizeCursor = PointerIcon.Hand
+actual val horizontalResizeCursor = PointerIcon.Hand
 
 actual fun formatFixed(value: Float, decimals: Int): String = js("value.toFixed(decimals)")
 

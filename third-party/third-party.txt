@@ -65,6 +65,7 @@ lib | poko-annotations-*.jar | Poko (Drew Hamilton) | Apache-2.0 | https://githu
 lib | snakeyaml-engine-*.jar | SnakeYAML Engine | Apache-2.0 | https://bitbucket.org/snakeyaml/snakeyaml-engine | Apache-2.0.txt
 lib | apksig-*.jar | apksig (The Android Open Source Project) | Apache-2.0 | https://android.googlesource.com/platform/tools/apksig | Apache-2.0.txt
 lib | compiler-1.7.*.jar runtime-1.7.*.jar wasm-1.7.*.jar | Chicory (Dylibso, Inc.) | Apache-2.0 | https://github.com/dylibso/chicory | Apache-2.0.txt
+lib | core-jdk-*.jar core-jvmcommon-*.jar core-wasm-js-*.klib | XMLUtil (Paul de Vrieze) | Apache-2.0 | https://github.com/pdvrieze/xmlutil | Apache-2.0.txt
 
 lib | toolkit-*.jar toolkit-*.klib editor-module-*.jar | The editor module host and its toolkit (isycat, https://github.com/isycat/ditto-editor-module-host), with Toolkit Symbols (made from DejaVu, Bitstream Vera), Selawik (Microsoft Corporation), the web interface's fonts, and word lists from cspell-dicts (Street Side Software) and typos-dict 0.14.6 (Ed Page) | moonshine Bitstream-Vera OFL-1.1 MIT Apache-2.0 | https://github.com/isycat/ditto-editor-module-host | host/Toolkit-Symbols-LICENSE.txt host/Selawik-LICENSE.txt host/spell-LICENSE.txt host/spell-SOURCES.txt
 lib | dittomesh.dll libdittomesh.so libdittomesh.dylib | dittomesh native geometry kernel (isycat) | MIT Apache-2.0 | https://github.com/isycat/dittomesh | Apache-2.0.txt

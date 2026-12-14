@@ -4,8 +4,6 @@ import java.lang.foreign.Arena
 import java.lang.foreign.MemorySegment
 import java.lang.foreign.ValueLayout
 
-data class FaceGroupInfo(val groupId: Int, val faceCount: Int)
-
 data class LayerUvTransformParams(
     val layerId: Int,
     val projectionCode: Int,

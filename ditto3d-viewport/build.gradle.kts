@@ -3,6 +3,7 @@ import org.jetbrains.kotlin.gradle.ExperimentalWasmDsl
 plugins {
     alias(libs.plugins.kotlin.multiplatform)
     alias(libs.plugins.kotlin.compose)
+    alias(libs.plugins.isycat.fluent)
 }
 
 val hostOs = System.getProperty("os.name").lowercase()
@@ -31,6 +32,7 @@ kotlin {
     sourceSets {
         commonMain.dependencies {
             api(project(":ditto3d-core"))
+            implementation(libs.fluent.core)
             implementation(libs.compose.runtime)
             implementation(libs.compose.foundation)
             implementation(libs.toolkit.widgets)
@@ -48,6 +50,18 @@ kotlin {
         jvmTest.dependencies {
             implementation(kotlin("test"))
             implementation(skikoRuntime)
+        }
+    }
+}
+
+fluent {
+    bundles {
+        create("viewport") {
+            packageName.set("com.isycat.ditto3d.viewport.i18n")
+            objectName.set("ViewportStrings")
+            sourceDir.set(layout.projectDirectory.dir("src/commonMain/fluent"))
+            locale.set("en")
+            embedResources.set(true)
         }
     }
 }

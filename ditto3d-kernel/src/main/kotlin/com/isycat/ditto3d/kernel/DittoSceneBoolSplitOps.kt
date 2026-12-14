@@ -5,21 +5,6 @@ import java.lang.foreign.MemorySegment
 import java.lang.foreign.SegmentAllocator
 import java.lang.foreign.ValueLayout
 
-private const val DEFAULT_DRILL_SEGMENTS = 24
-
-data class PlaneSpec(val ox: Float, val oy: Float, val oz: Float, val nx: Float, val ny: Float, val nz: Float)
-
-data class LineDrillSpec(
-    val ox: Float,
-    val oy: Float,
-    val oz: Float,
-    val dx: Float,
-    val dy: Float,
-    val dz: Float,
-    val radius: Float,
-    val segments: Int = DEFAULT_DRILL_SEGMENTS,
-)
-
 /** Splits [meshA] by [meshB] into `(outerMeshId, innerMeshId)`, or `null` if unsuccessful. */
 fun DittoSceneEdit.booleanSplit(meshA: Long, meshB: Long): Pair<Long, Long>? = Arena.ofConfined().use { arena ->
     val outOuter = arena.allocate(ValueLayout.JAVA_LONG)

@@ -1,0 +1,399 @@
+import { sceneInput } from "./scene-input.mjs";
+import { sceneMenu } from "./scene-menu.mjs";
+import { meshIds, readSceneFile, withAllocation, writeSceneFile } from "./scene-files.mjs";
+import { meshTool } from "./mesh-tools.mjs";
+import { paintCommand, releasePaintStack } from "./scene-paint.mjs";
+// The worker owns every scene pointer. Only snapshots cross the worker boundary.
+const ready = (async () => {
+    const response = await fetch(new URL("dittomesh_wasm.wasm", import.meta.url));
+    if (!response.ok) throw Error(response.statusText);
+    const {
+        instance
+    } = await WebAssembly.instantiateStreaming(response);
+    return instance.exports;
+})();
+let scene, skeleton = 0;
+const rigs = new Map();
+
+function snapshot(k, id) {
+    return withAllocation(k, 80, ptr => {
+        if (!k.dm_mesh_sync_surface_render_view(scene, id, ptr)) throw Error("Invalid mesh");
+        const memory = k.memory.buffer;
+        const view = new DataView(memory, ptr, 80);
+        const copy = (offset, size) => new Uint8Array(memory, view.getUint32(offset, true), size).slice()
+        .buffer;
+        return {
+            id,
+            vertices: copy(0, view.getUint32(12, true) * 48),
+            indices: copy(4, view.getUint32(16, true) * 12)
+        };
+    });
+}
+
+function summary(k, id) {
+    // wasm32 DmSurfaceRenderView (80 bytes including alignment) followed by DmEditOverlayView.
+    return withAllocation(k, 136, surface => {
+        const edit = surface + 80;
+        if (!k.dm_mesh_sync_surface_render_view(scene, id, surface) || !k.dm_mesh_sync_edit_overlay(scene, id, edit))
+            throw Error("Invalid mesh");
+        const view = new DataView(k.memory.buffer);
+        const f32 = at => view.getFloat32(surface + at, true);
+        return {
+            vertexCount: view.getUint32(edit + 48, true) || view.getUint32(surface + 12, true),
+            triangleCount: view.getUint32(surface + 16, true), edgeCount: view.getUint32(edit + 8, true),
+            minX: f32(28), minY: f32(32), minZ: f32(36),
+            maxX: f32(40), maxY: f32(44), maxZ: f32(48),
+        };
+    });
+}
+
+function ingestCad(k, { bodyId, positions, normals, indices, faces }) {
+    if (!positions.length || positions.length % 3 || (normals && normals.length !== positions.length) ||
+        !indices.length || indices.length !== 3 * faces.length) throw Error("Invalid CAD tessellation");
+    const arrays = [positions, normals, indices, faces];
+    return withAllocation(k, arrays.reduce((size, array) => size + (array?.byteLength || 0), 0), ptr => {
+        let next = ptr;
+        const [p, n, i, f] = arrays.map(array => {
+            if (!array) return 0;
+            const start = next;
+            new Uint8Array(k.memory.buffer, start, array.byteLength).set(new Uint8Array(array.buffer, array.byteOffset, array.byteLength));
+            next += array.byteLength;
+            return start;
+        });
+        const id = k.dm_cad_ingest_tessellation(scene, bodyId, p, n, positions.length / 3, i, f, faces.length);
+        if (!id) throw Error("Invalid CAD tessellation");
+        return id.toString();
+    });
+}
+
+function meshOperation(k, { op, id, parameters }) {
+    switch (op) {
+        case "subdivide": return withAllocation(k, 16, ptr => k.dm_edit_subdivide_catmull_clark(ptr, scene, id, ...parameters));
+        case "solidify": return withAllocation(k, 16, ptr => k.dm_edit_solidify(ptr, scene, id, ...parameters));
+        case "mirror": return withAllocation(k, 16, ptr => k.dm_edit_mirror(ptr, scene, id, ...parameters));
+        case "smooth": return k.dm_edit_smooth_vertices(scene, id, ...parameters);
+        case "decimate": return withAllocation(k, 16, ptr => k.dm_mesh_decimate_qem(ptr, scene, id, ...parameters));
+        case "remesh": return withAllocation(k, 16, ptr => k.dm_mesh_voxel_remesh(ptr, scene, id, ...parameters));
+        case "undo": return k.dm_mesh_undo(scene, id);
+        case "redo": return k.dm_mesh_redo(scene, id);
+        case "transform": return withAllocation(k, 64, ptr => {
+            const [wholeMesh, drag, ...matrix] = parameters;
+            new Float32Array(k.memory.buffer, ptr, 16).set(matrix);
+            if (wholeMesh) {
+                for (const domain of [0, 1, 2]) k.dm_edit_clear_selection(scene, id, domain);
+            } else {
+                k.dm_mesh_set_mode(scene, id, 1);
+            }
+            if (drag) {
+                k.dm_edit_begin_transform(scene, id);
+                k.dm_edit_update_transform(scene, id, ptr);
+                return k.dm_edit_end_transform(scene, id);
+            }
+            return k.dm_edit_transform_mat4(scene, id, ptr);
+        });
+        case "setMode": return k.dm_mesh_set_mode(scene, id, ...parameters);
+        case "selectAll": return k.dm_edit_select_all(scene, id, ...parameters);
+        case "translate": return k.dm_edit_translate_selected(scene, id, ...parameters);
+        case "clear": return k.dm_edit_clear_selection(scene, id, ...parameters);
+        case "convert": return k.dm_select_convert(scene, id, ...parameters, 0);
+        case "weightPreview": return k.dm_weight_preview_to_color0(scene, id, ...parameters);
+        case "visible": return k.dm_mesh_set_visible(scene, id, ...parameters);
+        case "autoSeams": return k.dm_uv_auto_seams(scene, id, ...parameters);
+        case "markSelectedSeams": return k.dm_uv_mark_selected_seams(scene, id, ...parameters);
+        case "unwrapSlim": return k.dm_uv_unwrap_slim(scene, id, ...parameters);
+        case "unwrapLscm": return k.dm_uv_unwrap_lscm(scene, id, ...parameters);
+        case "projectBox": return k.dm_uv_project_box(scene, id, ...parameters);
+        case "projectCylindrical": return k.dm_uv_project_cylindrical(scene, id, ...parameters);
+        case "projectSpherical": return k.dm_uv_project_spherical(scene, id, ...parameters);
+        case "resetUvs": return k.dm_uv_reset(scene, id, ...parameters);
+        case "orientSelected": return k.dm_uv_orient_selected(scene, id, ...parameters);
+        case "averageIslandsScale": return k.dm_uv_average_islands_scale(scene, id, ...parameters);
+        case "relaxUvs": return k.dm_uv_relax(scene, id, ...parameters);
+        case "packUdim": return k.dm_uv_pack_udim(scene, id, ...parameters);
+        case "selectIslandAt": return k.dm_uv_select_island_at(scene, id, ...parameters);
+        case "selectBox": return k.dm_uv_select_box(scene, id, ...parameters);
+        case "transformSelected": return k.dm_uv_transform_selected(scene, id, ...parameters);
+        case "sculptDab": return k.dm_uv_sculpt_dab(scene, id, ...parameters);
+        case "smartProject": return k.dm_uv_smart_project(scene, id, ...parameters);
+        default: throw Error("Unknown mesh operation");
+    }
+}
+
+function execute(k, op, bytes) {
+    scene ??= k.dm_scene_create();
+    switch (op) {
+        case "sceneMenu": return String(sceneMenu(k, scene, bytes));
+        case "input": return sceneInput(k, scene, bytes);
+        case "meshTool": return meshTool(k, scene, bytes);
+        case "assignFaceGroup": return withAllocation(k, 4, ptr => {
+            const count = k.dm_mesh_assign_face_group_from_selection(scene, bytes.id, bytes.group, ptr);
+            return [new DataView(k.memory.buffer).getInt32(ptr, true), count];
+        });
+        case "rigCommand": {
+            const {op, skeletonId, meshId, args} = bytes;
+            let rig = rigs.get(skeletonId);
+            if (op === "add" && !rig) {
+                rig = k.dm_skeleton_create();
+                if (!rig) throw Error("Could not allocate skeleton");
+                rigs.set(skeletonId, rig);
+                skeleton ||= rig;
+            }
+            switch (op) {
+                case "add": return k.dm_skeleton_add_bone(rig, ...args);
+                case "bind": return Boolean(rig && k.dm_skeleton_compute_heat_weights(rig, scene, meshId, 6)
+                    && k.dm_skeleton_evaluate_and_skin(rig, scene, meshId, 1));
+                case "subdiv-bone": return rig && k.dm_skeleton_subdivide_bone(rig, args[0], 1);
+                case "sym-x": return rig && k.dm_skeleton_symmetrize_x(rig);
+                case "recalc-roll": return rig && k.dm_skeleton_recalculate_roll(rig, 0, 0, 1, 0);
+                case "env-weights": return rig && k.dm_skeleton_compute_envelope_weights(rig, scene, meshId);
+                case "pose":
+                    return rig && k.dm_skeleton_set_pose_trs(rig, args[0], 0, 0, 0, ...args.slice(1), 1, 1, 1)
+                        && k.dm_skeleton_evaluate_and_skin(rig, scene, meshId, 1);
+                case "world": {
+                    const count = rig ? k.dm_skeleton_bone_count(rig) : 0;
+                    if (!count) return [];
+                    return withAllocation(k, count * 24, ptr => {
+                        const written = k.dm_skeleton_eval_world_bones(rig, ptr, ptr + count * 12, count);
+                        if (written !== count) throw Error("Skeleton changed during evaluation");
+                        return Array.from(new Float32Array(k.memory.buffer, ptr, count * 6));
+                    });
+                }
+                case "dab":
+                    k.dm_weight_paint_dab(scene, meshId, ...args);
+                    return k.dm_weight_preview_to_color0(scene, meshId, args[6]);
+                default: throw Error("Unknown rig command");
+            }
+        }
+        case "ingestCad":
+            return ingestCad(k, bytes);
+        case "primitive": {
+            const id = bytes.symbol.startsWith("nodes:")
+                ? evaluateNodes(k, bytes.symbol.slice(6))
+                : k["dm_mesh_create_" + bytes.symbol](scene, ...bytes.parameters);
+            if (!id) throw Error("Kernel rejected primitive");
+            return id.toString();
+        }
+        case "surfaceSnapshot":
+            return { ...snapshot(k, BigInt(bytes)), points: new ArrayBuffer(0), seams: new ArrayBuffer(0) };
+        case "editSnapshot":
+            return { ...snapshot(k, bytes.id), ...overlays(k, bytes.id, bytes.op) };
+        case "snapshot":
+            return { ...snapshot(k, bytes), ...overlays(k, bytes) };
+        case "summary":
+            return summary(k, bytes);
+        case "uvOverlay":
+            return withAllocation(k, 16, ptr => {
+                if (!k.dm_mesh_sync_uv_overlay(scene, bytes, ptr)) throw Error("Invalid UV mesh");
+                const view = new DataView(k.memory.buffer, ptr, 16);
+                const count = view.getUint32(8, true);
+                return {
+                    pairs: new Float32Array(k.memory.buffer, view.getUint32(0, true), count * 4).slice(),
+                    flags: new Uint8Array(k.memory.buffer, view.getUint32(4, true), count).slice(),
+                };
+            });
+        case "duplicate": {
+            const id = k.dm_scene_duplicate_mesh(scene, bytes);
+            if (!id) throw Error("Could not duplicate mesh");
+            return id.toString();
+        }
+        case "faceGroups": {
+            const count = k.dm_mesh_list_face_groups(scene, bytes, 0, 0, 0);
+            if (!count) return [];
+            return withAllocation(k, count * 8, ids => {
+                const counts = ids + count * 4;
+                k.dm_mesh_list_face_groups(scene, bytes, ids, counts, count);
+                const view = new DataView(k.memory.buffer);
+                return Array.from({length: count}, (_, i) =>
+                    [view.getInt32(ids + 4*i, true), view.getUint32(counts + 4*i, true)]).flat();
+            });
+        }
+        case "meshOperation":
+            return meshOperation(k, bytes);
+        case "remove":
+            releasePaintStack(k, bytes);
+            return k.dm_scene_remove_mesh(scene, bytes);
+        case "paintCommand":
+            return paintCommand(k, scene, bytes);
+        case "raycast":
+            return withAllocation(k, 56, ptr => {
+                k.dm_scene_raycast(ptr, scene, ...bytes);
+                const view = new DataView(k.memory.buffer, ptr, 56);
+                if (!view.getUint32(28, true)) return null;
+                return {
+                    meshId: view.getBigUint64(0, true).toString(),
+                    t: view.getFloat32(8, true),
+                    triIndex: view.getUint32(20, true), faceIndex: view.getUint32(24, true),
+                    posX: view.getFloat32(32, true), posY: view.getFloat32(36, true), posZ: view.getFloat32(40, true),
+                    normX: view.getFloat32(44, true), normY: view.getFloat32(48, true), normZ: view.getFloat32(52, true)
+                };
+            });
+        case "export":
+            return writeSceneFile(k, scene, skeleton, bytes.id, bytes.format);
+        case "projectMeshIds": return meshIds(k, scene).map(String);
+        case "exportProject":
+            for (let i = 0; i < (bytes?.length ?? 0); i += 2) {
+                const name = new TextEncoder().encode(bytes[i + 1]);
+                withAllocation(k, name.length + 1, ptr => {
+                    new Uint8Array(k.memory.buffer, ptr, name.length).set(name);
+                    if (!k.dm_mesh_set_name(scene, BigInt(bytes[i]), ptr, name.length)) throw Error("Could not save mesh name");
+                });
+            }
+            return writeSceneFile(k, scene, skeleton, 0n, "ditto3d");
+        case "readSceneFile":
+            return readSceneFile(k, scene, bytes.extension, bytes.contents, importedRig => {
+                for (const rig of new Set([skeleton, ...rigs.values()])) if (rig) k.dm_skeleton_destroy(rig);
+                rigs.clear();
+                skeleton = importedRig;
+            });
+        case "setVertexColors":
+            return withAllocation(k, bytes.rgba.byteLength, ptr => {
+                new Float32Array(k.memory.buffer, ptr, bytes.rgba.length).set(bytes.rgba);
+                return Boolean(k.dm_mesh_set_vertex_colors(scene, bytes.id, ptr, bytes.rgba.length / 4));
+            });
+        default:
+            throw Error("Unknown scene command");
+    }
+}
+
+function overlays(k, id, context = "Vertex") {
+    return withAllocation(k, 144, ptr => {
+        const edit = ptr + 80;
+        if (!k.dm_mesh_sync_render_view(scene, id, ptr) || !k.dm_mesh_sync_edit_overlay(scene, id, edit))
+            throw Error("Invalid overlay");
+        const faceMap = k.dm_mesh_tri_to_face(scene, id, ptr + 136);
+        const mem = k.memory.buffer, view = new DataView(mem);
+        const word = p => view.getUint32(p, true);
+        const count = word(ptr + 36);
+        const axes = [0, 4, 8].map(offset => new Float32Array(mem, word(ptr + offset), count));
+        const bit = (base, n, i) => i < n * 64 && !!(view.getUint8(base + (i >>> 3)) & (1 << (i & 7)));
+        const vertexBits = word(edit + 16), vertexWords = word(edit + 20);
+        const faceBits = word(edit + 28), faceWords = word(edit + 24);
+        const vertexSelected = i => bit(vertexBits, vertexWords, i);
+        const faceSelected = i => bit(faceBits, faceWords, i);
+        const selection = { vertices: 0, edges: 0, faces: 0, center: null };
+        let x = 0, y = 0, z = 0, n = 0;
+        function accumulate(i) {
+            x += axes[0][i]; y += axes[1][i]; z += axes[2][i]; n++;
+        }
+        // Match desktop's bounded idle markers and full-resolution highlighted points.
+        const step = Math.max(1, Math.ceil(count / 16384));
+        let markers = 0;
+        for (let i = 0; i < count; i++) {
+            if (vertexSelected(i)) {
+                selection.vertices++;
+                if (context === "Vertex") accumulate(i);
+                markers++;
+            } else if (context === "Vertex" && i % step === 0) markers++;
+        }
+        const points = new Float32Array(markers * 60);
+        const corners = [[-1,-1],[1,-1],[-1,1],[-1,1],[1,-1],[1,1]];
+        const selected = [1, .22, .84, 1], idle = [.68, .64, .98, .8];
+        let offset = 0;
+        for (let i = 0; i < count; i++) {
+            const on = vertexSelected(i);
+            if (!on && (context !== "Vertex" || i % step)) continue;
+            const pos = axes.map(axis => axis[i]);
+            for (const corner of corners) {
+                points.set([...pos, ...corner, ...(on ? selected : idle), on ? 9 : 5.5], offset);
+                offset += 10;
+            }
+        }
+        const edges = word(edit + 8), flags = new Uint8Array(mem, word(edit + 4), edges);
+        const pairs = new Uint32Array(mem, word(edit), 2 * edges), lines = [];
+        const line = (a, b, color) => {
+            for (const index of [a, b]) lines.push(axes[0][index], axes[1][index], axes[2][index], ...color);
+        };
+        for (let i = 0; i < edges; i++) {
+            const a = pairs[2*i], b = pairs[2*i+1];
+            if (flags[i] & 1) {
+                selection.edges++;
+                if (context === "Edge") { accumulate(a); accumulate(b); }
+                line(a, b, selected);
+            } else if (flags[i] & 18) line(a, b, flags[i] & 2 ? [1,.22,.22,1] : [1,.56,.22,.92]);
+        }
+        for (let i = 0; i < word(edit + 52); i++) if (faceSelected(i)) selection.faces++;
+        if (selection.faces && context === "Face") {
+            const triangles = word(ptr + 40);
+            const indices = new Uint32Array(mem, word(ptr + 24), 3 * triangles);
+            const boundary = new Map();
+            for (let t = 0; t < triangles; t++) {
+                const f = faceMap && t < word(ptr + 136) ? word(faceMap + t * 4) : t;
+                if (!faceSelected(f)) continue;
+                for (let j = 0; j < 3; j++) {
+                    const a = indices[t*3+j], b = indices[t*3+(j+1)%3];
+                    accumulate(a);
+                    const key = Math.min(a,b) * count + Math.max(a,b);
+                    if (!boundary.delete(key)) boundary.set(key, [a,b]);
+                }
+            }
+            for (const [a,b] of boundary.values()) line(a, b, selected);
+        }
+        if (n) selection.center = {x:x/n, y:y/n, z:z/n};
+        return {points: points.buffer, seams: new Float32Array(lines).buffer, selection};
+    });
+}
+
+async function fitConstruction(k, { id, context, kind }) {
+    const { fitConstructionSelection } = await import("./dittomat-worker.mjs");
+    return withAllocation(k, 140, ptr => {
+        if (!k.dm_mesh_sync_render_view(scene, id, ptr) || !k.dm_mesh_sync_edit_overlay(scene, id, ptr + 80)) {
+            throw Error("Invalid construction mesh");
+        }
+        const faces = k.dm_mesh_tri_to_face(scene, id, ptr + 136);
+        return fitConstructionSelection(k.memory, ptr, faces, context, kind);
+    });
+}
+
+const handleRequest = async ({
+    data: {
+        request,
+        op,
+        bytes
+    }
+}) => {
+    try {
+        const k = await ready;
+        const mesh = op === "fitConstruction" ? await fitConstruction(k, bytes) : execute(k, op, bytes);
+        const buffers = mesh?.pairs && mesh?.flags ? [mesh.pairs.buffer, mesh.flags.buffer] : mesh?.maps ? mesh.maps.map(map => map.buffer) : mesh instanceof Uint8Array ? [mesh.buffer] :
+            mesh?.vertices ? [mesh.vertices, mesh.indices, mesh.points, mesh.seams] : [];
+        self.postMessage({
+            request,
+            mesh
+        }, buffers);
+    } catch (error) {
+        self.postMessage({
+            request,
+            error: String(error)
+        });
+    }
+};
+
+
+// Preserve command order while the worker's Kotlin module is loading.
+let pending = Promise.resolve();
+self.onmessage = event => {
+    pending = pending.then(() => handleRequest(event));
+};
+
+function evaluateNodes(k, preset) {
+    const g = k.dm_geo_graph_create();
+    try {
+        let output;
+        if (preset === "helix") {
+            const curve = k.dm_geo_graph_add_curve_helix(g, 0.8, 2.4, 3, 48);
+            output = k.dm_geo_graph_add_curve_to_mesh(g, curve, 0.14, 12, 1);
+        } else if (preset === "scatter") {
+            const base = k.dm_geo_graph_add_icosphere(g, 1.4, 2);
+            const cube = k.dm_geo_graph_add_cube(g, 0.25);
+            const points = k.dm_geo_graph_add_distribute_points(g, base, 24, 0.2, 7);
+            output = k.dm_geo_graph_add_instance_on_points(g, points, cube, 1, 0.6, 1.3, 1, 7);
+        } else {
+            const sphere = k.dm_geo_graph_add_icosphere(g, 1.2, 3);
+            output = k.dm_geo_graph_add_set_position_noise(g, sphere, 2.5, 0.25, 3, 1, 1);
+        }
+        k.dm_geo_graph_set_output(g, output);
+        return k.dm_geo_graph_evaluate_into_scene(g, scene);
+    } finally {
+        k.dm_geo_graph_destroy(g);
+    }
+}

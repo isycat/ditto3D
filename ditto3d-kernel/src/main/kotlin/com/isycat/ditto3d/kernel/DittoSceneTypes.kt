@@ -52,10 +52,10 @@ class EditOverlayView(
     val edgeCount: Int get() = edges.edgeCount
 
     companion object {
-        const val EDGE_SELECTED_BIT: Int = 1
-        const val EDGE_SEAM_BIT: Int = 2
-        const val EDGE_SHARP_BIT: Int = 4
-        const val EDGE_BOUNDARY_BIT: Int = 8
-        const val EDGE_UV_CUT_BIT: Int = 16
+        const val EDGE_SELECTED_BIT: Int = EditOverlayFlags.EDGE_SELECTED_BIT
+        const val EDGE_SEAM_BIT: Int = EditOverlayFlags.EDGE_SEAM_BIT
+        const val EDGE_SHARP_BIT: Int = EditOverlayFlags.EDGE_SHARP_BIT
+        const val EDGE_BOUNDARY_BIT: Int = EditOverlayFlags.EDGE_BOUNDARY_BIT
+        const val EDGE_UV_CUT_BIT: Int = EditOverlayFlags.EDGE_UV_CUT_BIT
     }
 }

@@ -1,37 +1,14 @@
 package com.isycat.ditto3d.viewport
 
 import com.isycat.ditto3d.core.EditContext
-import com.isycat.ditto3d.core.SymmetryKind
 import com.isycat.ditto3d.core.Vec3
 import com.isycat.ditto3d.kernel.DittoMeshNative
 import com.isycat.ditto3d.kernel.EditOverlayView
 import com.isycat.ditto3d.kernel.ZeroCopyRenderView
 import java.lang.foreign.MemorySegment
 import java.lang.foreign.ValueLayout
-import kotlin.math.PI
 import kotlin.math.abs
-import kotlin.math.cos
-import kotlin.math.sin
 import kotlin.math.sqrt
-
-/** Optional 3D symmetry plane / radial sector indicator drawn depth-tested through meshes. */
-data class SymmetryPlaneOverlay(
-    val kind: SymmetryKind = SymmetryKind.Planar,
-    val mirrorX: Boolean = false,
-    val mirrorY: Boolean = false,
-    val mirrorZ: Boolean = false,
-    val radialCount: Int = 0,
-    val radialAxis: Int = 1,
-    val origin: Vec3 = Vec3.ZERO,
-    val extent: Float = 1.6f,
-    val showPlane: Boolean = false,
-) {
-    val anyActive: Boolean
-        get() = showPlane && (
-            (kind == SymmetryKind.Planar && (mirrorX || mirrorY || mirrorZ)) ||
-                (kind == SymmetryKind.Radial && radialCount >= 2)
-            )
-}
 
 /**
  * Builds packed GPU overlay batches:
@@ -41,6 +18,8 @@ data class SymmetryPlaneOverlay(
  * - Selected edges, 3D brush rings, and symmetry mirror plane frames
  */
 internal object GpuOverlayBatch {
+    fun buildForeground(cursor: SculptCursorState?): FloatArray = brushCursorVertices(cursor)
+
     const val LINE_VERTEX_FLOATS: Int = 7
     const val LINE_VERTEX_BYTES: Int = 28
     const val LINE_COLOR_OFFSET: Long = 12L
@@ -64,17 +43,9 @@ internal object GpuOverlayBatch {
     private const val OCT_NORMAL_OFFSET = 12L
     private const val SHORT_BYTES = 2L
     private const val SNORM16_INV = 1f / 32767f
-    private const val TWO_PI = 2.0 * PI
-    private const val NORMAL_EPS = 1e-8f
-    private const val CURSOR_SEGMENTS = 36
-    private const val CURSOR_LIFT_RATIO = 0.02f
-    private const val CURSOR_INNER_RATIO = 0.45f
-    private const val CURSOR_NORMAL_RATIO = 0.35f
     private const val IDLE_DOT_SIZE_PX = 5.5f
     private const val SEL_DOT_SIZE_PX = 9.0f
     private const val IDLE_VERT_ALPHA = 0.80f
-    private const val CURSOR_INNER_ALPHA = 0.55f
-    private const val CURSOR_STROKE_ALPHA = 0.92f
     private const val FACE_SEL_ALPHA = 0.50f
     private const val SELECTION_MAGENTA_R = 1.0f
     private const val SELECTION_MAGENTA_G = 0.22f
@@ -97,33 +68,7 @@ internal object GpuOverlayBatch {
     private const val WORD_SHIFT = 6
     private const val WORD_MASK = 63
 
-    private data class Rgba(val r: Float, val g: Float, val b: Float, val a: Float = 1f)
-
-    private class CircleFrame(val center: Vec3, val u: Vec3, val v: Vec3, val radius: Float)
-
-    private class FloatBatch(initialCap: Int = 256) {
-        private var buf: FloatArray = FloatArray(initialCap.coerceAtLeast(16))
-        var size: Int = 0
-            private set
-
-        fun ensure(extra: Int) {
-            val need = size + extra
-            if (need <= buf.size) return
-            var next = buf.size
-            while (next < need) next = next shl 1
-            buf = buf.copyOf(next)
-        }
-
-        fun put(v: Float) {
-            buf[size++] = v
-        }
-
-        fun toArray(): FloatArray = if (size == buf.size) buf else buf.copyOf(size)
-    }
-
-    private fun accentRgba(alpha: Float = 1f): Rgba = Ditto3dTheme.colors.accent.let { Rgba(it.red, it.green, it.blue, alpha) }
     private fun selectionMagentaRgba(alpha: Float = 1f): Rgba = Rgba(SELECTION_MAGENTA_R, SELECTION_MAGENTA_G, SELECTION_MAGENTA_B, alpha)
-    private fun errorRgba(alpha: Float = 1f): Rgba = Ditto3dTheme.colors.error.let { Rgba(it.red, it.green, it.blue, alpha) }
     private fun wireDefaultRgba(): Rgba = Ditto3dTheme.colors.textMuted.let { Rgba(it.red, it.green, it.blue, WIRE_UNSEL_ALPHA) }
     private fun wireDarkRgba(alpha: Float): Rgba = Ditto3dTheme.colors.window.let {
         Rgba(it.red * WIRE_DARK_SCALE, it.green * WIRE_DARK_SCALE, it.blue * WIRE_DARK_SCALE, alpha)
@@ -393,13 +338,6 @@ internal object GpuOverlayBatch {
         counts[key] = (counts[key] ?: 0) + 1
     }
 
-    fun buildForeground(cursor: SculptCursorState?): FloatArray {
-        if (cursor == null) return FloatArray(0)
-        val out = FloatBatch(1024)
-        appendSculptCursor(cursor, out)
-        return out.toArray()
-    }
-
     private fun readPos(vSeg: MemorySegment, idx: Int, stride: Long): Vec3 {
         val base = idx.toLong() * stride
         return Vec3(
@@ -417,49 +355,7 @@ internal object GpuOverlayBatch {
         val nx = if (ny < 0f) (1f - abs(ez)) * (if (ex >= 0f) 1f else -1f) else ex
         val nz = if (ny < 0f) (1f - abs(ex)) * (if (ez >= 0f) 1f else -1f) else ez
         val len = sqrt(nx * nx + ny * ny + nz * nz)
-        return if (len > NORMAL_EPS) Vec3(nx / len, ny / len, nz / len) else Vec3.UNIT_Y
-    }
-
-    private fun appendSculptCursor(cursor: SculptCursorState, out: FloatBatch) {
-        val n = if (cursor.normal.length() > NORMAL_EPS) cursor.normal.normalized() else Vec3.UNIT_Y
-        val ref = if (abs(n.y) < 0.9f) Vec3.UNIT_Y else Vec3.UNIT_X
-        val u = ref.cross(n).normalized()
-        val v = n.cross(u).normalized()
-        val center = cursor.center + n * (cursor.radius * CURSOR_LIFT_RATIO)
-        val col = when {
-            cursor.inverted -> errorRgba()
-            cursor.stroking -> accentRgba(CURSOR_STROKE_ALPHA)
-            else -> accentRgba()
-        }
-        appendCircle(out, CircleFrame(center, u, v, cursor.radius), col)
-        appendCircle(out, CircleFrame(center, u, v, cursor.radius * CURSOR_INNER_RATIO), accentRgba(CURSOR_INNER_ALPHA))
-        pushLine(out, center, center + n * (cursor.radius * CURSOR_NORMAL_RATIO), col)
-    }
-
-    private fun appendCircle(out: FloatBatch, frame: CircleFrame, col: Rgba) {
-        var prev = frame.center + frame.u * frame.radius
-        for (i in 1..CURSOR_SEGMENTS) {
-            val ang = (i.toDouble() / CURSOR_SEGMENTS * TWO_PI).toFloat()
-            val next = frame.center + frame.u * (cos(ang) * frame.radius) + frame.v * (sin(ang) * frame.radius)
-            pushLine(out, prev, next, col)
-            prev = next
-        }
-    }
-
-    private fun pushLine(out: FloatBatch, a: Vec3, b: Vec3, col: Rgba) {
-        pushVertex(out, a, col)
-        pushVertex(out, b, col)
-    }
-
-    private fun pushVertex(out: FloatBatch, p: Vec3, col: Rgba) {
-        out.ensure(LINE_VERTEX_FLOATS)
-        out.put(p.x)
-        out.put(p.y)
-        out.put(p.z)
-        out.put(col.r)
-        out.put(col.g)
-        out.put(col.b)
-        out.put(col.a)
+        return if (len > OVERLAY_NORMAL_EPS) Vec3(nx / len, ny / len, nz / len) else Vec3.UNIT_Y
     }
 
     private fun pushWireVertex(out: FloatBatch, p: Vec3, n: Vec3, col: Rgba) {

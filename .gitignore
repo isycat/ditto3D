@@ -8,3 +8,5 @@ out/
 local.properties
 *.png
 *.d3d.bak
+hosting.local.properties
+__pycache__/

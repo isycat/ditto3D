@@ -37,14 +37,6 @@ data class RenderMeshInput(
 }
 
 /** 3D surface brush cursor drawn directly in the hit tangent plane while hovering or sculpting. */
-data class SculptCursorState(
-    val center: Vec3,
-    val normal: Vec3,
-    val radius: Float,
-    val stroking: Boolean = false,
-    val inverted: Boolean = false,
-)
-
 private data class FrameContext(
     val width: Int,
     val height: Int,

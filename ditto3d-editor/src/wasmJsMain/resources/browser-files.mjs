@@ -11,8 +11,14 @@ export default {
             const input = document.createElement("input");
             input.type = "file";
             input.accept = accept;
-            input.oncancel = () => resolve(null);
-            input.onchange = () => resolve(input.files[0] || null);
+            input.hidden = true;
+            document.body.append(input);
+            const finish = file => {
+                input.remove();
+                resolve(file);
+            };
+            input.oncancel = () => finish(null);
+            input.onchange = () => finish(input.files[0] || null);
             input.click();
         });
     },

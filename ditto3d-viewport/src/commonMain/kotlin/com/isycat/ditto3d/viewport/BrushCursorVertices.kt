@@ -1,0 +1,92 @@
+package com.isycat.ditto3d.viewport
+
+import com.isycat.ditto3d.core.Vec3
+import kotlin.math.PI
+import kotlin.math.abs
+import kotlin.math.cos
+import kotlin.math.sin
+
+private const val LINE_COMPONENTS = 7
+private const val TWO_PI = 2.0 * PI
+internal const val OVERLAY_NORMAL_EPS = 1e-8f
+private const val CURSOR_SEGMENTS = 36
+private const val CURSOR_LIFT_RATIO = 0.02f
+private const val CURSOR_INNER_RATIO = 0.45f
+private const val CURSOR_NORMAL_RATIO = 0.35f
+private const val CURSOR_INNER_ALPHA = 0.55f
+private const val CURSOR_STROKE_ALPHA = 0.92f
+
+internal data class Rgba(val r: Float, val g: Float, val b: Float, val a: Float = 1f)
+
+private class CircleFrame(val center: Vec3, val u: Vec3, val v: Vec3, val radius: Float)
+
+internal class FloatBatch(initialCap: Int = 256) {
+    private var buf: FloatArray = FloatArray(initialCap.coerceAtLeast(16))
+    var size: Int = 0
+        private set
+
+    fun ensure(extra: Int) {
+        val need = size + extra
+        if (need <= buf.size) return
+        var next = buf.size
+        while (next < need) next = next shl 1
+        buf = buf.copyOf(next)
+    }
+
+    fun put(v: Float) {
+        buf[size++] = v
+    }
+
+    fun toArray(): FloatArray = if (size == buf.size) buf else buf.copyOf(size)
+}
+
+internal fun accentRgba(alpha: Float = 1f): Rgba = Ditto3dTheme.colors.accent.let { Rgba(it.red, it.green, it.blue, alpha) }
+private fun errorRgba(alpha: Float = 1f): Rgba = Ditto3dTheme.colors.error.let { Rgba(it.red, it.green, it.blue, alpha) }
+internal fun brushCursorVertices(cursor: SculptCursorState?): FloatArray {
+    if (cursor == null) return FloatArray(0)
+    val out = FloatBatch(1024)
+    appendSculptCursor(cursor, out)
+    return out.toArray()
+}
+
+private fun appendSculptCursor(cursor: SculptCursorState, out: FloatBatch) {
+    val n = if (cursor.normal.length() > OVERLAY_NORMAL_EPS) cursor.normal.normalized() else Vec3.UNIT_Y
+    val ref = if (abs(n.y) < 0.9f) Vec3.UNIT_Y else Vec3.UNIT_X
+    val u = ref.cross(n).normalized()
+    val v = n.cross(u).normalized()
+    val center = cursor.center + n * (cursor.radius * CURSOR_LIFT_RATIO)
+    val col = when {
+        cursor.inverted -> errorRgba()
+        cursor.stroking -> accentRgba(CURSOR_STROKE_ALPHA)
+        else -> accentRgba()
+    }
+    appendCircle(out, CircleFrame(center, u, v, cursor.radius), col)
+    appendCircle(out, CircleFrame(center, u, v, cursor.radius * CURSOR_INNER_RATIO), accentRgba(CURSOR_INNER_ALPHA))
+    pushLine(out, center, center + n * (cursor.radius * CURSOR_NORMAL_RATIO), col)
+}
+
+private fun appendCircle(out: FloatBatch, frame: CircleFrame, col: Rgba) {
+    var prev = frame.center + frame.u * frame.radius
+    for (i in 1..CURSOR_SEGMENTS) {
+        val ang = (i.toDouble() / CURSOR_SEGMENTS * TWO_PI).toFloat()
+        val next = frame.center + frame.u * (cos(ang) * frame.radius) + frame.v * (sin(ang) * frame.radius)
+        pushLine(out, prev, next, col)
+        prev = next
+    }
+}
+
+internal fun pushLine(out: FloatBatch, a: Vec3, b: Vec3, col: Rgba) {
+    pushVertex(out, a, col)
+    pushVertex(out, b, col)
+}
+
+internal fun pushVertex(out: FloatBatch, p: Vec3, col: Rgba) {
+    out.ensure(LINE_COMPONENTS)
+    out.put(p.x)
+    out.put(p.y)
+    out.put(p.z)
+    out.put(col.r)
+    out.put(col.g)
+    out.put(col.b)
+    out.put(col.a)
+}

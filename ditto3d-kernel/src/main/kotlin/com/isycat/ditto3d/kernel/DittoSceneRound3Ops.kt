@@ -55,17 +55,7 @@ fun DittoSceneMaterialStack.setBrushAlignment(alignmentCode: Int): Boolean =
 
 /** Sets a bone's local pose rotation (Euler XYZ degrees) and evaluates live DQS skinning onto [meshId]. */
 fun DittoSceneRig.poseBoneEulerAndSkin(meshId: Long, boneIndex: Short, rxDeg: Float, ryDeg: Float, rzDeg: Float): Int {
-    val rad = (kotlin.math.PI / 180.0).toFloat()
-    val hx = rxDeg * rad * 0.5f
-    val hy = ryDeg * rad * 0.5f
-    val hz = rzDeg * rad * 0.5f
-    val (cx, sx) = cos(hx) to sin(hx)
-    val (cy, sy) = cos(hy) to sin(hy)
-    val (cz, sz) = cos(hz) to sin(hz)
-    val qx = sx * cy * cz - cx * sy * sz
-    val qy = cx * sy * cz + sx * cy * sz
-    val qz = cx * cy * sz - sx * sy * cz
-    val qw = cx * cy * cz + sx * sy * sz
+    val (qx, qy, qz, qw) = boneRotation(rxDeg, ryDeg, rzDeg)
     val ok = scene.native.round3.dmSkeletonSetPoseTrs.invokeExact(
         skelPtr,
         boneIndex,

@@ -16,9 +16,8 @@ fn main_1() {
     let _e3 = gl_VertexIndex_1;
     let _e7 = local[_e3];
     p = _e7;
-    let _e9 = p;
-    let _e11 = p;
-    vNdc = vec2<f32>(_e9.x, -(_e11.y));
+    // WebGPU already maps +Y to the top, just like the camera's screen ray.
+    vNdc = p;
     let _e16 = p;
     gl_Position = vec4<f32>(_e16.x, _e16.y, 0f, 1f);
     let _e23 = gl_Position;
