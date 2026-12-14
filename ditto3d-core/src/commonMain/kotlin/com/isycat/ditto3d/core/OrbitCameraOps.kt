@@ -1,6 +1,7 @@
 package com.isycat.ditto3d.core
 
 import kotlin.math.max
+import kotlin.math.pow
 import kotlin.math.tan
 
 /** Signed depth of [point] along the camera's forward line of sight from [OrbitCamera.eye]. */
@@ -38,3 +39,9 @@ fun OrbitCamera.projectToPixel(point: Vec3, width: Int, height: Int): Pair<Float
     val ndcY = cy / cw
     return ((ndcX + 1f) * OrbitCamera.HALF * width) to ((1f - ndcY) * OrbitCamera.HALF * height)
 }
+
+/** Distance multiplier for a signed wheel turn, measured in desktop mouse notches. */
+fun wheelZoomFactor(notches: Float): Float = if (notches < 0f) ZOOM_IN_PER_NOTCH.pow(-notches) else ZOOM_OUT_PER_NOTCH.pow(notches)
+
+private const val ZOOM_IN_PER_NOTCH = 0.88f
+private const val ZOOM_OUT_PER_NOTCH = 1.14f

@@ -44,7 +44,6 @@ import toolkit.ui.LocalColors
 import toolkit.ui.LocalType
 import toolkit.ui.MenuItem
 import toolkit.ui.rememberHover
-import java.awt.Cursor
 
 private val PILL_SHAPE = RoundedCornerShape(50)
 private val SWITCH_W = 44.dp
@@ -225,7 +224,7 @@ fun DittoCapsuleSlider(
     val clamped = value.coerceIn(range.start, range.endInclusive)
     val frac = ((clamped - range.start) / span).coerceIn(0f, 1f)
     var trackWidthPx by remember { mutableFloatStateOf(1f) }
-    val resizeCursor = remember { PointerIcon(Cursor(Cursor.E_RESIZE_CURSOR)) }
+    val resizeCursor = remember { horizontalResizeCursor }
 
     Row(
         modifier = modifier.width(IntrinsicSize.Min),

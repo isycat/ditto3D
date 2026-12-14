@@ -11,16 +11,38 @@ desktop = here.parents[1] / "jvmMain/kotlin/com/isycat/ditto3d/viewport/GpuViewp
 out = here.parent / "resources/shaders"
 out.mkdir(parents=True, exist_ok=True)
 pattern = r'const val (\w+)\s*:\s*String\s*=\s*"""(.*?)"""'
-for name, raw in re.findall(pattern, desktop.read_text(encoding="utf-8"), re.S):
+sources = re.findall(pattern, desktop.read_text(encoding="utf-8"), re.S)
+bloom = desktop.with_name("GpuBloomRenderer.kt").read_text(encoding="utf-8")
+sources.extend(re.findall(r'val (EMISSIVE_VERT|EMISSIVE_FRAG|BLUR_FRAG|COMP_FRAG) = """(.*?)"""', bloom, re.S))
+for name, raw in sources:
     source = textwrap.dedent(raw).strip()
     stage = "vert" if name.endswith("_VERT") else "frag"
     stem = name.lower().rsplit("_", 1)[0] + "." + stage
     # A DOM canvas presents upright. Undo the desktop Skia framebuffer inversion.
     source = source.replace("clip.y = -clip.y;", "").replace("if (gl_FrontFacing &&", "if (!gl_FrontFacing &&")
     source = source.replace("cross(dFdy(vWorldPos), dFdx(vWorldPos))", "cross(dFdx(vWorldPos), dFdy(vWorldPos))")
+    if name == "MESH_FRAG":
+        source = source.replace("uniform int uCameraOrtho;", "uniform float uOpacity;\nuniform int uCameraOrtho;")
+        source = source.replace(", texAlpha);", ", texAlpha * uOpacity);").replace(", alpha);", ", alpha * uOpacity);")
+    source = "\n".join(line.rstrip() for line in source.splitlines())
     es = source.replace("#version 330 core", "#version 300 es\nprecision highp float;\nprecision highp int;")
     (out / stem).write_text(es + "\n", encoding="utf-8")
     gpu = source.replace("#version 330 core", "#version 450").replace("gl_VertexID", "gl_VertexIndex")
+    if name == "BACKDROP_VERT":
+        gpu = gpu.replace("vUv = p * 0.5 + 0.5;", "vUv = p * vec2(0.5, -0.5) + 0.5;")
+    if name == "MESH_FRAG":
+        # WGSL requires derivatives before any per-fragment branches.
+        gpu = gpu.replace("void main() {", """void main() {
+            vec3 screenDx = dFdx(vWorldPos);
+            vec3 screenDy = -dFdy(vWorldPos);
+            vec2 uvDx = dFdx(vec2(vUv.x, 1.0-vUv.y));
+            vec2 uvDy = dFdy(vec2(vUv.x, 1.0-vUv.y));""")
+        gpu = gpu.replace("cross(dFdx(vWorldPos), dFdy(vWorldPos))", "cross(screenDx, screenDy)")
+        gpu = gpu.replace("vec3 pos, vec2 duv1", "vec3 dp1, vec3 dp2, vec2 duv1")
+        gpu = gpu.replace("vec3 dp1 = dFdx(pos);", "").replace("vec3 dp2 = dFdy(pos);", "")
+        gpu = gpu.replace("perturbNormal(n, vWorldPos, duv1, duv2", "perturbNormal(n, screenDx, screenDy, duv1, -duv2")
+        gpu = gpu.replace("dFdx(uvFlipped)", "uvDx").replace("dFdy(uvFlipped)", "uvDy")
+        gpu = re.sub(r"texture\((\w+), uv\)", r"textureGrad(\1, uv, uvDx, uvDy)", gpu)
     gpu = re.sub(r"(gl_Position = [^;]+;)", r"\1\n gl_Position.z = (gl_Position.z + gl_Position.w) * 0.5;", gpu)
     for qualifier in ("in", "out"):
         location = iter(range(32))
@@ -38,4 +60,4 @@ for name, raw in re.findall(pattern, desktop.read_text(encoding="utf-8"), re.S):
     with tempfile.TemporaryDirectory() as tmp:
         path = Path(tmp) / stem
         path.write_text(gpu, encoding="utf-8")
-        subprocess.run([sys.argv[1], str(path), str(out / (stem + ".wgsl"))], check=True)
+        subprocess.run([sys.argv[1], "--input-kind", "glsl", "--shader-stage", stage, str(path), str(out / (stem + ".wgsl"))], check=True)

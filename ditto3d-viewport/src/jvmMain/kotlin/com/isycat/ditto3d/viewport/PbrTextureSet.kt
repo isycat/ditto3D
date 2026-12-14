@@ -7,16 +7,6 @@ import java.nio.file.Files
 import java.nio.file.Path
 import kotlin.math.floor
 
-enum class PbrChannelSolo {
-    Lit,
-    BaseColor,
-    Normal,
-    Roughness,
-    Metallic,
-    AmbientOcclusion,
-    Emissive,
-}
-
 class Texture2D(
     val width: Int,
     val height: Int,

@@ -27,3 +27,5 @@ kotlin {
         }
     }
 }
+
+apply(from = rootProject.file("gradle/d8-skiko.gradle.kts"))

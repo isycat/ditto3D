@@ -3,7 +3,6 @@ package com.isycat.ditto3d.editor
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusable
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -29,7 +28,6 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.key.onPreviewKeyEvent
-import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
@@ -45,17 +43,12 @@ import com.isycat.ditto3d.core.ModelToolMode
 import com.isycat.ditto3d.core.NumberFormatter
 import com.isycat.ditto3d.core.SelectToolKind
 import com.isycat.ditto3d.core.Texture2dViewMode
-import com.isycat.ditto3d.core.TopMenuPlacement
 import com.isycat.ditto3d.core.flown
 import com.isycat.ditto3d.core.lookFrom
 import com.isycat.ditto3d.core.spinQuarter
 import com.isycat.ditto3d.i18n.Ditto3dStrings
-import com.isycat.ditto3d.viewport.ActionBarPopupMenu
 import com.isycat.ditto3d.viewport.Ditto3dViewport
-import com.isycat.ditto3d.viewport.DittoFloatingTopPill
 import com.isycat.ditto3d.viewport.FLOATING_PANEL_GAP
-import com.isycat.ditto3d.viewport.FlatMenuTab
-import com.isycat.ditto3d.viewport.FlatModeTab
 import com.isycat.ditto3d.viewport.FloatingPanelSide
 import com.isycat.ditto3d.viewport.FocusedInputRegistry
 import com.isycat.ditto3d.viewport.HintedScrollColumn
@@ -70,10 +63,8 @@ import com.isycat.ditto3d.viewport.ViewportHudInsets
 import com.isycat.ditto3d.viewport.ViewportInteractions
 import com.isycat.ditto3d.viewport.onInitialPress
 import com.isycat.ditto3d.viewport.onNavigationSideButtons
-import toolkit.ui.AddMenu
 import toolkit.ui.EmptyMessage
 import toolkit.ui.Icon
-import toolkit.ui.IconButton
 import toolkit.ui.Icons
 import toolkit.ui.Label
 import toolkit.ui.LocalColors
@@ -166,7 +157,10 @@ internal fun Ditto3dWorkspace(doc: Ditto3dDocument, modifier: Modifier = Modifie
             }
 
             FloatingTopBarCluster(
-                doc = doc,
+                state = doc.state,
+                menus = doc.commands(),
+                setToolMode = doc.studio::setToolMode,
+                setMacroMode = doc.studio::setMacroMode,
                 leftInset = leftInset,
                 placement = Ditto3dPreferencesPages.viewportPrefs.topMenuPlacement,
                 modifier = Modifier.fillMaxWidth().padding(top = FLOATING_PANEL_GAP),
@@ -300,124 +294,6 @@ private fun SkeletonBonesPanel(doc: Ditto3dDocument, modifier: Modifier) {
                 }
             }
         }
-    }
-}
-
-// Two-pill top bar: centered 6-tab mode pill that never shifts + separate mode menus pill.
-@Composable
-private fun FloatingTopBarCluster(
-    doc: Ditto3dDocument,
-    leftInset: androidx.compose.ui.unit.Dp,
-    placement: TopMenuPlacement,
-    modifier: Modifier = Modifier,
-) {
-    val visibleMenus = visibleTopBarMenus(doc, doc.commands())
-    Layout(
-        modifier = modifier,
-        content = {
-            FloatingModeTabsPill(doc)
-            if (visibleMenus.isNotEmpty()) {
-                FloatingDomainMenusPill(visibleMenus)
-            }
-        },
-    ) { measurables, constraints ->
-        val loose = constraints.copy(minWidth = 0, minHeight = 0)
-        val modePlaceable = measurables[0].measure(loose)
-        val menuPlaceable = measurables.getOrNull(1)?.measure(loose)
-        val height = maxOf(modePlaceable.height, menuPlaceable?.height ?: 0)
-        val modeX = ((constraints.maxWidth - modePlaceable.width) / 2).coerceAtLeast(0)
-        val gapPx = FLOATING_PANEL_GAP.roundToPx()
-        val leftStartPx = (leftInset + FLOATING_PANEL_GAP).roundToPx()
-        layout(constraints.maxWidth, height) {
-            modePlaceable.placeRelative(modeX, (height - modePlaceable.height) / 2)
-            if (menuPlaceable != null) {
-                val menuX = when (placement) {
-                    TopMenuPlacement.NextToModePill -> (modeX + modePlaceable.width + gapPx)
-                        .coerceAtMost((constraints.maxWidth - menuPlaceable.width - gapPx).coerceAtLeast(0))
-                    TopMenuPlacement.TopLeftAfterHierarchy ->
-                        leftStartPx
-                            .coerceAtMost((modeX - menuPlaceable.width - gapPx).coerceAtLeast(leftStartPx))
-                }
-                menuPlaceable.placeRelative(menuX, (height - menuPlaceable.height) / 2)
-            }
-        }
-    }
-}
-
-@Composable
-private fun FloatingModeTabsPill(doc: Ditto3dDocument) {
-    val inModel = doc.state.macroMode == MacroMode.Model
-    DittoFloatingTopPill {
-        FlatModeTab(
-            label = Ditto3dStrings.toolModeEdit(),
-            selected = inModel && doc.state.toolMode == ModelToolMode.MeshEdit,
-            onClick = { doc.studio.setToolMode(ModelToolMode.MeshEdit) },
-        )
-        FlatModeTab(
-            label = Ditto3dStrings.toolModeSculpt(),
-            selected = inModel && doc.state.toolMode == ModelToolMode.Sculpt,
-            onClick = { doc.studio.setToolMode(ModelToolMode.Sculpt) },
-        )
-        FlatModeTab(
-            label = Ditto3dStrings.toolModePaint(),
-            selected = inModel && doc.state.toolMode == ModelToolMode.Paint,
-            onClick = { doc.studio.setToolMode(ModelToolMode.Paint) },
-        )
-        FlatModeTab(
-            label = Ditto3dStrings.macroUv(),
-            selected = doc.state.macroMode == MacroMode.Uv,
-            onClick = { doc.studio.setMacroMode(MacroMode.Uv) },
-        )
-        FlatModeTab(
-            label = Ditto3dStrings.macroRig(),
-            selected = doc.state.macroMode == MacroMode.Rig,
-            onClick = { doc.studio.setMacroMode(MacroMode.Rig) },
-        )
-    }
-}
-
-@Composable
-private fun FloatingDomainMenusPill(visibleMenus: List<Pair<String, List<MenuItem>>>) {
-    var openMenuLabel by remember { mutableStateOf<String?>(null) }
-    DittoFloatingTopPill {
-        for ((menuLabel, menuChildren) in visibleMenus) {
-            val isOpen = openMenuLabel == menuLabel
-            Box {
-                FlatMenuTab(
-                    label = menuLabel,
-                    open = isOpen,
-                    onClick = { openMenuLabel = if (isOpen) null else menuLabel },
-                )
-                if (isOpen) {
-                    ActionBarPopupMenu(
-                        items = menuChildren,
-                        onDismiss = { openMenuLabel = null },
-                        preferAbove = false,
-                    )
-                }
-            }
-        }
-    }
-}
-
-private fun visibleTopBarMenus(doc: Ditto3dDocument, menus: List<MenuItem>): List<Pair<String, List<MenuItem>>> {
-    val macro = doc.state.macroMode
-    val tool = doc.state.toolMode
-    val inMeshEdit = macro == MacroMode.Model && tool == ModelToolMode.MeshEdit
-    val allowed = when (macro) {
-        MacroMode.Model -> if (inMeshEdit) {
-            setOf(Ditto3dStrings.actionMenuAdd(), "Select", Ditto3dStrings.actionMenuMesh(), "Boolean")
-        } else {
-            setOf(Ditto3dStrings.actionMenuMesh())
-        }
-        MacroMode.Uv -> setOf("Select", Ditto3dStrings.actionMenuMesh(), Ditto3dStrings.macroUv())
-        MacroMode.Rig -> setOf(Ditto3dStrings.macroRig())
-        MacroMode.Nodes -> emptySet()
-    }
-    return menus.mapNotNull { menu ->
-        val lbl = menu.label
-        val kids = menu.children
-        if (lbl != null && lbl in allowed && !kids.isNullOrEmpty()) lbl to kids else null
     }
 }
 

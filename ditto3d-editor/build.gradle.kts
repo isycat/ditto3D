@@ -29,6 +29,7 @@ kotlin {
             api(project(":ditto3d-viewport"))
             api(project(":dittomat-editor"))
             api(libs.editor.module.api)
+            api(libs.editor.module.host)
             api(libs.editor.module.api.ui)
             api(libs.fluent.core)
             implementation(libs.compose.runtime)

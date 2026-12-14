@@ -47,7 +47,7 @@ import toolkit.ui.LocalType
 import toolkit.ui.MenuItem
 import toolkit.ui.TextInput
 import toolkit.ui.rememberHover
-import java.awt.Cursor
+import kotlin.concurrent.Volatile
 import kotlin.math.abs
 import kotlin.math.exp
 import kotlin.math.ln
@@ -246,7 +246,7 @@ fun DittoSliderField(
         return
     }
 
-    val resizeCursor = remember { PointerIcon(Cursor(Cursor.E_RESIZE_CURSOR)) }
+    val resizeCursor = remember { horizontalResizeCursor }
 
     Box(
         modifier = modifier
@@ -398,7 +398,7 @@ private fun formatSliderNumber(value: Float, decimals: Int, suffix: String): Str
     val num = if (decimals <= 0) {
         round(clean).toInt().toString()
     } else {
-        "%.${decimals}f".format(java.util.Locale.US, clean)
+        formatFixed(clean, decimals)
     }
     return if (suffix.isEmpty()) num else "$num$suffix"
 }
@@ -449,7 +449,7 @@ fun DittoNumberField(
         hover.hovered -> colors.borderStrong
         else -> colors.border
     }
-    val resizeCursor = remember { PointerIcon(Cursor(Cursor.E_RESIZE_CURSOR)) }
+    val resizeCursor = remember { horizontalResizeCursor }
 
     Box(
         modifier = modifier

@@ -1,23 +1,13 @@
 package com.isycat.ditto3d.app
 
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.padding
-import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.withFrameNanos
-import androidx.compose.ui.Modifier
-import androidx.compose.ui.unit.dp
-import com.isycat.ditto3d.editor.Ditto3dActionIcons
 import com.isycat.ditto3d.editor.Ditto3dHostHooks
 import com.isycat.ditto3d.i18n.Ditto3dStrings
 import com.isycat.ditto3d.viewport.Ditto3dTheme
-import com.isycat.ditto3d.viewport.HintedScrollColumn
 import com.isycat.ditto3d.viewport.LocalMotion
 import com.isycat.ditto3d.viewport.Motion
 import com.isycat.dittomat.DittoMatHostHooks
@@ -33,8 +23,6 @@ import com.isycat.editormodule.host.HostExtensions
 import com.isycat.editormodule.host.HostSettings
 import com.isycat.editormodule.host.systemHost
 import kotlinx.coroutines.delay
-import toolkit.appshell.InterfaceRows
-import toolkit.appshell.PreferencesPage
 import toolkit.crash.Crashes
 import toolkit.files.Preferences
 import toolkit.files.Product
@@ -42,16 +30,11 @@ import toolkit.files.filePath
 import toolkit.shell.AppUserModel
 import toolkit.shell.Outside
 import toolkit.ui.FirstPicture
-import toolkit.ui.Icons
 import toolkit.ui.InterfaceSetup
-import toolkit.ui.Label
 import toolkit.ui.LastCrashNotice
 import toolkit.ui.LocalAppIcon
-import toolkit.ui.LocalColors
-import toolkit.ui.LocalType
 import toolkit.ui.OffScreen
 import toolkit.ui.OpeningCard
-import toolkit.ui.PreferencesPageHeader
 import toolkit.ui.SwingPainting
 import toolkit.ui.drawnIcon
 import toolkit.ui.host.PrivateDesktop
@@ -71,47 +54,7 @@ private const val SPLASH_LOGO_SIZE = 256
 private const val MILLIS_PER_SECOND = 1000.0
 private val QUIET_SPLASH_FLAGS = listOf("--smoke", "--capture", "--ui-capture", "--write-splash")
 
-fun buildDitto3dProgram(): EditorProgram = EditorProgram(
-    id = Ditto3dBrand.PRODUCT_ID,
-    name = Ditto3dStrings.appName(),
-    icon = Ditto3dActionIcons.brandMark,
-    accent = Ditto3dBrand.ACCENT_COMPOSE,
-    pages = { state ->
-        listOf(
-            PreferencesPage(
-                title = Ditto3dStrings.prefGeneralTitle(),
-                icon = Icons.Settings,
-                description = Ditto3dStrings.prefGeneralDesc(),
-                id = "ditto3d.general",
-            ) { modifier -> GeneralPreferencesPage(state, modifier) },
-        )
-    },
-    start = { documents -> Ditto3dStartPage(documents) },
-)
-
-@Composable
-private fun GeneralPreferencesPage(state: HostDocuments, modifier: Modifier) {
-    val interfaceSettings = state.settings.interfaceSettings
-    Column(modifier.fillMaxWidth()) {
-        PreferencesPageHeader(
-            resetTip = Ditto3dStrings.prefGeneralTitle(),
-            enabled = interfaceSettings.changed,
-            onReset = interfaceSettings::reset,
-        ) {
-            Label(
-                Ditto3dStrings.prefGeneralDesc(),
-                Modifier.weight(1f),
-                style = LocalType.current.small,
-                color = LocalColors.current.textMuted,
-                maxLines = 2,
-            )
-        }
-        HintedScrollColumn(Modifier.weight(1f).fillMaxWidth(), Modifier.padding(start = 12.dp, end = 12.dp, bottom = 12.dp)) {
-            Spacer(Modifier.height(6.dp))
-            InterfaceRows(interfaceSettings)
-        }
-    }
-}
+fun buildDitto3dProgram(): EditorProgram = buildDitto3dProgram(desktopStartActions())
 
 fun main(args: Array<String>) {
     Product.start(Ditto3dBrand.PRODUCT_ID, Ditto3dBrand.COMPANY)

@@ -43,7 +43,14 @@ import kotlin.math.sin
  * In both paths, live 3D tangent-plane brush cursors draw strictly in Compose's draw pass with
  * zero 3D re-renders and zero Compose recompositions.
  */
-class DirectViewportBridge {
+class DirectViewportBridge : ViewportPresentation {
+    override val hudText: String get() = fpsHudText.value
+
+    @Composable
+    override fun Present(fallbackBitmap: ImageBitmap?, cameraProvider: () -> OrbitCamera, modifier: Modifier) {
+        DirectGlViewport(this, fallbackBitmap, cameraProvider, modifier)
+    }
+
     private class PresentedFrame(val slotIndex: Int, val bitmap: ImageBitmap)
 
     private val latest = AtomicReference<PresentedFrame?>(null)

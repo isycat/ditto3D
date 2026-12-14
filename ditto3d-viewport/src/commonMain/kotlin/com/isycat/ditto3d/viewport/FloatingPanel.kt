@@ -45,7 +45,6 @@ import toolkit.ui.Label
 import toolkit.ui.LocalColors
 import toolkit.ui.LocalType
 import toolkit.ui.rememberHover
-import java.awt.Cursor
 import kotlin.math.hypot
 
 enum class FloatingPanelSide { Left, Right }
@@ -297,7 +296,7 @@ fun DittoFloatingPanel(
                     .align(edgeAlign)
                     .width(RESIZE_HANDLE_WIDTH)
                     .fillMaxHeight()
-                    .pointerHoverIcon(PointerIcon(Cursor.getPredefinedCursor(Cursor.E_RESIZE_CURSOR)))
+                    .pointerHoverIcon(horizontalResizeCursor)
                     .canvasPointerDrag(
                         onPress = { s -> pressX = s.x },
                         onDrag = { s ->

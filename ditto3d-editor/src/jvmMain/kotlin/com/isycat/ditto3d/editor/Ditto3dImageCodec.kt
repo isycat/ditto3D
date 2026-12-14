@@ -31,29 +31,11 @@ internal object Ditto3dImageCodec {
     private const val LUM_R = 0.299f
     private const val LUM_G = 0.587f
     private const val LUM_B = 0.114f
-    private const val TGA_HEADER_LEN = 18
-    private const val TGA_UNCOMP_RGB = 2
-    private const val TGA_UNCOMP_GRAY = 3
-    private const val TGA_RLE_RGB = 10
-    private const val TGA_RLE_GRAY = 11
-    private const val TGA_TOP_ORIGIN_BIT = 0x20
-    private const val RLE_FLAG = 0x80
-    private const val RLE_COUNT_MASK = 0x7F
     private const val BYTES_PER_PIXEL = 4
     private const val ALPHA_CHANNEL_OFFSET = 3
     private const val SHIFT_R = 16
     private const val SHIFT_G = 8
     private const val SHIFT_A = 24
-    private const val MAX_TGA_DIM = 8192
-    private const val TGA_W_LO = 12
-    private const val TGA_W_HI = 13
-    private const val TGA_H_LO = 14
-    private const val TGA_H_HI = 15
-    private const val TGA_BPP_IDX = 16
-    private const val TGA_DESC_IDX = 17
-    private const val BITS_PER_BYTE = 8
-    private val VALID_TGA_TYPES = setOf(TGA_UNCOMP_RGB, TGA_UNCOMP_GRAY, TGA_RLE_RGB, TGA_RLE_GRAY)
-    private val VALID_TGA_CHANNELS = setOf(1, 3, 4)
 
     private var lastCustomPaintAlpha: DecodedBrushAlpha? = null
 
@@ -177,79 +159,17 @@ internal object Ditto3dImageCodec {
         ((LUM_R * r + LUM_G * g + LUM_B * b) * a).coerceIn(0f, 1f)
     }
 
-    private data class TgaHeader(val w: Int, val h: Int, val channels: Int, val rle: Boolean, val topOrigin: Boolean, val dataOffset: Int)
-
-    private fun parseTgaHeader(bytes: ByteArray): TgaHeader? {
-        if (bytes.size < TGA_HEADER_LEN) return null
-        val idLen = bytes[0].toInt() and BYTE_MASK
-        val imgType = bytes[2].toInt() and BYTE_MASK
-        val w = (bytes[TGA_W_LO].toInt() and BYTE_MASK) or ((bytes[TGA_W_HI].toInt() and BYTE_MASK) shl SHIFT_G)
-        val h = (bytes[TGA_H_LO].toInt() and BYTE_MASK) or ((bytes[TGA_H_HI].toInt() and BYTE_MASK) shl SHIFT_G)
-        val channels = (bytes[TGA_BPP_IDX].toInt() and BYTE_MASK) / BITS_PER_BYTE
-        val topOrigin = (bytes[TGA_DESC_IDX].toInt() and TGA_TOP_ORIGIN_BIT) != 0
-        val dimsOk = w in 1..MAX_TGA_DIM && h in 1..MAX_TGA_DIM
-        if (imgType !in VALID_TGA_TYPES || !dimsOk || channels !in VALID_TGA_CHANNELS) return null
-        val rle = imgType == TGA_RLE_RGB || imgType == TGA_RLE_GRAY
-        return TgaHeader(w, h, channels, rle, topOrigin, TGA_HEADER_LEN + idLen)
-    }
-
     internal fun decodeTgaGrayscale(bytes: ByteArray): Triple<Int, Int, FloatArray>? {
-        val hdr = parseTgaHeader(bytes) ?: return null
-        val raw = if (hdr.rle) decodeTgaRle(bytes, hdr) else decodeTgaUncompressed(bytes, hdr)
-        val pixels = if (hdr.topOrigin) raw else flipTgaVertical(raw, hdr.w, hdr.h)
-        return Triple(hdr.w, hdr.h, pixels)
-    }
-
-    private fun decodeTgaUncompressed(bytes: ByteArray, hdr: TgaHeader): FloatArray {
-        val total = hdr.w * hdr.h
-        val raw = FloatArray(total)
-        var pos = hdr.dataOffset
-        var written = 0
-        while (written < total && pos < bytes.size) {
-            raw[written++] = readTgaPixelLuma(bytes, pos, hdr.channels)
-            pos += hdr.channels
+        val image = TgaImage.decode(bytes) ?: return null
+        val pixels = FloatArray(image.argb.size) { i ->
+            val argb = image.argb[i]
+            val red = ((argb ushr SHIFT_R) and BYTE_MASK) * INV_255
+            val green = ((argb ushr SHIFT_G) and BYTE_MASK) * INV_255
+            val blue = (argb and BYTE_MASK) * INV_255
+            val alpha = (argb ushr SHIFT_A) * INV_255
+            ((LUM_R * red + LUM_G * green + LUM_B * blue) * alpha).coerceIn(0f, 1f)
         }
-        return raw
-    }
-
-    private fun decodeTgaRle(bytes: ByteArray, hdr: TgaHeader): FloatArray {
-        val total = hdr.w * hdr.h
-        val raw = FloatArray(total)
-        var pos = hdr.dataOffset
-        var written = 0
-        while (written < total && pos < bytes.size) {
-            val pkt = bytes[pos++].toInt() and BYTE_MASK
-            val end = min(written + (pkt and RLE_COUNT_MASK) + 1, total)
-            if ((pkt and RLE_FLAG) != 0) {
-                val v = readTgaPixelLuma(bytes, pos, hdr.channels)
-                pos += hdr.channels
-                while (written < end) raw[written++] = v
-            } else {
-                while (written < end && pos + hdr.channels <= bytes.size) {
-                    raw[written++] = readTgaPixelLuma(bytes, pos, hdr.channels)
-                    pos += hdr.channels
-                }
-            }
-        }
-        return raw
-    }
-
-    private fun flipTgaVertical(raw: FloatArray, w: Int, h: Int): FloatArray {
-        val flipped = FloatArray(raw.size)
-        for (y in 0 until h) {
-            System.arraycopy(raw, (h - 1 - y) * w, flipped, y * w, w)
-        }
-        return flipped
-    }
-
-    private fun readTgaPixelLuma(bytes: ByteArray, off: Int, channels: Int): Float {
-        if (off + channels > bytes.size) return 0f
-        if (channels == 1) return (bytes[off].toInt() and BYTE_MASK) * INV_255
-        val b = (bytes[off].toInt() and BYTE_MASK) * INV_255
-        val g = (bytes[off + 1].toInt() and BYTE_MASK) * INV_255
-        val r = (bytes[off + 2].toInt() and BYTE_MASK) * INV_255
-        val a = if (channels == BYTES_PER_PIXEL) (bytes[off + ALPHA_CHANNEL_OFFSET].toInt() and BYTE_MASK) * INV_255 else 1f
-        return ((LUM_R * r + LUM_G * g + LUM_B * b) * a).coerceIn(0f, 1f)
+        return Triple(image.width, image.height, pixels)
     }
 
     private fun downsampleIfNeeded(w: Int, h: Int, src: FloatArray): Triple<Int, Int, FloatArray> {

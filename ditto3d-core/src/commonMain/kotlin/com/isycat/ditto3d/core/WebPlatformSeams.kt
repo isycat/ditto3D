@@ -2,7 +2,7 @@ package com.isycat.ditto3d.core
 
 /**
  * Pure `commonMain` seam interfaces defining the exact boundary between shared ditto3D
- * workspace/controller code and platform-specific implementations (JVM FFM + OpenGL vs
+ * workspace/controller code and platform-specific implementations (desktop FFM + GPU presentation vs
  * WasmJS `dittomesh` + WebGL2/WebGPU).
  *
  * Keeping these interfaces in `:ditto3d-core` allows a parallel web-port branch to build
@@ -69,12 +69,12 @@ data class DecodedRgbaImage(val width: Int, val height: Int, val argb: IntArray)
  * - WasmJS: browser `createImageBitmap` / `OffscreenCanvas.convertToBlob("image/webp")` + shared TGA.
  */
 interface PlatformImageCodec {
-    fun decode(bytes: ByteArray, fileName: String = ""): DecodedRgbaImage?
-    fun encodePng(width: Int, height: Int, argb: IntArray): ByteArray?
-    fun encodeWebp(width: Int, height: Int, argb: IntArray, quality: Int = 90): ByteArray?
+    suspend fun decode(bytes: ByteArray, fileName: String = ""): DecodedRgbaImage?
+    suspend fun encodePng(width: Int, height: Int, argb: IntArray): ByteArray?
+    suspend fun encodeWebp(width: Int, height: Int, argb: IntArray, quality: Int = 90): ByteArray?
 }
 
-/** Honest viewport telemetry reported by both OpenGL (`GL_TIME_ELAPSED`) and WebGPU/WebGL2 backends. */
+/** Honest viewport telemetry reported by the desktop and browser GPU backends. */
 data class ViewportFrameMetrics(
     val presentedFps: Int = 0,
     val windowDrawMs: Float = 0f,
@@ -83,8 +83,7 @@ data class ViewportFrameMetrics(
 )
 
 /**
- * Minimal lifecycle contract for hardware 3D viewport backends (`DirectGlTextureHost` on desktop
- * OpenGL, `WebGpuViewportHost` / `WebGl2ViewportHost` on WasmJS).
+ * Lifecycle of the viewport renderer. Desktop targets Vulkan, and the browser uses WebGPU or WebGL2.
  */
 interface ViewportGpuBackend {
     val backendName: String

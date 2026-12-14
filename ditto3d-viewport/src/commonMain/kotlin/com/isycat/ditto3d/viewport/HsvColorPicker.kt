@@ -423,7 +423,7 @@ private fun formatHexRgb(r: Float, g: Float, b: Float): String {
     val ri = (r.coerceIn(0f, 1f) * MAX_BYTE).roundToInt()
     val gi = (g.coerceIn(0f, 1f) * MAX_BYTE).roundToInt()
     val bi = (b.coerceIn(0f, 1f) * MAX_BYTE).roundToInt()
-    return "#%02X%02X%02X".format(ri, gi, bi)
+    return "#" + listOf(ri, gi, bi).joinToString("") { it.toString(HEX_RADIX).padStart(2, '0').uppercase() }
 }
 
 private fun parseHexRgb(text: String): Triple<Float, Float, Float>? {

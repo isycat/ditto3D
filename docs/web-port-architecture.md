@@ -2,6 +2,10 @@
 
 This document is the authoritative boundary contract so a dedicated web-port agent can implement **WebAssembly (`dittomesh-wasm`) + WebGPU/WebGL2 + Kotlin/Wasm (`:ditto3d-web`)** in parallel with desktop work on `dev` **with zero merge conflicts**.
 
+Desktop and browser launch the same Compose application. The editor program, documents, workspaces, inspectors, commands, input handling and camera behavior belong in shared Kotlin. Platform entrypoints supply windowing, files, device input, kernel access and GPU presentation.
+
+The desktop viewport target is **Vulkan**. The browser requests **WebGPU** and falls back to **WebGL2** when WebGPU initialization fails. The current desktop checkout still uses LWJGL OpenGL. The ownership table below identifies that existing code for coordination during its migration.
+
 ## 1. What Is Already Ready & Verified Today
 
 ### Rust Kernel (`D:\workspace\dittomesh`)
