@@ -93,6 +93,9 @@ class DittoScenePrimitives internal constructor(private val scene: DittoScene) {
     fun createUvSphere(radius: Float = 1f, segments: Int = 32, rings: Int = 16): Long =
         scene.native.dmMeshCreateUvSphere.invokeExact(scene.scenePtr, radius, segments, rings) as Long
 
+    fun createQuadSphere(radius: Float = 1f, subdivisions: Int = 16): Long =
+        scene.native.dmMeshCreateQuadSphere.invokeExact(scene.scenePtr, radius, subdivisions) as Long
+
     fun createIcosphere(radius: Float = 1f, subdivisions: Int = 2): Long =
         scene.native.dmMeshCreateIcosphere.invokeExact(scene.scenePtr, radius, subdivisions) as Long
 

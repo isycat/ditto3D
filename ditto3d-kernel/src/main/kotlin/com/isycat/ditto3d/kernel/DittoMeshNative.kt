@@ -82,6 +82,15 @@ class DittoMeshNative(libraryPath: Path) : AutoCloseable {
             ValueLayout.JAVA_INT,
         ),
     )
+    val dmMeshCreateQuadSphere: MethodHandle = downcall(
+        "dm_mesh_create_quad_sphere",
+        FunctionDescriptor.of(
+            ValueLayout.JAVA_LONG,
+            ValueLayout.ADDRESS,
+            ValueLayout.JAVA_FLOAT,
+            ValueLayout.JAVA_INT,
+        ),
+    )
     val dmMeshCreateCylinder: MethodHandle = downcall(
         "dm_mesh_create_cylinder",
         FunctionDescriptor.of(

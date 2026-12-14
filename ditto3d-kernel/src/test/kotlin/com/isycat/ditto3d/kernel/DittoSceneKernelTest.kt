@@ -143,4 +143,19 @@ class DittoSceneKernelTest {
             assertTrue(kotlin.math.abs(srv.boundsMin[0] + 1f) < 1e-4f && kotlin.math.abs(srv.boundsMax[0] - 1f) < 1e-4f)
         }
     }
+
+    @Test
+    fun createsPoleFreeQuadSphereViaFfm() {
+        DittoScene.open().use { scene ->
+            val id = scene.primitives.createQuadSphere(radius = 1.15f, subdivisions = 16)
+            assertTrue(id > 0L)
+            val stats = scene.surface.auditStats(id)
+            assertTrue(stats.isWatertight, "Quad sphere must be watertight")
+            assertEquals(0, stats.nonManifoldEdges, "Quad sphere must be manifold")
+            assertEquals(3072, stats.triCount, "16x16x6 quad sphere must have 3072 triangles")
+            val srv = scene.surface.syncSurfaceRenderView(id)
+            assertTrue(kotlin.math.abs(srv.boundsMax[1] - 1.15f) < 1e-3f)
+            assertTrue(kotlin.math.abs(srv.boundsMin[1] + 1.15f) < 1e-3f)
+        }
+    }
 }
