@@ -1,12 +1,8 @@
-plugins {
-    alias(libs.plugins.kotlin.jvm)
-    alias(libs.plugins.isycat.native)
-}
+import org.jetbrains.kotlin.gradle.ExperimentalWasmDsl
 
-java {
-    toolchain {
-        languageVersion.set(JavaLanguageVersion.of(libs.versions.jdk.get().toInt()))
-    }
+plugins {
+    alias(libs.plugins.kotlin.multiplatform)
+    alias(libs.plugins.isycat.native)
 }
 
 val nativeLibName = System.mapLibraryName("dittomesh")
@@ -20,10 +16,20 @@ val bundleNativeLib by tasks.registering(Copy::class) {
     }
 }
 
-sourceSets.main {
-    resources.srcDir(bundleNativeLib.map { layout.buildDirectory.dir("generated-native").get() })
-}
+kotlin {
+    jvmToolchain(libs.versions.jdk.get().toInt())
+    jvm()
+    @OptIn(ExperimentalWasmDsl::class)
+    wasmJs { d8() }
 
-dependencies {
-    testImplementation(kotlin("test"))
+    sourceSets {
+        jvmMain {
+            kotlin.srcDir("src/main/kotlin")
+            resources.srcDir(bundleNativeLib.map { layout.buildDirectory.dir("generated-native").get() })
+        }
+        jvmTest {
+            kotlin.srcDir("src/test/kotlin")
+            dependencies { implementation(kotlin("test")) }
+        }
+    }
 }
