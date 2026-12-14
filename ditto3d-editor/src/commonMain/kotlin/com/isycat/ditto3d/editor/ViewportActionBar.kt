@@ -29,11 +29,8 @@ import com.isycat.ditto3d.core.EditContext
 import com.isycat.ditto3d.core.GizmoMode
 import com.isycat.ditto3d.core.ModelToolMode
 import com.isycat.ditto3d.core.PaintToolKind
-import com.isycat.ditto3d.core.ParticleBrushKind
 import com.isycat.ditto3d.core.SelectToolKind
-import com.isycat.ditto3d.core.Texture2dViewMode
 import com.isycat.ditto3d.i18n.Ditto3dStrings
-import com.isycat.ditto3d.kernel.BrushKind
 import com.isycat.ditto3d.viewport.ActionBarPopupMenu
 import com.isycat.ditto3d.viewport.holdOrSecondaryOpens
 import toolkit.ui.IconButton
@@ -275,48 +272,6 @@ private fun AccessibilityBasicActionBarButtons(doc: Ditto3dDocument, hasSelectio
             doc.tipWithShortcut(Ditto3dStrings.viewReset(), Ditto3dKeys.frameSelection),
         ) { doc.view.frameSelection() }
     }
-}
-
-@Composable
-private fun SculptActionButtons(doc: Ditto3dDocument) {
-    val primaryBrushes = listOf(
-        Triple(BrushKind.Draw, Icons.Pen, Ditto3dStrings.brushDraw()),
-        Triple(BrushKind.Clay, Ditto3dActionIcons.brushClay, Ditto3dStrings.brushClay()),
-        Triple(BrushKind.Inflate, Ditto3dActionIcons.brushInflate, Ditto3dStrings.brushInflate()),
-        Triple(BrushKind.Smooth, Icons.Smooth, Ditto3dStrings.brushSmooth()),
-        Triple(BrushKind.Grab, Ditto3dActionIcons.brushGrab, Ditto3dStrings.brushGrab()),
-        Triple(BrushKind.Crease, Ditto3dActionIcons.brushCrease, Ditto3dStrings.brushCrease()),
-        Triple(BrushKind.Flatten, Icons.Flatten, Ditto3dStrings.brushFlatten()),
-        Triple(BrushKind.Pinch, Ditto3dActionIcons.brushPinch, Ditto3dStrings.brushPinch()),
-        Triple(BrushKind.Simplify, Ditto3dActionIcons.brushSimplify, Ditto3dStrings.brushSimplify()),
-        Triple(BrushKind.Mask, Ditto3dActionIcons.brushMask, Ditto3dStrings.brushMask()),
-    )
-    for ((kind, icon, label) in primaryBrushes) {
-        BarIcon(icon, label, selected = doc.activeBrush == kind) { doc.studio.selectBrush(kind) }
-    }
-    BarMenuButton(
-        tooltip = Ditto3dStrings.brushMore(),
-        items = { extraSculptBrushItems(doc) },
-    )
-}
-
-private fun extraSculptBrushItems(doc: Ditto3dDocument): List<MenuItem> = listOf(
-    BrushKind.ClayStrips to Ditto3dStrings.brushClayStrips(),
-    BrushKind.DrawSharp to Ditto3dStrings.brushDrawSharp(),
-    BrushKind.Elastic to Ditto3dStrings.brushElastic(),
-    BrushKind.SnakeHook to Ditto3dStrings.brushSnakeHook(),
-    BrushKind.Scrape to Ditto3dStrings.brushScrape(),
-    BrushKind.Fill to Ditto3dStrings.brushFill(),
-    BrushKind.Layer to Ditto3dStrings.brushLayer(),
-    BrushKind.Blob to Ditto3dStrings.brushBlob(),
-    BrushKind.Twist to Ditto3dStrings.brushTwist(),
-    BrushKind.Thumb to Ditto3dStrings.brushThumb(),
-    BrushKind.Nudge to Ditto3dStrings.brushNudge(),
-    BrushKind.SlideRelax to Ditto3dStrings.brushSlideRelax(),
-    BrushKind.Cloth to Ditto3dStrings.brushCloth(),
-    BrushKind.Pose to Ditto3dStrings.brushPose(),
-).map { (kind, label) ->
-    MenuItem(label = label, checked = doc.activeBrush == kind) { doc.studio.selectBrush(kind) }
 }
 
 @Composable

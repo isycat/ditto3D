@@ -13,9 +13,12 @@ import com.isycat.ditto3d.kernel.limitedDissolve
 import com.isycat.ditto3d.kernel.maskByFaceSet
 import com.isycat.ditto3d.kernel.mergeByDistance
 import com.isycat.ditto3d.kernel.mergeSculptLayerDown
+import com.isycat.ditto3d.kernel.moveSculptLayer
 import com.isycat.ditto3d.kernel.recalculateNormalsOutside
 import com.isycat.ditto3d.kernel.recordActiveSculptLayer
+import com.isycat.ditto3d.kernel.removeSculptLayer
 import com.isycat.ditto3d.kernel.selectFaceGroup
+import com.isycat.ditto3d.kernel.setActiveSculptLayer
 import com.isycat.ditto3d.kernel.setAlphaStencil
 import com.isycat.ditto3d.kernel.setSculptLayerMuted
 import com.isycat.ditto3d.kernel.setSculptLayerStrength
@@ -99,4 +102,9 @@ internal class JvmSceneMeshTools(private val actor: JvmSceneActor) : SceneMeshTo
 
     override suspend fun mergeSculptLayer(meshId: Long, index: Int) = actor.runOnKernel { it.sculpt.mergeSculptLayerDown(meshId, index) }
     override suspend fun bakeSculptLayers(meshId: Long) = actor.runOnKernel { it.sculpt.bakeAllSculptLayers(meshId) }
+    override suspend fun removeSculptLayer(meshId: Long, index: Int) = actor.runOnKernel { it.sculpt.removeSculptLayer(meshId, index) }
+    override suspend fun moveSculptLayer(meshId: Long, fromIndex: Int, toIndex: Int) =
+        actor.runOnKernel { it.sculpt.moveSculptLayer(meshId, fromIndex, toIndex) }
+    override suspend fun setActiveSculptLayer(meshId: Long, index: Int) =
+        actor.runOnKernel { it.sculpt.setActiveSculptLayer(meshId, index) }
 }

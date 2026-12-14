@@ -207,6 +207,7 @@ data class BrushGesturePreferences(
     val horizontalAxis: BrushGestureAxis = BrushGestureAxis.Radius,
     val verticalAxis: BrushGestureAxis = BrushGestureAxis.Strength,
     val sensitivity: Float = 1f,
+    val axisDeadzoneDeg: Float = DEFAULT_AXIS_DEADZONE_DEG,
 ) {
     fun matches(primary: Boolean, secondary: Boolean, ctrl: Boolean, alt: Boolean, shift: Boolean): Boolean {
         if (!enabled) return false
@@ -221,9 +222,11 @@ data class BrushGesturePreferences(
         return expectedButton && mods == expectedMods
     }
 
-    private companion object {
-        const val MOD_CTRL = 1
-        const val MOD_ALT = 2
-        const val MOD_SHIFT = 4
+    companion object {
+        const val DEFAULT_AXIS_DEADZONE_DEG = 45f
+        const val MAX_AXIS_DEADZONE_DEG = 45f
+        private const val MOD_CTRL = 1
+        private const val MOD_ALT = 2
+        private const val MOD_SHIFT = 4
     }
 }

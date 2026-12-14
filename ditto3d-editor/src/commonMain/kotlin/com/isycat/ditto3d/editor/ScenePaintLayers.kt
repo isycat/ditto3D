@@ -106,7 +106,7 @@ internal abstract class ScenePaintLayers(internal val doc: Ditto3dDocument) : Pa
         const val SMART_MARGIN = 0.02f
         const val KIND_PAINT = 1
         const val MIN_TILE_RES = 256
-        const val MAX_TILE_RES = 2048
+        const val MAX_TILE_RES = 4096
         const val LARGE_UDIM_THRESHOLD = 4
         const val LARGE_UDIM_TILE_RES = 512
         const val DEFAULT_BASE_R = 0.462f
@@ -123,7 +123,10 @@ internal fun Ditto3dPaintController.fillConfigFor(layerId: Int): FillLayerConfig
 
 internal fun Ditto3dPaintController.updateBrush(transform: (PaintBrushState) -> PaintBrushState) {
     doc.state = doc.state.copy(paintBrush = transform(doc.state.paintBrush))
-    doc.sculptCursor = doc.sculptCursor?.copy(radius = doc.state.paintBrush.radius)
+    doc.sculptCursor = doc.sculptCursor?.copy(
+        radius = doc.state.paintBrush.radius,
+        innerRatio = doc.state.paintBrush.falloffHardness,
+    )
     doc.requestFastRender()
 }
 

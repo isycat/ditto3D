@@ -273,4 +273,43 @@ class GpuPaintSeamAndBumpTest {
         }
         return seenBitmaps.size
     }
+
+    @Test
+    fun topDownSculptClayAndMatcapHaveNoCircularDiscontinuity() {
+        DittoScene.open().use { scene ->
+            val sphereId = scene.primitives.createIcosphere(1.2f, subdivisions = 4)
+            val surface = scene.surface.syncSurfaceRenderView(sphereId)
+            val topDownCam = OrbitCamera(yawRad = 0.2f, pitchRad = 1.54f, distance = 3.0f)
+            GpuViewportRenderer().use { gpu ->
+                val baseReq = ViewportRenderRequest(
+                    width = 200,
+                    height = 200,
+                    camera = topDownCam,
+                    meshes = listOf(RenderMeshInput(sphereId, surface, selected = false)),
+                    shading = ShadingMode.SculptClay,
+                    showGrid = false,
+                )
+                for (mode in listOf(ShadingMode.SculptClay, ShadingMode.MatCap)) {
+                    val maxStep = maxCenterRowLumaStep(gpu.renderToImageBitmap(baseReq.copy(shading = mode)))
+                    assertTrue(
+                        maxStep < 14,
+                        "$mode top-down sphere must shade smoothly without a circular discontinuity (maxStep=$maxStep)",
+                    )
+                }
+            }
+        }
+    }
+
+    private fun maxCenterRowLumaStep(frame: androidx.compose.ui.graphics.ImageBitmap): Int {
+        val pixels = IntArray(frame.width * frame.height)
+        frame.readPixels(pixels)
+        val y = frame.height / 2
+        return (55 until 145).maxOf { x ->
+            val c0 = pixels[y * frame.width + x]
+            val c1 = pixels[y * frame.width + x + 1]
+            val lum0 = (((c0 ushr 16) and 0xFF) + ((c0 ushr 8) and 0xFF) + (c0 and 0xFF)) / 3
+            val lum1 = (((c1 ushr 16) and 0xFF) + ((c1 ushr 8) and 0xFF) + (c1 and 0xFF)) / 3
+            kotlin.math.abs(lum1 - lum0)
+        }
+    }
 }

@@ -74,7 +74,7 @@ private val PROJECT_DIALOG_HEIGHT = 460.dp
 private val SMALL_DIALOG_WIDTH = 360.dp
 private val SIDEBAR_WIDTH = 136.dp
 private val PRESET_CHANNELS = listOf("Opacity", "Subsurface", "Coat", "Anisotropy", "Sheen")
-private val RESOLUTION_OPTIONS = listOf(512, 1024, 2048)
+private val RESOLUTION_OPTIONS = listOf(512, 1024, 2048, 4096)
 private val UDIM_OPTIONS = listOf(1, 2, 3, 4)
 private const val MAX_SEAM_BLEND_PX = 8.0
 

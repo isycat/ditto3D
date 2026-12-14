@@ -94,43 +94,17 @@ object Ditto3dActionIcons {
         "M12,16.8 L12,19.8",
     )
 
-    val brushClay: ImageVector = Icons.line(
-        "M3.2,17.0 C6.8,9.8 17.2,9.8 20.8,17.0",
-        "M5.2,19.5 L18.8,19.5",
-        "M8.2,11.2 L15.8,11.2",
-    )
+    val brushClay: ImageVector get() = Ditto3dSculptBrushIcons.clay
 
-    val brushInflate: ImageVector = Icons.line(
-        "M12,12 m-6.5,0 a6.5,6.5 0 1,0 13,0 a6.5,6.5 0 1,0 -13,0",
-        "M12,3.0 L12,6.2",
-        "M12,17.8 L12,21.0",
-        "M3.0,12 L6.2,12",
-        "M17.8,12 L21.0,12",
-    )
+    val brushInflate: ImageVector get() = Ditto3dSculptBrushIcons.inflate
 
-    val brushGrab: ImageVector = Icons.line(
-        "M4.5,18.0 C7.5,10.5 13.5,10.5 16.5,6.0",
-        "M12.8,5.2 L17.4,5.2 L17.4,9.8",
-        "M3.8,18.0 L9.8,18.0",
-    )
+    val brushGrab: ImageVector get() = Ditto3dSculptBrushIcons.grab
 
-    val brushCrease: ImageVector = Icons.line(
-        "M3.2,8.2 L12,17.2 L20.8,8.2",
-        "M12,3.8 L12,12.8",
-    )
+    val brushCrease: ImageVector get() = Ditto3dSculptBrushIcons.crease
 
-    val brushPinch: ImageVector = Icons.line(
-        "M3.0,12 L9.2,12",
-        "M21.0,12 L14.8,12",
-        "M6.8,9.0 L9.8,12 L6.8,15.0",
-        "M17.2,9.0 L14.2,12 L17.2,15.0",
-        "M12,4.5 L12,19.5",
-    )
+    val brushPinch: ImageVector get() = Ditto3dSculptBrushIcons.pinch
 
-    val brushSimplify: ImageVector = Icons.line(
-        "M3.8,18.8 L12,4.5 L20.2,18.8 Z",
-        "M8.2,12.0 L15.8,12.0",
-    )
+    val brushSimplify: ImageVector get() = Ditto3dSculptBrushIcons.simplify
 
     val brushMask: ImageVector = Icons.line(
         "M12,12 m-7.5,0 a7.5,7.5 0 1,0 15,0 a7.5,7.5 0 1,0 -15,0",

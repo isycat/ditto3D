@@ -11,7 +11,8 @@ private const val TWO_PI = 2.0 * PI
 internal const val OVERLAY_NORMAL_EPS = 1e-8f
 private const val CURSOR_SEGMENTS = 36
 private const val CURSOR_LIFT_RATIO = 0.02f
-private const val CURSOR_INNER_RATIO = 0.45f
+private const val CURSOR_INNER_MIN_RATIO = 0.02f
+private const val CURSOR_INNER_MAX_RATIO = 0.98f
 private const val CURSOR_NORMAL_RATIO = 0.35f
 private const val CURSOR_INNER_ALPHA = 0.55f
 private const val CURSOR_STROKE_ALPHA = 0.92f
@@ -61,7 +62,10 @@ private fun appendSculptCursor(cursor: SculptCursorState, out: FloatBatch) {
         else -> accentRgba()
     }
     appendCircle(out, CircleFrame(center, u, v, cursor.radius), col)
-    appendCircle(out, CircleFrame(center, u, v, cursor.radius * CURSOR_INNER_RATIO), accentRgba(CURSOR_INNER_ALPHA))
+    val inner = cursor.innerRatio.coerceIn(0f, 1f)
+    if (inner in CURSOR_INNER_MIN_RATIO..CURSOR_INNER_MAX_RATIO) {
+        appendCircle(out, CircleFrame(center, u, v, cursor.radius * inner), accentRgba(CURSOR_INNER_ALPHA))
+    }
     pushLine(out, center, center + n * (cursor.radius * CURSOR_NORMAL_RATIO), col)
 }
 

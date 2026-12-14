@@ -313,6 +313,5 @@ internal fun supportsDynamicDetail(brush: BrushKind): Boolean = brush in setOf(
     BrushKind.Pinch,
     BrushKind.Blob,
     BrushKind.SnakeHook,
-    BrushKind.Smooth,
     BrushKind.Simplify,
 )

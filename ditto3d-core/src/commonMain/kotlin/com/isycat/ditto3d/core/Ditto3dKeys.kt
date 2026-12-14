@@ -26,7 +26,7 @@ object Ditto3dKeys {
         id = "ditto3d.tool.move",
         title = "Move",
         explains = "Move selected objects or mesh elements",
-        context = viewportContext,
+        context = editContext,
         defaults = listOf(KeyChord(KeyCodes.G)),
     )
 
@@ -34,7 +34,7 @@ object Ditto3dKeys {
         id = "ditto3d.tool.rotate",
         title = "Rotate",
         explains = "Rotate selected objects or mesh elements",
-        context = viewportContext,
+        context = editContext,
         defaults = listOf(KeyChord(KeyCodes.R)),
     )
 
@@ -42,7 +42,7 @@ object Ditto3dKeys {
         id = "ditto3d.tool.scale",
         title = "Scale",
         explains = "Scale selected objects or mesh elements",
-        context = viewportContext,
+        context = editContext,
         defaults = listOf(KeyChord(KeyCodes.S)),
     )
 

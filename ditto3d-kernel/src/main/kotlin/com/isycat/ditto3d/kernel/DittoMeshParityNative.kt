@@ -118,6 +118,24 @@ class DittoMeshParityNative internal constructor(private val linker: Linker, pri
         "dm_sculpt_layer_bake_all",
         FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.JAVA_LONG),
     )
+    val dmSculptLayerRemove: MethodHandle = downcall(
+        "dm_sculpt_layer_remove",
+        FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.JAVA_LONG, ValueLayout.JAVA_INT),
+    )
+    val dmSculptLayerMove: MethodHandle = downcall(
+        "dm_sculpt_layer_move",
+        FunctionDescriptor.of(
+            ValueLayout.JAVA_INT,
+            ValueLayout.ADDRESS,
+            ValueLayout.JAVA_LONG,
+            ValueLayout.JAVA_INT,
+            ValueLayout.JAVA_INT,
+        ),
+    )
+    val dmSculptLayerSetActive: MethodHandle = downcall(
+        "dm_sculpt_layer_set_active",
+        FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.JAVA_LONG, ValueLayout.JAVA_INT),
+    )
     val dmSculptMaskByFaceSet: MethodHandle = downcall(
         "dm_sculpt_mask_by_face_set",
         FunctionDescriptor.of(

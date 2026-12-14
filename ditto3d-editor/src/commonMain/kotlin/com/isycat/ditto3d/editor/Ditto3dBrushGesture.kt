@@ -1,11 +1,14 @@
 package com.isycat.ditto3d.editor
 
 import com.isycat.ditto3d.core.BrushGestureAxis
+import com.isycat.ditto3d.core.BrushGesturePreferences
 import com.isycat.ditto3d.core.MacroMode
 import com.isycat.ditto3d.core.ModelToolMode
 import com.isycat.ditto3d.core.NumberFormatter
+import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.exp
+import kotlin.math.tan
 
 private const val RADIUS_EXP_PER_PX = 0.0055f
 private const val LINEAR_PER_PX = 0.0035f
@@ -19,9 +22,9 @@ private const val FINE_RADIUS_DECIMALS = 3
 private const val MIN_STRENGTH = 0.05f
 private const val MIN_SPACING = 0.04f
 private const val MAX_SPACING = 0.60f
-
-// tan(28°): drags within +/-28° of horizontal or vertical stay strictly single-axis.
-private const val AXIS_DEADZONE_TAN = 0.5317f
+private const val DEG_TO_RAD = PI / 180.0
+private const val FULL_GAP_DEG = 44.5f
+private const val SMOOTH_DECAY = 0.78f
 
 internal data class BrushGestureInput(
     val primary: Boolean,
@@ -34,8 +37,14 @@ internal data class BrushGestureInput(
 /**
  * Applies Photoshop / Affinity / Substance-style on-canvas mouse drag adjustments to the active
  * Sculpt or Paint brush according to [Ditto3dPreferencesPages.brushGesturePrefs].
+ *
+ * Uses a smoothed drag direction vector with the user-configured [BrushGesturePreferences.axisDeadzoneDeg]
+ * (default 45° full gap) so tiny 1px off-axis mouse wiggles never leak into the perpendicular control.
  */
 internal object Ditto3dBrushGesture {
+    private var smoothDx: Float = 0f
+    private var smoothDy: Float = 0f
+
     fun matches(doc: Ditto3dDocument, input: BrushGestureInput): Boolean {
         if (doc.state.macroMode != MacroMode.Model) return false
         if (doc.state.toolMode != ModelToolMode.Sculpt && doc.state.toolMode != ModelToolMode.Paint) return false
@@ -51,7 +60,9 @@ internal object Ditto3dBrushGesture {
     fun applyDrag(doc: Ditto3dDocument, dxPx: Float, dyPx: Float) {
         val prefs = Ditto3dPreferencesPages.brushGesturePrefs
         if (!prefs.enabled) return
-        val (filteredDx, filteredDy) = applyAngularDeadzone(dxPx, dyPx)
+        smoothDx = smoothDx * SMOOTH_DECAY + dxPx
+        smoothDy = smoothDy * SMOOTH_DECAY + dyPx
+        val (filteredDx, filteredDy) = applyAngularDeadzone(dxPx, dyPx, prefs.axisDeadzoneDeg, smoothDx, smoothDy)
         val sens = prefs.sensitivity.coerceIn(0.25f, 3.0f)
         val hDelta = filteredDx * sens
         val vDelta = -filteredDy * sens
@@ -62,17 +73,31 @@ internal object Ditto3dBrushGesture {
         }
     }
 
-    internal fun applyAngularDeadzone(dxPx: Float, dyPx: Float): Pair<Float, Float> {
-        val ax = abs(dxPx)
-        val ay = abs(dyPx)
+    internal fun applyAngularDeadzone(
+        dxPx: Float,
+        dyPx: Float,
+        deadzoneDeg: Float = BrushGesturePreferences.DEFAULT_AXIS_DEADZONE_DEG,
+        dirX: Float = dxPx,
+        dirY: Float = dyPx,
+    ): Pair<Float, Float> {
+        val deg = deadzoneDeg.coerceIn(0f, BrushGesturePreferences.MAX_AXIS_DEADZONE_DEG)
+        if (deg <= 0f) return dxPx to dyPx
+        val ax = abs(dirX)
+        val ay = abs(dirY)
+        if (deg >= FULL_GAP_DEG) {
+            return if (ax >= ay) dxPx to 0f else 0f to dyPx
+        }
+        val tanLimit = tan(deg.toDouble() * DEG_TO_RAD).toFloat()
         return when {
-            ay <= ax * AXIS_DEADZONE_TAN -> dxPx to 0f
-            ax <= ay * AXIS_DEADZONE_TAN -> 0f to dyPx
+            ay <= ax * tanLimit -> dxPx to 0f
+            ax <= ay * tanLimit -> 0f to dyPx
             else -> dxPx to dyPx
         }
     }
 
     fun endDrag(doc: Ditto3dDocument) {
+        smoothDx = 0f
+        smoothDy = 0f
         if (doc.liveHeadsUp.isNotEmpty()) {
             doc.liveHeadsUp = ""
         }
@@ -83,7 +108,7 @@ internal object Ditto3dBrushGesture {
         next = applySculptAxis(next, hAxis, hDelta)
         next = applySculptAxis(next, vAxis, vDelta)
         doc.state = doc.state.copy(brushPrefs = next)
-        doc.sculptCursor = doc.sculptCursor?.copy(radius = next.radius)
+        doc.sculptCursor = doc.sculptCursor?.copy(radius = next.radius, innerRatio = next.falloffHardness)
         doc.liveHeadsUp = formatHud(next.radius, next.strength, flow = null)
     }
 
@@ -106,7 +131,7 @@ internal object Ditto3dBrushGesture {
         next = applyPaintAxis(next, hAxis, hDelta)
         next = applyPaintAxis(next, vAxis, vDelta)
         doc.state = doc.state.copy(paintBrush = next)
-        doc.sculptCursor = doc.sculptCursor?.copy(radius = next.radius)
+        doc.sculptCursor = doc.sculptCursor?.copy(radius = next.radius, innerRatio = next.falloffHardness)
         doc.liveHeadsUp = formatHud(next.radius, next.strength, flow = next.flow)
     }
 

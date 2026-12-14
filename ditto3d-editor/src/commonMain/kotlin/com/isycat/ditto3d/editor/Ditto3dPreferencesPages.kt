@@ -21,6 +21,7 @@ import com.isycat.ditto3d.core.ShadingMode
 import com.isycat.ditto3d.core.TopMenuPlacement
 import com.isycat.ditto3d.core.ViewportPreferencesState
 import com.isycat.ditto3d.i18n.Ditto3dStrings
+import com.isycat.ditto3d.kernel.BrushKind
 import com.isycat.ditto3d.viewport.DittoPillDropdown
 import com.isycat.ditto3d.viewport.DittoPillSegmented
 import com.isycat.ditto3d.viewport.DittoSettingRow
@@ -46,6 +47,71 @@ object Ditto3dPreferencesPages {
     var penPrefs: PenTabletPreferences by mutableStateOf(PenTabletPreferences())
     var accessibilityPrefs: AccessibilityPreferencesState by mutableStateOf(AccessibilityPreferencesState())
     var interchangePrefs: InterchangePreferencesState by mutableStateOf(InterchangePreferencesState())
+
+    val SCULPT_BAR_CATALOG: List<BrushKind> = listOf(
+        BrushKind.Draw,
+        BrushKind.Clay,
+        BrushKind.Inflate,
+        BrushKind.Smooth,
+        BrushKind.Grab,
+        BrushKind.Crease,
+        BrushKind.Flatten,
+        BrushKind.Pinch,
+        BrushKind.Simplify,
+        BrushKind.Mask,
+        BrushKind.ClayStrips,
+        BrushKind.DrawSharp,
+        BrushKind.Elastic,
+        BrushKind.SnakeHook,
+        BrushKind.Scrape,
+        BrushKind.MultiPlaneScrape,
+        BrushKind.Fill,
+        BrushKind.Layer,
+        BrushKind.Blob,
+        BrushKind.Twist,
+        BrushKind.Thumb,
+        BrushKind.Nudge,
+        BrushKind.SlideRelax,
+        BrushKind.Boundary,
+        BrushKind.Cloth,
+        BrushKind.Pose,
+        BrushKind.FaceSet,
+        BrushKind.SceneProject,
+    )
+
+    val DEFAULT_PINNED_SCULPT_BRUSHES: List<BrushKind> = SCULPT_BAR_CATALOG.take(10)
+
+    var pinnedSculptBrushes: List<BrushKind> by mutableStateOf(DEFAULT_PINNED_SCULPT_BRUSHES)
+
+    fun overflowSculptBrushes(): List<BrushKind> = SCULPT_BAR_CATALOG.filter { it !in pinnedSculptBrushes }
+
+    fun movePinnedSculptBrush(fromIndex: Int, toIndex: Int) {
+        val current = pinnedSculptBrushes
+        if (fromIndex !in current.indices || toIndex !in current.indices || fromIndex == toIndex) return
+        val mutable = current.toMutableList()
+        val item = mutable.removeAt(fromIndex)
+        mutable.add(toIndex, item)
+        pinnedSculptBrushes = mutable.toList()
+    }
+
+    fun unpinSculptBrush(kind: BrushKind) {
+        val current = pinnedSculptBrushes
+        if (current.size <= 1 || kind !in current) return
+        pinnedSculptBrushes = current.filter { it != kind }
+    }
+
+    fun pinSculptBrush(kind: BrushKind, atIndex: Int = -1) {
+        val current = pinnedSculptBrushes
+        if (kind in current) return
+        val mutable = current.toMutableList()
+        val target = if (atIndex in 0..mutable.size) atIndex else mutable.size
+        mutable.add(target, kind)
+        pinnedSculptBrushes = mutable.toList()
+    }
+
+    fun resetPinnedSculptBrushes() {
+        pinnedSculptBrushes = DEFAULT_PINNED_SCULPT_BRUSHES
+    }
 
     fun all(): List<PreferencesPage> = listOf(
         viewportPage(),

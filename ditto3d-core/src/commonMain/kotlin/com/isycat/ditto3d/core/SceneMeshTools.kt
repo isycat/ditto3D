@@ -26,4 +26,7 @@ interface SceneSculptLayers {
     suspend fun setSculptLayerMuted(meshId: Long, index: Int, muted: Boolean)
     suspend fun mergeSculptLayer(meshId: Long, index: Int): Boolean
     suspend fun bakeSculptLayers(meshId: Long): Boolean
+    suspend fun removeSculptLayer(meshId: Long, index: Int): Boolean
+    suspend fun moveSculptLayer(meshId: Long, fromIndex: Int, toIndex: Int): Boolean
+    suspend fun setActiveSculptLayer(meshId: Long, index: Int): Boolean
 }

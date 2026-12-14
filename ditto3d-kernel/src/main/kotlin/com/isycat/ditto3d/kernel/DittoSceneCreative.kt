@@ -250,7 +250,7 @@ class DittoSceneStudio internal constructor(private val scene: DittoScene) {
     fun createRig(): DittoSceneRig = DittoSceneRig(scene)
 
     private companion object {
-        const val DEFAULT_TEX_SIZE = 512
+        const val DEFAULT_TEX_SIZE = 2048
     }
 }
 

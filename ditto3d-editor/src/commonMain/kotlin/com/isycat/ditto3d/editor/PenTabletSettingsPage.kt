@@ -158,6 +158,17 @@ private fun MouseBrushGestureSection(
                 formatValue = { v -> "${formatFixed(v, 2)}x" },
             )
         }
+        DittoSettingRow(
+            label = "Axis deadzone",
+            description = "Angle cone around horizontal and vertical that stays strictly single-axis across all brush modes.",
+        ) {
+            DittoCapsuleSlider(
+                value = gesture.axisDeadzoneDeg,
+                range = 0f..BrushGesturePreferences.MAX_AXIS_DEADZONE_DEG,
+                onChange = { v -> update { it.copy(axisDeadzoneDeg = v) } },
+                formatValue = { v -> "${v.toInt()}°" },
+            )
+        }
     }
 }
 

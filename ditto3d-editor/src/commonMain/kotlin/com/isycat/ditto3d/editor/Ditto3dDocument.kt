@@ -2,6 +2,7 @@ package com.isycat.ditto3d.editor
 
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
@@ -45,6 +46,8 @@ class Ditto3dDocument(context: DocumentContext, initialFile: FilePath, isUntitle
     override fun close() = platform.close()
 
     var sculptLayers: List<SculptLayerItem> by mutableStateOf(emptyList())
+        internal set
+    var activeSculptLayerIndex: Int by mutableIntStateOf(-1)
         internal set
 
     internal val brushPresets: Ditto3dBrushPresetStore = Ditto3dBrushPresetStore
@@ -109,46 +112,36 @@ class Ditto3dDocument(context: DocumentContext, initialFile: FilePath, isUntitle
     }
 
     override val keyActions: List<KeyAction>
-        get() = listOf(
-            KeyAction(Ditto3dKeys.toggleEditSculpt) { studio.toggleEditSculptMode() },
-            KeyAction(Ditto3dKeys.toolMove) { view.setGizmoMode(GizmoMode.Move) },
-            KeyAction(Ditto3dKeys.toolRotate) { view.setGizmoMode(GizmoMode.Rotate) },
-            KeyAction(Ditto3dKeys.toolScale) { view.setGizmoMode(GizmoMode.Scale) },
-            KeyAction(Ditto3dKeys.sculptToggle) {
-                if (state.macroMode == MacroMode.Model && state.toolMode == ModelToolMode.Paint) {
-                    paint.updateBrush { it.copy(tool = com.isycat.ditto3d.core.PaintToolKind.Brush) }
-                } else {
-                    studio.setToolMode(ModelToolMode.Sculpt)
-                }
-            },
-            KeyAction(Ditto3dKeys.paintToggle) { studio.setToolMode(ModelToolMode.Paint) },
-            KeyAction(Ditto3dKeys.extrude) {
-                if (state.macroMode == MacroMode.Model && state.toolMode == ModelToolMode.Paint) {
-                    paint.updateBrush { it.copy(tool = com.isycat.ditto3d.core.PaintToolKind.Eraser) }
-                } else {
-                    actions.extrudeActive()
-                }
-            },
-            KeyAction(Ditto3dKeys.inset) { actions.insetActive() },
-            KeyAction(Ditto3dKeys.bevel) { actions.bevelActive() },
-            KeyAction(Ditto3dKeys.dissolve) { actions.dissolveActive() },
-            KeyAction(Ditto3dKeys.selectInvert) { actions.invertSelection() },
-            KeyAction(Ditto3dKeys.domainObject) { view.setEditContext(EditContext.Object) },
-            KeyAction(Ditto3dKeys.domainVertex) { view.setEditContext(EditContext.Vertex) },
-            KeyAction(Ditto3dKeys.domainEdge) { view.setEditContext(EditContext.Edge) },
-            KeyAction(Ditto3dKeys.domainFace) { view.setEditContext(EditContext.Face) },
-            KeyAction(Ditto3dKeys.subdivide) { actions.subdivideActive() },
-            KeyAction(Ditto3dKeys.smoothSubdivide) { actions.smoothSubdivideActive() },
-            KeyAction(Ditto3dKeys.frameSelection) { view.frameSelection() },
-            KeyAction(Ditto3dKeys.toggleWireframe) { view.toggleWireframeOverlay() },
-            KeyAction(Ditto3dKeys.toggleXRay) { view.toggleXRay() },
-            KeyAction(Ditto3dKeys.viewFront) { view.snapCamera(ViewPreset.Front) },
-            KeyAction(Ditto3dKeys.viewRight) { view.snapCamera(ViewPreset.Right) },
-            KeyAction(Ditto3dKeys.viewTop) { view.snapCamera(ViewPreset.Top) },
-            KeyAction(Ditto3dKeys.toggleProjection) { view.toggleProjection() },
-            KeyAction(Ditto3dKeys.selectionBack) { navigation.back() },
-            KeyAction(Ditto3dKeys.selectionForward) { navigation.forward() },
-        )
+        get() = buildList {
+            add(KeyAction(Ditto3dKeys.toggleEditSculpt) { studio.toggleEditSculptMode() })
+            if (state.macroMode == MacroMode.Model && state.toolMode == ModelToolMode.MeshEdit) {
+                add(KeyAction(Ditto3dKeys.toolMove) { view.setGizmoMode(GizmoMode.Move) })
+                add(KeyAction(Ditto3dKeys.toolRotate) { view.setGizmoMode(GizmoMode.Rotate) })
+                add(KeyAction(Ditto3dKeys.toolScale) { view.setGizmoMode(GizmoMode.Scale) })
+                add(KeyAction(Ditto3dKeys.sculptToggle) { studio.setToolMode(ModelToolMode.Sculpt) })
+                add(KeyAction(Ditto3dKeys.paintToggle) { studio.setToolMode(ModelToolMode.Paint) })
+                add(KeyAction(Ditto3dKeys.extrude) { actions.extrudeActive() })
+                add(KeyAction(Ditto3dKeys.inset) { actions.insetActive() })
+                add(KeyAction(Ditto3dKeys.bevel) { actions.bevelActive() })
+                add(KeyAction(Ditto3dKeys.dissolve) { actions.dissolveActive() })
+                add(KeyAction(Ditto3dKeys.selectInvert) { actions.invertSelection() })
+                add(KeyAction(Ditto3dKeys.domainObject) { view.setEditContext(EditContext.Object) })
+                add(KeyAction(Ditto3dKeys.domainVertex) { view.setEditContext(EditContext.Vertex) })
+                add(KeyAction(Ditto3dKeys.domainEdge) { view.setEditContext(EditContext.Edge) })
+                add(KeyAction(Ditto3dKeys.domainFace) { view.setEditContext(EditContext.Face) })
+                add(KeyAction(Ditto3dKeys.subdivide) { actions.subdivideActive() })
+                add(KeyAction(Ditto3dKeys.smoothSubdivide) { actions.smoothSubdivideActive() })
+            }
+            add(KeyAction(Ditto3dKeys.frameSelection) { view.frameSelection() })
+            add(KeyAction(Ditto3dKeys.toggleWireframe) { view.toggleWireframeOverlay() })
+            add(KeyAction(Ditto3dKeys.toggleXRay) { view.toggleXRay() })
+            add(KeyAction(Ditto3dKeys.viewFront) { view.snapCamera(ViewPreset.Front) })
+            add(KeyAction(Ditto3dKeys.viewRight) { view.snapCamera(ViewPreset.Right) })
+            add(KeyAction(Ditto3dKeys.viewTop) { view.snapCamera(ViewPreset.Top) })
+            add(KeyAction(Ditto3dKeys.toggleProjection) { view.toggleProjection() })
+            add(KeyAction(Ditto3dKeys.selectionBack) { navigation.back() })
+            add(KeyAction(Ditto3dKeys.selectionForward) { navigation.forward() })
+        }
 
     @Composable
     override fun Content(modifier: Modifier) {

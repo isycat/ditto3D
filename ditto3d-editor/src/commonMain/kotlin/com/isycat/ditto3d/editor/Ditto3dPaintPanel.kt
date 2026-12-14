@@ -118,7 +118,7 @@ internal fun PaintLayersPanelSections(doc: Ditto3dDocument) {
     TextureSetAndSeamlessSection(doc)
 }
 
-private val TEXTURE_RES_OPTIONS = listOf(512, 1024, 2048)
+private val TEXTURE_RES_OPTIONS = listOf(512, 1024, 2048, 4096)
 
 @Composable
 private fun TextureSetAndSeamlessSection(doc: Ditto3dDocument) {

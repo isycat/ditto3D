@@ -50,6 +50,9 @@ export function meshTool(k, scene, { op, id, parameters, data }) {
             return k.dm_sculpt_layer_evaluate(scene, id);
         case "mergeLayer": return k.dm_sculpt_layer_merge_down(scene, id, first);
         case "bakeLayers": return k.dm_sculpt_layer_bake_all(scene, id);
+        case "removeLayer": return k.dm_sculpt_layer_remove(scene, id, first);
+        case "moveLayer": return k.dm_sculpt_layer_move(scene, id, first, second);
+        case "activeLayer": return k.dm_sculpt_layer_set_active(scene, id, first);
         default: throw Error("Unknown mesh tool");
     }
 }

@@ -118,6 +118,8 @@ internal object GpuViewportShaders {
         in vec2 vUv;
 
         uniform vec3 uCameraViewDir;
+        uniform vec3 uCameraRight;
+        uniform vec3 uCameraUp;
         uniform vec3 uCameraPos;
         uniform int uCameraOrtho;
         uniform int uShadingMode;
@@ -295,10 +297,7 @@ internal object GpuViewportShaders {
         }
 
         vec3 evalViewSpaceMatcap(vec3 n, vec3 viewDir, vec3 baseLin) {
-            vec3 worldUp = abs(viewDir.y) > 0.98 ? vec3(0.0, 0.0, 1.0) : vec3(0.0, 1.0, 0.0);
-            vec3 camRight = normalize(cross(worldUp, viewDir));
-            vec3 camUp = cross(viewDir, camRight);
-            vec3 vn = normalize(vec3(dot(n, camRight), dot(n, camUp), max(dot(n, viewDir), 0.0)));
+            vec3 vn = normalize(vec3(dot(n, uCameraRight), dot(n, uCameraUp), max(dot(n, viewDir), 0.0)));
             float key = max(dot(vn, normalize(vec3(-0.35, 0.55, 0.76))), 0.0);
             float fill = max(dot(vn, normalize(vec3(0.65, -0.25, 0.71))), 0.0);
             float rim = pow(clamp(1.0 - vn.z, 0.0, 1.0), 2.5);
@@ -396,10 +395,8 @@ internal object GpuViewportShaders {
             vec3 emLin = srgbToLinear(emissive);
             if (uShadingMode == 4) {
                 // Soft low-glare Sculpt Clay lighting: camera-attached overhead key + cool wrap fill + subtle rim.
-                vec3 worldUp = abs(viewDir.y) > 0.98 ? vec3(0.0, 0.0, 1.0) : vec3(0.0, 1.0, 0.0);
-                vec3 camRight = normalize(cross(worldUp, viewDir));
-                vec3 camUp = cross(viewDir, camRight);
-                vec3 vn = normalize(vec3(dot(n, camRight), dot(n, camUp), dot(n, viewDir)));
+                // Uses continuous camera basis (uCameraRight / uCameraUp) so looking straight up/down has zero pole seam.
+                vec3 vn = normalize(vec3(dot(n, uCameraRight), dot(n, uCameraUp), dot(n, viewDir)));
                 float key = max(dot(vn, normalize(vec3(-0.28, 0.62, 0.73))), 0.0);
                 float fill = max(dot(vn, normalize(vec3(0.58, -0.30, 0.76))), 0.0);
                 float wrap = clamp(vn.z * 0.5 + 0.5, 0.0, 1.0);

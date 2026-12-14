@@ -533,7 +533,7 @@ data class PaintBrushState(
     val polygonFillMode: PolygonFillModeKind = PolygonFillModeKind.Face,
     val seamBlendPx: Int = 0,
     val activeFaceGroupId: Int? = null,
-    val textureResolution: Int = 1024,
+    val textureResolution: Int = 2048,
     val displacementStrength: Float = 0.08f,
 ) {
     val channelMask: Int

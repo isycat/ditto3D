@@ -15,6 +15,7 @@ import com.isycat.ditto3d.core.ModelToolMode
 import com.isycat.ditto3d.core.PaintToolKind
 import com.isycat.ditto3d.core.SelectToolKind
 import com.isycat.ditto3d.core.UvToolKind
+import com.isycat.ditto3d.kernel.BrushKind
 import com.isycat.ditto3d.viewport.PbrChannelSolo
 import toolkit.ui.TextFocus
 import com.isycat.ditto3d.i18n.Ditto3dStrings as Labels
@@ -90,51 +91,78 @@ private fun handleCtrlShortcut(doc: Ditto3dDocument, key: Key, shift: Boolean): 
     }
 }
 
-private fun handleCtrlMeshShortcut(doc: Ditto3dDocument, key: Key): Boolean = when (key) {
-    Key.X -> true.also { doc.actions.dissolveActive() }
-    Key.B -> true.also { doc.actions.bevelActive() }
-    Key.R -> if (doc.state.toolMode == ModelToolMode.MeshEdit) {
-        Ditto3dRound2Actions.runEditOp(doc, "loop-cut")
-        true
-    } else {
-        false
+private fun handleCtrlMeshShortcut(doc: Ditto3dDocument, key: Key): Boolean {
+    if (doc.state.macroMode != MacroMode.Model || doc.state.toolMode != ModelToolMode.MeshEdit) return false
+    return when (key) {
+        Key.X -> true.also { doc.actions.dissolveActive() }
+        Key.B -> true.also { doc.actions.bevelActive() }
+        Key.R -> true.also { Ditto3dRound2Actions.runEditOp(doc, "loop-cut") }
+        Key.T -> true.also { Ditto3dBlenderDispatcher.runTopologyAction(doc, "triangulate") }
+        Key.Two -> true.also { doc.actions.subdivideActive() }
+        else -> false
     }
-    Key.T -> true.also { Ditto3dBlenderDispatcher.runTopologyAction(doc, "triangulate") }
-    Key.Two -> true.also { doc.actions.subdivideActive() }
-    else -> false
 }
 
-private fun handleCtrlShiftShortcut(doc: Ditto3dDocument, key: Key): Boolean = when (key) {
-    Key.B -> true.also { Ditto3dBlenderDispatcher.runTopologyAction(doc, "bevel-verts") }
-    Key.N -> true.also { Ditto3dBlenderDispatcher.runNormalAction(doc, "inside") }
-    Key.S -> true.also { doc.actions.subdivideActive() }
-    Key.Two -> true.also { doc.actions.smoothSubdivideActive() }
-    else -> false
+private fun handleCtrlShiftShortcut(doc: Ditto3dDocument, key: Key): Boolean {
+    if (doc.state.macroMode != MacroMode.Model || doc.state.toolMode != ModelToolMode.MeshEdit) return false
+    return when (key) {
+        Key.B -> true.also { Ditto3dBlenderDispatcher.runTopologyAction(doc, "bevel-verts") }
+        Key.N -> true.also { Ditto3dBlenderDispatcher.runNormalAction(doc, "inside") }
+        Key.S -> true.also { doc.actions.subdivideActive() }
+        Key.Two -> true.also { doc.actions.smoothSubdivideActive() }
+        else -> false
+    }
 }
 
 private fun handleAltShortcut(doc: Ditto3dDocument, key: Key): Boolean = when (key) {
     Key.DirectionLeft -> true.also { doc.navigation.back() }
     Key.DirectionRight -> true.also { doc.navigation.forward() }
     Key.Z -> true.also { doc.view.toggleXRay() }
-    Key.J -> true.also { Ditto3dBlenderDispatcher.runTopologyAction(doc, "tris-to-quads") }
-    Key.S -> true.also { Ditto3dBlenderDispatcher.runTopologyAction(doc, "shrink-fatten") }
-    Key.M -> true.also { doc.actions.sculptMaskOp("clear") }
+    Key.J -> (doc.state.macroMode == MacroMode.Model && doc.state.toolMode == ModelToolMode.MeshEdit).also {
+        if (it) Ditto3dBlenderDispatcher.runTopologyAction(doc, "tris-to-quads")
+    }
+    Key.S -> (doc.state.macroMode == MacroMode.Model && doc.state.toolMode == ModelToolMode.MeshEdit).also {
+        if (it) Ditto3dBlenderDispatcher.runTopologyAction(doc, "shrink-fatten")
+    }
+    Key.M -> (doc.state.macroMode == MacroMode.Model && doc.state.toolMode == ModelToolMode.Sculpt).also {
+        if (it) doc.actions.sculptMaskOp("clear")
+    }
     else -> false
 }
 
 private fun handleShiftShortcut(doc: Ditto3dDocument, key: Key): Boolean = when (key) {
     Key.Z -> true.also { doc.view.toggleWireframeOverlay() }
-    Key.N -> true.also { Ditto3dBlenderDispatcher.runNormalAction(doc, "outside") }
+    Key.N -> (doc.state.macroMode == MacroMode.Model && doc.state.toolMode == ModelToolMode.MeshEdit).also {
+        if (it) Ditto3dBlenderDispatcher.runNormalAction(doc, "outside")
+    }
     Key.M -> true.also { Ditto3dMeasureTool.toggle(doc) }
     else -> false
 }
 
-private fun handlePlainShortcut(doc: Ditto3dDocument, key: Key): Boolean = when {
+internal fun handlePlainShortcut(doc: Ditto3dDocument, key: Key): Boolean = when {
     handleUvShortcut(doc, key) -> true
     handlePaintShortcut(doc, key) -> true
+    handleSculptShortcut(doc, key) -> true
     handleBrushRadiusShortcut(doc, key) -> true
     handleEditConnectKey(doc, key) -> true
     else -> handleModelPlainShortcut(doc, key)
+}
+
+private fun handleSculptShortcut(doc: Ditto3dDocument, key: Key): Boolean {
+    if (doc.state.macroMode != MacroMode.Model || doc.state.toolMode != ModelToolMode.Sculpt) return false
+    val brush = when (key) {
+        Key.D, Key.B -> BrushKind.Draw
+        Key.C -> BrushKind.Clay
+        Key.G -> BrushKind.Grab
+        Key.S -> BrushKind.Smooth
+        Key.I -> BrushKind.Inflate
+        Key.M -> BrushKind.Mask
+        Key.K -> BrushKind.SnakeHook
+        Key.P -> BrushKind.Pinch
+        else -> null
+    } ?: return false
+    doc.studio.selectBrush(brush)
+    return true
 }
 
 private fun handlePaintShortcut(doc: Ditto3dDocument, key: Key): Boolean {
@@ -204,45 +232,44 @@ private fun handleBrushRadiusShortcut(doc: Ditto3dDocument, key: Key): Boolean {
 }
 
 private fun handleModelPlainShortcut(doc: Ditto3dDocument, key: Key): Boolean {
+    val inMeshEdit = doc.state.macroMode == MacroMode.Model && doc.state.toolMode == ModelToolMode.MeshEdit
     val action: (() -> Unit)? = when (key) {
         Key.Delete -> doc.actions::deleteInContext
-        Key.Spacebar -> if (doc.state.toolMode == ModelToolMode.MeshEdit) {
-            {
-                val cycle = listOf(GizmoMode.Select, GizmoMode.Move, GizmoMode.Rotate, GizmoMode.Scale)
-                val next = cycle[(cycle.indexOf(doc.state.gizmoMode) + 1) % cycle.size]
-                doc.view.setGizmoMode(next)
-            }
-        } else {
-            null
-        }
         Key.Tab -> doc.studio::toggleEditSculptMode
-        Key.G -> ({ doc.view.setGizmoMode(GizmoMode.Move) })
-        Key.R -> ({ doc.view.setGizmoMode(GizmoMode.Rotate) })
-        Key.S -> ({ doc.view.setGizmoMode(GizmoMode.Scale) })
-        Key.D, Key.B -> ({ doc.studio.setToolMode(ModelToolMode.Sculpt) })
-        Key.P -> ({ doc.studio.setToolMode(ModelToolMode.Paint) })
-        Key.E -> doc.actions::extrudeActive
-        Key.I -> doc.actions::insetActive
-        Key.One -> ({ doc.view.setEditContext(EditContext.Object) })
-        Key.Two -> ({ doc.view.setEditContext(EditContext.Vertex) })
-        Key.Three -> ({ doc.view.setEditContext(EditContext.Edge) })
-        Key.Four -> ({ doc.view.setEditContext(EditContext.Face) })
         Key.F -> doc.view::frameSelection
-        Key.M -> ({ handleMergeOrLitKey(doc) })
-        Key.O -> (
-            {
-                val prop = doc.state.proportionalEdit
-                doc.state = doc.state.copy(proportionalEdit = prop.copy(enabled = !prop.enabled))
-            }
-            )
-        Key.V -> ({ Ditto3dRound2Actions.runEditOp(doc, "rip") })
-        Key.Y -> ({ Ditto3dBlenderDispatcher.runTopologyAction(doc, "split") })
-        Key.C -> if (doc.state.toolMode == ModelToolMode.Paint) ({ cyclePaintChannelSolo(doc) }) else null
-        Key.X -> if (doc.state.toolMode == ModelToolMode.Paint) ({ togglePaintEraserOrMask(doc) }) else null
-        else -> null
+        else -> if (inMeshEdit) meshEditPlainAction(doc, key) else null
     }
     action?.invoke()
     return action != null
+}
+
+private fun meshEditPlainAction(doc: Ditto3dDocument, key: Key): (() -> Unit)? = when (key) {
+    Key.Spacebar -> ({ cycleMeshGizmo(doc) })
+    Key.Q -> ({ doc.view.setGizmoMode(GizmoMode.Select) })
+    Key.W, Key.G -> ({ doc.view.setGizmoMode(GizmoMode.Move) })
+    Key.R -> ({ doc.view.setGizmoMode(GizmoMode.Rotate) })
+    Key.S -> ({ doc.view.setGizmoMode(GizmoMode.Scale) })
+    Key.E -> doc.actions::extrudeActive
+    Key.I -> doc.actions::insetActive
+    Key.One -> ({ doc.view.setEditContext(EditContext.Object) })
+    Key.Two -> ({ doc.view.setEditContext(EditContext.Vertex) })
+    Key.Three -> ({ doc.view.setEditContext(EditContext.Edge) })
+    Key.Four -> ({ doc.view.setEditContext(EditContext.Face) })
+    Key.M -> ({ handleMergeOrLitKey(doc) })
+    Key.O -> ({ toggleProportionalEdit(doc) })
+    Key.V -> ({ Ditto3dRound2Actions.runEditOp(doc, "rip") })
+    Key.Y -> ({ Ditto3dBlenderDispatcher.runTopologyAction(doc, "split") })
+    else -> null
+}
+
+private fun cycleMeshGizmo(doc: Ditto3dDocument) {
+    val cycle = listOf(GizmoMode.Select, GizmoMode.Move, GizmoMode.Rotate, GizmoMode.Scale)
+    doc.view.setGizmoMode(cycle[(cycle.indexOf(doc.state.gizmoMode) + 1) % cycle.size])
+}
+
+private fun toggleProportionalEdit(doc: Ditto3dDocument) {
+    val prop = doc.state.proportionalEdit
+    doc.state = doc.state.copy(proportionalEdit = prop.copy(enabled = !prop.enabled))
 }
 
 private fun handleMergeOrLitKey(doc: Ditto3dDocument) {

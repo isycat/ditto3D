@@ -13,6 +13,7 @@ data class SculptCursorState(
     val radius: Float,
     val stroking: Boolean = false,
     val inverted: Boolean = false,
+    val innerRatio: Float = 0.5f,
 )
 
 /** Optional 3D symmetry plane / radial sector indicator drawn depth-tested through meshes. */

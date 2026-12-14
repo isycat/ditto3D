@@ -53,6 +53,7 @@ import com.isycat.ditto3d.kernel.maskByFaceSet
 import com.isycat.ditto3d.kernel.maskByNormal
 import com.isycat.ditto3d.kernel.mergeSculptLayerDown
 import com.isycat.ditto3d.kernel.meshFilter
+import com.isycat.ditto3d.kernel.moveSculptLayer
 import com.isycat.ditto3d.kernel.packDirtyPbrTiles
 import com.isycat.ditto3d.kernel.paint2dUdimDab
 import com.isycat.ditto3d.kernel.paint3dDab
@@ -62,12 +63,14 @@ import com.isycat.ditto3d.kernel.paint3dSmudge
 import com.isycat.ditto3d.kernel.paintMask3dDab
 import com.isycat.ditto3d.kernel.polygonFill3d
 import com.isycat.ditto3d.kernel.recordActiveSculptLayer
+import com.isycat.ditto3d.kernel.removeSculptLayer
 import com.isycat.ditto3d.kernel.renameLayer
 import com.isycat.ditto3d.kernel.reprojectStrokes
 import com.isycat.ditto3d.kernel.selectCircleNdc
 import com.isycat.ditto3d.kernel.selectFaceGroup
 import com.isycat.ditto3d.kernel.selectLassoNdc
 import com.isycat.ditto3d.kernel.setActiveFaceGroup
+import com.isycat.ditto3d.kernel.setActiveSculptLayer
 import com.isycat.ditto3d.kernel.setAnchorName
 import com.isycat.ditto3d.kernel.setBrushAlpha
 import com.isycat.ditto3d.kernel.setBrushEmissive
@@ -179,6 +182,11 @@ class Ditto3dSubstanceZbrushParityTest {
 
             val layer1 = scene.sculpt.addSculptLayer(meshId, "Fine Detail")
             assertTrue(layer1 > layer0)
+            val layer2 = scene.sculpt.addSculptLayer(meshId, "Temp Layer")
+            assertTrue(layer2 > layer1)
+            assertTrue(scene.sculpt.moveSculptLayer(meshId, layer2, layer0))
+            assertTrue(scene.sculpt.setActiveSculptLayer(meshId, layer1))
+            assertTrue(scene.sculpt.removeSculptLayer(meshId, layer0))
             assertTrue(scene.sculpt.setSculptLayerMuted(meshId, layer1, true))
             assertTrue(scene.sculpt.setSculptLayerStrength(meshId, layer0, 1.5f))
             assertTrue(scene.sculpt.evaluateSculptLayers(meshId))

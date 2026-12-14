@@ -194,7 +194,10 @@ class ViewportRenderer {
             else -> CURSOR_IDLE_COLOR
         }
         drawCircle3D(ctx, basis, cursor.radius, outerColor)
-        drawCircle3D(ctx, basis, cursor.radius * CURSOR_INNER_RATIO, CURSOR_INNER_COLOR)
+        val inner = cursor.innerRatio.coerceIn(0f, 1f)
+        if (inner in CURSOR_INNER_MIN_RATIO..CURSOR_INNER_MAX_RATIO) {
+            drawCircle3D(ctx, basis, cursor.radius * inner, CURSOR_INNER_COLOR)
+        }
         drawLine3D(ctx, lifted, lifted + n * (cursor.radius * CURSOR_NORMAL_RATIO), outerColor, depthTest = false)
     }
 
@@ -589,7 +592,8 @@ class ViewportRenderer {
         const val GIZMO_SCALE_RATIO = 0.16f
         const val CURSOR_RING_SEGMENTS = 36
         const val CURSOR_LIFT_RATIO = 0.02f
-        const val CURSOR_INNER_RATIO = 0.45f
+        const val CURSOR_INNER_MIN_RATIO = 0.02f
+        const val CURSOR_INNER_MAX_RATIO = 0.98f
         const val CURSOR_NORMAL_RATIO = 0.35f
 
         const val OFFSET_Y = 4L

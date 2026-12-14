@@ -358,7 +358,10 @@ private class DirectGlViewportNode(
         }
         val basis = RingBasis(cursor.center, t, b, vp, w.toFloat(), h.toFloat())
         drawProjectedCircle(basis, cursor.radius, ringColor, OUTER_STROKE_PX)
-        drawProjectedCircle(basis, cursor.radius * INNER_RING_RATIO, ringColor.copy(alpha = INNER_ALPHA), INNER_STROKE_PX)
+        val inner = cursor.innerRatio.coerceIn(0f, 1f)
+        if (inner in INNER_RING_MIN_RATIO..INNER_RING_MAX_RATIO) {
+            drawProjectedCircle(basis, cursor.radius * inner, ringColor.copy(alpha = INNER_ALPHA), INNER_STROKE_PX)
+        }
         projectScalar(basis, cursor.center.x, cursor.center.y, cursor.center.z) { cx, cy ->
             drawCircle(ringColor.copy(alpha = DOT_ALPHA), radius = DOT_RADIUS_PX, center = Offset(cx, cy))
         }
@@ -412,7 +415,8 @@ private class DirectGlViewportNode(
         const val CLIP_W_EPS = 1e-4f
         const val NORM_EPS = 1e-4f
         const val UP_LIMIT = 0.95f
-        const val INNER_RING_RATIO = 0.42f
+        const val INNER_RING_MIN_RATIO = 0.02f
+        const val INNER_RING_MAX_RATIO = 0.98f
         const val INNER_ALPHA = 0.45f
         const val DOT_ALPHA = 0.85f
         const val OUTER_STROKE_PX = 1.6f

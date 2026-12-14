@@ -652,7 +652,7 @@ fn evalViewSpaceMatcap(n_4: vec3<f32>, viewDir: vec3<f32>, baseLin_2: vec3<f32>)
     n_5 = n_4;
     viewDir_1 = viewDir;
     baseLin_3 = baseLin_2;
-    let _e43 = viewDir_1;
+    let _e43 = normalize(global.uCameraViewDir);
     if (abs(_e43.y) > 0.98f) {
         local_2 = vec3<f32>(0f, 0f, 1f);
     } else {
@@ -661,11 +661,9 @@ fn evalViewSpaceMatcap(n_4: vec3<f32>, viewDir: vec3<f32>, baseLin_2: vec3<f32>)
     let _e57 = local_2;
     worldUp = _e57;
     let _e59 = worldUp;
-    let _e60 = viewDir_1;
-    camRight = normalize(cross(_e59, _e60));
-    let _e64 = viewDir_1;
+    camRight = normalize(cross(_e59, _e43));
     let _e65 = camRight;
-    camUp = cross(_e64, _e65);
+    camUp = cross(_e43, _e65);
     let _e68 = n_5;
     let _e69 = camRight;
     let _e71 = n_5;
@@ -1103,7 +1101,7 @@ fn main_1() {
     let _e452 = global.uShadingMode;
     if (_e452 == 4i) {
         {
-            let _e455 = viewDir_2;
+            let _e455 = normalize(global.uCameraViewDir);
             if (abs(_e455.y) > 0.98f) {
                 local_11 = vec3<f32>(0f, 0f, 1f);
             } else {
@@ -1112,11 +1110,9 @@ fn main_1() {
             let _e469 = local_11;
             worldUp_1 = _e469;
             let _e471 = worldUp_1;
-            let _e472 = viewDir_2;
-            camRight_1 = normalize(cross(_e471, _e472));
-            let _e476 = viewDir_2;
+            camRight_1 = normalize(cross(_e471, _e455));
             let _e477 = camRight_1;
-            camUp_1 = cross(_e476, _e477);
+            camUp_1 = cross(_e455, _e477);
             let _e480 = n_6;
             let _e481 = camRight_1;
             let _e483 = n_6;

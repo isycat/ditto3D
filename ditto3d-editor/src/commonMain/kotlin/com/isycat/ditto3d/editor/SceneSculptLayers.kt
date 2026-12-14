@@ -41,10 +41,14 @@ internal fun Ditto3dDocument.applyAlphaPreset(preset: SculptAlphaPreset) {
 
 internal fun Ditto3dDocument.addSculptLayer() {
     val id = state.activeObjectId ?: return
-    val name = "Sculpt Layer ${sculptLayers.size + 1}"
+    val nextNum = (1..sculptLayers.size + 1).first { n -> sculptLayers.none { it.name == "Sculpt Layer $n" } }
+    val name = "Sculpt Layer $nextNum"
     context.scope.launch {
         val index = primitives.meshTools.addSculptLayer(id, name)
-        if (index >= 0) sculptLayers = sculptLayers + SculptLayerItem(index, name, 1f)
+        if (index >= 0) {
+            sculptLayers = sculptLayers + SculptLayerItem(index, name, 1f)
+            activeSculptLayerIndex = index
+        }
     }
 }
 

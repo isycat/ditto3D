@@ -276,7 +276,10 @@ abstract class SceneEditorDocument internal constructor(
 
     fun updateBrushPrefs(transform: (BrushPreferencesState) -> BrushPreferencesState) {
         state = state.copy(brushPrefs = transform(state.brushPrefs))
-        sculptCursor = sculptCursor?.copy(radius = state.brushPrefs.radius)
+        sculptCursor = sculptCursor?.copy(
+            radius = state.brushPrefs.radius,
+            innerRatio = state.brushPrefs.falloffHardness,
+        )
     }
 
     private companion object {

@@ -59,7 +59,14 @@ private data class PendingStrokeStep(
     val isEraser: Boolean = false,
 )
 
-private class HoverRaySpec(val gen: Long, val singleId: Long?, val allowedIds: Set<Long>, val radius: Float, val query: RayQuery)
+private class HoverRaySpec(
+    val gen: Long,
+    val singleId: Long?,
+    val allowedIds: Set<Long>,
+    val radius: Float,
+    val innerRatio: Float,
+    val query: RayQuery,
+)
 
 private class SculptStepParams(
     val grabLike: Boolean,
@@ -158,6 +165,11 @@ internal class Ditto3dInteractionController(internal val doc: Ditto3dDocument) {
         val gen = hoverGen
         val toolMode = doc.state.toolMode
         val radius = if (toolMode == ModelToolMode.Paint) doc.state.paintBrush.radius else doc.state.brushPrefs.radius
+        val innerRatio = if (toolMode == ModelToolMode.Paint) {
+            doc.state.paintBrush.falloffHardness
+        } else {
+            doc.state.brushPrefs.falloffHardness
+        }
         val allowedIds = editableBrushMeshIds(doc)
         val singleId = allowedIds.singleOrNull()
         val ray = doc.camera.screenRay(normX, normY, doc.viewportAspect())
@@ -165,7 +177,7 @@ internal class Ditto3dInteractionController(internal val doc: Ditto3dDocument) {
         doc.context.scope.launch {
             try {
                 if (sculptMeshId == null && !strokeClaimed && gen == hoverGen) {
-                    applyHoverRaycast(HoverRaySpec(gen, singleId, allowedIds, radius, query))
+                    applyHoverRaycast(HoverRaySpec(gen, singleId, allowedIds, radius, innerRatio, query))
                 }
             } finally {
                 hoverInFlight = false
@@ -193,6 +205,7 @@ internal class Ditto3dInteractionController(internal val doc: Ditto3dDocument) {
                 normal = Vec3(it.normX, it.normY, it.normZ),
                 radius = spec.radius,
                 stroking = false,
+                innerRatio = spec.innerRatio,
             )
         }
     }
@@ -483,7 +496,13 @@ internal class Ditto3dInteractionController(internal val doc: Ditto3dDocument) {
         val rawNorm = Vec3(hit.normX, hit.normY, hit.normZ).normalized()
         lastDabPos = hitPos
         if (rawNorm.length() > NORM_EPS) strokeNormal = rawNorm
-        doc.sculptCursor = SculptCursorState(hitPos, strokeNormal, effectiveRadius, stroking = true)
+        doc.sculptCursor = SculptCursorState(
+            hitPos,
+            strokeNormal,
+            effectiveRadius,
+            stroking = true,
+            innerRatio = brush.falloffHardness,
+        )
         doc.paint.attachTexture(activeId, tex)
     }
 
@@ -516,7 +535,14 @@ internal class Ditto3dInteractionController(internal val doc: Ditto3dDocument) {
         lastDabPos = targetPos
         lastDyntopoPos = nextDyn
         strokeNormal = nextNorm
-        doc.sculptCursor = SculptCursorState(targetPos, nextNorm, b.effectiveRadius, stroking = true, inverted = spec.step.ctrl)
+        doc.sculptCursor = SculptCursorState(
+            targetPos,
+            nextNorm,
+            b.effectiveRadius,
+            stroking = true,
+            inverted = spec.step.ctrl,
+            innerRatio = spec.prefs.falloffHardness,
+        )
     }
 
     private suspend fun resolveSculptTarget(activeId: Long, ray: Ray3, grabTarget: Vec3?, prevNorm: Vec3): Pair<Vec3, Vec3>? {
@@ -553,7 +579,7 @@ internal class Ditto3dInteractionController(internal val doc: Ditto3dDocument) {
         const val NORM_EPS = 1e-5f
         const val NORM_SMOOTH_OLD = 0.6f
         const val NORM_SMOOTH_NEW = 0.4f
-        const val MIN_STEP_DIST = 0.008f
+        const val MIN_STEP_DIST = 0.0005f
         const val MIN_MICRO_STEP = 1e-4f
         const val STEP_FLOOR_RATIO = 0.08f
         const val GRAB_MIN_STEP = 0.004f
@@ -575,7 +601,13 @@ private data class InitialSculptDabSpec(
 private suspend fun applyInitialPaintDab(doc: Ditto3dDocument, targetId: Long, hitPos: Vec3, strokeNormal: Vec3, triIndex: Int) {
     val isPick = doc.state.paintBrush.tool == PaintToolKind.Eyedropper
     val isMask = doc.state.paintBrush.tool == PaintToolKind.MaskPaint
-    doc.sculptCursor = SculptCursorState(hitPos, strokeNormal, doc.state.paintBrush.radius, stroking = true)
+    doc.sculptCursor = SculptCursorState(
+        hitPos,
+        strokeNormal,
+        doc.state.paintBrush.radius,
+        stroking = true,
+        innerRatio = doc.state.paintBrush.falloffHardness,
+    )
     if (!isPick) doc.paint.beginPaintStroke(targetId)
     val tex = doc.paint.paintRibbon(targetId, listOf(hitPos), triIndex, recordUndo = !isPick)
     val updatedLayers = if (isMask) doc.paint.readStack(targetId).first else null
@@ -590,7 +622,14 @@ private suspend fun applyInitialPaintDab(doc: Ditto3dDocument, targetId: Long, h
 private suspend fun applyInitialSculptDab(doc: Ditto3dDocument, spec: InitialSculptDabSpec) {
     val sym = spec.prefs.effectiveSymmetry(doc.state.sceneSymmetry)
     val params = buildSculptParams(spec.brush, spec.prefs, spec.ctrl, sym = sym)
-    doc.sculptCursor = SculptCursorState(spec.hitPos, spec.strokeNormal, spec.prefs.radius, stroking = true, inverted = spec.ctrl)
+    doc.sculptCursor = SculptCursorState(
+        spec.hitPos,
+        spec.strokeNormal,
+        spec.prefs.radius,
+        stroking = true,
+        inverted = spec.ctrl,
+        innerRatio = spec.prefs.falloffHardness,
+    )
     val point = DabPoint(spec.hitPos.x, spec.hitPos.y, spec.hitPos.z, spec.strokeNormal.x, spec.strokeNormal.y, spec.strokeNormal.z)
     val refine = spec.prefs.dyntopoEnabled && supportsDynamicDetail(spec.brush) && spec.brush != BrushKind.Simplify
     val detail = if (refine) DyntopoRefineSpec(point, spec.prefs.radius, spec.prefs.dyntopoDetailSize, sym) else null
@@ -625,7 +664,7 @@ private fun finishSculptBrushStroke(doc: Ditto3dDocument, targetId: Long, label:
     }
 }
 
-private const val MAX_PAINT_RIBBON_STEPS = 24
+private const val MAX_PAINT_RIBBON_STEPS = 128
 private const val PICK_NDC_DIST = 0.08f
 
 private fun buildPaintRibbonPoints(tool: PaintToolKind, prevDab: Vec3, hitPos: Vec3, dist: Float, minDist: Float): List<Vec3> {

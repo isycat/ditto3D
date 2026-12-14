@@ -291,7 +291,7 @@ class Ditto3dRound5FixesTest {
     fun dynamicDetailIsRestrictedToTopologyRefiningBrushes() {
         assertTrue(supportsDynamicDetail(BrushKind.Draw))
         assertTrue(supportsDynamicDetail(BrushKind.Clay))
-        assertTrue(supportsDynamicDetail(BrushKind.Smooth))
+        assertFalse(supportsDynamicDetail(BrushKind.Smooth))
         assertTrue(supportsDynamicDetail(BrushKind.Simplify))
         assertFalse(supportsDynamicDetail(BrushKind.Grab))
         assertFalse(supportsDynamicDetail(BrushKind.Elastic))

@@ -59,6 +59,10 @@ internal class WasmSceneMeshTools(private val worker: WorkerScene) : SceneMeshTo
     }
     override suspend fun mergeSculptLayer(meshId: Long, index: Int) = call("mergeLayer", meshId, index.toDouble()) != 0
     override suspend fun bakeSculptLayers(meshId: Long) = call("bakeLayers", meshId) != 0
+    override suspend fun removeSculptLayer(meshId: Long, index: Int) = call("removeLayer", meshId, index.toDouble()) != 0
+    override suspend fun moveSculptLayer(meshId: Long, fromIndex: Int, toIndex: Int) =
+        call("moveLayer", meshId, fromIndex.toDouble(), toIndex.toDouble()) != 0
+    override suspend fun setActiveSculptLayer(meshId: Long, index: Int) = call("activeLayer", meshId, index.toDouble()) != 0
 }
 
 private fun Boolean.flag() = if (this) 1.0 else 0.0

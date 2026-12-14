@@ -15,6 +15,15 @@ fun DittoSceneSculpt.mergeSculptLayerDown(meshId: Long, layerIdx: Int): Boolean 
 fun DittoSceneSculpt.bakeAllSculptLayers(meshId: Long): Boolean =
     (scene.native.parity.dmSculptLayerBakeAll.invokeExact(scene.scenePtr, meshId) as Int) != 0
 
+fun DittoSceneSculpt.removeSculptLayer(meshId: Long, layerIdx: Int): Boolean =
+    (scene.native.parity.dmSculptLayerRemove.invokeExact(scene.scenePtr, meshId, layerIdx) as Int) != 0
+
+fun DittoSceneSculpt.moveSculptLayer(meshId: Long, fromIdx: Int, toIdx: Int): Boolean =
+    (scene.native.parity.dmSculptLayerMove.invokeExact(scene.scenePtr, meshId, fromIdx, toIdx) as Int) != 0
+
+fun DittoSceneSculpt.setActiveSculptLayer(meshId: Long, layerIdx: Int): Boolean =
+    (scene.native.parity.dmSculptLayerSetActive.invokeExact(scene.scenePtr, meshId, layerIdx) as Int) != 0
+
 fun DittoSceneSculpt.maskByFaceSet(meshId: Long, faceSetId: Int, value: Float = 1f): Int =
     scene.native.parity.dmSculptMaskByFaceSet.invokeExact(scene.scenePtr, meshId, faceSetId, value) as Int
 
