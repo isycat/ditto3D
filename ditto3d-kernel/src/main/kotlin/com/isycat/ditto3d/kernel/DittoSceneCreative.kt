@@ -198,6 +198,9 @@ class DittoSceneMaterialStack internal constructor(
         ) as Int
         ) != 0
 
+    fun syncUvGutter(meshId: Long): Boolean =
+        (scene.native.creative.dmMatStackSyncUvGutter.invokeExact(stackPtr, scene.scenePtr, meshId) as Int) != 0
+
     fun bakeMeshMaps(meshId: Long, aoRays: Int = DEFAULT_AO_RAYS): Boolean =
         (scene.native.creative.dmMatStackBakeMeshMaps.invokeExact(stackPtr, scene.scenePtr, meshId, aoRays, SEAM_DILATION_PX) as Int) != 0
 

@@ -1,3 +1,5 @@
+import org.jetbrains.kotlin.gradle.ExperimentalWasmDsl
+
 plugins {
     alias(libs.plugins.kotlin.multiplatform)
     alias(libs.plugins.kotlin.compose)
@@ -21,6 +23,10 @@ val skikoRuntime = when {
 kotlin {
     jvmToolchain(libs.versions.jdk.get().toInt())
     jvm()
+    @OptIn(ExperimentalWasmDsl::class)
+    wasmJs {
+        d8()
+    }
 
     sourceSets {
         commonMain.dependencies {

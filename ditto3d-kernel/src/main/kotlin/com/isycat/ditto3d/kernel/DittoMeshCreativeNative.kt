@@ -220,6 +220,15 @@ class DittoMeshCreativeNative internal constructor(private val linker: Linker, p
             ValueLayout.JAVA_INT,
         ),
     )
+    val dmMatStackSyncUvGutter: MethodHandle = downcall(
+        "dm_mat_stack_sync_uv_gutter",
+        FunctionDescriptor.of(
+            ValueLayout.JAVA_INT,
+            ValueLayout.ADDRESS,
+            ValueLayout.ADDRESS,
+            ValueLayout.JAVA_LONG,
+        ),
+    )
     val dmMatStackBakeMeshMaps: MethodHandle = downcall(
         "dm_mat_stack_bake_mesh_maps",
         FunctionDescriptor.of(

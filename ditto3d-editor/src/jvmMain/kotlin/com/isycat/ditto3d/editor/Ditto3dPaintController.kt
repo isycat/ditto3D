@@ -97,6 +97,7 @@ internal class Ditto3dPaintController(internal val doc: Ditto3dDocument) {
             )
             val paintId = stack.addPaintLayer()
             doc.activePaintLayerId = paintId
+            stack.syncUvGutter(meshId)
             stack.evaluateDirty()
             stack
         }

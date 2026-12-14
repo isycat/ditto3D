@@ -1,49 +1,49 @@
-# ditto3D Web (WasmJS) Architecture & Conflict-Free Port Guide
+# ditto3D Web (WasmJS + WebGPU / WebGL2) Architecture & Zero-Conflict Handoff Guide
 
-This document defines the exact module boundaries and seams prepared for bringing **ditto3D** to the browser (`wasmJs`) in parallel with ongoing desktop work without merge conflicts.
+This document is the authoritative boundary contract so a dedicated web-port agent can implement **WebAssembly (`dittomesh-wasm`) + WebGPU/WebGL2 + Kotlin/Wasm (`:ditto3d-web`)** in parallel with desktop work on `dev` **with zero merge conflicts**.
 
-## 1. Current Multiplatform Readiness
+## 1. What Is Already Ready & Verified Today
 
-### Already 100% `commonMain` (`:ditto3d-core`, verified by `:ditto3d-core:compileKotlinWasmJs`)
-All domain state, math, camera, hierarchy, construction geometry, measurement, brush/project settings, and accessibility models compile cleanly to both `jvm` and `wasmJs`:
-- `SceneTypes.kt` (`SceneObjectInfo`, `SceneObjectKind`, `PaintBrushState`, `FillLayerConfig`, `ViewportPreferencesState`, `TopMenuPlacement`)
-- `SceneDocumentState.kt` (immutable scene graph state)
-- `SceneHierarchyTree.kt` (collapsible directory groups, cycle-safe reparenting, ancestor visibility, multi-mesh `skeletonBoundMeshIds`)
-- `ConstructionGeometry.kt` (`ConstructionData.Plane/Line/Point`, `ConstructionMath` plane/line fitting & intersections)
-- `MeasureModel.kt` (`MeasuredFeature`, `MeasurementResult`, `FeatureMeasureMath` noise-free exact/min/max/angle math)
-- `ProjectSettings.kt` (built-in + custom PBR channel specs, `BrushPreset`, `AccessibilityPreferencesState`, `BrushGesturePreferences`, `PenTabletPreferences`)
-- `OrbitCamera.kt`, `CameraMath.kt`, `Vec3.kt`, `BoundingBox.kt`, `NumberFormatter.kt`
-- `WebPlatformSeams.kt` (`ViewportSurfaceBridge`, `PlatformFileBridge`, `SceneBackendInfo`)
+### Rust Kernel (`D:\workspace\dittomesh`)
+- `dittomesh-core` has **zero external crates** (pure `std` Rust + optional Zig SIMD).
+- `crates/dittomesh-core/src/pool.rs` guards `parallel_for` with `#[cfg(target_arch = "wasm32")]` (falls back to single-threaded execution cleanly on Wasm32 without spawning threads).
+- `crates/dittomesh-core/build.rs` already maps `wasm32` to `zig build-lib -target wasm32-freestanding` and skips desktop `zig-out/` prebuilts when targeting `wasm32`.
+- All 49+ core unit tests pass (`cargo test -p dittomesh-core --lib`).
+
+### Kotlin Multiplatform (`D:\workspace\ditto3D`)
+- `:ditto3d-core` compiles cleanly for both `jvm` and `wasmJs` (`:ditto3d-core:compileKotlinWasmJs` is part of the standard build gate).
+- `:ditto3d-viewport` and `:ditto3d-editor` both declare `wasmJs { d8() }` targets so `src/wasmJsMain/` source sets can be authored immediately without touching `build.gradle.kts`!
+- Shared `commonMain` seams in [WebPlatformSeams.kt](../ditto3d-core/src/commonMain/kotlin/com/isycat/ditto3d/core/WebPlatformSeams.kt):
+  - `BinaryBufferView` (+ `JvmBinaryBufferView` in `ditto3d-core/src/jvmMain`) — platform-neutral little-endian reader replacing direct FFM `MemorySegment` reads.
+  - `ViewportSurfaceBridge` & `ViewportGpuBackend` & `ViewportFrameMetrics` — clean GPU viewport lifecycle and honest `FPS · win ms · GPU ms` telemetry contract.
+  - `PlatformImageCodec` & `DecodedRgbaImage` — PNG / WebP / TGA / JPG / BMP decode/encode boundary.
+  - `PlatformFileBridge` — import/export file picker seam.
+  - `SceneBackendInfo` — kernel backend capability descriptor.
 
 ### GPU Shader & Geometry Compatibility Already Addressed
-- **Vertex Selection Dots**: Rendered via screen-space `GL_TRIANGLES` circular billboard quads (`GpuOverlayBatch.kt`, `GpuOverlayRenderer.kt`, `GpuViewportShaders.kt`) rather than `GL_POINTS` / `gl_PointCoord`, which is natively compatible with WebGL2, WebGPU, Vulkan, and Metal.
-- **Octahedral Normals**: Canonical Moonshine **Y-fold octahedral** encoding is unified across `dittomesh/zig/math.zig`, `dittomesh-core/src/viewport.rs`, `GpuViewportShaders.kt`, and `GpuOverlayBatch.kt`.
-- **Smooth 2-Pass X-Ray & Alpha Opacity**: Standard depth pre-pass + `SRC_ALPHA / ONE_MINUS_SRC_ALPHA` translucent pass using `baseTex.a`, portable directly to WebGL2/WebGPU.
+- **Vertex Selection Dots**: Screen-space `GL_TRIANGLES` circular billboard quads (`GpuOverlayBatch.kt`, `GpuOverlayRenderer.kt`, `GpuViewportShaders.kt`) instead of `GL_POINTS` / `gl_PointCoord` (directly portable to WebGL2 & WebGPU).
+- **Octahedral Normals**: Canonical Moonshine Y-fold octahedral encoding unified across `dittomesh/zig/math.zig`, `dittomesh-core/src/viewport.rs`, and `GpuViewportShaders.kt`.
+- **Smooth 2-Pass X-Ray & Alpha Opacity**: Standard depth pre-pass + `SRC_ALPHA / ONE_MINUS_SRC_ALPHA` translucent pass using `baseTex.a`.
+- **Symmetry Plane Visualization**: Standard depth-tested translucent Fresnel + sheen quad (`SYM_PLANE_VERT` / `SYM_PLANE_FRAG`), zero desktop-only extensions.
 
-## 2. Parallel Branch Ownership Map (Zero Merge Conflicts)
+## 2. Strict File-Ownership Map (Zero Merge Conflicts)
 
-To avoid conflicts while desktop UX work continues on `dev`, a web-port branch should keep its changes isolated to these new source sets and modules:
-
-| Area | Desktop (`dev` owns) | Web Port Branch (creates / owns) |
+| Layer | Desktop (`dev` owns — DO NOT edit directly on web branch) | Web Agent Owns (new dirs/files — zero conflicts!) |
 |---|---|---|
-| Kernel native library | `dittomesh/crates/dittomesh-ffi` (FFM C ABI) | `dittomesh/crates/dittomesh-wasm` (`wasm32-unknown-unknown` exports matching `dittomesh-ffi` surface) |
-| Kernel Kotlin wrapper | `:ditto3d-kernel` (`src/main/kotlin` FFM) | Extract `:ditto3d-kernel-api` (`commonMain` interfaces) or add `wasmJsMain` target backed by Wasm linear memory |
-| Viewport rendering | `:ditto3d-viewport/src/jvmMain` (LWJGL OpenGL + `DirectGlViewport`) | `:ditto3d-viewport/src/wasmJsMain` (WebGL2/WebGPU canvas implementing `ViewportSurfaceBridge` using the same GLSL/WGSL math) |
-| Viewport Compose UI | `:ditto3d-viewport/src/jvmMain` Compose widgets (zero AWT/LWJGL imports) | Move pure Compose widgets (`ViewportViewMenu`, `ActionBarPopupMenu`, `DittoSettingsControls`, `HintedScrollColumn`, `Ditto3dTheme`) into `:ditto3d-viewport/src/commonMain` in one dedicated mechanical PR |
-| Editor UI | `:ditto3d-editor/src/jvmMain` | Keep platform file dialogs (`java.nio.file.Path`, `FileDialog`) behind `PlatformFileBridge`; move pure Compose panels to `commonMain` |
-| Web entry point | `:ditto3d-app` (Compose Desktop `main`) | New `:ditto3d-web` module (Kotlin/Wasm browser app, zero Node/npm/bundler — served directly as Kotlin compiler output + Maven imports) |
+| Rust kernel Wasm | `dittomesh/crates/dittomesh-ffi/` | `dittomesh/crates/dittomesh-wasm/` (new crate exporting C-ABI / linear-memory entrypoints matching `dittomesh-ffi`) |
+| Kotlin kernel bridge | `:ditto3d-kernel/src/main/` (FFM) | `:ditto3d-kernel-wasm/` or `wasmJsMain` Wasm linear-memory bridge implementing the `BinaryBufferView` + scene ops |
+| GPU viewport backend | `:ditto3d-viewport/src/jvmMain/` (LWJGL OpenGL) | `:ditto3d-viewport/src/wasmJsMain/` (WebGPU / WebGL2 canvas implementing `ViewportGpuBackend` + `ViewportSurfaceBridge` + DOM `PointerSteps` actuals) |
+| Editor platform adapters | `:ditto3d-editor/src/jvmMain/` | `:ditto3d-editor/src/wasmJsMain/` (`WebFileBridge`, `WebImageCodec` using `OffscreenCanvas` / WebP, `WasmSceneActor`) |
+| Browser app entrypoint | `:ditto3d-app/` (Compose Desktop exe) | `:ditto3d-web/` (new Gradle module serving raw Kotlin/Wasm output + Maven imports — zero Node/npm/bundler) |
 
-## 3. Exact `jvmMain`-Only Touchpoints to Bridge
+## 3. Recommended Web-Agent Execution Sequence
 
-Only four narrow seams in `:ditto3d-editor` and `:ditto3d-viewport` touch JVM APIs:
-1. **Off-heap `MemorySegment` / `ValueLayout` reads** (`Ditto3dActionHelpers.kt`, `Ditto3dConstructionOps.kt`, `Ditto3dMeasureTool.kt`, `Ditto3dInteractionController.kt`): wrap buffer reads behind a small `VertexBufferView` (`getFloat(offset)`, `getInt(offset)`, `getLong(offset)`, `getByte(offset)`) with a JVM `MemorySegment` impl and a WasmJS `Int8Array/Float32Array` impl.
-2. **File I/O & native file pickers** (`Ditto3dDocument.kt`, `Ditto3dSubstanceParity.kt`): implement `PlatformFileBridge` via `<input type="file">` / Blob download on WasmJS.
-3. **OpenGL context & offscreen thread** (`GpuViewportThread.kt`, `DirectGlViewport.kt`, `GpuViewportRenderer.kt`): implement `ViewportSurfaceBridge` on WasmJS via an HTML `<canvas>` WebGL2/WebGPU context driven by `requestAnimationFrame`.
-4. **Input modifiers / AWT mouse pointer** (`PointerSteps.kt` / `ViewportInputModifier.kt`): already isolated inside `:ditto3d-viewport` input layer and enforced by `PointerInputRuleTest` — add a `wasmJsMain` actual for DOM pointer events.
+1. **Step 1 (`dittomesh/crates/dittomesh-wasm`)**: Create `crates/dittomesh-wasm` with `crate-type = ["cdylib"]`, add it to workspace `Cargo.toml` (only 1 line), compile `cargo build --target wasm32-unknown-unknown --release -p dittomesh-wasm`, and export linear-memory allocator (`dm_wasm_alloc`/`dm_wasm_free`) + scene/mesh/sculpt/paint/UV/rig entrypoints matching `dittomesh-ffi`.
+2. **Step 2 (`:ditto3d-viewport/src/wasmJsMain`)**: Implement `WebGl2ViewportHost` (or `WebGpuViewportHost`) porting the exact GLSL shaders in `GpuViewportShaders.kt` (`#version 300 es` / WGSL) with `ViewportGpuBackend` + `ViewportSurfaceBridge` + DOM pointer coalescing matching `PerFrame.kt`.
+3. **Step 3 (`:ditto3d-editor/src/wasmJsMain`)**: Implement `WasmBinaryBufferView` (`DataView` over `WebAssembly.Memory.buffer`), `WebPlatformImageCodec` (`createImageBitmap` + `OffscreenCanvas.convertToBlob("image/webp")`), and `WebPlatformFileBridge` (`<input type="file">` + `Blob` download).
+4. **Step 4 (`:ditto3d-web`)**: Add `:ditto3d-web` hosting the workspace in the browser and verify with V8 (`d8`) headless tests (no Node/npm/Yarn/bundler).
 
-## 4. Recommended Sequence for the Web Agent
-
-1. **PR 1 (Rust)**: Add `crates/dittomesh-wasm` in `dittomesh` compiling `dittomesh-core` to `wasm32-unknown-unknown` (note: guard `rayon` behind `#[cfg(not(target_arch = "wasm32"))]` in `material_layers.rs` and `paint_tile_engine.rs` where `parallel_for` is already centralized!).
-2. **PR 2 (Buffer Seam)**: Introduce `VertexBufferView` + `SceneBackend` in `:ditto3d-core` (`commonMain`), leaving desktop behavior untouched.
-3. **PR 3 (WebGL2 Viewport)**: Add `wasmJs()` target to `:ditto3d-viewport` with WebGL2 renderer sharing the exact shaders from `GpuViewportShaders.kt` (`#version 300 es`).
-4. **PR 4 (`:ditto3d-web`)**: Add `:ditto3d-web` module hosting `Ditto3dWorkspace` in the browser with V8 (`d8`) headless smoke tests.
+## 4. Build Rules to Keep in Mind
+- No Node, npm, Yarn, or JS bundlers (V8 `d8` runs Wasm tests directly; Kotlin/Wasm output is served directly).
+- Zero `@Suppress`, zero Detekt baselines, `ktlintFormat` + `lint` + `:platformCode` must stay green.
+- Never block the UI thread on kernel operations (`WasmSceneActor` dispatches heavy ops cleanly off the frame budget or via Web Worker when SharedArrayBuffer/COOP+COEP is enabled).
