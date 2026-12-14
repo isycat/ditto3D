@@ -1,0 +1,41 @@
+"""Regenerate the browser shader assets with Python 3 and naga-cli 31."""
+import re
+import subprocess
+import sys
+import tempfile
+import textwrap
+from pathlib import Path
+
+here = Path(__file__).resolve().parent
+desktop = here.parents[1] / "jvmMain/kotlin/com/isycat/ditto3d/viewport/GpuViewportShaders.kt"
+out = here.parent / "resources/shaders"
+out.mkdir(parents=True, exist_ok=True)
+pattern = r'const val (\w+)\s*:\s*String\s*=\s*"""(.*?)"""'
+for name, raw in re.findall(pattern, desktop.read_text(encoding="utf-8"), re.S):
+    source = textwrap.dedent(raw).strip()
+    stage = "vert" if name.endswith("_VERT") else "frag"
+    stem = name.lower().rsplit("_", 1)[0] + "." + stage
+    # A DOM canvas presents upright. Undo the desktop Skia framebuffer inversion.
+    source = source.replace("clip.y = -clip.y;", "").replace("if (gl_FrontFacing &&", "if (!gl_FrontFacing &&")
+    source = source.replace("cross(dFdy(vWorldPos), dFdx(vWorldPos))", "cross(dFdx(vWorldPos), dFdy(vWorldPos))")
+    es = source.replace("#version 330 core", "#version 300 es\nprecision highp float;\nprecision highp int;")
+    (out / stem).write_text(es + "\n", encoding="utf-8")
+    gpu = source.replace("#version 330 core", "#version 450").replace("gl_VertexID", "gl_VertexIndex")
+    gpu = re.sub(r"(gl_Position = [^;]+;)", r"\1\n gl_Position.z = (gl_Position.z + gl_Position.w) * 0.5;", gpu)
+    for qualifier in ("in", "out"):
+        location = iter(range(32))
+        gpu = re.sub(rf"^{qualifier} ", lambda m: f"layout(location={next(location)}) " + m[0], gpu, flags=re.M)
+    fields = re.findall(r"^uniform (?!sampler)(\w+ \w+);", gpu, re.M)
+    gpu = re.sub(r"^uniform (?!sampler)\w+ \w+;", "", gpu, flags=re.M)
+    if fields:
+        block = "layout(std140,set=0,binding=%d) uniform Params { %s; };" % (0 if stage == "vert" else 1, "; ".join(fields))
+        gpu = gpu.replace("#version 450", "#version 450\n" + block)
+    for i, tex in enumerate(re.findall(r"uniform sampler2D (\w+);", gpu)):
+        gpu = gpu.replace(f"uniform sampler2D {tex};", f"layout(set=0,binding={2+i}) uniform texture2D {tex}Image;")
+        gpu = re.sub(rf"(texture(?:Grad)?\(){tex},", rf"\1sampler2D({tex}Image, texSampler),", gpu)
+    if "texSampler" in gpu:
+        gpu = gpu.replace("#version 450", "#version 450\nlayout(set=0,binding=6) uniform sampler texSampler;")
+    with tempfile.TemporaryDirectory() as tmp:
+        path = Path(tmp) / stem
+        path.write_text(gpu, encoding="utf-8")
+        subprocess.run([sys.argv[1], str(path), str(out / (stem + ".wgsl"))], check=True)

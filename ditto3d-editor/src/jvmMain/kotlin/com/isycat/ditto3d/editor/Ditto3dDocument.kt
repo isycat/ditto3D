@@ -346,16 +346,23 @@ class Ditto3dDocument(
             if (slotTextures.isNotEmpty()) {
                 texturesByMesh = texturesByMesh + (obj.id to slotTextures)
             }
-            nextState = nextState.withAddedObject(obj, select = true)
+            nextState = nextState.withAddedObject(obj, select = false)
         }
-        val frameTarget = importedPairs.firstOrNull()?.first?.bounds
+        if (importedPairs.isNotEmpty()) {
+            val allImportedIds = importedPairs.mapTo(LinkedHashSet()) { it.first.id }
+            nextState = nextState.withSelection(allImportedIds, activeId = importedPairs.first().first.id)
+        }
+        val frameTarget = unionImportedBounds(importedPairs.map { it.first.bounds })
         if (frameTarget != null) {
             val framed = camera.frameBounds(frameTarget)
             camera = framed
-            nextState = nextState.copy(camera = framed)
+            nextState = adaptImportBrushScale(nextState.copy(camera = framed), frameTarget)
         }
         state = nextState
         liveHeadsUp = ""
+        if (state.toolMode == ModelToolMode.Paint) {
+            paint.syncActiveMeshLayers()
+        }
         requestRender()
         studio.refreshUvPreview()
     }

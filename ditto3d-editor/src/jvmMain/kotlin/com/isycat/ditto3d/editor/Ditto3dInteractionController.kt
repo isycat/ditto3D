@@ -514,7 +514,12 @@ internal class Ditto3dInteractionController(internal val doc: Ditto3dDocument) {
         }
         val effectiveRadius = prefs.radius * pen.radiusMultiplier(step.pressure, step.isStylus)
         val effectiveStrength = (prefs.strength * pen.strengthMultiplier(step.pressure, step.isStylus)).coerceIn(MIN_BRUSH_STRENGTH, 1f)
-        val minStep = if (grabLike) GRAB_MIN_STEP else max(effectiveRadius * prefs.strokeSpacing, MIN_STEP_DIST)
+        val floorStep = min(effectiveRadius * STEP_FLOOR_RATIO, MIN_STEP_DIST).coerceAtLeast(MIN_MICRO_STEP)
+        val minStep = if (grabLike) {
+            min(effectiveRadius * STEP_FLOOR_RATIO, GRAB_MIN_STEP).coerceAtLeast(MIN_MICRO_STEP)
+        } else {
+            max(effectiveRadius * prefs.strokeSpacing, floorStep)
+        }
         val sym = prefs.effectiveSymmetry(doc.state.sceneSymmetry)
         val params = buildSculptParams(brush, prefs, step.ctrl, effectiveRadius, effectiveStrength, sym)
         return DirectSculptSpec(
@@ -530,7 +535,8 @@ internal class Ditto3dInteractionController(internal val doc: Ditto3dDocument) {
         val pen = Ditto3dPreferencesPages.penPrefs
         val brush = doc.state.paintBrush
         val effectiveRadius = brush.radius * pen.radiusMultiplier(step.pressure, step.isStylus)
-        val minDist = max(effectiveRadius * brush.spacing, MIN_STEP_DIST)
+        val floorDist = min(effectiveRadius * STEP_FLOOR_RATIO, MIN_STEP_DIST).coerceAtLeast(MIN_MICRO_STEP)
+        val minDist = max(effectiveRadius * brush.spacing, floorDist)
         val prevDab = lastDabPos
         val hit = scene.views.raycastMesh(
             activeId,
@@ -561,7 +567,8 @@ internal class Ditto3dInteractionController(internal val doc: Ditto3dDocument) {
         val pen = Ditto3dPreferencesPages.penPrefs
         val brush = doc.state.paintBrush
         val effectiveRadius = brush.radius * pen.radiusMultiplier(step.pressure, step.isStylus)
-        val minDist = max(effectiveRadius * brush.spacing, MIN_STEP_DIST)
+        val floorDist = min(effectiveRadius * STEP_FLOOR_RATIO, MIN_STEP_DIST).coerceAtLeast(MIN_MICRO_STEP)
+        val minDist = max(effectiveRadius * brush.spacing, floorDist)
         val prevDab = lastDabPos
         val result = doc.actor.runOnKernel { scene ->
             val hit = scene.views.raycastMesh(
@@ -691,6 +698,8 @@ internal class Ditto3dInteractionController(internal val doc: Ditto3dDocument) {
         const val NORM_SMOOTH_OLD = 0.6f
         const val NORM_SMOOTH_NEW = 0.4f
         const val MIN_STEP_DIST = 0.008f
+        const val MIN_MICRO_STEP = 1e-4f
+        const val STEP_FLOOR_RATIO = 0.08f
         const val GRAB_MIN_STEP = 0.004f
         const val PAINT_SPACING_RATIO = 0.12f
         const val DYNTOPO_STEP_RATIO = 0.25f

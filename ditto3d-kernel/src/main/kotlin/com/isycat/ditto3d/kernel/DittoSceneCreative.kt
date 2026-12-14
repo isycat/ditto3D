@@ -198,6 +198,9 @@ class DittoSceneMaterialStack internal constructor(
         ) as Int
         ) != 0
 
+    fun bakeVertexColorsToLayer(meshId: Long, layerId: Int): Boolean =
+        (scene.native.creative.dmMatStackBakeVertexColors.invokeExact(stackPtr, scene.scenePtr, meshId, layerId) as Int) != 0
+
     fun syncUvGutter(meshId: Long): Boolean =
         (scene.native.creative.dmMatStackSyncUvGutter.invokeExact(stackPtr, scene.scenePtr, meshId) as Int) != 0
 
