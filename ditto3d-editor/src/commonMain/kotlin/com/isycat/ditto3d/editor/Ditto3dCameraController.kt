@@ -4,6 +4,7 @@ import com.isycat.ditto3d.core.BoundingBox
 import com.isycat.ditto3d.core.OrbitAbout
 import com.isycat.ditto3d.core.OrbitCamera
 import com.isycat.ditto3d.core.Ray3
+import com.isycat.ditto3d.core.SceneDocumentState
 import com.isycat.ditto3d.core.SceneObjectInfo
 import com.isycat.ditto3d.core.Vec3
 import com.isycat.ditto3d.core.depthOf
@@ -14,42 +15,51 @@ import com.isycat.ditto3d.core.panAtDepth
 import com.isycat.ditto3d.core.projectToPixel
 import com.isycat.ditto3d.core.zoomToward
 import com.isycat.ditto3d.kernel.RayQuery
+import com.isycat.ditto3d.kernel.SceneRaycaster
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
+import kotlin.concurrent.Volatile
 import kotlin.math.abs
 import kotlin.math.hypot
 import kotlin.math.max
 import kotlin.math.min
+
+internal interface CameraDocument {
+    val state: SceneDocumentState
+    val camera: OrbitCamera
+    val cameraScope: CoroutineScope
+    val raycaster: SceneRaycaster
+    fun viewportWidthPx(): Int
+    fun viewportHeightPx(): Int
+    fun viewportAspect(): Float
+    fun updateCamera(transform: (OrbitCamera) -> OrbitCamera)
+}
 
 /**
  * dittoCAD-identical camera navigation: locked orbit pivot (`OrbitAbout.kt` + UX-58 nearest-model
  * vs origin fallback), surface-depth pan (`viewPointAt`), cursor-centered wheel zoom, SpaceMouse
  * pivot, and `lookingAtMiddle` on release so orbiting never leaves a ghost target point in empty air.
  */
-internal class Ditto3dCameraController(private val doc: Ditto3dDocument) {
+internal class Ditto3dCameraController(private val doc: CameraDocument) {
     @Volatile var lastHoverHit: Vec3? = null
 
     @Volatile private var activeOrbitPivot: Vec3? = null
 
     @Volatile private var activePanDepth: Float? = null
 
+    private var gestureRevision = 0L
+
     fun beginOrbit(normX: Float, normY: Float) {
+        val revision = ++gestureRevision
         val about = doc.state.viewportPrefs.orbitAbout
         val needSurfaceHit = about != OrbitAbout.View && !(about == OrbitAbout.Selection && doc.state.activeObject() != null)
         val ray = doc.camera.screenRay(normX, normY, doc.viewportAspect())
-        var inlineHit: Vec3? = null
-        var inlineDone = false
+        activeOrbitPivot = resolveOrbitPivotFast(about, normX, normY)
         if (needSurfaceHit) {
-            val q = RayQuery(ray.origin.x, ray.origin.y, ray.origin.z, ray.direction.x, ray.direction.y, ray.direction.z)
-            inlineDone = doc.actor.tryRunInline { scene ->
-                inlineHit = scene.views.raycastScene(q)?.let { Vec3(it.hit.posX, it.hit.posY, it.hit.posZ) }
-            }
-        }
-        activeOrbitPivot = inlineHit ?: resolveOrbitPivotFast(about, normX, normY)
-        if (needSurfaceHit && !inlineDone) {
-            val q = RayQuery(ray.origin.x, ray.origin.y, ray.origin.z, ray.direction.x, ray.direction.y, ray.direction.z)
-            doc.context.scope.launch {
-                val hit = doc.actor.runOnKernel { scene -> scene.views.raycastScene(q) }
-                if (hit != null && activeOrbitPivot != null) {
+            val q = ray.toQuery()
+            doc.cameraScope.launch {
+                val hit = doc.raycaster.raycastScene(q)
+                if (hit != null && revision == gestureRevision) {
                     activeOrbitPivot = Vec3(hit.hit.posX, hit.hit.posY, hit.hit.posZ)
                 }
             }
@@ -60,21 +70,18 @@ internal class Ditto3dCameraController(private val doc: Ditto3dDocument) {
         val pivot = activeOrbitPivot ?: resolveOrbitPivotFast(doc.state.viewportPrefs.orbitAbout, SCREEN_CENTER, SCREEN_CENTER).also {
             activeOrbitPivot = it
         }
-        doc.view.updateCamera { cam -> cam.orbitAbout(pivot, deltaYawRad, deltaPitchRad).lockedAbout(pivot) }
+        doc.updateCamera { cam -> cam.orbitAbout(pivot, deltaYawRad, deltaPitchRad).lockedAbout(pivot) }
     }
 
     fun beginPan(normX: Float, normY: Float) {
+        val revision = ++gestureRevision
         val cam = doc.camera
         val fallback = lastHoverHit ?: sceneCenterOrOrigin()
         activePanDepth = cam.depthOf(fallback).takeIf { it > MIN_DEPTH } ?: cam.distance
         val ray = cam.screenRay(normX, normY, doc.viewportAspect())
-        doc.context.scope.launch {
-            val hit = doc.actor.runOnKernel { scene ->
-                scene.views.raycastScene(
-                    RayQuery(ray.origin.x, ray.origin.y, ray.origin.z, ray.direction.x, ray.direction.y, ray.direction.z),
-                )
-            }
-            if (hit != null && activePanDepth != null) {
+        doc.cameraScope.launch {
+            val hit = doc.raycaster.raycastScene(ray.toQuery())
+            if (hit != null && revision == gestureRevision) {
                 val d = doc.camera.depthOf(Vec3(hit.hit.posX, hit.hit.posY, hit.hit.posZ))
                 if (d > MIN_DEPTH) activePanDepth = d
             }
@@ -83,35 +90,33 @@ internal class Ditto3dCameraController(private val doc: Ditto3dDocument) {
 
     fun continuePanPixels(dxPx: Float, dyPx: Float, heightPx: Int) {
         val depth = activePanDepth ?: doc.camera.distance
-        doc.view.updateCamera { cam -> cam.panAtDepth(dxPx, dyPx, heightPx, depth) }
+        doc.updateCamera { cam -> cam.panAtDepth(dxPx, dyPx, heightPx, depth) }
     }
 
     fun endViewDrag() {
+        val revision = ++gestureRevision
         activeOrbitPivot = null
         activePanDepth = null
         val ray = doc.camera.screenRay(SCREEN_CENTER, SCREEN_CENTER, doc.viewportAspect())
         val fallback = nearestAlongRayToScene(ray) ?: groundAlongY0(ray)
-        doc.context.scope.launch {
-            val hit = doc.actor.runOnKernel { scene ->
-                scene.views.raycastScene(
-                    RayQuery(ray.origin.x, ray.origin.y, ray.origin.z, ray.direction.x, ray.direction.y, ray.direction.z),
-                )
-            }
+        doc.cameraScope.launch {
+            val hit = doc.raycaster.raycastScene(ray.toQuery())
             val centre = hit?.let { Vec3(it.hit.posX, it.hit.posY, it.hit.posZ) } ?: fallback
-            if (centre != null) {
-                doc.view.updateCamera { current -> current.lookingAt(centre) }
+            if (centre != null && revision == gestureRevision) {
+                doc.updateCamera { current -> current.lookingAt(centre) }
             }
         }
     }
 
     fun zoomAtCursor(factor: Float, normX: Float, normY: Float) {
+        gestureRevision++
         val aspect = doc.viewportAspect()
         val cam = doc.camera
         val ground = groundAlongY0(cam.screenRay(normX, normY, aspect))?.takeIf {
             (it - cam.eye).length() <= cam.distance * MAX_GROUND_ZOOM_MULT
         }
         val under = lastHoverHit ?: ground
-        doc.view.updateCamera { it.zoomToward(factor, normX, normY, aspect, under) }
+        doc.updateCamera { it.zoomToward(factor, normX, normY, aspect, under) }
     }
 
     fun spaceMousePivot(): Vec3 = resolveOrbitPivotFast(doc.state.viewportPrefs.orbitAbout, SCREEN_CENTER, SCREEN_CENTER)
@@ -215,3 +220,5 @@ private fun closestPointOnBoundsToRay(bounds: BoundingBox, ray: Ray3): Vec3 {
         onRay.z.coerceIn(bounds.min.z, bounds.max.z),
     )
 }
+
+private fun Ray3.toQuery(): RayQuery = RayQuery(origin.x, origin.y, origin.z, direction.x, direction.y, direction.z)

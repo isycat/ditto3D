@@ -43,6 +43,7 @@ import com.isycat.ditto3d.kernel.DittoSceneRig
 import com.isycat.ditto3d.kernel.FaceGroupInfo
 import com.isycat.ditto3d.kernel.MeshExportFormat
 import com.isycat.ditto3d.kernel.MeshMode
+import com.isycat.ditto3d.kernel.SceneRaycaster
 import com.isycat.ditto3d.kernel.SelectConvertMode
 import com.isycat.ditto3d.kernel.SelectionDomain
 import com.isycat.ditto3d.kernel.averageIslandsScale
@@ -121,8 +122,12 @@ class Ditto3dDocument(
     initialFile: FilePath,
     private val isUntitled: Boolean,
     private val titleOverride: String? = null,
-) : EditorDocument {
+) : EditorDocument,
+    CameraDocument {
     internal val actor = JvmSceneActor()
+    override val raycaster: SceneRaycaster get() = actor
+    override val cameraScope get() = context.scope
+    override fun updateCamera(transform: (OrbitCamera) -> OrbitCamera) = view.updateCamera(transform)
     internal val directViewport: DirectViewportBridge = DirectViewportBridge().apply {
         configureDirectGl(actor.nativeLock, ::buildViewportRenderRequest)
     }
@@ -139,10 +144,10 @@ class Ditto3dDocument(
     var filePath: FilePath by mutableStateOf(initialFile)
         internal set
 
-    var state: SceneDocumentState by mutableStateOf(SceneDocumentState())
+    override var state: SceneDocumentState by mutableStateOf(SceneDocumentState())
         internal set
 
-    var camera: OrbitCamera by mutableStateOf(OrbitCamera())
+    override var camera: OrbitCamera by mutableStateOf(OrbitCamera())
         internal set
 
     var frameBitmap: ImageBitmap? by mutableStateOf(null)
@@ -259,9 +264,9 @@ class Ditto3dDocument(
     val view: Ditto3dViewActions = Ditto3dViewActions(this)
     val studio: Ditto3dStudioActions = Ditto3dStudioActions(this)
 
-    internal fun viewportWidthPx(): Int = viewportWidthPx
-    internal fun viewportHeightPx(): Int = viewportHeightPx
-    internal fun viewportAspect(): Float = viewportWidthPx.toFloat() / viewportHeightPx.toFloat().coerceAtLeast(1f)
+    override fun viewportWidthPx(): Int = viewportWidthPx
+    override fun viewportHeightPx(): Int = viewportHeightPx
+    override fun viewportAspect(): Float = viewportWidthPx.toFloat() / viewportHeightPx.toFloat().coerceAtLeast(1f)
 
     internal fun onViewportResize(w: Int, h: Int) {
         if (w != viewportWidthPx || h != viewportHeightPx) {

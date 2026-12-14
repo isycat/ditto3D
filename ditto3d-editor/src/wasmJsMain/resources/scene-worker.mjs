@@ -38,12 +38,17 @@ function execute(k, op, bytes) {
     scene ??= k.dm_scene_create();
     let mesh;
     switch (op) {
-        case "pick":
+        case "raycast":
             return withAllocation(k, 56, ptr => {
-                k.dm_scene_raycast(ptr, scene, ...bytes, 2000);
-                active = new DataView(k.memory.buffer, ptr, 56).getBigUint64(0, true);
+                k.dm_scene_raycast(ptr, scene, ...bytes);
+                const view = new DataView(k.memory.buffer, ptr, 56);
+                if (!view.getUint32(28, true)) return null;
                 return {
-                    id: active
+                    meshId: view.getBigUint64(0, true).toString(),
+                    t: view.getFloat32(8, true),
+                    triIndex: view.getUint32(20, true), faceIndex: view.getUint32(24, true),
+                    posX: view.getFloat32(32, true), posY: view.getFloat32(36, true), posZ: view.getFloat32(40, true),
+                    normX: view.getFloat32(44, true), normY: view.getFloat32(48, true), normZ: view.getFloat32(52, true)
                 };
             });
         case "subdivide":
@@ -145,7 +150,7 @@ self.onmessage = async ({
     try {
         const mesh = execute(await ready, op, bytes);
         const buffers = mesh instanceof Uint8Array ? [mesh.buffer] :
-            mesh.vertices ? [mesh.vertices, mesh.indices, mesh.points, mesh.seams] : [];
+            mesh?.vertices ? [mesh.vertices, mesh.indices, mesh.points, mesh.seams] : [];
         self.postMessage({
             request,
             mesh

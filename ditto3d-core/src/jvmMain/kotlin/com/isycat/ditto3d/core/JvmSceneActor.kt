@@ -4,6 +4,9 @@ import com.isycat.ditto3d.kernel.DittoMeshLibrary
 import com.isycat.ditto3d.kernel.DittoScene
 import com.isycat.ditto3d.kernel.MeshExportFormat
 import com.isycat.ditto3d.kernel.MeshExporter
+import com.isycat.ditto3d.kernel.RayQuery
+import com.isycat.ditto3d.kernel.SceneRayHit
+import com.isycat.ditto3d.kernel.SceneRaycaster
 import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.withContext
 import java.nio.file.Path
@@ -34,7 +37,8 @@ data class MeshSummary(
  */
 class JvmSceneActor(private val libraryPath: Path = DittoMeshLibrary.locate()) :
     AutoCloseable,
-    MeshExporter {
+    MeshExporter,
+    SceneRaycaster {
     private val executor = Executors.newSingleThreadExecutor { runnable ->
         Thread(runnable, "ditto3d-kernel").apply { isDaemon = true }
     }
@@ -46,6 +50,8 @@ class JvmSceneActor(private val libraryPath: Path = DittoMeshLibrary.locate()) :
     private var scene: DittoScene? = null
 
     private fun ensureScene(): DittoScene = scene ?: DittoScene.open(libraryPath).also { scene = it }
+
+    override suspend fun raycastScene(ray: RayQuery): SceneRayHit? = runOnKernel { it.views.raycastScene(ray) }
 
     override suspend fun exportMesh(meshId: Long, format: MeshExportFormat): ByteArray = runOnKernel { scene ->
         when (format) {

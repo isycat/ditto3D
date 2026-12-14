@@ -17,6 +17,9 @@ export class WorkerScene {
         this.worker.onerror = e => this.close(Error(e.message));
         this.worker.onmessageerror = () => this.close(Error("Invalid worker response"));
     }
+    raycast(ray) {
+        return this.command("raycast", ray);
+    }
     exportMesh(id, format) {
         return this.command("export", { id: BigInt(id), format });
     }
