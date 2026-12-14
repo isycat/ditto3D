@@ -41,6 +41,7 @@ import com.isycat.ditto3d.kernel.BrushKind
 import com.isycat.ditto3d.kernel.DittoSceneMaterialStack
 import com.isycat.ditto3d.kernel.DittoSceneRig
 import com.isycat.ditto3d.kernel.FaceGroupInfo
+import com.isycat.ditto3d.kernel.MeshExportFormat
 import com.isycat.ditto3d.kernel.MeshMode
 import com.isycat.ditto3d.kernel.SelectConvertMode
 import com.isycat.ditto3d.kernel.SelectionDomain
@@ -308,14 +309,10 @@ class Ditto3dDocument(
         val primaryId = state.activeObjectId ?: state.order.firstOrNull() ?: return null
         return object : DocumentSnapshot {
             override suspend fun write(files: FileStore, file: FilePath) {
-                val bytes = actor.runOnKernel { scene ->
-                    when (file.extension.lowercase()) {
-                        "ditto3d" -> scene.interchange.exportD3d(rig)
-                        "fbx" -> scene.interchange.exportFbxBinary(primaryId)
-                        "stl" -> scene.interchange.exportStl(primaryId)
-                        "usd", "usda" -> scene.interchange.exportUsda(primaryId)
-                        else -> scene.interchange.exportGlb(primaryId)
-                    }
+                val bytes = if (file.extension.equals("ditto3d", ignoreCase = true)) {
+                    actor.runOnKernel { scene -> scene.interchange.exportD3d(rig) }
+                } else {
+                    actor.exportMesh(primaryId, MeshExportFormat.fromExtension(file.extension))
                 }
                 files.write(file, bytes)
             }
@@ -390,7 +387,7 @@ class Ditto3dDocument(
         }
     }
 
-    // Clean reactive domain submenus — no duplicate mode menus (Remesh/Deform live under Mesh; Sculpt Mask lives in Sculpt context).
+    // Clean reactive domain submenus â€” no duplicate mode menus (Remesh/Deform live under Mesh; Sculpt Mask lives in Sculpt context).
     override fun commands(): List<MenuItem> = listOf(
         MenuItem(
             label = Ditto3dStrings.actionMenuAdd(),

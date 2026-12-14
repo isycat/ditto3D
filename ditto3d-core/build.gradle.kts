@@ -15,15 +15,13 @@ kotlin {
 
     sourceSets {
         commonMain.dependencies {
+            api(project(":ditto3d-kernel"))
             implementation(libs.kotlinx.coroutines.core)
             implementation(libs.kotlinx.serialization.json)
             api(libs.toolkit.app.shell)
         }
         commonTest.dependencies {
             implementation(kotlin("test"))
-        }
-        jvmMain.dependencies {
-            api(project(":ditto3d-kernel"))
         }
     }
 }

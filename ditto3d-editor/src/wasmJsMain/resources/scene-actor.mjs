@@ -17,6 +17,9 @@ export class WorkerScene {
         this.worker.onerror = e => this.close(Error(e.message));
         this.worker.onmessageerror = () => this.close(Error("Invalid worker response"));
     }
+    exportMesh(id, format) {
+        return this.command("export", { id: BigInt(id), format });
+    }
     command(op, bytes) {
         if (!this.worker) return Promise.reject(Error("Scene closed"));
         return new Promise((resolve, reject) => {
@@ -30,7 +33,7 @@ export class WorkerScene {
                     request,
                     op,
                     bytes
-                }, bytes ? [bytes.buffer] : []);
+                }, ArrayBuffer.isView(bytes) ? [bytes.buffer] : []);
             } catch (e) {
                 this.requests.delete(request);
                 reject(e);

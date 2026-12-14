@@ -2,6 +2,8 @@ package com.isycat.ditto3d.core
 
 import com.isycat.ditto3d.kernel.DittoMeshLibrary
 import com.isycat.ditto3d.kernel.DittoScene
+import com.isycat.ditto3d.kernel.MeshExportFormat
+import com.isycat.ditto3d.kernel.MeshExporter
 import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.withContext
 import java.nio.file.Path
@@ -30,7 +32,9 @@ data class MeshSummary(
  * Guarantees that the UI thread never blocks on native geometry evaluation, FBX/GLB loading,
  * raycasting, or sculpting, while keeping all FFM calls confined to one native-owner thread.
  */
-class JvmSceneActor(private val libraryPath: Path = DittoMeshLibrary.locate()) : AutoCloseable {
+class JvmSceneActor(private val libraryPath: Path = DittoMeshLibrary.locate()) :
+    AutoCloseable,
+    MeshExporter {
     private val executor = Executors.newSingleThreadExecutor { runnable ->
         Thread(runnable, "ditto3d-kernel").apply { isDaemon = true }
     }
@@ -42,6 +46,15 @@ class JvmSceneActor(private val libraryPath: Path = DittoMeshLibrary.locate()) :
     private var scene: DittoScene? = null
 
     private fun ensureScene(): DittoScene = scene ?: DittoScene.open(libraryPath).also { scene = it }
+
+    override suspend fun exportMesh(meshId: Long, format: MeshExportFormat): ByteArray = runOnKernel { scene ->
+        when (format) {
+            MeshExportFormat.Stl -> scene.interchange.exportStl(meshId)
+            MeshExportFormat.Glb -> scene.interchange.exportGlb(meshId)
+            MeshExportFormat.Fbx -> scene.interchange.exportFbxBinary(meshId)
+            MeshExportFormat.Usda -> scene.interchange.exportUsda(meshId)
+        }
+    }
 
     fun nextRevision(): Long = revisionCounter.incrementAndGet()
 

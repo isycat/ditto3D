@@ -56,7 +56,15 @@ function execute(k, op, bytes) {
             break;
         case "export":
             return withAllocation(k, 4, length => {
-                const ptr = k.dm_mesh_export_stl(scene, active, length);
+                const { id, format } = bytes;
+                let ptr;
+                switch (format) {
+                    case "Stl": ptr = k.dm_mesh_export_stl(scene, id, length); break;
+                    case "Glb": ptr = k.dm_io_export_glb_scene(scene, id, 0, length); break;
+                    case "Fbx": ptr = k.dm_io_export_fbx_binary(scene, id, 0, length); break;
+                    case "Usda": ptr = k.dm_io_export_usda(scene, id, 0, length); break;
+                    default: throw Error("Unknown mesh export format");
+                }
                 if (!ptr) throw Error("Scene export failed");
                 const size = new DataView(k.memory.buffer).getUint32(length, true);
                 try {
