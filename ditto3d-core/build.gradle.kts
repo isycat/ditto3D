@@ -3,11 +3,15 @@ import org.jetbrains.kotlin.gradle.ExperimentalWasmDsl
 plugins {
     alias(libs.plugins.kotlin.multiplatform)
     alias(libs.plugins.kotlin.serialization)
+    alias(libs.plugins.isycat.native)
 }
 
 kotlin {
     jvmToolchain(libs.versions.jdk.get().toInt())
     jvm()
+    mingwX64()
+    linuxX64()
+    macosArm64()
     @OptIn(ExperimentalWasmDsl::class)
     wasmJs {
         d8()

@@ -1,4 +1,7 @@
 import org.jetbrains.kotlin.gradle.ExperimentalWasmDsl
+import org.jetbrains.kotlin.gradle.plugin.mpp.KotlinNativeTarget
+import org.jetbrains.kotlin.konan.target.HostManager
+import org.jetbrains.kotlin.konan.target.KonanTarget
 
 plugins {
     alias(libs.plugins.kotlin.multiplatform)
@@ -6,7 +9,29 @@ plugins {
 }
 
 val nativeLibName = System.mapLibraryName("dittomesh")
-val siblingNativeLib = rootProject.projectDir.resolve("../dittomesh/target/release/$nativeLibName")
+val siblingDittomeshDir = rootProject.projectDir.resolve("../dittomesh")
+val siblingNativeDir = siblingDittomeshDir.resolve("target/release")
+val siblingNativeLib = siblingNativeDir.resolve(nativeLibName)
+val siblingIncludeDir = siblingDittomeshDir.resolve("include")
+
+fun rustStaticTarget(target: KonanTarget): String? = when (target) {
+    KonanTarget.MINGW_X64 -> "x86_64-pc-windows-gnu"
+    KonanTarget.LINUX_X64 -> "x86_64-unknown-linux-gnu"
+    KonanTarget.MACOS_ARM64 -> "aarch64-apple-darwin"
+    else -> null
+}
+
+fun matchesHostOs(target: KonanTarget): Boolean = when (target) {
+    KonanTarget.MINGW_X64 -> HostManager.hostIsMingw
+    KonanTarget.LINUX_X64 -> HostManager.hostIsLinux
+    KonanTarget.MACOS_ARM64 -> HostManager.hostIsMac
+    else -> false
+}
+
+fun staticKernelArchive(target: KonanTarget): File? {
+    val rustTarget = rustStaticTarget(target) ?: return null
+    return siblingDittomeshDir.resolve("target/$rustTarget/release/libdittomesh.a")
+}
 
 val bundleNativeLib by tasks.registering(Copy::class) {
     description = "Copies the built dittomesh native library into classpath resources for standalone packaging."
@@ -19,6 +44,54 @@ val bundleNativeLib by tasks.registering(Copy::class) {
 kotlin {
     jvmToolchain(libs.versions.jdk.get().toInt())
     jvm()
+    val nativeTargets = listOf(mingwX64(), linuxX64(), macosArm64())
+    for (target: KotlinNativeTarget in nativeTargets) {
+        val rustTarget = rustStaticTarget(target.konanTarget)
+        val staticArchive = staticKernelArchive(target.konanTarget)
+        val canBuildStatic = rustTarget != null &&
+            staticArchive != null &&
+            matchesHostOs(target.konanTarget) &&
+            siblingDittomeshDir.resolve("Cargo.toml").isFile
+        val buildStatic = if (canBuildStatic) {
+            tasks.register<Exec>("buildDittomeshStatic${target.name.replaceFirstChar(Char::uppercase)}") {
+                group = "build"
+                description = "Builds static libdittomesh.a for $rustTarget via Cargo."
+                workingDir = siblingDittomeshDir
+                commandLine(
+                    "cargo",
+                    "rustc",
+                    "-p",
+                    "dittomesh-ffi",
+                    "--release",
+                    "--target",
+                    rustTarget,
+                    "--lib",
+                    "--crate-type",
+                    "staticlib",
+                )
+                inputs.file(siblingDittomeshDir.resolve("Cargo.toml"))
+                inputs.dir(siblingDittomeshDir.resolve("crates/dittomesh-core/src"))
+                inputs.file(siblingDittomeshDir.resolve("crates/dittomesh-core/build.rs"))
+                inputs.dir(siblingDittomeshDir.resolve("crates/dittomesh-ffi/src"))
+                inputs.dir(siblingDittomeshDir.resolve("zig"))
+                inputs.dir(siblingIncludeDir)
+                outputs.file(staticArchive)
+            }
+        } else {
+            null
+        }
+        target.compilations.getByName("main").cinterops.create("dittomesh") {
+            definitionFile.set(project.file("src/nativeInterop/cinterop/dittomesh.def"))
+            includeDirs(siblingIncludeDir)
+            if (staticArchive != null && (canBuildStatic || staticArchive.isFile)) {
+                extraOpts("-libraryPath", staticArchive.parentFile.absolutePath, "-staticLibrary", staticArchive.name)
+                tasks.named(interopProcessingTaskName) {
+                    if (buildStatic != null) dependsOn(buildStatic)
+                    inputs.file(staticArchive)
+                }
+            }
+        }
+    }
     @OptIn(ExperimentalWasmDsl::class)
     wasmJs { d8() }
 
@@ -29,6 +102,9 @@ kotlin {
         }
         jvmTest {
             kotlin.srcDir("src/test/kotlin")
+            dependencies { implementation(kotlin("test")) }
+        }
+        nativeTest {
             dependencies { implementation(kotlin("test")) }
         }
     }

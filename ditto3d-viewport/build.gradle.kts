@@ -4,6 +4,7 @@ plugins {
     alias(libs.plugins.kotlin.multiplatform)
     alias(libs.plugins.kotlin.compose)
     alias(libs.plugins.isycat.fluent)
+    alias(libs.plugins.isycat.native)
 }
 
 val hostOs = System.getProperty("os.name").lowercase()
@@ -24,6 +25,9 @@ val skikoRuntime = when {
 kotlin {
     jvmToolchain(libs.versions.jdk.get().toInt())
     jvm()
+    mingwX64()
+    linuxX64()
+    macosArm64()
     @OptIn(ExperimentalWasmDsl::class)
     wasmJs {
         d8()

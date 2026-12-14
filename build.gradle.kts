@@ -3,8 +3,14 @@ import io.gitlab.arturbosch.detekt.Detekt
 import io.gitlab.arturbosch.detekt.extensions.DetektExtension
 import org.gradle.api.tasks.testing.logging.TestExceptionFormat
 import org.jetbrains.kotlin.gradle.ExperimentalWasmDsl
+import org.jetbrains.kotlin.gradle.dsl.KotlinMultiplatformExtension
+import org.jetbrains.kotlin.gradle.plugin.mpp.DisableCacheInKotlinVersion
+import org.jetbrains.kotlin.gradle.plugin.mpp.KotlinNativeCacheApi
+import org.jetbrains.kotlin.gradle.plugin.mpp.KotlinNativeTarget
+import org.jetbrains.kotlin.gradle.plugin.mpp.TestExecutable
 import org.jetbrains.kotlin.gradle.targets.wasm.d8.D8EnvSpec
 import org.jetbrains.kotlin.gradle.targets.wasm.d8.D8Plugin
+import org.jetbrains.kotlin.konan.target.KonanTarget
 import org.jlleitschuh.gradle.ktlint.KtlintExtension
 
 plugins {
@@ -22,7 +28,7 @@ plugins {
 group = "com.isycat"
 version = "0.1.0-SNAPSHOT"
 
-val detektSources = listOf("commonMain", "commonTest", "jvmMain", "jvmTest", "main", "test")
+val detektSources = listOf("commonMain", "commonTest", "jvmMain", "jvmTest", "nativeMain", "mingwX64Main", "main", "test")
     .map { "src/$it/kotlin" }
 
 val platformCode by tasks.registering(PlatformCodeCheck::class) {
@@ -34,7 +40,7 @@ val platformCode by tasks.registering(PlatformCodeCheck::class) {
     found.set(layout.buildDirectory.file("reports/platform-code-found.txt"))
     sources.from(
         subprojects.flatMap { sub ->
-            listOf("src/commonMain/kotlin", "src/jvmMain/kotlin", "src/main/kotlin")
+            listOf("src/commonMain/kotlin", "src/jvmMain/kotlin", "src/nativeMain/kotlin", "src/main/kotlin")
                 .map { sub.file(it) }
                 .filter { it.isDirectory }
                 .map { sub.fileTree(it) { include("**/*.kt") } }
@@ -112,6 +118,24 @@ subprojects {
     @OptIn(ExperimentalWasmDsl::class)
     plugins.withType<D8Plugin> {
         the<D8EnvSpec>().installationDirectory.set(rootProject.layout.buildDirectory.dir("tools/d8"))
+    }
+
+    plugins.withId("org.jetbrains.kotlin.multiplatform") {
+        val targets = the<KotlinMultiplatformExtension>().targets.withType<KotlinNativeTarget>()
+        targets.matching { it.konanTarget == KonanTarget.MINGW_X64 }.configureEach {
+            binaries.withType<TestExecutable>().configureEach {
+                linkTaskProvider.configure { enabled = System.getProperty("os.name").startsWith("Windows") }
+            }
+        }
+        targets.matching { it.konanTarget == KonanTarget.LINUX_X64 }.configureEach {
+            binaries.all {
+                @OptIn(KotlinNativeCacheApi::class)
+                disableNativeCache(
+                    DisableCacheInKotlinVersion.`2_3_20`,
+                    "skiko's linuxX64 klib embeds Skia's static archives, which its compiler cache does not link",
+                )
+            }
+        }
     }
 }
 
