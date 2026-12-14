@@ -43,8 +43,8 @@ kotlin {
             api(project(":ditto3d-kernel"))
             implementation(libs.toolkit.ui)
         }
+        commonTest.dependencies { implementation(kotlin("test")) }
         jvmTest.dependencies {
-            implementation(kotlin("test"))
             implementation(skikoRuntime)
         }
     }
@@ -61,3 +61,5 @@ fluent {
         }
     }
 }
+
+apply(from = rootProject.file("gradle/d8-skiko.gradle.kts"))

@@ -1,26 +1,28 @@
 package com.isycat.ditto3d.viewport
 
-import com.isycat.ditto3d.kernel.DittoNativeImages
-import java.lang.foreign.MemorySegment
-import java.lang.foreign.ValueLayout
-import java.nio.file.Files
-import java.nio.file.Path
+import kotlin.concurrent.Volatile
 import kotlin.math.floor
+
+fun interface TexturePixelSource {
+    fun copyArgbTo(destination: IntArray, count: Int)
+}
+
+internal expect inline fun <T> withTextureLock(texture: Texture2D, block: () -> T): T
 
 class Texture2D(
     val width: Int,
     val height: Int,
     pixels: IntArray = IntArray(0),
     initialRevision: Long = 0L,
-    val nativePixels: MemorySegment? = null,
+    internal val pixelSource: TexturePixelSource? = null,
 ) {
-    private var cpuPixelsBacking: IntArray? = pixels.takeIf { it.isNotEmpty() || nativePixels == null }
+    private var cpuPixelsBacking: IntArray? = pixels.takeIf { it.isNotEmpty() || pixelSource == null }
 
     @Volatile
-    private var cpuPixelsDirty: Boolean = nativePixels != null && pixels.isEmpty()
+    private var cpuPixelsDirty: Boolean = pixelSource != null && pixels.isEmpty()
 
     /**
-     * Lazily synchronized CPU ARGB pixel array: live GPU painting writes strictly into [nativePixels]
+     * Lazily synchronized CPU ARGB pixel array: live GPU painting writes strictly into [pixelSource]
      * with zero JVM heap copies, while CPU fallbacks, 2D/UV previews, and tests automatically read
      * up-to-date pixels on demand.
      */
@@ -44,19 +46,19 @@ class Texture2D(
     private var dirtyRectCount: Int = 0
 
     fun syncCpuPixelsIfNeeded() {
-        val seg = nativePixels ?: return
+        val seg = pixelSource ?: return
         if (!cpuPixelsDirty) return
-        synchronized(this) {
+        withTextureLock(this) {
             if (!cpuPixelsDirty) return
             val count = width * height
             val dst = cpuPixelsBacking?.takeIf { it.size >= count } ?: IntArray(count).also { cpuPixelsBacking = it }
-            MemorySegment.copy(seg, ValueLayout.JAVA_INT, 0L, dst, 0, count)
+            seg.copyArgbTo(dst, count)
             cpuPixelsDirty = false
         }
     }
 
-    /** Zero-copy dirty notification for off-heap [nativePixels] packed directly by `dittomesh`. */
-    fun markDirtyRectsNative(rectsXywh: IntArray, count: Int, isFullRect: Boolean): Unit = synchronized(this) {
+    /** Zero-copy dirty notification for off-heap [pixelSource] packed directly by `dittomesh`. */
+    fun markDirtyRectsNative(rectsXywh: IntArray, count: Int, isFullRect: Boolean): Unit = withTextureLock(this) {
         cpuPixelsDirty = true
         if (isFullRect) {
             needsFullUpload = true
@@ -90,7 +92,7 @@ class Texture2D(
         if (any) revision++
     }
 
-    fun bumpRevision(): Unit = synchronized(this) {
+    fun bumpRevision(): Unit = withTextureLock(this) {
         needsFullUpload = true
         hasPartialDirty = false
         dirtyRectCount = 0
@@ -101,7 +103,7 @@ class Texture2D(
         revision++
     }
 
-    fun markDirtyRect(x: Int, y: Int, w: Int, h: Int): Unit = synchronized(this) {
+    fun markDirtyRect(x: Int, y: Int, w: Int, h: Int): Unit = withTextureLock(this) {
         val x0 = x.coerceIn(0, width)
         val y0 = y.coerceIn(0, height)
         val x1 = (x + w).coerceIn(x0, width)
@@ -111,7 +113,7 @@ class Texture2D(
         revision++
     }
 
-    fun markDirtyRects(rectsXywh: IntArray, count: Int): Unit = synchronized(this) {
+    fun markDirtyRects(rectsXywh: IntArray, count: Int): Unit = withTextureLock(this) {
         if (count <= 0) return
         var any = false
         for (i in 0 until count) {
@@ -153,7 +155,7 @@ class Texture2D(
         }
     }
 
-    fun consumeDirtyRect(): IntArray? = synchronized(this) {
+    fun consumeDirtyRect(): IntArray? = withTextureLock(this) {
         if (!hasPartialDirty) return null
         hasPartialDirty = false
         dirtyRectCount = 0
@@ -167,7 +169,7 @@ class Texture2D(
         }
     }
 
-    internal fun consumeRevisionAndDirty(): Pair<Long, IntArray?> = synchronized(this) {
+    internal fun consumeRevisionAndDirty(): Pair<Long, IntArray?> = withTextureLock(this) {
         val rev = revision
         if (needsFullUpload || !hasPartialDirty) {
             needsFullUpload = false
@@ -184,7 +186,7 @@ class Texture2D(
         rev to rect
     }
 
-    internal fun consumeRevisionAndDirtyRects(): Pair<Long, IntArray?> = synchronized(this) {
+    internal fun consumeRevisionAndDirtyRects(): Pair<Long, IntArray?> = withTextureLock(this) {
         val rev = revision
         if (needsFullUpload || !hasPartialDirty) {
             needsFullUpload = false
@@ -218,13 +220,6 @@ class Texture2D(
         private const val MAX_DIRTY_RECTS = 64
         private const val RECT_STRIDE = 4
         private const val RECT_H_OFF = 3
-
-        fun loadPng(path: Path): Texture2D? {
-            if (!Files.isRegularFile(path)) return null
-            val bytes = Files.readAllBytes(path)
-            val decoded = DittoNativeImages.decodePngArgb(bytes) ?: return null
-            return Texture2D(decoded.width, decoded.height, decoded.argbPixels)
-        }
     }
 }
 
@@ -238,7 +233,7 @@ data class PbrTextureSet(
 ) {
     val hasAny: Boolean get() = baseColor != null || aorm != null || emissive != null || normal != null
 
-    private data class TextureGroup(val key: String, val tokens: Set<String>, val files: List<Path>)
+    private data class TextureGroup(val key: String, val tokens: Set<String>, val files: List<String>)
 
     companion object {
         private val CHANNEL_TOKENS = setOf(
@@ -264,12 +259,11 @@ data class PbrTextureSet(
         private val ENGINE_PREFIXES = listOf("mi_", "mat_", "material_", "m_")
         private val ENGINE_SUFFIXES = listOf("_mat", "_material", "_inst", "_mi")
 
-        fun discoverBeside(modelPath: Path): PbrTextureSet {
-            val pngs = listCompanionPngs(modelPath)
+        internal fun discoverBeside(pngs: List<String>, load: (String) -> Texture2D?): PbrTextureSet {
             if (pngs.isEmpty()) return PbrTextureSet()
             val groups = groupCompanionPngs(pngs)
             val primary = pickPrimaryGroup(groups, emptySet())
-            return buildTextureSet(primary?.files ?: pngs, mutableMapOf())
+            return buildTextureSet(primary?.files ?: pngs, mutableMapOf(), load)
         }
 
         /**
@@ -277,25 +271,29 @@ data class PbrTextureSet(
          * `MI_bumblebear` -> `bumlebear_main_*` and `MI_bumblebear_accessories` -> `bumlebear_accessories_*`),
          * sharing decoded [Texture2D] instances across slots.
          */
-        fun discoverMaterialSlots(modelPath: Path, materialNames: List<String>): List<PbrTextureSet> {
-            val pngs = listCompanionPngs(modelPath)
+        fun discoverMaterialSlots(
+            modelFileName: String,
+            pngs: List<String>,
+            materialNames: List<String>,
+            load: (String) -> Texture2D?,
+        ): List<PbrTextureSet> {
             if (pngs.isEmpty()) return emptyList()
-            val cache = mutableMapOf<Path, Texture2D?>()
+            val cache = mutableMapOf<String, Texture2D?>()
             val groups = groupCompanionPngs(pngs)
             if (materialNames.isEmpty()) {
                 val primary = pickPrimaryGroup(groups, emptySet())
-                val single = buildTextureSet(primary?.files ?: pngs, cache)
+                val single = buildTextureSet(primary?.files ?: pngs, cache, load)
                 return if (single.hasAny) listOf(single) else emptyList()
             }
-            val modelStemTokens = tokenizeStem(modelPath.fileName.toString().substringBeforeLast('.'))
+            val modelStemTokens = tokenizeStem(modelFileName.substringBeforeLast('.'))
             val matchedGroups = resolveGroupsForSlots(groups, materialNames, modelStemTokens)
             return matchedGroups.map { group ->
-                buildTextureSet(group?.files ?: pngs, cache)
+                buildTextureSet(group?.files ?: pngs, cache, load)
             }
         }
 
         internal fun resolveSlotGroupKeys(modelFileName: String, pngFileNames: List<String>, materialNames: List<String>): List<String?> {
-            val groups = groupCompanionPngs(pngFileNames.map { Path.of(it) })
+            val groups = groupCompanionPngs(pngFileNames)
             val modelStemTokens = tokenizeStem(modelFileName.substringBeforeLast('.'))
             return resolveGroupsForSlots(groups, materialNames, modelStemTokens).map { it?.key }
         }
@@ -348,8 +346,8 @@ data class PbrTextureSet(
                 ?: groups.firstOrNull()
         }
 
-        private fun groupCompanionPngs(pngs: List<Path>): List<TextureGroup> = pngs
-            .groupBy { extractGroupKey(it.fileName.toString()) }
+        private fun groupCompanionPngs(pngs: List<String>): List<TextureGroup> = pngs
+            .groupBy(::extractGroupKey)
             .entries
             .sortedBy { it.key }
             .map { (key, files) -> TextureGroup(key = key, tokens = tokenizeStem(key), files = files) }
@@ -407,23 +405,17 @@ data class PbrTextureSet(
             return diffs + (a.length - i) + (b.length - j) <= 2
         }
 
-        private fun listCompanionPngs(modelPath: Path): List<Path> {
-            val dir = modelPath.toAbsolutePath().parent ?: return emptyList()
-            if (!Files.isDirectory(dir)) return emptyList()
-            return Files.list(dir).use { stream ->
-                stream.filter { Files.isRegularFile(it) && it.fileName.toString().endsWith(".png", ignoreCase = true) }
-                    .sorted()
-                    .toList()
-            }
-        }
-
-        private fun buildTextureSet(candidates: List<Path>, cache: MutableMap<Path, Texture2D?>): PbrTextureSet {
+        private fun buildTextureSet(
+            candidates: List<String>,
+            cache: MutableMap<String, Texture2D?>,
+            load: (String) -> Texture2D?,
+        ): PbrTextureSet {
             fun pick(vararg tokens: String): Texture2D? {
                 val match = candidates.firstOrNull { file ->
-                    val lower = file.fileName.toString().lowercase()
+                    val lower = file.lowercase()
                     tokens.any { token -> token in lower }
                 } ?: return null
-                return cache.getOrPut(match) { Texture2D.loadPng(match) }
+                return cache.getOrPut(match) { load(match) }
             }
             return PbrTextureSet(
                 baseColor = pick("basecolor", "base_color", "albedo", "diffuse"),

@@ -20,6 +20,7 @@ import com.isycat.ditto3d.viewport.Ditto3dTheme
 import com.isycat.ditto3d.viewport.PbrTextureSet
 import com.isycat.ditto3d.viewport.RenderMeshInput
 import com.isycat.ditto3d.viewport.ViewportRenderer
+import com.isycat.ditto3d.viewport.discoverMaterialSlots
 import com.isycat.dittomat.DittoMatData
 import com.isycat.dittomat.DittoMatDocument
 import com.isycat.dittomat.DittoMatHostHooks

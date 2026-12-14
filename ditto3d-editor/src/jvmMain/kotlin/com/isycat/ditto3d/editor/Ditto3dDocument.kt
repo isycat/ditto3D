@@ -74,6 +74,7 @@ import com.isycat.ditto3d.viewport.SymmetryPlaneOverlay
 import com.isycat.ditto3d.viewport.UvCanvasRenderer
 import com.isycat.ditto3d.viewport.UvOverlaySnapshot
 import com.isycat.ditto3d.viewport.ViewportRenderRequest
+import com.isycat.ditto3d.viewport.discoverMaterialSlots
 import com.isycat.ditto3d.viewport.toSnapshot
 import com.isycat.editormodule.Command
 import com.isycat.editormodule.extension.DocumentContext

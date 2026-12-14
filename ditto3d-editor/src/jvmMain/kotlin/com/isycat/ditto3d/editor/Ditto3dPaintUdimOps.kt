@@ -18,6 +18,8 @@ import com.isycat.ditto3d.kernel.setSeamBlendPx
 import com.isycat.ditto3d.kernel.strokeCount
 import com.isycat.ditto3d.viewport.PbrTextureSet
 import com.isycat.ditto3d.viewport.Texture2D
+import com.isycat.ditto3d.viewport.nativePixels
+import com.isycat.ditto3d.viewport.nativeTexture2D
 import kotlinx.coroutines.launch
 import java.lang.foreign.ValueLayout
 
@@ -102,10 +104,10 @@ private fun Ditto3dPaintController.resolveOrCreateTextureSet(
         existing.udimRows == stack.udimRows
     if (matches) return existing to false
     val created = PbrTextureSet(
-        baseColor = Texture2D(w, h, nativePixels = staging.targets.baseArgbSeg),
-        aorm = Texture2D(w, h, nativePixels = staging.targets.aormArgbSeg),
-        emissive = Texture2D(w, h, nativePixels = staging.targets.emissiveArgbSeg),
-        normal = Texture2D(w, h, nativePixels = staging.targets.normalArgbSeg),
+        baseColor = nativeTexture2D(w, h, staging.targets.baseArgbSeg),
+        aorm = nativeTexture2D(w, h, staging.targets.aormArgbSeg),
+        emissive = nativeTexture2D(w, h, staging.targets.emissiveArgbSeg),
+        normal = nativeTexture2D(w, h, staging.targets.normalArgbSeg),
         udimCols = stack.udimCols,
         udimRows = stack.udimRows,
     )
