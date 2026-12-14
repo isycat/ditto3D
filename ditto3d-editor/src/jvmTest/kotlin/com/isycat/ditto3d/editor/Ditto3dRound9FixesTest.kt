@@ -6,6 +6,9 @@ import com.isycat.ditto3d.core.Ditto3dKeys
 import com.isycat.ditto3d.core.MacroMode
 import com.isycat.ditto3d.core.ModelToolMode
 import com.isycat.ditto3d.core.PaintBrushState
+import com.isycat.ditto3d.core.SceneDocumentState
+import com.isycat.ditto3d.core.SceneObjectInfo
+import com.isycat.ditto3d.core.SceneObjectKind
 import com.isycat.ditto3d.core.Vec3
 import com.isycat.ditto3d.kernel.BrushKind
 import com.isycat.ditto3d.viewport.SculptCursorState
@@ -20,6 +23,8 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNotEquals
+import kotlin.test.assertNotNull
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 class Ditto3dRound9FixesTest {
@@ -165,5 +170,38 @@ class Ditto3dRound9FixesTest {
             innerRatio = 0.75f,
         )
         assertEquals(0.75f, cursor.innerRatio)
+    }
+
+    @Test
+    fun sculptAndPaintShowCenteredWarningWhenNoEditableMeshIsSelected() {
+        val mesh = SceneObjectInfo(id = 1L, name = "Sphere", kind = SceneObjectKind.Mesh)
+        val light = SceneObjectInfo(id = 2L, name = "Sun", kind = SceneObjectKind.Light)
+        val base = SceneDocumentState(
+            macroMode = MacroMode.Model,
+            toolMode = ModelToolMode.Sculpt,
+            objectsById = mapOf(mesh.id to mesh, light.id to light),
+            order = listOf(mesh.id, light.id),
+            selectedIds = emptySet(),
+        )
+        // Sculpt with nothing selected warns.
+        assertEquals("No mesh selected", assertNotNull(sculptPaintViewportWarning(base)).title)
+        // Paint with nothing selected warns.
+        assertEquals(
+            "No mesh selected",
+            assertNotNull(sculptPaintViewportWarning(base.copy(toolMode = ModelToolMode.Paint))).title,
+        )
+        // MeshEdit never shows the sculpt/paint warning.
+        assertNull(sculptPaintViewportWarning(base.copy(toolMode = ModelToolMode.MeshEdit)))
+        // Selecting a visible unlocked mesh clears the warning.
+        assertNull(sculptPaintViewportWarning(base.copy(selectedIds = setOf(mesh.id))))
+        assertNull(sculptPaintViewportWarning(base.copy(toolMode = ModelToolMode.Paint, selectedIds = setOf(mesh.id))))
+        // Non-mesh, hidden, locked, or empty scene show specific reasons.
+        assertEquals("Selection is not a mesh", assertNotNull(sculptPaintViewportWarning(base.copy(selectedIds = setOf(light.id)))).title)
+        val hidden = base.copy(objectsById = mapOf(mesh.id to mesh.copy(visible = false)), selectedIds = setOf(mesh.id))
+        assertEquals("Selected mesh is hidden", assertNotNull(sculptPaintViewportWarning(hidden)).title)
+        val locked = base.copy(objectsById = mapOf(mesh.id to mesh.copy(locked = true)), selectedIds = setOf(mesh.id))
+        assertEquals("Selected mesh is locked", assertNotNull(sculptPaintViewportWarning(locked)).title)
+        val empty = base.copy(objectsById = emptyMap(), order = emptyList())
+        assertEquals("No mesh in scene", assertNotNull(sculptPaintViewportWarning(empty)).title)
     }
 }

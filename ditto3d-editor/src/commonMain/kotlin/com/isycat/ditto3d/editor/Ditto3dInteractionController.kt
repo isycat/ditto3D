@@ -305,7 +305,12 @@ internal class Ditto3dInteractionController(internal val doc: Ditto3dDocument) {
             return
         }
         if (doc.state.macroMode != MacroMode.Model) return
-        if (doc.state.toolMode == ModelToolMode.Paint || doc.state.toolMode == ModelToolMode.Sculpt) return
+        if (doc.state.toolMode == ModelToolMode.Paint || doc.state.toolMode == ModelToolMode.Sculpt) {
+            if (editableBrushMeshIds(doc).isEmpty()) {
+                doc.pickObjectByRay(normX, normY, shift = false, ctrl = false)
+            }
+            return
+        }
         val editCtx = doc.state.editContext
         val activeId = doc.state.activeObjectId
         if (doc.state.toolMode == ModelToolMode.MeshEdit && activeId != null && isSubElementCtx(editCtx)) {

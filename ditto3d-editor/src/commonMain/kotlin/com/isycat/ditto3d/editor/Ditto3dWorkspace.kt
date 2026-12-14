@@ -351,6 +351,14 @@ internal fun SharedViewportArea(
         SceneViewport(doc, doc.viewportPresentation, viewportInteractions, showHandles, hudInsets, {
             viewportContextMenu(doc)
         }, onResetLayout)
+        sculptPaintViewportWarning(doc.state)?.let { notice ->
+            CenteredViewportWarning(
+                notice = notice,
+                modifier = Modifier
+                    .align(Alignment.Center)
+                    .padding(start = hudInsets.bottomStart, end = hudInsets.bottomEnd),
+            )
+        }
         if (showActionBar) {
             ViewportActionBar(
                 doc = doc,
