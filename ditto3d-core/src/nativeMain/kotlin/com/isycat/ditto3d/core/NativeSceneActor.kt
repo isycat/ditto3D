@@ -68,6 +68,13 @@ import com.isycat.ditto3d.kernel.cinterop.dm_mesh_sync_edit_overlay
 import com.isycat.ditto3d.kernel.cinterop.dm_mesh_sync_surface_render_view
 import com.isycat.ditto3d.kernel.cinterop.dm_mesh_undo
 import com.isycat.ditto3d.kernel.cinterop.dm_mesh_voxel_remesh
+import com.isycat.ditto3d.kernel.cinterop.dm_modifier_apply_all
+import com.isycat.ditto3d.kernel.cinterop.dm_modifier_apply_at
+import com.isycat.ditto3d.kernel.cinterop.dm_modifier_clear
+import com.isycat.ditto3d.kernel.cinterop.dm_modifier_move
+import com.isycat.ditto3d.kernel.cinterop.dm_modifier_remove
+import com.isycat.ditto3d.kernel.cinterop.dm_modifier_set_enabled
+import com.isycat.ditto3d.kernel.cinterop.dm_modifier_set_slot
 import com.isycat.ditto3d.kernel.cinterop.dm_scene_create
 import com.isycat.ditto3d.kernel.cinterop.dm_scene_destroy
 import com.isycat.ditto3d.kernel.cinterop.dm_scene_duplicate_mesh
@@ -251,6 +258,46 @@ class NativeSceneActor :
 
     override suspend fun stepHistory(meshId: Long, forward: Boolean) {
         runOnKernel { if (forward) dm_mesh_redo(it, meshId.toULong()) else dm_mesh_undo(it, meshId.toULong()) }
+    }
+
+    override suspend fun setModifierSlot(meshId: Long, index: Int, kind: Int, enabled: Boolean, params: FloatArray): Int =
+        runOnKernel { sc ->
+            fun p(i: Int): Float = if (i < params.size) params[i] else 0f
+            val slot = if (index < 0) UInt.MAX_VALUE else index.toUInt()
+            dm_modifier_set_slot(
+                sc,
+                meshId.toULong(),
+                slot,
+                kind.toUInt(),
+                if (enabled) 1u else 0u,
+                p(0),
+                p(1),
+                p(2),
+                p(NATIVE_MOD_P3),
+                p(NATIVE_MOD_P4),
+                p(NATIVE_MOD_P5),
+                p(NATIVE_MOD_P6),
+                p(NATIVE_MOD_P7),
+            )
+        }
+
+    override suspend fun setModifierEnabled(meshId: Long, index: Int, enabled: Boolean): Boolean =
+        runOnKernel { dm_modifier_set_enabled(it, meshId.toULong(), index.toUInt(), if (enabled) 1u else 0u) != 0 }
+
+    override suspend fun moveModifier(meshId: Long, fromIndex: Int, toIndex: Int): Boolean =
+        runOnKernel { dm_modifier_move(it, meshId.toULong(), fromIndex.toUInt(), toIndex.toUInt()) != 0 }
+
+    override suspend fun removeModifier(meshId: Long, index: Int): Boolean =
+        runOnKernel { dm_modifier_remove(it, meshId.toULong(), index.toUInt()) != 0 }
+
+    override suspend fun clearModifiers(meshId: Long): Boolean = runOnKernel { dm_modifier_clear(it, meshId.toULong()) != 0 }
+
+    override suspend fun applyModifierAt(meshId: Long, index: Int) {
+        runOnKernel { dm_modifier_apply_at(it, meshId.toULong(), index.toUInt()) }
+    }
+
+    override suspend fun applyAllModifiers(meshId: Long) {
+        runOnKernel { dm_modifier_apply_all(it, meshId.toULong()) }
     }
     override suspend fun setMode(meshId: Long, mode: MeshMode) {
         runOnKernel { dm_mesh_set_mode(it, meshId.toULong(), mode.code.toUInt()) }
@@ -465,3 +512,9 @@ class NativeSceneActor :
         }
     }
 }
+
+private const val NATIVE_MOD_P3 = 3
+private const val NATIVE_MOD_P4 = 4
+private const val NATIVE_MOD_P5 = 5
+private const val NATIVE_MOD_P6 = 6
+private const val NATIVE_MOD_P7 = 7

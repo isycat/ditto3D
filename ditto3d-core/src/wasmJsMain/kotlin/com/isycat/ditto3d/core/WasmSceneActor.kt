@@ -110,6 +110,43 @@ class WasmSceneActor :
 
     override suspend fun stepHistory(meshId: Long, forward: Boolean) = meshOperation(if (forward) "redo" else "undo", meshId)
 
+    override suspend fun setModifierSlot(meshId: Long, index: Int, kind: Int, enabled: Boolean, params: FloatArray): Int {
+        val args = DoubleArray(MOD_PREFIX_ARGS + MOD_PARAM_SLOTS) { i ->
+            when (i) {
+                0 -> index.toDouble()
+                1 -> kind.toDouble()
+                2 -> if (enabled) 1.0 else 0.0
+                else -> params.getOrElse(i - MOD_PREFIX_ARGS) { 0f }.toDouble()
+            }
+        }
+        meshOperation("modifierSetSlot", meshId, *args)
+        return index
+    }
+
+    override suspend fun setModifierEnabled(meshId: Long, index: Int, enabled: Boolean): Boolean {
+        meshOperation("modifierSetEnabled", meshId, index.toDouble(), if (enabled) 1.0 else 0.0)
+        return true
+    }
+
+    override suspend fun moveModifier(meshId: Long, fromIndex: Int, toIndex: Int): Boolean {
+        meshOperation("modifierMove", meshId, fromIndex.toDouble(), toIndex.toDouble())
+        return true
+    }
+
+    override suspend fun removeModifier(meshId: Long, index: Int): Boolean {
+        meshOperation("modifierRemove", meshId, index.toDouble())
+        return true
+    }
+
+    override suspend fun clearModifiers(meshId: Long): Boolean {
+        meshOperation("modifierClear", meshId)
+        return true
+    }
+
+    override suspend fun applyModifierAt(meshId: Long, index: Int) = meshOperation("modifierApplyAt", meshId, index.toDouble())
+
+    override suspend fun applyAllModifiers(meshId: Long) = meshOperation("modifierApplyAll", meshId)
+
     override suspend fun subdivide(meshId: Long, levels: Int) = meshOperation("subdivide", meshId, levels.toDouble())
     override suspend fun setMode(meshId: Long, mode: MeshMode) = meshOperation("setMode", meshId, mode.code.toDouble())
     override suspend fun selectAll(meshId: Long, domain: SelectionDomain) = meshOperation("selectAll", meshId, domain.code.toDouble())
@@ -211,6 +248,9 @@ class WasmSceneActor :
 
     fun close() = worker.close()
 }
+
+private const val MOD_PREFIX_ARGS = 3
+private const val MOD_PARAM_SLOTS = 8
 
 internal external interface WorkerFileMesh : JsAny {
     val id: String

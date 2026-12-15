@@ -9,8 +9,15 @@ import com.isycat.ditto3d.kernel.RayQuery
 import com.isycat.ditto3d.kernel.SceneRayHit
 import com.isycat.ditto3d.kernel.SceneRaycaster
 import com.isycat.ditto3d.kernel.SelectionDomain
+import com.isycat.ditto3d.kernel.applyAllModifiers
+import com.isycat.ditto3d.kernel.applyModifierAt
+import com.isycat.ditto3d.kernel.clearModifiers
 import com.isycat.ditto3d.kernel.convertSelection
 import com.isycat.ditto3d.kernel.listFaceGroups
+import com.isycat.ditto3d.kernel.moveModifier
+import com.isycat.ditto3d.kernel.removeModifier
+import com.isycat.ditto3d.kernel.setModifierEnabled
+import com.isycat.ditto3d.kernel.setModifierSlot
 import com.isycat.ditto3d.kernel.setWeightPreview
 import com.isycat.ditto3d.kernel.subdivideCatmullClark
 import com.isycat.ditto3d.kernel.transformSelectedMat4
@@ -127,6 +134,27 @@ class JvmSceneActor(private val libraryPath: Path = DittoMeshLibrary.locate()) :
 
     override suspend fun stepHistory(meshId: Long, forward: Boolean) {
         runOnKernel { if (forward) it.history.redo(meshId) else it.history.undo(meshId) }
+    }
+
+    override suspend fun setModifierSlot(meshId: Long, index: Int, kind: Int, enabled: Boolean, params: FloatArray): Int =
+        runOnKernel { it.surface.setModifierSlot(meshId, index, kind, enabled, params) }
+
+    override suspend fun setModifierEnabled(meshId: Long, index: Int, enabled: Boolean): Boolean =
+        runOnKernel { it.surface.setModifierEnabled(meshId, index, enabled) }
+
+    override suspend fun moveModifier(meshId: Long, fromIndex: Int, toIndex: Int): Boolean =
+        runOnKernel { it.surface.moveModifier(meshId, fromIndex, toIndex) }
+
+    override suspend fun removeModifier(meshId: Long, index: Int): Boolean = runOnKernel { it.surface.removeModifier(meshId, index) }
+
+    override suspend fun clearModifiers(meshId: Long): Boolean = runOnKernel { it.surface.clearModifiers(meshId) }
+
+    override suspend fun applyModifierAt(meshId: Long, index: Int) {
+        runOnKernel { it.surface.applyModifierAt(meshId, index) }
+    }
+
+    override suspend fun applyAllModifiers(meshId: Long) {
+        runOnKernel { it.surface.applyAllModifiers(meshId) }
     }
 
     override suspend fun subdivide(meshId: Long, levels: Int) {

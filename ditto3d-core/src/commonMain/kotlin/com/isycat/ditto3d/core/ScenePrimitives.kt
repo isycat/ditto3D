@@ -7,6 +7,7 @@ import com.isycat.ditto3d.kernel.SelectionDomain
 /** Kernel operations used by both the material preview and the scene's Add menu. */
 interface ScenePrimitives :
     SceneMeshModifiers,
+    SceneModifierStack,
     SceneMeshSelection,
     SceneObjectOperations {
     suspend fun evaluateNodes(preset: String): Long
@@ -39,6 +40,16 @@ interface SceneMeshModifiers {
 
     suspend fun applyTransform(meshId: Long, matrix: FloatArray, wholeMesh: Boolean, drag: Boolean)
     suspend fun stepHistory(meshId: Long, forward: Boolean)
+}
+
+interface SceneModifierStack {
+    suspend fun setModifierSlot(meshId: Long, index: Int, kind: Int, enabled: Boolean, params: FloatArray): Int = -1
+    suspend fun setModifierEnabled(meshId: Long, index: Int, enabled: Boolean): Boolean = false
+    suspend fun moveModifier(meshId: Long, fromIndex: Int, toIndex: Int): Boolean = false
+    suspend fun removeModifier(meshId: Long, index: Int): Boolean = false
+    suspend fun clearModifiers(meshId: Long): Boolean = false
+    suspend fun applyModifierAt(meshId: Long, index: Int) {}
+    suspend fun applyAllModifiers(meshId: Long) {}
 }
 
 interface SceneMeshSelection {

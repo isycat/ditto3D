@@ -115,6 +115,20 @@ function meshOperation(k, { op, id, parameters }) {
         case "transformSelected": return k.dm_uv_transform_selected(scene, id, ...parameters);
         case "sculptDab": return k.dm_uv_sculpt_dab(scene, id, ...parameters);
         case "smartProject": return k.dm_uv_smart_project(scene, id, ...parameters);
+        case "modifierSetSlot": {
+            const [idx, kind, enabled, ...p] = parameters;
+            const slotIdx = idx < 0 ? 0xffffffff : (idx >>> 0);
+            return k.dm_modifier_set_slot(
+                scene, id, slotIdx, kind >>> 0, enabled ? 1 : 0,
+                p[0] ?? 0, p[1] ?? 0, p[2] ?? 0, p[3] ?? 0, p[4] ?? 0, p[5] ?? 0, p[6] ?? 0, p[7] ?? 0,
+            );
+        }
+        case "modifierSetEnabled": return k.dm_modifier_set_enabled(scene, id, parameters[0] >>> 0, parameters[1] ? 1 : 0);
+        case "modifierMove": return k.dm_modifier_move(scene, id, parameters[0] >>> 0, parameters[1] >>> 0);
+        case "modifierRemove": return k.dm_modifier_remove(scene, id, parameters[0] >>> 0);
+        case "modifierClear": return k.dm_modifier_clear(scene, id);
+        case "modifierApplyAt": return withAllocation(k, 16, ptr => k.dm_modifier_apply_at(ptr, scene, id, parameters[0] >>> 0));
+        case "modifierApplyAll": return withAllocation(k, 16, ptr => k.dm_modifier_apply_all(ptr, scene, id));
         default: throw Error("Unknown mesh operation");
     }
 }

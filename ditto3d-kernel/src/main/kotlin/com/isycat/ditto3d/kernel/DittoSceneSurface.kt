@@ -64,7 +64,7 @@ data class D3dSceneImportResult(val meshIds: LongArray, val hasSkeleton: Boolean
  * High-level Kotlin wrapper over `dittomesh` 8467ac4+ surface rendering, seam-clean UV overlay,
  * material names, diagnostics, audit stats, undo labels, NDC picking, and modifier stack.
  */
-class DittoSceneSurface internal constructor(private val scene: DittoScene) {
+class DittoSceneSurface internal constructor(internal val scene: DittoScene) {
     private val surfaceStruct: MemorySegment = scene.scratchArena.allocate(DittoMeshSurfaceNative.SURFACE_RENDER_VIEW_LAYOUT)
     private val uvStruct: MemorySegment = scene.scratchArena.allocate(DittoMeshSurfaceNative.UV_OVERLAY_VIEW_LAYOUT)
     private val statsStruct: MemorySegment = scene.scratchArena.allocate(DittoMeshSurfaceNative.MESH_STATS_LAYOUT)
