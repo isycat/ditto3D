@@ -72,4 +72,36 @@ class GeoNodesGraphTest {
             "Auto-layout must order columns left-to-right: $x1 < $x2 < $x3 < ${laid.outputX}",
         )
     }
+
+    @Test
+    fun sceneObjectInputNodeEvaluatesSceneMeshAndRemapsAcrossArchiveOrdinals() = runBlocking {
+        // Verify 48-bit ID lane encoding round-trips losslessly.
+        val largeId = 0x1234_5678_9ABCL
+        assertEquals(largeId, decodeSceneMeshIdParams(encodeSceneMeshIdParams(largeId)))
+
+        val actor = JvmSceneActor()
+        try {
+            val srcCube = actor.cube(2f)
+            val graph = GeoNodesGraphState(
+                nodes = listOf(
+                    GeoNodeItem(1, GeoNodeKind.SceneObject, 24f, 24f, params = encodeSceneMeshIdParams(srcCube)),
+                    GeoNodeItem(2, GeoNodeKind.DualMesh, 220f, 24f, in0 = 1),
+                ),
+                outputNodeId = 2,
+                selectedNodeId = 1,
+                nextNodeId = 3,
+            )
+            val outId = actor.evaluateGeoGraph(0L, assertNotNull(graph.compileBytecode()))
+            assertTrue(outId > 0L && outId != srcCube)
+            assertTrue(actor.objectInfo(outId, "DualOut").triangleCount >= 8)
+
+            // Verify .ditto3d ordinal remapping rebinds SceneObject source mesh to new runtime ID.
+            val saved = graph.copy(targetMeshId = outId).toSavedGraph(listOf(srcCube, outId))
+            val reopened = saved.toGraphState(listOf(777L, 888L))
+            assertEquals(888L, reopened.targetMeshId)
+            assertEquals(777L, decodeSceneMeshIdParams(assertNotNull(reopened.nodeById(1)).params))
+        } finally {
+            actor.close()
+        }
+    }
 }

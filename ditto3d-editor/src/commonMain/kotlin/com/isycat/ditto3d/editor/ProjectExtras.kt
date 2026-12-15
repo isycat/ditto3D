@@ -87,6 +87,13 @@ private fun applyArrayParams(base: ObjectModifierItem, p: List<Float>): ObjectMo
 
 internal fun GeoNodesGraphState.toSavedGraph(meshIds: List<Long>): SavedGeoNodesGraph = SavedGeoNodesGraph(
     nodes = nodes.map { node ->
+        val savedParams = if (node.kind == GeoNodeKind.SceneObject) {
+            val meshId = decodeSceneMeshIdParams(node.params)
+            val ord = meshIds.indexOf(meshId)
+            if (ord >= 0) padGeoParams(ord.toFloat()) else padGeoParams(-1f)
+        } else {
+            node.params.toList()
+        }
         SavedGeoNode(
             id = node.id,
             kind = node.kind.code,
@@ -94,7 +101,7 @@ internal fun GeoNodesGraphState.toSavedGraph(meshIds: List<Long>): SavedGeoNodes
             y = node.y,
             in0 = node.in0,
             in1 = node.in1,
-            params = node.params.toList(),
+            params = savedParams,
         )
     },
     outputNodeId = outputNodeId,
@@ -109,6 +116,12 @@ internal fun GeoNodesGraphState.toSavedGraph(meshIds: List<Long>): SavedGeoNodes
 internal fun SavedGeoNodesGraph.toGraphState(meshIds: List<Long>): GeoNodesGraphState {
     val restoredNodes = nodes.mapNotNull { saved ->
         val kind = GeoNodeKind.entries.firstOrNull { it.code == saved.kind } ?: return@mapNotNull null
+        val restoredParams = if (kind == GeoNodeKind.SceneObject) {
+            val ord = saved.params.firstOrNull()?.toInt() ?: -1
+            encodeSceneMeshIdParams(meshIds.getOrNull(ord) ?: 0L)
+        } else {
+            saved.params
+        }
         GeoNodeItem(
             id = saved.id,
             kind = kind,
@@ -116,7 +129,7 @@ internal fun SavedGeoNodesGraph.toGraphState(meshIds: List<Long>): GeoNodesGraph
             y = saved.y,
             in0 = saved.in0,
             in1 = saved.in1,
-            params = saved.params,
+            params = restoredParams,
         )
     }
     val validIds = restoredNodes.mapTo(HashSet()) { it.id }

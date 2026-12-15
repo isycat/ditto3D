@@ -30,9 +30,12 @@ import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.PointerIcon
 import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.platform.LocalDensity
@@ -60,6 +63,13 @@ private const val SOCKET_DOT_DP = 10
 private const val CARD_CORNER_DP = 6
 private const val SOCKET_Y_BASE = NODE_HEADER_DP + NODE_PAD_DP + (NODE_ROW_DP * 0.5f)
 private const val GROUP_OUT_ID = -1
+internal const val GEO_MIN_ZOOM = 0.4f
+internal const val GEO_MAX_ZOOM = 2.0f
+private const val GEO_ZOOM_IN = 1.12f
+private const val GEO_ZOOM_OUT = 1f / GEO_ZOOM_IN
+private const val RUBBER_WIRE_ALPHA = 0.85f
+private const val DASH_ON_PX = 10f
+private const val DASH_OFF_PX = 6f
 
 private val COLOR_PRIMITIVE = Color(0xFF1E8E7E)
 private val COLOR_CURVE = Color(0xFFC47A1C)
@@ -92,7 +102,7 @@ private fun outputSocketLocalPos(node: GeoNodeItem): Offset = Offset(node.x + NO
 private fun groupOutputSocketLocalPos(graph: GeoNodesGraphState): Offset = Offset(graph.outputX, graph.outputY + SOCKET_Y_BASE)
 
 @Composable
-internal fun GeoNodesCanvas(doc: SceneEditorDocument, modifier: Modifier = Modifier) {
+internal fun GeoNodesCanvas(doc: SceneEditorDocument, zoom: Float, onZoomChange: (Float) -> Unit, modifier: Modifier = Modifier) {
     val colors = LocalColors.current
     val density = LocalDensity.current.density
     val graph = doc.geoGraphState
@@ -103,6 +113,7 @@ internal fun GeoNodesCanvas(doc: SceneEditorDocument, modifier: Modifier = Modif
     var pressX by remember { mutableFloatStateOf(0f) }
     var pressY by remember { mutableFloatStateOf(0f) }
     var pendingSourceId by remember { mutableStateOf<Int?>(null) }
+    var hoverScreen by remember { mutableStateOf<Offset?>(null) }
 
     Box(
         modifier = modifier
@@ -119,36 +130,60 @@ internal fun GeoNodesCanvas(doc: SceneEditorDocument, modifier: Modifier = Modif
                     pendingSourceId = null
                 },
                 onDrag = { s ->
-                    panX = panStartX + (s.x - pressX) / density
-                    panY = panStartY + (s.y - pressY) / density
+                    val scale = density * zoom
+                    panX = panStartX + (s.x - pressX) / scale
+                    panY = panStartY + (s.y - pressY) / scale
                 },
                 onRelease = { Unit },
+                onHover = { hx, hy -> hoverScreen = Offset(hx, hy) },
+                onWheel = { wx, wy, notches ->
+                    val factor = if (notches < 0f) GEO_ZOOM_IN else GEO_ZOOM_OUT
+                    val nextZoom = (zoom * factor).coerceIn(GEO_MIN_ZOOM, GEO_MAX_ZOOM)
+                    if (nextZoom != zoom) {
+                        val oldScale = density * zoom
+                        val newScale = density * nextZoom
+                        val worldX = wx / oldScale - panX
+                        val worldY = wy / oldScale - panY
+                        panX = wx / newScale - worldX
+                        panY = wy / newScale - worldY
+                        onZoomChange(nextZoom)
+                    }
+                },
             ),
     ) {
+        val scale = density * zoom
         Canvas(Modifier.fillMaxSize()) {
-            drawNodeGrid(panX * density, panY * density, GRID_STEP_DP * density, colors.border.copy(alpha = 0.35f))
-            val strokePx = WIRE_STROKE_DP * density
+            drawNodeGrid(panX * scale, panY * scale, GRID_STEP_DP * scale, colors.border.copy(alpha = 0.35f))
+            val strokePx = WIRE_STROKE_DP * scale
             for (node in graph.nodes) {
                 node.in0?.let { srcId ->
                     graph.nodeById(srcId)?.let { src ->
-                        val p0 = toScreen(outputSocketLocalPos(src), panX, panY, density)
-                        val p1 = toScreen(inputSocketLocalPos(node, 0), panX, panY, density)
+                        val p0 = toScreen(outputSocketLocalPos(src), panX, panY, scale)
+                        val p1 = toScreen(inputSocketLocalPos(node, 0), panX, panY, scale)
                         drawBezierWire(p0, p1, socketColor(src.kind.output), strokePx)
                     }
                 }
                 node.in1?.let { srcId ->
                     graph.nodeById(srcId)?.let { src ->
-                        val p0 = toScreen(outputSocketLocalPos(src), panX, panY, density)
-                        val p1 = toScreen(inputSocketLocalPos(node, 1), panX, panY, density)
+                        val p0 = toScreen(outputSocketLocalPos(src), panX, panY, scale)
+                        val p1 = toScreen(inputSocketLocalPos(node, 1), panX, panY, scale)
                         drawBezierWire(p0, p1, socketColor(src.kind.output), strokePx)
                     }
                 }
             }
             graph.outputNodeId?.let { outId ->
                 graph.nodeById(outId)?.let { src ->
-                    val p0 = toScreen(outputSocketLocalPos(src), panX, panY, density)
-                    val p1 = toScreen(groupOutputSocketLocalPos(graph), panX, panY, density)
+                    val p0 = toScreen(outputSocketLocalPos(src), panX, panY, scale)
+                    val p1 = toScreen(groupOutputSocketLocalPos(graph), panX, panY, scale)
                     drawBezierWire(p0, p1, COLOR_SOCK_MESH, strokePx)
+                }
+            }
+            pendingSourceId?.let { srcId ->
+                val cursor = hoverScreen
+                val src = graph.nodeById(srcId)
+                if (cursor != null && src != null) {
+                    val p0 = toScreen(outputSocketLocalPos(src), panX, panY, scale)
+                    drawBezierWire(p0, cursor, socketColor(src.kind.output).copy(alpha = RUBBER_WIRE_ALPHA), strokePx, dashed = true)
                 }
             }
         }
@@ -162,6 +197,7 @@ internal fun GeoNodesCanvas(doc: SceneEditorDocument, modifier: Modifier = Modif
                 panX = panX,
                 panY = panY,
                 density = density,
+                zoom = zoom,
                 onStartWire = { pendingSourceId = if (pendingSourceId == node.id) null else node.id },
                 onClickInput = { slot ->
                     val src = pendingSourceId
@@ -181,6 +217,7 @@ internal fun GeoNodesCanvas(doc: SceneEditorDocument, modifier: Modifier = Modif
             panX = panX,
             panY = panY,
             density = density,
+            zoom = zoom,
             pendingSourceId = pendingSourceId,
             onWireToOutput = { srcId ->
                 doc.setGeoOutputNode(srcId)
@@ -199,6 +236,7 @@ private fun GeoNodeCard(
     panX: Float,
     panY: Float,
     density: Float,
+    zoom: Float,
     onStartWire: () -> Unit,
     onClickInput: (Int) -> Unit,
 ) {
@@ -218,9 +256,14 @@ private fun GeoNodeCard(
         modifier = Modifier
             .offset {
                 IntOffset(
-                    ((node.x + panX) * density).roundToInt(),
-                    ((node.y + panY) * density).roundToInt(),
+                    ((node.x + panX) * density * zoom).roundToInt(),
+                    ((node.y + panY) * density * zoom).roundToInt(),
                 )
+            }
+            .graphicsLayer {
+                scaleX = zoom
+                scaleY = zoom
+                transformOrigin = TransformOrigin(0f, 0f)
             }
             .width(NODE_WIDTH_DP.dp)
             .clip(shape)
@@ -312,6 +355,7 @@ private fun GroupOutputCard(
     panX: Float,
     panY: Float,
     density: Float,
+    zoom: Float,
     pendingSourceId: Int?,
     onWireToOutput: (Int) -> Unit,
 ) {
@@ -326,9 +370,14 @@ private fun GroupOutputCard(
         modifier = Modifier
             .offset {
                 IntOffset(
-                    ((graph.outputX + panX) * density).roundToInt(),
-                    ((graph.outputY + panY) * density).roundToInt(),
+                    ((graph.outputX + panX) * density * zoom).roundToInt(),
+                    ((graph.outputY + panY) * density * zoom).roundToInt(),
                 )
+            }
+            .graphicsLayer {
+                scaleX = zoom
+                scaleY = zoom
+                transformOrigin = TransformOrigin(0f, 0f)
             }
             .width(NODE_WIDTH_DP.dp)
             .clip(shape)
@@ -420,8 +469,8 @@ private fun outputLabel(type: GeoSocketType): String = when (type) {
     GeoSocketType.Any -> Ditto3dStrings.geoSockGeometry()
 }
 
-private fun toScreen(local: Offset, panX: Float, panY: Float, density: Float): Offset =
-    Offset((local.x + panX) * density, (local.y + panY) * density)
+private fun toScreen(local: Offset, panX: Float, panY: Float, scale: Float): Offset =
+    Offset((local.x + panX) * scale, (local.y + panY) * scale)
 
 private fun DrawScope.drawNodeGrid(offsetX: Float, offsetY: Float, step: Float, color: Color) {
     val sx = ((offsetX % step) + step) % step
@@ -438,11 +487,12 @@ private fun DrawScope.drawNodeGrid(offsetX: Float, offsetY: Float, step: Float, 
     }
 }
 
-private fun DrawScope.drawBezierWire(start: Offset, end: Offset, color: Color, strokePx: Float) {
+private fun DrawScope.drawBezierWire(start: Offset, end: Offset, color: Color, strokePx: Float, dashed: Boolean = false) {
     val dx = (abs(end.x - start.x) * WIRE_CURVE_TENSION).coerceAtLeast(MIN_WIRE_CURVE_PX)
     val path = Path().apply {
         moveTo(start.x, start.y)
         cubicTo(start.x + dx, start.y, end.x - dx, end.y, end.x, end.y)
     }
-    drawPath(path, color = color, style = Stroke(width = strokePx, cap = StrokeCap.Round))
+    val effect = if (dashed) PathEffect.dashPathEffect(floatArrayOf(DASH_ON_PX, DASH_OFF_PX)) else null
+    drawPath(path, color = color, style = Stroke(width = strokePx, cap = StrokeCap.Round, pathEffect = effect))
 }

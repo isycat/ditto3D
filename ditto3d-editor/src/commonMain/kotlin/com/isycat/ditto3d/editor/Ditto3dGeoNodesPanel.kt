@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -24,6 +25,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.isycat.ditto3d.i18n.Ditto3dStrings
 import com.isycat.ditto3d.viewport.ActionBarPopupMenu
+import com.isycat.ditto3d.viewport.DittoDropdown
 import com.isycat.ditto3d.viewport.DittoPillSegmented
 import com.isycat.ditto3d.viewport.DittoSliderField
 import com.isycat.ditto3d.viewport.HintedScrollColumn
@@ -66,6 +68,7 @@ private const val MIN_REMESH = 0.03f
 private const val MAX_REMESH = 0.6f
 private const val MIN_SCALE = 0.1f
 private val BOOL_OPTIONS = listOf(0, 1, 2)
+private const val ZOOM_PCT_SCALE = 100f
 
 @Composable
 internal fun GeoNodesWorkspace(doc: SceneEditorDocument, leftClearance: Dp, modifier: Modifier = Modifier) {
@@ -73,6 +76,7 @@ internal fun GeoNodesWorkspace(doc: SceneEditorDocument, leftClearance: Dp, modi
     val graph = doc.geoGraphState
     var presetMenuOpen by remember { mutableStateOf(false) }
     var addMenuOpen by remember { mutableStateOf(false) }
+    var zoom by remember { mutableFloatStateOf(1f) }
 
     Column(
         modifier = modifier
@@ -118,6 +122,7 @@ internal fun GeoNodesWorkspace(doc: SceneEditorDocument, leftClearance: Dp, modi
                 doc.geoGraphState = doc.geoGraphState.autoLayout()
                 doc.geoGraphDirty = true
             }
+            Button("${(zoom * ZOOM_PCT_SCALE).toInt()}%") { zoom = 1f }
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                 Checkbox(graph.autoEvaluate, onChange = { on ->
                     doc.geoGraphState = doc.geoGraphState.copy(autoEvaluate = on)
@@ -130,7 +135,7 @@ internal fun GeoNodesWorkspace(doc: SceneEditorDocument, leftClearance: Dp, modi
         }
 
         Box(Modifier.fillMaxWidth().weight(1f)) {
-            GeoNodesCanvas(doc, Modifier.fillMaxSize())
+            GeoNodesCanvas(doc, zoom = zoom, onZoomChange = { zoom = it }, modifier = Modifier.fillMaxSize())
         }
 
         GeoSelectedNodeInspector(doc, graph)
@@ -178,6 +183,21 @@ private fun GeoNodeParamBody(doc: SceneEditorDocument, node: GeoNodeItem) {
 private fun GeoPrimitiveParams(doc: SceneEditorDocument, node: GeoNodeItem) {
     val p = node.params
     when (node.kind) {
+        GeoNodeKind.SceneObject -> {
+            val meshOptions = listOf(0L) + doc.state.order.mapNotNull { doc.state.objectById(it) }
+                .filter { it.isMesh && it.id != doc.geoGraphState.targetMeshId }
+                .map { it.id }
+            val currentId = decodeSceneMeshIdParams(node.params).takeIf { it in meshOptions } ?: 0L
+            TippedFieldRow(Ditto3dStrings.geoParamSourceMesh(), Ditto3dStrings.geoParamSourceMesh()) {
+                DittoDropdown(
+                    selected = currentId,
+                    options = meshOptions,
+                    label = { id -> if (id == 0L) Ditto3dStrings.geoSourceNone() else doc.state.objectById(id)?.name ?: "#$id" },
+                    onSelect = { id -> doc.setGeoSceneSourceMesh(node.id, id) },
+                    modifier = Modifier.weight(1f),
+                )
+            }
+        }
         GeoNodeKind.Cube -> GeoFloatRow(doc, node, 0, Ditto3dStrings.geoParamSize(), MIN_PRIM_R..MAX_SIZE, 2)
         GeoNodeKind.Icosphere -> {
             GeoFloatRow(doc, node, 0, Ditto3dStrings.geoParamRadius(), MIN_PRIM_R..MAX_SIZE, 2)

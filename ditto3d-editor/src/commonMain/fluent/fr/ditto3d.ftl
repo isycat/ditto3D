@@ -1013,3 +1013,7 @@ shapekeys-reset-basis = Rétablir base
 shapekeys-empty-hint = Définissez la base, déformez le maillage puis capturez des clés.
 shapekeys-mute-tip = Masquer ou afficher cette clé de forme
 shapekeys-remove-tip = Supprimer la clé de forme
+geo-node-scene-object = Maillage de scène
+geo-param-source-mesh = Maillage source
+geo-source-none = Aucun
+geo-zoom-reset = Réinitialiser le zoom du graphe à 100 %

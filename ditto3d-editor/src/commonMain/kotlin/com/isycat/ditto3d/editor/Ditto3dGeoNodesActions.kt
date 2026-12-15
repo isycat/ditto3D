@@ -20,13 +20,32 @@ internal fun SceneEditorDocument.addGeoNode(kind: GeoNodeKind) {
     val id = cur.nextNodeId
     val x = LAYOUT_MARGIN_X + ((cur.nodes.size % ADD_WRAP_COLS) * ADD_OFFSET_STEP)
     val y = LAYOUT_MARGIN_Y + LAYOUT_ROW_STEP + ((cur.nodes.size / ADD_WRAP_COLS) * ADD_OFFSET_STEP)
+    val initialParams = if (kind == GeoNodeKind.SceneObject) {
+        val defaultSrc = state.activeObject()?.takeIf { it.isMesh && it.id != cur.targetMeshId }?.id
+            ?: state.order.mapNotNull { state.objectById(it) }.firstOrNull { it.isMesh && it.id != cur.targetMeshId }?.id
+            ?: 0L
+        encodeSceneMeshIdParams(defaultSrc)
+    } else {
+        kind.defaultParams()
+    }
     setGeoGraph(
         cur.copy(
-            nodes = cur.nodes + GeoNodeItem(id = id, kind = kind, x = x, y = y),
+            nodes = cur.nodes + GeoNodeItem(id = id, kind = kind, x = x, y = y, params = initialParams),
             selectedNodeId = id,
             nextNodeId = id + 1,
         ),
     )
+}
+
+internal fun SceneEditorDocument.setGeoSceneSourceMesh(nodeId: Int, meshId: Long) {
+    val cur = geoGraphState
+    val encoded = encodeSceneMeshIdParams(meshId)
+    setGeoGraph(
+        cur.copy(
+            nodes = cur.nodes.map { n -> if (n.id == nodeId) n.copy(params = encoded) else n },
+        ),
+    )
+    if (geoGraphState.autoEvaluate && meshId > 0L) evaluateGeoNodesGraph(spawnNew = false)
 }
 
 internal fun SceneEditorDocument.removeGeoNode(nodeId: Int) {

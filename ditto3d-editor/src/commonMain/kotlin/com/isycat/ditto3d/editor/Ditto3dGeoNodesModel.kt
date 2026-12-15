@@ -26,6 +26,7 @@ internal enum class GeoNodeKind(
     val input1: GeoSocketType?,
     val output: GeoSocketType,
 ) {
+    SceneObject(GEO_SCENE_OBJECT, GeoNodeCategory.Primitives, null, null, GeoSocketType.Mesh),
     Cube(GEO_CUBE, GeoNodeCategory.Primitives, null, null, GeoSocketType.Mesh),
     Icosphere(GEO_ICOSPHERE, GeoNodeCategory.Primitives, null, null, GeoSocketType.Mesh),
     UvSphere(GEO_UV_SPHERE, GeoNodeCategory.Primitives, null, null, GeoSocketType.Mesh),
@@ -53,6 +54,7 @@ internal enum class GeoNodeKind(
 }
 
 internal fun GeoNodeKind.localizedLabel(): String = when (this) {
+    GeoNodeKind.SceneObject -> Ditto3dStrings.geoNodeSceneObject()
     GeoNodeKind.Cube -> Ditto3dStrings.geoNodeCube()
     GeoNodeKind.Icosphere -> Ditto3dStrings.geoNodeIcosphere()
     GeoNodeKind.UvSphere -> Ditto3dStrings.geoNodeUvsphere()
@@ -87,6 +89,7 @@ internal fun GeoNodeKind.inputLabel(slot: Int): String = when (this) {
 }
 
 internal fun GeoNodeKind.defaultParams(): List<Float> = when (this) {
+    GeoNodeKind.SceneObject -> padGeoParams()
     GeoNodeKind.Cube -> padGeoParams(DEFAULT_CUBE_SIZE)
     GeoNodeKind.Icosphere -> padGeoParams(DEFAULT_SPHERE_R, DEFAULT_ICO_SUBDIV)
     GeoNodeKind.UvSphere -> padGeoParams(DEFAULT_SPHERE_R, DEFAULT_SEGS, DEFAULT_RINGS)
@@ -113,6 +116,21 @@ internal fun GeoNodeKind.defaultParams(): List<Float> = when (this) {
 }
 
 internal fun padGeoParams(vararg values: Float): List<Float> = List(GEO_PARAM_STRIDE) { i -> values.getOrElse(i) { 0f } }
+
+internal fun encodeSceneMeshIdParams(meshId: Long): List<Float> {
+    val safe = meshId.coerceAtLeast(0L)
+    val lo = (safe and ID_LANE_MASK).toFloat()
+    val mid = ((safe ushr ID_LANE_SHIFT_1) and ID_LANE_MASK).toFloat()
+    val hi = ((safe ushr ID_LANE_SHIFT_2) and ID_LANE_MASK).toFloat()
+    return padGeoParams(lo, mid, hi)
+}
+
+internal fun decodeSceneMeshIdParams(params: List<Float>): Long {
+    val lo = params.getOrElse(0) { 0f }.toLong().coerceAtLeast(0L) and ID_LANE_MASK
+    val mid = params.getOrElse(1) { 0f }.toLong().coerceAtLeast(0L) and ID_LANE_MASK
+    val hi = params.getOrElse(2) { 0f }.toLong().coerceAtLeast(0L) and ID_LANE_MASK
+    return lo or (mid shl ID_LANE_SHIFT_1) or (hi shl ID_LANE_SHIFT_2)
+}
 
 internal data class GeoNodeItem(
     val id: Int,
@@ -350,6 +368,10 @@ internal data class GeoNodesGraphState(
 
 internal const val GEO_PARAM_STRIDE = 9
 
+private const val GEO_SCENE_OBJECT = 29
+private const val ID_LANE_MASK = 0xFFFFL
+private const val ID_LANE_SHIFT_1 = 16
+private const val ID_LANE_SHIFT_2 = 32
 private const val GEO_CUBE = 0
 private const val GEO_ICOSPHERE = 1
 private const val GEO_UV_SPHERE = 2

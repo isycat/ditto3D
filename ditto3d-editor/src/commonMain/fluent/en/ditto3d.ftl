@@ -1016,3 +1016,7 @@ shapekeys-reset-basis = Reset Basis
 shapekeys-empty-hint = Set Basis, deform or sculpt the mesh, then capture blend keys.
 shapekeys-mute-tip = Mute or unmute this shape key
 shapekeys-remove-tip = Remove shape key
+geo-node-scene-object = Scene Mesh
+geo-param-source-mesh = Source Mesh
+geo-source-none = None
+geo-zoom-reset = Reset node graph zoom to 100%

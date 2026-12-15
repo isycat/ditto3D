@@ -292,47 +292,65 @@ fun Modifier.viewportPointerSteps(
  * Gateway modifier for interactive 2D canvases (Pen & Tablet curve editor, live stylus test pad,
  * and HSV color picker) so all pointer input stays inside `PointerSteps.kt` (`PointerInputRuleTest`).
  */
-fun Modifier.canvasPointerDrag(onPress: (PenSample) -> Unit = {}, onDrag: (PenSample) -> Unit = {}, onRelease: () -> Unit = {}): Modifier =
-    composed {
-        val curPress by rememberUpdatedState(onPress)
-        val curDrag by rememberUpdatedState(onDrag)
-        val curRelease by rememberUpdatedState(onRelease)
-        pointerInput(Unit) {
-            var active = false
-            awaitPointerEventScope {
-                while (true) {
-                    val ev = awaitPointerEvent()
-                    val ch = ev.changes.firstOrNull() ?: continue
-                    val st = readStylus(ch)
-                    val sec = ev.buttons.isSecondaryPressed
-                    val sample = PenSample(ch.position.x, ch.position.y, st.pressure, st.isStylus, st.isEraser, active, sec)
-                    when (ev.type) {
-                        PointerEventType.Press -> {
-                            ch.consume()
-                            active = true
-                            curPress(sample.copy(pressed = true))
-                        }
-                        PointerEventType.Move -> when {
-                            active && !ch.pressed -> {
-                                active = false
-                                curRelease()
-                            }
-                            active -> {
-                                ch.consume()
-                                curDrag(sample.copy(pressed = true))
-                            }
-                        }
-                        PointerEventType.Release -> if (active) {
-                            ch.consume()
+fun Modifier.canvasPointerDrag(
+    onPress: (PenSample) -> Unit = {},
+    onDrag: (PenSample) -> Unit = {},
+    onRelease: () -> Unit = {},
+    onHover: ((Float, Float) -> Unit)? = null,
+    onWheel: ((x: Float, y: Float, notches: Float) -> Unit)? = null,
+): Modifier = composed {
+    val curPress by rememberUpdatedState(onPress)
+    val curDrag by rememberUpdatedState(onDrag)
+    val curRelease by rememberUpdatedState(onRelease)
+    val curHover by rememberUpdatedState(onHover)
+    val curWheel by rememberUpdatedState(onWheel)
+    pointerInput(Unit) {
+        var active = false
+        awaitPointerEventScope {
+            while (true) {
+                val ev = awaitPointerEvent()
+                val ch = ev.changes.firstOrNull() ?: continue
+                val st = readStylus(ch)
+                val sec = ev.buttons.isSecondaryPressed
+                val sample = PenSample(ch.position.x, ch.position.y, st.pressure, st.isStylus, st.isEraser, active, sec)
+                when (ev.type) {
+                    PointerEventType.Press -> {
+                        ch.consume()
+                        active = true
+                        curPress(sample.copy(pressed = true))
+                    }
+                    PointerEventType.Move -> when {
+                        active && !ch.pressed -> {
                             active = false
                             curRelease()
                         }
-                        else -> Unit
+                        active -> {
+                            ch.consume()
+                            curDrag(sample.copy(pressed = true))
+                        }
+                        else -> curHover?.invoke(ch.position.x, ch.position.y)
                     }
+                    PointerEventType.Release -> if (active) {
+                        ch.consume()
+                        active = false
+                        curRelease()
+                    }
+                    PointerEventType.Scroll -> {
+                        val wheelHandler = curWheel
+                        if (wheelHandler != null) {
+                            val notches = ev.wheelNotches().y
+                            if (notches != 0f) {
+                                ch.consume()
+                                wheelHandler(ch.position.x, ch.position.y, notches)
+                            }
+                        }
+                    }
+                    else -> Unit
                 }
             }
         }
     }
+}
 
 /**
  * Single secondary-click (right-click) modifier routed through the pointer input gateway so UI rows
