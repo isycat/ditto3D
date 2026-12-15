@@ -32,7 +32,10 @@ import com.isycat.ditto3d.kernel.GpuPaletteFrame
 import com.isycat.ditto3d.kernel.GpuRenderFlags
 import com.isycat.ditto3d.kernel.GpuTextureRect
 import com.isycat.ditto3d.kernel.NativeGpuContext
+import com.isycat.ditto3d.kernel.NativePixelTarget
+import kotlinx.cinterop.COpaque
 import kotlinx.cinterop.CPointer
+import kotlinx.cinterop.interpretCPointer
 import org.jetbrains.skia.Bitmap
 import org.jetbrains.skia.ColorAlphaType
 import org.jetbrains.skia.ColorType
@@ -92,11 +95,10 @@ data class NativeViewportRenderRequest(
 class NativeViewportBridge :
     ViewportPresentation,
     AutoCloseable {
-    private class RingSlot(val bitmap: Bitmap, val composeBitmap: ImageBitmap)
+    private class RingSlot(val bitmap: Bitmap, val composeBitmap: ImageBitmap, val target: NativePixelTarget)
 
     private var gpu: NativeGpuContext? = null
     private var gpuInitialized: Boolean = false
-    private var pixelBuffer: ByteArray = ByteArray(0)
     private val ring = arrayOfNulls<RingSlot>(RING_SIZE)
     private var ringWidth: Int = 0
     private var ringHeight: Int = 0
@@ -138,10 +140,8 @@ class NativeViewportBridge :
         val w = request.width.coerceAtLeast(1)
         val h = request.height.coerceAtLeast(1)
         val neededBytes = w * h * BYTES_PER_PIXEL
-        if (pixelBuffer.size < neededBytes) {
-            pixelBuffer = ByteArray(neededBytes)
-        }
         ensureRing(w, h)
+        val slot = requireNotNull(ring[ringCursor])
 
         val showOutline = !request.sceneOverlays.inSubEdit && request.style.shading != ShadingMode.Wireframe
         resources.beginFrame()
@@ -169,14 +169,11 @@ class NativeViewportBridge :
         val spec = buildFrameSpec(request, w, h)
         val overlays = request.explicitOverlays ?: NativeOverlayBatch.build(scene, request, overlayCache)
         val renderStart = TimeSource.Monotonic.markNow()
-        val written = ctx.renderFrame(scene, spec, draws, overlays, pixelBuffer)
+        val written = ctx.renderFrameToTarget(scene, spec, draws, overlays, slot.target)
         if (written < neededBytes) return null
         val gpuMs = renderStart.elapsedNow().toDouble(DurationUnit.MILLISECONDS)
 
-        val slot = requireNotNull(ring[ringCursor])
         ringCursor = (ringCursor + 1) % RING_SIZE
-        val info = ImageInfo(w, h, ColorType.BGRA_8888, ColorAlphaType.OPAQUE)
-        slot.bitmap.installPixels(info, pixelBuffer, w * BYTES_PER_PIXEL)
         slot.bitmap.notifyPixelsChanged()
         currentBitmap = slot.composeBitmap
         recordFrameTiming(ctx.backendName, gpuMs)
@@ -206,11 +203,19 @@ class NativeViewportBridge :
     private fun ensureRing(w: Int, h: Int) {
         if (ringWidth == w && ringHeight == h && ring[0] != null) return
         closeRing()
+        val byteLen = w * h * BYTES_PER_PIXEL
         val info = ImageInfo(w, h, ColorType.BGRA_8888, ColorAlphaType.OPAQUE)
         for (i in 0 until RING_SIZE) {
             val bmp = Bitmap()
             bmp.allocPixels(info)
-            ring[i] = RingSlot(bmp, bmp.asComposeImageBitmap())
+            val pixmap = bmp.peekPixels() ?: error("Skia Bitmap peekPixels returned null for ${w}x$h")
+            check(pixmap.rowBytes == w * BYTES_PER_PIXEL) {
+                "Unexpected Skia rowBytes ${pixmap.rowBytes} for ${w}x$h BGRA_8888"
+            }
+            val ptr = interpretCPointer<COpaque>(pixmap.addr)
+                ?: error("Skia Bitmap pixmap addr is null for ${w}x$h")
+            pixmap.close()
+            ring[i] = RingSlot(bmp, bmp.asComposeImageBitmap(), NativePixelTarget(ptr, byteLen))
         }
         ringWidth = w
         ringHeight = h

@@ -17,9 +17,11 @@ import com.isycat.ditto3d.kernel.cinterop.dm_gpu_render_frame
 import com.isycat.ditto3d.kernel.cinterop.dm_gpu_sync_mesh
 import com.isycat.ditto3d.kernel.cinterop.dm_gpu_upload_texture_bgra
 import com.isycat.ditto3d.kernel.cinterop.dm_gpu_upload_texture_rect_bgra
+import kotlinx.cinterop.COpaquePointer
 import kotlinx.cinterop.CPointer
 import kotlinx.cinterop.MemScope
 import kotlinx.cinterop.Pinned
+import kotlinx.cinterop.UByteVar
 import kotlinx.cinterop.addressOf
 import kotlinx.cinterop.alloc
 import kotlinx.cinterop.allocArray
@@ -30,6 +32,9 @@ import kotlinx.cinterop.ptr
 import kotlinx.cinterop.reinterpret
 import kotlinx.cinterop.set
 import kotlinx.cinterop.usePinned
+
+/** Direct off-heap BGRA8 destination buffer (e.g. a Skia `Bitmap` ring slot) for zero-copy GPU readback. */
+class NativePixelTarget(val pointer: COpaquePointer, val capacityBytes: Int)
 
 /**
  * Direct Kotlin/Native wrapper over `dittomesh-gpu` (`dm_gpu_*`):
@@ -100,7 +105,22 @@ class NativeGpuContext private constructor(private var handle: CPointer<DmGpuCon
         overlays: GpuOverlayVerts,
         outBgra: ByteArray,
     ): Int {
+        if (handle == null || outBgra.isEmpty()) return -1
+        return outBgra.usePinned { outPinned ->
+            renderFrameToTarget(scene, spec, draws, overlays, NativePixelTarget(outPinned.addressOf(0), outBgra.size))
+        }
+    }
+
+    /** Zero-copy GPU frame readback straight into [target]'s native pixel memory (no intermediate ByteArray). */
+    fun renderFrameToTarget(
+        scene: CPointer<DmScene>,
+        spec: GpuFrameSpec,
+        draws: List<GpuMeshDrawSpec>,
+        overlays: GpuOverlayVerts,
+        target: NativePixelTarget,
+    ): Int {
         val h = handle ?: return -1
+        if (target.capacityBytes <= 0) return -1
         return memScoped {
             val frameDesc = alloc<DmGpuFrameDesc>()
             fillFrameDesc(frameDesc, spec)
@@ -109,18 +129,16 @@ class NativeGpuContext private constructor(private var handle: CPointer<DmGpuCon
             val pins = mutableListOf<Pinned<FloatArray>>()
             try {
                 fillOverlayDesc(ovDesc, overlays, pins)
-                outBgra.usePinned { outPinned ->
-                    dm_gpu_render_frame(
-                        h,
-                        scene,
-                        frameDesc.ptr,
-                        drawArr,
-                        draws.size.toUInt(),
-                        ovDesc.ptr,
-                        outPinned.addressOf(0).reinterpret(),
-                        outBgra.size.toUInt(),
-                    )
-                }
+                dm_gpu_render_frame(
+                    h,
+                    scene,
+                    frameDesc.ptr,
+                    drawArr,
+                    draws.size.toUInt(),
+                    ovDesc.ptr,
+                    target.pointer.reinterpret<UByteVar>(),
+                    target.capacityBytes.toUInt(),
+                )
             } finally {
                 pins.forEach { it.unpin() }
             }

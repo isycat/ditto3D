@@ -8,6 +8,10 @@ import com.isycat.ditto3d.kernel.cinterop.dm_mesh_create_quad_sphere
 import com.isycat.ditto3d.kernel.cinterop.dm_scene_create
 import com.isycat.ditto3d.kernel.cinterop.dm_scene_destroy
 import com.isycat.ditto3d.kernel.cinterop.dm_scene_mesh_count
+import kotlinx.cinterop.UByteVar
+import kotlinx.cinterop.allocArray
+import kotlinx.cinterop.get
+import kotlinx.cinterop.memScoped
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
@@ -94,6 +98,21 @@ class NativeKernelCinteropTest {
             val r = out[centerOff + 2].toInt() and 0xFF
             val luma = (r + g + b) / 3
             assertTrue(luma > 60, "Center cube pixel must be shaded above dark backdrop (luma=$luma)")
+
+            memScoped {
+                val directBuf = allocArray<UByteVar>(out.size)
+                val directWritten = gpu.renderFrameToTarget(
+                    scene = scene,
+                    spec = spec,
+                    draws = listOf(GpuMeshDrawSpec(meshId = cubeId, selected = true)),
+                    overlays = GpuOverlayVerts(),
+                    target = NativePixelTarget(directBuf, out.size),
+                )
+                assertEquals(out.size, directWritten)
+                for (i in out.indices) {
+                    assertEquals(out[i], directBuf[i].toByte(), "Zero-copy target byte $i must match ByteArray readback")
+                }
+            }
         } finally {
             dm_scene_destroy(scene)
             gpu.close()
