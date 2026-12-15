@@ -16,10 +16,12 @@ import com.isycat.ditto3d.core.MacroMode
 import com.isycat.ditto3d.core.MeasuredFeature
 import com.isycat.ditto3d.core.MeasurementResult
 import com.isycat.ditto3d.core.ModelToolMode
+import com.isycat.ditto3d.core.MultiresInfo
 import com.isycat.ditto3d.core.OrbitCamera
 import com.isycat.ditto3d.core.SceneDocumentState
 import com.isycat.ditto3d.core.SceneFileReader
 import com.isycat.ditto3d.core.ScenePrimitives
+import com.isycat.ditto3d.core.ShapeKeyInfo
 import com.isycat.ditto3d.core.Texture2dViewMode
 import com.isycat.ditto3d.core.Vec3
 import com.isycat.ditto3d.i18n.Ditto3dStrings
@@ -117,6 +119,8 @@ abstract class SceneEditorDocument internal constructor(
     internal var nextModifierUid = 1L
     internal var geoGraphState by mutableStateOf(GeoNodesGraphState.preset("noise"))
     internal var geoGraphDirty by mutableStateOf(false)
+    internal var activeMultiresInfo by mutableStateOf(MultiresInfo())
+    internal var activeShapeKeys by mutableStateOf<List<ShapeKeyInfo>>(emptyList())
 
     internal abstract val viewportPresentation: ViewportPresentation?
     internal abstract val primitives: ScenePrimitives

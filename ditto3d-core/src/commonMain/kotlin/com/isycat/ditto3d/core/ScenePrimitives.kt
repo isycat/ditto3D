@@ -17,6 +17,8 @@ interface ScenePrimitives :
     suspend fun evaluateGeoGraph(targetMeshId: Long, graph: GeoGraphBytecode): Long = 0L
     val uv: SceneUvOperations
     val meshTools: SceneMeshTools
+    val multires: SceneMultiresOperations get() = NoOpMultiresOperations
+    val shapeKeys: SceneShapeKeyOperations get() = NoOpShapeKeyOperations
     suspend fun ingestCadTessellation(
         bodyId: Long,
         positions: FloatArray,

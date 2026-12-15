@@ -278,6 +278,56 @@ function execute(k, op, bytes) {
                 new Float32Array(k.memory.buffer, ptr, bytes.rgba.length).set(bytes.rgba);
                 return Boolean(k.dm_mesh_set_vertex_colors(scene, bytes.id, ptr, bytes.rgba.length / 4));
             });
+        case "multiresInfo": {
+            const id = BigInt(bytes[0]);
+            return [k.dm_multires_level_count(scene, id), k.dm_multires_active_level(scene, id)];
+        }
+        case "multiresOp": {
+            const id = BigInt(bytes[0]), op = bytes[1];
+            if (op === "add") return k.dm_multires_add_level(scene, id);
+            if (op === "switch") return k.dm_multires_switch_level(scene, id, Number(bytes[2]));
+            if (op === "conform") return k.dm_multires_conform_base(scene, id);
+            if (op === "apply") return k.dm_multires_apply_base(scene, id);
+            if (op === "rebuild") return k.dm_multires_rebuild_subdivisions(scene, id, Number(bytes[2]));
+            return 0;
+        }
+        case "sculptMeshFilter":
+            return k.dm_sculpt_mesh_filter(scene, BigInt(bytes[0]), Number(bytes[1]), Number(bytes[2]), Number(bytes[3]));
+        case "shapeKeysList": {
+            const id = BigInt(bytes[0]), count = k.dm_shapekey_count(scene, id), out = [];
+            if (count <= 0) return out;
+            return withAllocation(k, 272, ptr => {
+                const view = new DataView(k.memory.buffer), dec = new TextDecoder();
+                for (let i = 0; i < count; i++) {
+                    const nlen = k.dm_shapekey_get_info(scene, id, i, ptr, ptr + 4, ptr + 8, 256);
+                    if (nlen < 0) continue;
+                    const name = dec.decode(new Uint8Array(k.memory.buffer, ptr + 8, nlen));
+                    out.push(name, String(view.getFloat32(ptr, true)), String(view.getUint32(ptr + 4, true)));
+                }
+                return out;
+            });
+        }
+        case "shapeKeyOp": {
+            const id = BigInt(bytes[0]), op = bytes[1];
+            if (op === "captureBasis") return k.dm_shapekey_capture_basis(scene, id);
+            if (op === "resetBasis") return k.dm_shapekey_reset_to_basis(scene, id);
+            if (op === "add" || op === "bakeMix") {
+                const enc = new TextEncoder().encode(bytes[2] || "Key");
+                return withAllocation(k, Math.max(1, enc.length), ptr => {
+                    if (enc.length > 0) new Uint8Array(k.memory.buffer, ptr, enc.length).set(enc);
+                    return op === "add"
+                        ? k.dm_shapekey_add_from_current(scene, id, ptr, enc.length)
+                        : k.dm_shapekey_bake_mix(scene, id, ptr, enc.length);
+                });
+            }
+            if (op === "weight") {
+                const ok = k.dm_shapekey_set_weight(scene, id, Number(bytes[2]), Number(bytes[3]));
+                return ok ? k.dm_shapekey_evaluate(scene, id) : 0;
+            }
+            if (op === "mute") return k.dm_shapekey_set_muted(scene, id, Number(bytes[2]), Number(bytes[3]));
+            if (op === "remove") return k.dm_shapekey_remove(scene, id, Number(bytes[2]));
+            return 0;
+        }
         default:
             throw Error("Unknown scene command");
     }

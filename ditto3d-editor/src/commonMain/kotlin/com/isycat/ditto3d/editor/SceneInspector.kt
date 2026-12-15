@@ -156,6 +156,7 @@ internal fun MeshEditInspectorSections(doc: SceneEditorDocument) {
     }
     if (active.isMesh) {
         ObjectModifiersSection(doc, active.id)
+        ObjectShapeKeysSection(doc, active.id)
     }
 }
 

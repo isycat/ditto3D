@@ -289,6 +289,77 @@ class DittoMeshBlenderMenuNative internal constructor(private val linker: Linker
         "dm_multires_switch_level",
         FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.JAVA_LONG, ValueLayout.JAVA_INT),
     )
+    val dmMultiresLevelCount: MethodHandle = meshIntOp("dm_multires_level_count")
+    val dmMultiresActiveLevel: MethodHandle = meshIntOp("dm_multires_active_level")
+    val dmMultiresConformBase: MethodHandle = meshIntOp("dm_multires_conform_base")
+    val dmMultiresApplyBase: MethodHandle = meshIntOp("dm_multires_apply_base")
+    val dmMultiresRebuildSubdivisions: MethodHandle = downcall(
+        "dm_multires_rebuild_subdivisions",
+        FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.JAVA_LONG, ValueLayout.JAVA_INT),
+    )
+
+    // Shape Keys / Blendshapes
+    val dmShapekeyCaptureBasis: MethodHandle = meshIntOp("dm_shapekey_capture_basis")
+    val dmShapekeyResetToBasis: MethodHandle = meshIntOp("dm_shapekey_reset_to_basis")
+    val dmShapekeyCount: MethodHandle = meshIntOp("dm_shapekey_count")
+    val dmShapekeyAddFromCurrent: MethodHandle = downcall(
+        "dm_shapekey_add_from_current",
+        FunctionDescriptor.of(
+            ValueLayout.JAVA_INT,
+            ValueLayout.ADDRESS,
+            ValueLayout.JAVA_LONG,
+            ValueLayout.ADDRESS,
+            ValueLayout.JAVA_LONG,
+        ),
+    )
+    val dmShapekeySetWeight: MethodHandle = downcall(
+        "dm_shapekey_set_weight",
+        FunctionDescriptor.of(
+            ValueLayout.JAVA_INT,
+            ValueLayout.ADDRESS,
+            ValueLayout.JAVA_LONG,
+            ValueLayout.JAVA_INT,
+            ValueLayout.JAVA_FLOAT,
+        ),
+    )
+    val dmShapekeyEvaluate: MethodHandle = meshIntOp("dm_shapekey_evaluate")
+    val dmShapekeySetMuted: MethodHandle = downcall(
+        "dm_shapekey_set_muted",
+        FunctionDescriptor.of(
+            ValueLayout.JAVA_INT,
+            ValueLayout.ADDRESS,
+            ValueLayout.JAVA_LONG,
+            ValueLayout.JAVA_INT,
+            ValueLayout.JAVA_INT,
+        ),
+    )
+    val dmShapekeyRemove: MethodHandle = downcall(
+        "dm_shapekey_remove",
+        FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.JAVA_LONG, ValueLayout.JAVA_INT),
+    )
+    val dmShapekeyBakeMix: MethodHandle = downcall(
+        "dm_shapekey_bake_mix",
+        FunctionDescriptor.of(
+            ValueLayout.JAVA_INT,
+            ValueLayout.ADDRESS,
+            ValueLayout.JAVA_LONG,
+            ValueLayout.ADDRESS,
+            ValueLayout.JAVA_LONG,
+        ),
+    )
+    val dmShapekeyGetInfo: MethodHandle = downcall(
+        "dm_shapekey_get_info",
+        FunctionDescriptor.of(
+            ValueLayout.JAVA_INT,
+            ValueLayout.ADDRESS,
+            ValueLayout.JAVA_LONG,
+            ValueLayout.JAVA_INT,
+            ValueLayout.ADDRESS,
+            ValueLayout.ADDRESS,
+            ValueLayout.ADDRESS,
+            ValueLayout.JAVA_LONG,
+        ),
+    )
 
     // UV Extended
     val dmUvUnwrapLscm: MethodHandle = downcall(

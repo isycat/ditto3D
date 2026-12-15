@@ -117,6 +117,8 @@ class NativeSceneActor :
     SceneRaycaster {
     override val uv: SceneUvOperations = NativeSceneUvOperations(this)
     override val meshTools: SceneMeshTools = NativeSceneMeshTools(this)
+    override val multires: SceneMultiresOperations = NativeMultiresOperations(this)
+    override val shapeKeys: SceneShapeKeyOperations = NativeShapeKeyOperations(this)
 
     private val mutex = Mutex()
     private var scene: CPointer<DmScene>? = null

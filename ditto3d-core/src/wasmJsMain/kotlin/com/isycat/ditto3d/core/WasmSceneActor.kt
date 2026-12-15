@@ -47,6 +47,8 @@ class WasmSceneActor :
     MeshExporter,
     SceneRaycaster {
     override val uv: SceneUvOperations = WasmSceneUvOperations(this)
+    override val multires: SceneMultiresOperations = WasmMultiresOperations(this)
+    override val shapeKeys: SceneShapeKeyOperations = WasmShapeKeyOperations(this)
 
     internal val worker = WorkerScene()
     override val platformName = "WebAssembly"

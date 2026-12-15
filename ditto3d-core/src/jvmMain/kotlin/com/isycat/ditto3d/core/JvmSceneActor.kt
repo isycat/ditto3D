@@ -58,6 +58,8 @@ class JvmSceneActor(private val libraryPath: Path = DittoMeshLibrary.locate()) :
     MeshExporter,
     SceneRaycaster {
     override val uv: SceneUvOperations = JvmSceneUvOperations(this)
+    override val multires: SceneMultiresOperations = JvmMultiresOperations(this)
+    override val shapeKeys: SceneShapeKeyOperations = JvmShapeKeyOperations(this)
 
     private val executor = Executors.newSingleThreadExecutor { runnable ->
         Thread(runnable, "ditto3d-kernel").apply { isDaemon = true }
