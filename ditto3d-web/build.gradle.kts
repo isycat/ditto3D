@@ -1,6 +1,7 @@
 import io.gitlab.arturbosch.detekt.Detekt
 import org.gradle.kotlin.dsl.support.serviceOf
 import org.jetbrains.kotlin.gradle.ExperimentalWasmDsl
+import org.jetbrains.kotlin.gradle.targets.wasm.d8.D8EnvSpec
 
 plugins {
     alias(libs.plugins.kotlin.multiplatform)
@@ -63,6 +64,19 @@ val kernel = tasks.register<Exec>("buildKernel") {
     environment("CARGO_TARGET_DIR", kernelTarget.get().asFile)
     commandLine("cargo", "build", "--locked", "--release", "--target", "wasm32-unknown-unknown", "-p", "dittomesh-wasm")
 }
+
+// Exercise the real worker message handler and kernel alongside the Kotlin Wasm tests.
+@OptIn(ExperimentalWasmDsl::class)
+val workerD8 = the<D8EnvSpec>().executable
+val sceneWorkerTest = tasks.register<Exec>("sceneWorkerTest") {
+    dependsOn(kernel, "kotlinWasmD8Setup")
+    val script = project(":ditto3d-core").file("src/wasmJsTest/scripts/new-scene.mjs")
+    val binary = kernelTarget.map { it.file("wasm32-unknown-unknown/release/dittomesh_wasm.wasm") }
+    executable(workerD8.get())
+    args(script, "--", binary.get().asFile)
+}
+tasks.named("wasmJsD8Test") { dependsOn(sceneWorkerTest) }
+
 fun registerSite(siteName: String, variant: String) = tasks.register<Sync>(siteName) {
     group = "build"
     val compile = "wasmJs${variant.replaceFirstChar { it.uppercase() }}ExecutableCompileSync"

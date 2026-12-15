@@ -95,6 +95,11 @@ private fun FloatingModeTabsPill(state: SceneDocumentState, setToolMode: (ModelT
             selected = state.macroMode == MacroMode.Rig,
             onClick = { setMacroMode(MacroMode.Rig) },
         )
+        FlatModeTab(
+            label = Ditto3dStrings.macroNodes(),
+            selected = state.macroMode == MacroMode.Nodes,
+            onClick = { setMacroMode(MacroMode.Nodes) },
+        )
     }
 }
 

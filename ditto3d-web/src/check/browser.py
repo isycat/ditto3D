@@ -129,7 +129,7 @@ class Page:
         return self.evaluate("!!document.querySelector('canvas[style*=fixed]')")
 
 
-def check(page, url, work, mask_only=False, modifiers_only=False):
+def check(page, url, work, mask_only=False, modifiers_only=False, nodes_only=False):
     for domain in ("Page", "DOM", "Runtime", "Network"):
         page.call(domain + ".enable")
     page.call("Page.setInterceptFileChooserDialog", enabled=True)
@@ -155,6 +155,9 @@ def check(page, url, work, mask_only=False, modifiers_only=False):
     if modifiers_only:
         check_modifiers(page)
         return
+    if nodes_only:
+        check_nodes(page)
+        return
     sphere = page.center_pixels()
     for event in ("keyDown", "keyUp"):
         page.call("Input.dispatchKeyEvent", type=event, key="Delete", code="Delete", windowsVirtualKeyCode=46)
@@ -176,8 +179,36 @@ def check(page, url, work, mask_only=False, modifiers_only=False):
     check_paint(page, work)
 
 
+def check_nodes(page):
+    # Clear the startup sphere so it cannot hide changes to the generated surface.
+    for event in ("keyDown", "keyUp"):
+        page.call("Input.dispatchKeyEvent", type=event, key="Delete", code="Delete", windowsVirtualKeyCode=46)
+    until(lambda: page.meshes() == 0, "Delete did not clear the scene")
+    page.click(790, 67)
+    until(lambda: page.has_viewport() and page.center_clip()["x"] > 800, "Nodes did not split the viewport")
+    time.sleep(.5)
+
+    def preset(y):
+        page.click(269, 105)
+        time.sleep(.4)
+        page.click(319, y)
+        time.sleep(.5)
+
+    preset(146)  # Noise Asteroid
+    until(lambda: page.meshes() == 1, "Noise Asteroid did not generate a mesh")
+    asteroid = page.center_pixels()
+    page.click(371, 650)  # Along Normal
+    until(lambda: page.center_pixels() != asteroid, "Noise parameter did not update the mesh")
+    assert page.meshes() == 1, "Parameter change duplicated the output"
+    page.click(371, 650)
+    until(lambda: page.center_pixels() == asteroid, "Restoring the parameter changed the output")
+    preset(176)  # Helix Pipe
+    until(lambda: page.center_pixels() != asteroid, "Helix Pipe did not replace the asteroid")
+    assert page.meshes() == 1, "Preset change duplicated the output"
+
+
 def check_modifiers(page):
-    page.click(834, 68)  # Add
+    page.click(865, 68)  # Add
     time.sleep(.4)
     page.click(871, 105)  # Cube
     until(lambda: page.meshes() == 2, "Cube was not added")
@@ -201,7 +232,7 @@ def check_modifiers(page):
 
 
 def check_sculpt_mask(page):
-    page.click(617, 66)
+    page.click(587, 66)
     time.sleep(0.5)
     page.shortcut("m", modifiers=0)
     time.sleep(0.5)
@@ -296,7 +327,7 @@ def check_paint(page, work):
     page.shortcut("y")
     until(lambda: page.center_pixels() == painted, "Redo did not redraw the stroke")
     # Edit hides the brush outline, which otherwise remains at the end of the last stroke.
-    page.click(560, 66)
+    page.click(532, 66)
     time.sleep(0.5)
     surface = page.center_pixels()
     saved = save_scene(page, work, "painted")
@@ -306,25 +337,27 @@ def check_paint(page, work):
     dimensions = [int.from_bytes(data[i:i + 4], "little") for i in (header, header + 4)]
     assert dimensions == [1024, 1024], f"Unexpected browser paint dimensions {dimensions}"
     reopen_scene(page, saved)
-    page.click(560, 66)
+    page.click(532, 66)
     until(lambda: page.center_pixels() == surface, "Paint moved or disappeared on reopen")
     assert save_scene(page, work, "restored").read_bytes() == data, "Paint changed across saves"
     paint_mode()
     restored = page.center_pixels()
     stroke(30)
     until(lambda: page.center_pixels() != restored, "Restored paint could not be edited")
-    page.click(560, 66)
+    page.click(532, 66)
     until(lambda: page.center_pixels() != surface, "New stroke did not change surface")
     assert save_scene(page, work, "edited").read_bytes() != data, "New stroke was not saved"
-    page.click(724, 66)
+    page.click(694, 66)
     until(page.painted_uv_visible, "UV preview did not show the texture, paint stroke and UV cuts")
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--browser", required=True, type=Path)
-    parser.add_argument("--modifiers", action="store_true", help="Check live Subdivision on a cube")
-    parser.add_argument("--sculpt-mask", action="store_true", help="Check Sculpt Mask on the startup sphere")
+    modes = parser.add_mutually_exclusive_group()
+    modes.add_argument("--nodes", action="store_true", help="Check live Geometry Nodes presets and parameters")
+    modes.add_argument("--modifiers", action="store_true", help="Check live Subdivision on a cube")
+    modes.add_argument("--sculpt-mask", action="store_true", help="Check Sculpt Mask on the startup sphere")
     parser.add_argument("url")
     args = parser.parse_args()
     with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as temp:
@@ -343,10 +376,13 @@ def main():
                 tab = next(tab for tab in json.load(response) if tab["type"] == "page" and tab["url"] == "about:blank")
             socket = websocket.create_connection(tab["webSocketDebuggerUrl"], suppress_origin=True, timeout=30)
             try:
-                check(Page(socket), args.url, work, mask_only=args.sculpt_mask, modifiers_only=args.modifiers)
+                check(Page(socket), args.url, work, mask_only=args.sculpt_mask, modifiers_only=args.modifiers,
+                      nodes_only=args.nodes)
             finally:
                 socket.close()
-    if args.modifiers:
+    if args.nodes:
+        print("Geometry Nodes, Noise Asteroid, live parameter changes and Helix Pipe passed")
+    elif args.modifiers:
         print("Cube Subdivision, hide, show and remove passed")
     elif args.sculpt_mask:
         print("Sculpt Mask, bypass, halo, grow, shrink and erase passed")

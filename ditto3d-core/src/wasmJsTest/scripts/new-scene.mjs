@@ -44,4 +44,23 @@ for (const name of ["noise", "scatter", "helix"]) {
     const nodeId = BigInt(await send("primitive", {symbol: "nodes:" + name, parameters: []}));
     check((await send("summary", nodeId)).triangleCount > 0, name);
 }
-print("New Scene worker: quad sphere, placement, snapshot, raycast, UV, bones and skin passed.");
+// Match WasmSceneActor.evaluateGeoGraph's typed arrays and nine floats per node.
+function subdividedCube(targetId, levels) {
+    const params = new Float32Array(18);
+    params[0] = 2;
+    params[9] = levels;
+    return send("evalGeoGraph", {
+        targetId, kinds: new Int32Array([0, 22]), in0s: new Int32Array([-1, 0]),
+        in1s: new Int32Array([-1, -1]), params, outputIdx: 1,
+    });
+}
+const output = BigInt(await subdividedCube(0n, 1));
+check((await send("summary", output)).triangleCount === 48, "Geometry Nodes cube subdivision");
+check(BigInt(await subdividedCube(output, 2)) === output, "Graph evaluation replaced the mesh ID");
+check((await send("summary", output)).triangleCount === 192, "Graph parameter edit did not update topology");
+check((await send("snapshot", output)).indices.byteLength === 192 * 12, "Stale graph render snapshot");
+check((await send("shapeKeysList", [output])).length === 0, "Unexpected shape keys");
+const levels = await send("multiresInfo", [output]);
+await send("multiresOp", [output, "add"]);
+check((await send("multiresInfo", [output]))[0] > levels[0], "Multires level not added");
+print("New Scene worker: placement, snapshot, raycast, UV, rig, Geometry Nodes, shape keys and multires passed.");

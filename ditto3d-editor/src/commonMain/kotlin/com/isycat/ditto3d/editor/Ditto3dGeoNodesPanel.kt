@@ -5,6 +5,8 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
@@ -70,6 +72,7 @@ private const val MIN_SCALE = 0.1f
 private val BOOL_OPTIONS = listOf(0, 1, 2)
 private const val ZOOM_PCT_SCALE = 100f
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun GeoNodesWorkspace(doc: SceneEditorDocument, leftClearance: Dp, modifier: Modifier = Modifier) {
     val colors = LocalColors.current
@@ -85,9 +88,10 @@ internal fun GeoNodesWorkspace(doc: SceneEditorDocument, leftClearance: Dp, modi
             .padding(start = leftClearance, top = GEO_TOP_CLEARANCE, end = 8.dp, bottom = 8.dp),
         verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
-        Row(
+        FlowRow(
             modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+            itemVerticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(4.dp),
         ) {
             Box {
