@@ -27,6 +27,7 @@ class DittoScene(internal val native: DittoMeshNative) : AutoCloseable {
     val modifiers: DittoSceneModifiers = DittoSceneModifiers(this)
     val nodes: DittoSceneNodes = DittoSceneNodes(this)
     val studio: DittoSceneStudio = DittoSceneStudio(this)
+    val gpu: DittoSceneGpu = DittoSceneGpu(this)
 
     fun abiVersion(): Int = native.dmAbiVersion.invokeExact() as Int
 

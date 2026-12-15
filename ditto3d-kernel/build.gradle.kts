@@ -57,6 +57,16 @@ kotlin {
                 group = "build"
                 description = "Builds static libdittomesh.a for $rustTarget via Cargo."
                 workingDir = siblingDittomeshDir
+                if (target.konanTarget == KonanTarget.MINGW_X64) {
+                    val konanDeps = File(System.getProperty("user.home"), ".konan/dependencies")
+                    val mingwBin = konanDeps.listFiles()
+                        ?.firstOrNull { it.isDirectory && it.name.startsWith("msys2-mingw-w64-x86_64") }
+                        ?.resolve("bin")
+                    if (mingwBin != null && mingwBin.isDirectory) {
+                        val currentPath = System.getenv("PATH").orEmpty()
+                        environment("PATH", "${mingwBin.absolutePath}${File.pathSeparator}$currentPath")
+                    }
+                }
                 commandLine(
                     "cargo",
                     "rustc",
@@ -72,6 +82,8 @@ kotlin {
                 inputs.file(siblingDittomeshDir.resolve("Cargo.toml"))
                 inputs.dir(siblingDittomeshDir.resolve("crates/dittomesh-core/src"))
                 inputs.file(siblingDittomeshDir.resolve("crates/dittomesh-core/build.rs"))
+                inputs.dir(siblingDittomeshDir.resolve("crates/dittomesh-gpu/src"))
+                inputs.file(siblingDittomeshDir.resolve("crates/dittomesh-gpu/Cargo.toml"))
                 inputs.dir(siblingDittomeshDir.resolve("crates/dittomesh-ffi/src"))
                 inputs.dir(siblingDittomeshDir.resolve("zig"))
                 inputs.dir(siblingIncludeDir)

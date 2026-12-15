@@ -1,0 +1,294 @@
+@file:OptIn(kotlinx.cinterop.ExperimentalForeignApi::class)
+
+package com.isycat.ditto3d.viewport
+
+import androidx.compose.foundation.Canvas
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.toComposeImageBitmap
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
+import cnames.structs.DmScene
+import com.isycat.ditto3d.core.OrbitCamera
+import com.isycat.ditto3d.core.ShadingMode
+import com.isycat.ditto3d.core.Vec3
+import com.isycat.ditto3d.core.facing
+import com.isycat.ditto3d.kernel.GpuCameraBasis
+import com.isycat.ditto3d.kernel.GpuCameraFrame
+import com.isycat.ditto3d.kernel.GpuFrameSpec
+import com.isycat.ditto3d.kernel.GpuGridFrame
+import com.isycat.ditto3d.kernel.GpuMaterialSlotSpec
+import com.isycat.ditto3d.kernel.GpuMeshDrawSpec
+import com.isycat.ditto3d.kernel.GpuOverlayVerts
+import com.isycat.ditto3d.kernel.GpuPaletteFrame
+import com.isycat.ditto3d.kernel.GpuRenderFlags
+import com.isycat.ditto3d.kernel.NativeGpuContext
+import kotlinx.cinterop.CPointer
+import org.jetbrains.skia.ColorAlphaType
+import org.jetbrains.skia.ColorType
+import org.jetbrains.skia.Image
+import org.jetbrains.skia.ImageInfo
+import kotlin.math.PI
+import kotlin.math.abs
+import kotlin.math.cos
+import kotlin.math.sin
+
+data class NativeMeshDrawRequest(
+    val id: Long,
+    val selected: Boolean = false,
+    val opacity: Float = 1f,
+    val materialTextures: List<PbrTextureSet> = emptyList(),
+)
+
+data class NativeViewportRenderRequest(
+    val width: Int,
+    val height: Int,
+    val camera: OrbitCamera,
+    val meshes: List<NativeMeshDrawRequest>,
+    val shading: ShadingMode = ShadingMode.StudioPbr,
+    val showGrid: Boolean = true,
+    val channelSolo: PbrChannelSolo = PbrChannelSolo.Lit,
+    val bloom: Boolean = true,
+    val overlays: GpuOverlayVerts = GpuOverlayVerts(),
+)
+
+/**
+ * Hardware Vulkan (Windows/Linux) + Metal (macOS) [ViewportPresentation] for Kotlin/Native desktop.
+ *
+ * Uses `NativeGpuContext` (`dittomesh-gpu` via `wgpu`, statically linked in `libdittomesh.a`) with
+ * zero-swizzle `BGRA_8888` raster handoff into Skia and draw-phase-only 3D brush cursor rendering.
+ */
+class NativeViewportBridge :
+    ViewportPresentation,
+    AutoCloseable {
+    private var gpu: NativeGpuContext? = null
+    private var gpuInitialized: Boolean = false
+    private var pixelBuffer: ByteArray = ByteArray(0)
+    private var currentBitmap: ImageBitmap? = null
+    private val frameTick = mutableLongStateOf(0L)
+    private val cursorTick = mutableLongStateOf(0L)
+    private val hudState = mutableStateOf("")
+    private val textureKeys = HashMap<Texture2D, Long>()
+    private var nextTextureKey: Long = 1L
+    private var brushCursor: SculptCursorState? = null
+    private val ringPath = Path()
+
+    override val hudText: String get() = hudState.value
+    val hasFrame: Boolean get() = currentBitmap != null
+    val backendName: String get() = ensureGpu()?.backendName ?: "Unavailable"
+
+    private fun ensureGpu(): NativeGpuContext? {
+        if (!gpuInitialized) {
+            gpuInitialized = true
+            gpu = NativeGpuContext.create()
+            gpu?.let { hudState.value = it.backendName }
+        }
+        return gpu
+    }
+
+    fun updateBrushCursor(cursor: SculptCursorState?) {
+        if (brushCursor == cursor) return
+        brushCursor = cursor
+        cursorTick.longValue = cursorTick.longValue + 1L
+    }
+
+    fun render(scene: CPointer<DmScene>, request: NativeViewportRenderRequest): ImageBitmap? {
+        val ctx = ensureGpu() ?: return null
+        val w = request.width.coerceAtLeast(1)
+        val h = request.height.coerceAtLeast(1)
+        val neededBytes = w * h * BYTES_PER_PIXEL
+        if (pixelBuffer.size < neededBytes) {
+            pixelBuffer = ByteArray(neededBytes)
+        }
+
+        val draws = request.meshes.map { mesh ->
+            val slots = mesh.materialTextures.map { pbr ->
+                GpuMaterialSlotSpec(
+                    baseTexKey = syncTexture(ctx, pbr.baseColor),
+                    aormTexKey = syncTexture(ctx, pbr.aorm),
+                    emissiveTexKey = syncTexture(ctx, pbr.emissive),
+                    normalTexKey = syncTexture(ctx, pbr.normal),
+                    udimCols = pbr.udimCols.coerceAtLeast(1),
+                    udimRows = pbr.udimRows.coerceAtLeast(1),
+                )
+            }
+            GpuMeshDrawSpec(
+                meshId = mesh.id,
+                selected = mesh.selected,
+                opacity = mesh.opacity,
+                slots = slots,
+            )
+        }
+
+        val spec = buildFrameSpec(request, w, h)
+        val written = ctx.renderFrame(scene, spec, draws, request.overlays, pixelBuffer)
+        if (written < neededBytes) return null
+
+        val info = ImageInfo(w, h, ColorType.BGRA_8888, ColorAlphaType.OPAQUE)
+        val imgBytes = if (pixelBuffer.size == neededBytes) pixelBuffer else pixelBuffer.copyOf(neededBytes)
+        val bitmap = Image.makeRaster(info, imgBytes, w * BYTES_PER_PIXEL).toComposeImageBitmap()
+        currentBitmap = bitmap
+        frameTick.longValue = frameTick.longValue + 1L
+        return bitmap
+    }
+
+    @Composable
+    override fun Present(fallbackBitmap: ImageBitmap?, cameraProvider: () -> OrbitCamera, modifier: Modifier) {
+        Canvas(modifier) {
+            frameTick.longValue
+            cursorTick.longValue
+            val bmp = currentBitmap ?: fallbackBitmap
+            val dstW = size.width.toInt().coerceAtLeast(1)
+            val dstH = size.height.toInt().coerceAtLeast(1)
+            if (bmp != null) {
+                if (bmp.width == dstW && bmp.height == dstH) {
+                    drawImage(bmp)
+                } else {
+                    drawImage(bmp, dstOffset = IntOffset.Zero, dstSize = IntSize(dstW, dstH))
+                }
+            }
+            brushCursor?.let { drawBrushRing3d(it, cameraProvider(), dstW, dstH) }
+        }
+    }
+
+    private fun syncTexture(ctx: NativeGpuContext, tex: Texture2D?): Long {
+        if (tex == null || tex.width <= 0 || tex.height <= 0) return 0L
+        val key = textureKeys.getOrPut(tex) { nextTextureKey++ }
+        ctx.uploadTextureBgra(key, tex.width, tex.height, tex.pixels, tex.revision)
+        return key
+    }
+
+    private fun buildFrameSpec(req: NativeViewportRenderRequest, w: Int, h: Int): GpuFrameSpec {
+        val cam = req.camera
+        val aspect = w.toFloat() / h.toFloat().coerceAtLeast(1f)
+        val vp = cam.viewProjectionMatrix(aspect)
+        val eye = cam.eye
+        val facing = cam.facing()
+        val right = cam.right()
+        val up = cam.up()
+        val grid = GroundGrid(cam, w, h)
+        val colors = Ditto3dTheme.colors
+        val win = colors.window
+        val accent = colors.accent
+        val line = colors.textSecondary
+        val axisX = colors.axisX
+        val axisZ = colors.axisZ
+        return GpuFrameSpec(
+            width = w,
+            height = h,
+            camera = GpuCameraFrame(
+                viewProj = vp,
+                pos = floatArrayOf(eye.x, eye.y, eye.z),
+                basis = GpuCameraBasis(
+                    viewDir = floatArrayOf(facing.x, facing.y, facing.z),
+                    right = floatArrayOf(right.x, right.y, right.z),
+                    up = floatArrayOf(up.x, up.y, up.z),
+                ),
+                distance = cam.distance,
+                ortho = cam.isOrthographic,
+            ),
+            grid = GpuGridFrame(
+                minorStep = grid.minorStep,
+                fadeRadius = grid.fadeRadius,
+                halfSize = floatArrayOf(grid.halfW, grid.halfH),
+                centerXz = floatArrayOf(grid.centerX, grid.centerZ),
+            ),
+            palette = GpuPaletteFrame(
+                topColor = floatArrayOf(win.red, win.green, win.blue, 1f),
+                bottomColor = floatArrayOf(win.red, win.green, win.blue, 1f),
+                outlineColor = floatArrayOf(accent.red, accent.green, accent.blue, 1f),
+                gridLineColor = floatArrayOf(line.red, line.green, line.blue, 1f),
+                gridAxisXColor = floatArrayOf(axisX.red, axisX.green, axisX.blue, 1f),
+                gridAxisZColor = floatArrayOf(axisZ.red, axisZ.green, axisZ.blue, 1f),
+            ),
+            flags = GpuRenderFlags(
+                shadingMode = req.shading.ordinal,
+                channelSolo = req.channelSolo.ordinal,
+                showGrid = req.showGrid,
+                bloom = req.bloom,
+            ),
+        )
+    }
+
+    private class RingBasis(val center: Vec3, val t: Vec3, val b: Vec3, val vp: FloatArray, val w: Float, val h: Float)
+
+    private fun DrawScope.drawBrushRing3d(cursor: SculptCursorState, cam: OrbitCamera, w: Int, h: Int) {
+        val n = cursor.normal.normalized().let { if (it.length() > NORM_EPS) it else Vec3.UNIT_Y }
+        val ref = if (abs(n.y) < UP_LIMIT) Vec3.UNIT_Y else Vec3.UNIT_X
+        val t = ref.cross(n).normalized()
+        val b = n.cross(t).normalized()
+        val ringColor = when {
+            cursor.inverted -> INVERT_RING_COLOR
+            cursor.stroking -> STROKE_RING_COLOR
+            else -> IDLE_RING_COLOR
+        }
+        val vp = cam.viewProjectionMatrix(w.toFloat() / h.toFloat().coerceAtLeast(1f))
+        val basis = RingBasis(cursor.center, t, b, vp, w.toFloat(), h.toFloat())
+        drawProjectedCircle(basis, cursor.radius, ringColor, OUTER_STROKE_PX)
+        val inner = cursor.innerRatio.coerceIn(0f, 1f)
+        if (inner in INNER_MIN..INNER_MAX) {
+            drawProjectedCircle(basis, cursor.radius * inner, ringColor.copy(alpha = INNER_ALPHA), INNER_STROKE_PX)
+        }
+    }
+
+    private fun DrawScope.drawProjectedCircle(basis: RingBasis, radius: Float, color: Color, strokeWidth: Float) {
+        ringPath.reset()
+        var started = false
+        val m = basis.vp
+        for (i in 0..RING_SEGMENTS) {
+            val ca = RING_COS[i] * radius
+            val sa = RING_SIN[i] * radius
+            val wx = basis.center.x + basis.t.x * ca + basis.b.x * sa
+            val wy = basis.center.y + basis.t.y * ca + basis.b.y * sa
+            val wz = basis.center.z + basis.t.z * ca + basis.b.z * sa
+            val cw = m[3] * wx + m[7] * wy + m[11] * wz + m[15]
+            if (cw <= CLIP_W_EPS) continue
+            val invW = 1f / cw
+            val px = ((m[0] * wx + m[4] * wy + m[8] * wz + m[12]) * invW * HALF + HALF) * basis.w
+            val py = (HALF - (m[1] * wx + m[5] * wy + m[9] * wz + m[13]) * invW * HALF) * basis.h
+            if (!started) {
+                ringPath.moveTo(px, py)
+                started = true
+            } else {
+                ringPath.lineTo(px, py)
+            }
+        }
+        if (started) {
+            drawPath(ringPath, color = color, style = Stroke(width = strokeWidth))
+        }
+    }
+
+    override fun close() {
+        gpu?.close()
+        gpu = null
+        textureKeys.clear()
+        currentBitmap = null
+    }
+
+    private companion object {
+        const val BYTES_PER_PIXEL = 4
+        const val RING_SEGMENTS = 40
+        const val HALF = 0.5f
+        const val CLIP_W_EPS = 1e-4f
+        const val NORM_EPS = 1e-5f
+        const val UP_LIMIT = 0.99f
+        const val OUTER_STROKE_PX = 1.6f
+        const val INNER_STROKE_PX = 1.1f
+        const val INNER_MIN = 0.02f
+        const val INNER_MAX = 0.98f
+        const val INNER_ALPHA = 0.55f
+        val IDLE_RING_COLOR = Color(0xCCBCB1F1)
+        val STROKE_RING_COLOR = Color(0xFFE0D7FF)
+        val INVERT_RING_COLOR = Color(0xCCF2B8B5)
+        val RING_COS = FloatArray(RING_SEGMENTS + 1) { i -> cos((2.0 * PI * i) / RING_SEGMENTS).toFloat() }
+        val RING_SIN = FloatArray(RING_SEGMENTS + 1) { i -> sin((2.0 * PI * i) / RING_SEGMENTS).toFloat() }
+    }
+}

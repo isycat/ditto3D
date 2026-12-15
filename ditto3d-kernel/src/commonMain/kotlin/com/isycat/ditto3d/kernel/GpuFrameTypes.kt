@@ -1,0 +1,53 @@
+package com.isycat.ditto3d.kernel
+
+data class GpuMaterialSlotSpec(
+    val baseTexKey: Long = 0L,
+    val aormTexKey: Long = 0L,
+    val emissiveTexKey: Long = 0L,
+    val normalTexKey: Long = 0L,
+    val udimCols: Int = 1,
+    val udimRows: Int = 1,
+)
+
+data class GpuMeshDrawSpec(
+    val meshId: Long,
+    val selected: Boolean = false,
+    val opacity: Float = 1f,
+    val slots: List<GpuMaterialSlotSpec> = emptyList(),
+)
+
+data class GpuTextureRect(val fullWidth: Int, val fullHeight: Int, val x: Int, val y: Int, val rw: Int, val rh: Int)
+
+class GpuCameraBasis(val viewDir: FloatArray, val right: FloatArray, val up: FloatArray)
+
+class GpuCameraFrame(val viewProj: FloatArray, val pos: FloatArray, val basis: GpuCameraBasis, val distance: Float, val ortho: Boolean)
+
+class GpuGridFrame(val minorStep: Float, val fadeRadius: Float, val halfSize: FloatArray, val centerXz: FloatArray)
+
+class GpuPaletteFrame(
+    val topColor: FloatArray,
+    val bottomColor: FloatArray,
+    val outlineColor: FloatArray,
+    val gridLineColor: FloatArray,
+    val gridAxisXColor: FloatArray,
+    val gridAxisZColor: FloatArray,
+)
+
+data class GpuRenderFlags(val shadingMode: Int, val channelSolo: Int = 0, val showGrid: Boolean = true, val bloom: Boolean = true)
+
+class GpuFrameSpec(
+    val width: Int,
+    val height: Int,
+    val camera: GpuCameraFrame,
+    val grid: GpuGridFrame,
+    val palette: GpuPaletteFrame,
+    val flags: GpuRenderFlags,
+)
+
+class GpuOverlayVerts(
+    val depthLineVerts: FloatArray = FloatArray(0),
+    val overlayLineVerts: FloatArray = FloatArray(0),
+    val depthPointVerts: FloatArray = FloatArray(0),
+    val overlayPointVerts: FloatArray = FloatArray(0),
+    val symPlaneVerts: FloatArray = FloatArray(0),
+)

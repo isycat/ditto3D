@@ -3,6 +3,7 @@
 package com.isycat.ditto3d.program
 
 import com.isycat.ditto3d.kernel.cinterop.dm_abi_version
+import com.isycat.dittomat.DittoMatExtension
 import com.isycat.editormodule.frame.runEditor
 import toolkit.files.Preferences
 import toolkit.files.Product
@@ -17,7 +18,7 @@ fun main(args: Array<String>) {
     runEditor(
         program = program,
         args = args,
-        modules = emptyList(),
+        modules = listOf(DittoMatExtension()),
         icon = WindowIcon,
         settings = nativeDitto3dSettings(program, Preferences.shared()),
     )

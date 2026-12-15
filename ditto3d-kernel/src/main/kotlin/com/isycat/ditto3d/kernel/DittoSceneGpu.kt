@@ -1,0 +1,267 @@
+package com.isycat.ditto3d.kernel
+
+import java.lang.foreign.Arena
+import java.lang.foreign.MemorySegment
+import java.lang.foreign.ValueLayout
+
+class DittoSceneGpu internal constructor(private val scene: DittoScene) {
+    val isAvailable: Boolean get() = scene.native.gpu.isAvailable
+
+    fun createViewport(): DittoSceneGpuViewport? {
+        val ptr = scene.native.gpu.createContext() ?: return null
+        return DittoSceneGpuViewport(scene, ptr)
+    }
+}
+
+/**
+ * Hardware Vulkan (Windows/Linux) + Metal (macOS) offscreen 3D viewport backed by `dittomesh-gpu`
+ * (`wgpu`), sharing zero-copy `DmScene` geometry directly inside Rust with zero LWJGL/OpenGL.
+ */
+class DittoSceneGpuViewport internal constructor(private val scene: DittoScene, private var gpuPtr: MemorySegment) : AutoCloseable {
+    private val gpu = scene.native.gpu
+    private var readbackArena: Arena? = null
+    private var readbackSeg: MemorySegment = MemorySegment.NULL
+    private var readbackCap: Int = 0
+
+    val backendName: String by lazy {
+        if (gpuPtr == MemorySegment.NULL) "Unavailable" else gpu.backendName(gpuPtr)
+    }
+
+    fun syncMesh(meshId: Long): Boolean {
+        val fn = gpu.dmGpuSyncMesh ?: return false
+        if (gpuPtr == MemorySegment.NULL) return false
+        return (fn.invokeExact(gpuPtr, scene.scenePtr, meshId) as Int) != 0
+    }
+
+    fun removeMesh(meshId: Long) {
+        if (gpuPtr != MemorySegment.NULL) {
+            gpu.dmGpuRemoveMesh?.invokeExact(gpuPtr, meshId)
+        }
+    }
+
+    fun uploadTextureBgra(texKey: Long, width: Int, height: Int, pixelsArgb: IntArray, revision: Long): Boolean {
+        val fn = gpu.dmGpuUploadTextureBgra ?: return false
+        if (!canUploadTexture(texKey, width, height, pixelsArgb.size)) return false
+        val count = width * height
+        return Arena.ofConfined().use { arena ->
+            val seg = arena.allocate(ValueLayout.JAVA_INT, count.toLong())
+            MemorySegment.copy(pixelsArgb, 0, seg, ValueLayout.JAVA_INT, 0L, count)
+            (fn.invokeExact(gpuPtr, texKey, width, height, seg, revision) as Int) != 0
+        }
+    }
+
+    fun uploadTextureRectBgra(texKey: Long, rect: GpuTextureRect, fullPixelsArgb: IntArray, revision: Long): Boolean {
+        val fn = gpu.dmGpuUploadTextureRectBgra ?: return false
+        if (!canUploadTexture(texKey, rect.fullWidth, rect.fullHeight, fullPixelsArgb.size)) return false
+        val count = rect.fullWidth * rect.fullHeight
+        return Arena.ofConfined().use { arena ->
+            val seg = arena.allocate(ValueLayout.JAVA_INT, count.toLong())
+            MemorySegment.copy(fullPixelsArgb, 0, seg, ValueLayout.JAVA_INT, 0L, count)
+            (fn.invokeExact(gpuPtr, texKey, rect.fullWidth, rect.fullHeight, rect.x, rect.y, rect.rw, rect.rh, seg, revision) as Int) != 0
+        }
+    }
+
+    fun removeTexture(texKey: Long) {
+        if (gpuPtr != MemorySegment.NULL) {
+            gpu.dmGpuRemoveTexture?.invokeExact(gpuPtr, texKey)
+        }
+    }
+
+    fun renderFrame(spec: GpuFrameSpec, draws: List<GpuMeshDrawSpec>, overlays: GpuOverlayVerts, outBgra: ByteArray): Int {
+        val fn = gpu.dmGpuRenderFrame ?: return -1
+        if (gpuPtr == MemorySegment.NULL) return -1
+        val needed = spec.width.coerceAtLeast(1) * spec.height.coerceAtLeast(1) * BYTES_PER_PIXEL
+        if (outBgra.size < needed) return -1
+        ensureReadbackBuffer(needed)
+
+        return Arena.ofConfined().use { arena ->
+            val frameSeg = arena.allocate(DittoMeshGpuNative.FRAME_DESC_LAYOUT)
+            writeFrameDesc(frameSeg, spec)
+
+            val drawSeg = writeMeshDraws(arena, draws)
+            val ovSeg = writeOverlays(arena, overlays)
+
+            val written = fn.invokeExact(
+                gpuPtr,
+                scene.scenePtr,
+                frameSeg,
+                drawSeg,
+                draws.size,
+                ovSeg,
+                readbackSeg,
+                readbackCap,
+            ) as Int
+            if (written > 0) {
+                MemorySegment.copy(readbackSeg, ValueLayout.JAVA_BYTE, 0L, outBgra, 0, written)
+            }
+            written
+        }
+    }
+
+    private fun canUploadTexture(texKey: Long, width: Int, height: Int, pixelCount: Int): Boolean {
+        val ready = gpuPtr != MemorySegment.NULL && texKey != 0L
+        return ready && width > 0 && height > 0 && pixelCount >= width * height
+    }
+
+    private fun ensureReadbackBuffer(neededBytes: Int) {
+        if (neededBytes <= readbackCap && readbackSeg != MemorySegment.NULL) return
+        readbackArena?.close()
+        val arena = Arena.ofShared()
+        readbackArena = arena
+        readbackSeg = arena.allocate(neededBytes.toLong())
+        readbackCap = neededBytes
+    }
+
+    private fun writeFrameDesc(seg: MemorySegment, spec: GpuFrameSpec) {
+        val cam = spec.camera
+        val grid = spec.grid
+        val palette = spec.palette
+        val flags = spec.flags
+        var off = 0L
+        seg.set(ValueLayout.JAVA_INT, off, spec.width.coerceAtLeast(1))
+        off += INT_BYTES
+        seg.set(ValueLayout.JAVA_INT, off, spec.height.coerceAtLeast(1))
+        off += INT_BYTES
+        off = putFloats(seg, off, cam.viewProj, MAT4_LEN)
+        off = putFloats(seg, off, cam.pos, VEC3_LEN)
+        seg.set(ValueLayout.JAVA_INT, off, if (cam.ortho) 1 else 0)
+        off += INT_BYTES
+        off = putFloats(seg, off, cam.basis.viewDir, VEC3_LEN)
+        seg.set(ValueLayout.JAVA_FLOAT, off, cam.distance)
+        off += FLOAT_BYTES
+        off = putFloats(seg, off, cam.basis.right, VEC3_LEN)
+        seg.set(ValueLayout.JAVA_FLOAT, off, grid.minorStep)
+        off += FLOAT_BYTES
+        off = putFloats(seg, off, cam.basis.up, VEC3_LEN)
+        seg.set(ValueLayout.JAVA_FLOAT, off, grid.fadeRadius)
+        off += FLOAT_BYTES
+        off = putFloats(seg, off, grid.halfSize, VEC2_LEN)
+        off = putFloats(seg, off, grid.centerXz, VEC2_LEN)
+        seg.set(ValueLayout.JAVA_INT, off, flags.shadingMode)
+        off += INT_BYTES
+        seg.set(ValueLayout.JAVA_INT, off, flags.channelSolo)
+        off += INT_BYTES
+        seg.set(ValueLayout.JAVA_INT, off, if (flags.showGrid) 1 else 0)
+        off += INT_BYTES
+        seg.set(ValueLayout.JAVA_INT, off, if (flags.bloom) 1 else 0)
+        off += INT_BYTES
+        off = putFloats(seg, off, palette.topColor, VEC4_LEN)
+        off = putFloats(seg, off, palette.bottomColor, VEC4_LEN)
+        off = putFloats(seg, off, palette.outlineColor, VEC4_LEN)
+        off = putFloats(seg, off, palette.gridLineColor, VEC4_LEN)
+        off = putFloats(seg, off, palette.gridAxisXColor, VEC4_LEN)
+        putFloats(seg, off, palette.gridAxisZColor, VEC4_LEN)
+    }
+
+    private fun writeMeshDraws(arena: Arena, draws: List<GpuMeshDrawSpec>): MemorySegment {
+        if (draws.isEmpty()) return MemorySegment.NULL
+        val drawStride = DittoMeshGpuNative.MESH_DRAW_LAYOUT.byteSize()
+        val slotStride = DittoMeshGpuNative.MATERIAL_SLOT_LAYOUT.byteSize()
+        val drawSeg = arena.allocate(DittoMeshGpuNative.MESH_DRAW_LAYOUT, draws.size.toLong())
+        for (i in draws.indices) {
+            val d = draws[i]
+            val base = i.toLong() * drawStride
+            val slotsSeg = if (d.slots.isNotEmpty()) {
+                val sSeg = arena.allocate(DittoMeshGpuNative.MATERIAL_SLOT_LAYOUT, d.slots.size.toLong())
+                for (s in d.slots.indices) {
+                    val slot = d.slots[s]
+                    val sb = s.toLong() * slotStride
+                    sSeg.set(ValueLayout.JAVA_LONG, sb + SLOT_OFF_BASE, slot.baseTexKey)
+                    sSeg.set(ValueLayout.JAVA_LONG, sb + SLOT_OFF_AORM, slot.aormTexKey)
+                    sSeg.set(ValueLayout.JAVA_LONG, sb + SLOT_OFF_EMISSIVE, slot.emissiveTexKey)
+                    sSeg.set(ValueLayout.JAVA_LONG, sb + SLOT_OFF_NORMAL, slot.normalTexKey)
+                    sSeg.set(ValueLayout.JAVA_INT, sb + SLOT_OFF_UDIM_COLS, slot.udimCols)
+                    sSeg.set(ValueLayout.JAVA_INT, sb + SLOT_OFF_UDIM_ROWS, slot.udimRows)
+                }
+                sSeg
+            } else {
+                MemorySegment.NULL
+            }
+            drawSeg.set(ValueLayout.JAVA_LONG, base + DRAW_OFF_MESH_ID, d.meshId)
+            drawSeg.set(ValueLayout.JAVA_INT, base + DRAW_OFF_SELECTED, if (d.selected) 1 else 0)
+            drawSeg.set(ValueLayout.JAVA_FLOAT, base + DRAW_OFF_OPACITY, d.opacity)
+            drawSeg.set(ValueLayout.ADDRESS, base + DRAW_OFF_SLOTS_PTR, slotsSeg)
+            drawSeg.set(ValueLayout.JAVA_INT, base + DRAW_OFF_SLOT_COUNT, d.slots.size)
+            drawSeg.set(ValueLayout.JAVA_INT, base + DRAW_OFF_PAD, 0)
+        }
+        return drawSeg
+    }
+
+    private fun writeOverlays(arena: Arena, overlays: GpuOverlayVerts): MemorySegment {
+        val ovSeg = arena.allocate(DittoMeshGpuNative.OVERLAY_DESC_LAYOUT)
+        fun allocFloats(arr: FloatArray): MemorySegment {
+            if (arr.isEmpty()) return MemorySegment.NULL
+            val seg = arena.allocate(ValueLayout.JAVA_FLOAT, arr.size.toLong())
+            MemorySegment.copy(arr, 0, seg, ValueLayout.JAVA_FLOAT, 0L, arr.size)
+            return seg
+        }
+        ovSeg.set(ValueLayout.ADDRESS, OV_OFF_DEPTH_LINES, allocFloats(overlays.depthLineVerts))
+        ovSeg.set(ValueLayout.ADDRESS, OV_OFF_OVERLAY_LINES, allocFloats(overlays.overlayLineVerts))
+        ovSeg.set(ValueLayout.ADDRESS, OV_OFF_DEPTH_POINTS, allocFloats(overlays.depthPointVerts))
+        ovSeg.set(ValueLayout.ADDRESS, OV_OFF_OVERLAY_POINTS, allocFloats(overlays.overlayPointVerts))
+        ovSeg.set(ValueLayout.ADDRESS, OV_OFF_SYM_PLANES, allocFloats(overlays.symPlaneVerts))
+        ovSeg.set(ValueLayout.JAVA_INT, OV_OFF_DEPTH_LINE_CNT, overlays.depthLineVerts.size / FLOATS_PER_LINE_VERT)
+        ovSeg.set(ValueLayout.JAVA_INT, OV_OFF_OVERLAY_LINE_CNT, overlays.overlayLineVerts.size / FLOATS_PER_LINE_VERT)
+        ovSeg.set(ValueLayout.JAVA_INT, OV_OFF_DEPTH_POINT_CNT, overlays.depthPointVerts.size / FLOATS_PER_POINT_VERT)
+        ovSeg.set(ValueLayout.JAVA_INT, OV_OFF_OVERLAY_POINT_CNT, overlays.overlayPointVerts.size / FLOATS_PER_POINT_VERT)
+        ovSeg.set(ValueLayout.JAVA_INT, OV_OFF_SYM_PLANE_CNT, overlays.symPlaneVerts.size / FLOATS_PER_SYM_VERT)
+        ovSeg.set(ValueLayout.JAVA_INT, OV_OFF_PAD, 0)
+        return ovSeg
+    }
+
+    private fun putFloats(seg: MemorySegment, offset: Long, src: FloatArray, count: Int): Long {
+        MemorySegment.copy(src, 0, seg, ValueLayout.JAVA_FLOAT, offset, count)
+        return offset + count.toLong() * FLOAT_BYTES
+    }
+
+    override fun close() {
+        val ptr = gpuPtr
+        gpuPtr = MemorySegment.NULL
+        if (ptr != MemorySegment.NULL) {
+            gpu.destroyContext(ptr)
+        }
+        readbackArena?.close()
+        readbackArena = null
+        readbackSeg = MemorySegment.NULL
+        readbackCap = 0
+    }
+
+    private companion object {
+        const val BYTES_PER_PIXEL = 4
+        const val INT_BYTES = 4L
+        const val FLOAT_BYTES = 4L
+        const val MAT4_LEN = 16
+        const val VEC2_LEN = 2
+        const val VEC3_LEN = 3
+        const val VEC4_LEN = 4
+        const val FLOATS_PER_LINE_VERT = 7
+        const val FLOATS_PER_POINT_VERT = 10
+        const val FLOATS_PER_SYM_VERT = 12
+
+        const val SLOT_OFF_BASE = 0L
+        const val SLOT_OFF_AORM = 8L
+        const val SLOT_OFF_EMISSIVE = 16L
+        const val SLOT_OFF_NORMAL = 24L
+        const val SLOT_OFF_UDIM_COLS = 32L
+        const val SLOT_OFF_UDIM_ROWS = 36L
+
+        const val DRAW_OFF_MESH_ID = 0L
+        const val DRAW_OFF_SELECTED = 8L
+        const val DRAW_OFF_OPACITY = 12L
+        const val DRAW_OFF_SLOTS_PTR = 16L
+        const val DRAW_OFF_SLOT_COUNT = 24L
+        const val DRAW_OFF_PAD = 28L
+
+        const val OV_OFF_DEPTH_LINES = 0L
+        const val OV_OFF_OVERLAY_LINES = 8L
+        const val OV_OFF_DEPTH_POINTS = 16L
+        const val OV_OFF_OVERLAY_POINTS = 24L
+        const val OV_OFF_SYM_PLANES = 32L
+        const val OV_OFF_DEPTH_LINE_CNT = 40L
+        const val OV_OFF_OVERLAY_LINE_CNT = 44L
+        const val OV_OFF_DEPTH_POINT_CNT = 48L
+        const val OV_OFF_OVERLAY_POINT_CNT = 52L
+        const val OV_OFF_SYM_PLANE_CNT = 56L
+        const val OV_OFF_PAD = 60L
+    }
+}
