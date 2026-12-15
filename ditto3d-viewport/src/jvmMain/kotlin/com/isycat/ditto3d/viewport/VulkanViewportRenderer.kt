@@ -1,7 +1,10 @@
 package com.isycat.ditto3d.viewport
 
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asComposeImageBitmap
 import androidx.compose.ui.graphics.toComposeImageBitmap
+import com.isycat.ditto3d.core.EditContext
+import com.isycat.ditto3d.core.ShadingMode
 import com.isycat.ditto3d.core.facing
 import com.isycat.ditto3d.kernel.DittoScene
 import com.isycat.ditto3d.kernel.DittoSceneGpuViewport
@@ -14,25 +17,47 @@ import com.isycat.ditto3d.kernel.GpuMeshDrawSpec
 import com.isycat.ditto3d.kernel.GpuOverlayVerts
 import com.isycat.ditto3d.kernel.GpuPaletteFrame
 import com.isycat.ditto3d.kernel.GpuRenderFlags
+import com.isycat.ditto3d.kernel.GpuTextureRect
+import org.jetbrains.skia.Bitmap
 import org.jetbrains.skia.ColorAlphaType
 import org.jetbrains.skia.ColorType
 import org.jetbrains.skia.Image
 import org.jetbrains.skia.ImageInfo
 import java.util.IdentityHashMap
+import java.util.concurrent.locks.ReentrantLock
 
 /**
- * Hardware Vulkan (Windows/Linux) + Metal (macOS) offscreen 3D viewport renderer for JVM desktop,
+ * Hardware Vulkan (Windows/Linux) + Metal (macOS) 3D viewport renderer for JVM desktop,
  * powered directly by `dittomesh-gpu` (`wgpu`) with zero LWJGL, OpenGL, or GLFW dependencies.
  *
- * Reads geometry zero-copy straight from [DittoScene] inside Rust and hands back zero-swizzle
- * `BGRA_8888` pixels directly to Skia.
+ * - Reads geometry zero-copy straight from [DittoScene] inside Rust (incremental dirty-range VBOs)
+ * - Uploads painted textures zero-copy from off-heap `Texture2D.nativePixels` via dirty sub-rects
+ * - Renders directly into a recycled 3-slot Skia `Bitmap` ring (`BGRA_8888`, zero per-frame alloc)
+ * - Caches edit-mode wireframe, selection, and vertex dot batches across camera-only orbits
  */
 class VulkanViewportRenderer(private val scene: DittoScene) : AutoCloseable {
+    private class TexEntry(val key: Long, var uploadedRev: Long, val width: Int, val height: Int)
+    private class RingSlot(val index: Int, val bitmap: Bitmap, val composeBitmap: ImageBitmap, val pixelAddr: Long, val byteLen: Int)
+
     private var gpu: DittoSceneGpuViewport? = null
     private var initialized: Boolean = false
     private var pixelBuffer: ByteArray = ByteArray(0)
-    private val textureKeys = IdentityHashMap<Texture2D, Long>()
+    private val textures = IdentityHashMap<Texture2D, TexEntry>()
     private var nextTextureKey: Long = 1L
+
+    private val ring = arrayOfNulls<RingSlot>(RING_SIZE)
+    private var ringWidth: Int = 0
+    private var ringHeight: Int = 0
+    private var smoothedGpuMs: Double = 0.0
+
+    private var cachedDepthLinesKey: Long = Long.MIN_VALUE
+    private var cachedDepthLines: FloatArray = FloatArray(0)
+    private var cachedDepthTrisKey: Long = Long.MIN_VALUE
+    private var cachedDepthTris: FloatArray = FloatArray(0)
+    private var cachedDepthPointsKey: Long = Long.MIN_VALUE
+    private var cachedDepthPoints: FloatArray = FloatArray(0)
+    private var cachedOverlayPointsKey: Long = Long.MIN_VALUE
+    private var cachedOverlayPoints: FloatArray = FloatArray(0)
 
     val backendName: String get() = ensureGpu()?.backendName ?: "Unavailable"
 
@@ -46,16 +71,74 @@ class VulkanViewportRenderer(private val scene: DittoScene) : AutoCloseable {
         return gpu
     }
 
-    fun renderToImageBitmap(req: ViewportRenderRequest, overlays: GpuOverlayVerts = GpuOverlayVerts()): ImageBitmap? {
+    fun renderToImageBitmap(req: ViewportRenderRequest, syncLock: ReentrantLock? = null, overlays: GpuOverlayVerts? = null): ImageBitmap? {
         val ctx = ensureGpu() ?: return null
         val w = req.width.coerceAtLeast(1)
         val h = req.height.coerceAtLeast(1)
         val needed = w * h * BYTES_PER_PIXEL
-        if (pixelBuffer.size < needed) {
-            pixelBuffer = ByteArray(needed)
-        }
+        if (pixelBuffer.size < needed) pixelBuffer = ByteArray(needed)
 
-        val draws = req.meshes.map { mesh ->
+        val spec = buildFrameSpec(req, w, h)
+        val written = renderLocked(ctx, req, syncLock, overlays) { draws, ov ->
+            ctx.renderFrame(spec, draws, ov, pixelBuffer)
+        }
+        if (written < needed) return null
+
+        val info = ImageInfo(w, h, ColorType.BGRA_8888, ColorAlphaType.OPAQUE)
+        val bytes = if (pixelBuffer.size == needed) pixelBuffer.copyOf() else pixelBuffer.copyOf(needed)
+        return Image.makeRaster(info, bytes, w * BYTES_PER_PIXEL).toComposeImageBitmap()
+    }
+
+    /**
+     * Renders straight into [bridge]'s zero-allocation 3-slot Skia [Bitmap] ring via Vulkan/Metal,
+     * publishing honest GPU frame timing and adapter name to the viewport HUD.
+     */
+    fun renderToBridge(req: ViewportRenderRequest, bridge: DirectViewportBridge, syncLock: ReentrantLock? = null): Boolean {
+        val ctx = ensureGpu() ?: return false
+        val w = req.width.coerceAtLeast(1)
+        val h = req.height.coerceAtLeast(1)
+        ensureRing(w, h, bridge)
+        val drawing = bridge.drawingSlot.get()
+        val published = bridge.publishedSlot.get()
+        val slotIdx = (0 until RING_SIZE).firstOrNull { it != drawing && it != published } ?: 0
+        val slot = ring[slotIdx] ?: return false
+
+        val spec = buildFrameSpec(req, w, h)
+        val startNs = System.nanoTime()
+        val written = renderLocked(ctx, req, syncLock, explicitOverlays = null) { draws, ov ->
+            ctx.renderFrameToAddress(spec, draws, ov, slot.pixelAddr, slot.byteLen)
+        }
+        if (written < slot.byteLen) return false
+
+        val elapsedMs = (System.nanoTime() - startNs) / NANOS_PER_MS
+        smoothedGpuMs = if (smoothedGpuMs <= 0.0) elapsedMs else smoothedGpuMs * EMA_KEEP + elapsedMs * EMA_NEW
+        bridge.gpuRendererName = ctx.backendName
+        bridge.lastVulkanGpuMs = smoothedGpuMs
+        slot.bitmap.notifyPixelsChanged()
+        bridge.publishFrame(slot.composeBitmap, slot.index)
+        return true
+    }
+
+    private fun renderLocked(
+        ctx: DittoSceneGpuViewport,
+        req: ViewportRenderRequest,
+        syncLock: ReentrantLock?,
+        explicitOverlays: GpuOverlayVerts?,
+        execute: (List<GpuMeshDrawSpec>, GpuOverlayVerts) -> Int,
+    ): Int {
+        syncLock?.lock()
+        return try {
+            val draws = buildMeshDraws(ctx, req)
+            val overlays = explicitOverlays ?: buildOverlays(req)
+            execute(draws, overlays)
+        } finally {
+            syncLock?.unlock()
+        }
+    }
+
+    private fun buildMeshDraws(ctx: DittoSceneGpuViewport, req: ViewportRenderRequest): List<GpuMeshDrawSpec> {
+        val showOutline = !req.inSubEdit && req.shading != ShadingMode.Wireframe
+        return req.meshes.map { mesh ->
             val slots = mesh.materialTextures.map { pbr ->
                 GpuMaterialSlotSpec(
                     baseTexKey = syncTexture(ctx, pbr.baseColor),
@@ -66,23 +149,162 @@ class VulkanViewportRenderer(private val scene: DittoScene) : AutoCloseable {
                     udimRows = pbr.udimRows.coerceAtLeast(1),
                 )
             }
-            GpuMeshDrawSpec(meshId = mesh.id, selected = mesh.selected, opacity = 1f, slots = slots)
+            GpuMeshDrawSpec(
+                meshId = mesh.id,
+                selected = showOutline && mesh.selected,
+                opacity = 1f,
+                slots = slots,
+            )
         }
-
-        val spec = buildFrameSpec(req, w, h)
-        val written = ctx.renderFrame(spec, draws, overlays, pixelBuffer)
-        if (written < needed) return null
-
-        val info = ImageInfo(w, h, ColorType.BGRA_8888, ColorAlphaType.OPAQUE)
-        val bytes = if (pixelBuffer.size == needed) pixelBuffer.copyOf() else pixelBuffer.copyOf(needed)
-        return Image.makeRaster(info, bytes, w * BYTES_PER_PIXEL).toComposeImageBitmap()
     }
 
     private fun syncTexture(ctx: DittoSceneGpuViewport, tex: Texture2D?): Long {
         if (tex == null || tex.width <= 0 || tex.height <= 0) return 0L
-        val key = textureKeys.getOrPut(tex) { nextTextureKey++ }
-        ctx.uploadTextureBgra(key, tex.width, tex.height, tex.pixels, tex.revision)
+        val existing = textures[tex]
+        val isSameSize = existing != null && existing.width == tex.width && existing.height == tex.height
+        if (isSameSize && existing.uploadedRev == tex.revision) return existing.key
+
+        val key = existing?.key ?: nextTextureKey++
+        val (rev, dirtyRect) = tex.consumeRevisionAndDirty()
+        val nativeSeg = tex.nativePixels
+        val uploaded = when {
+            isSameSize && dirtyRect != null -> uploadSubRect(ctx, key, tex, dirtyRect, rev)
+            nativeSeg != null -> ctx.uploadTextureBgraSegment(key, tex.width, tex.height, nativeSeg, rev)
+            else -> ctx.uploadTextureBgra(key, tex.width, tex.height, tex.pixels, rev)
+        }
+        if (uploaded) {
+            if (isSameSize) {
+                existing.uploadedRev = rev
+            } else {
+                textures[tex] = TexEntry(key, rev, tex.width, tex.height)
+            }
+        }
         return key
+    }
+
+    private fun uploadSubRect(ctx: DittoSceneGpuViewport, key: Long, tex: Texture2D, dirtyRect: IntArray, rev: Long): Boolean {
+        val rect = GpuTextureRect(tex.width, tex.height, dirtyRect[0], dirtyRect[1], dirtyRect[2], dirtyRect[RECT_H_IDX])
+        val nativeSeg = tex.nativePixels
+        return if (nativeSeg != null) {
+            ctx.uploadTextureRectBgraSegment(key, rect, nativeSeg, rev)
+        } else {
+            ctx.uploadTextureRectBgra(key, rect, tex.pixels, rev)
+        }
+    }
+
+    private fun buildOverlays(req: ViewportRenderRequest): GpuOverlayVerts {
+        val drawWire = req.shading == ShadingMode.Wireframe || req.showWireframeOverlay || req.inSubEdit
+        val onSolid = req.shading != ShadingMode.Wireframe
+        val depthLines = resolveDepthLines(req, drawWire, onSolid)
+        val depthTris = resolveSelectedFaces(req)
+        val depthPoints = resolveIdlePoints(req)
+        val overlayPoints = resolveSelectedPoints(req)
+        val symPlanes = GpuSymmetryPlaneBatch.buildTriangles(req.symmetryOverlay)
+        val fgCursor = brushCursorVertices(req.sculptCursor)
+        val fgExtras = GpuSceneExtrasOverlayBatch.build(req.constructionOverlays, req.boneSegments, req.measureOverlay)
+        val overlayLines = concatFloats(fgCursor, fgExtras)
+        return GpuOverlayVerts(
+            depthLineVerts = depthLines,
+            overlayLineVerts = overlayLines,
+            depthPointVerts = depthPoints,
+            overlayPointVerts = overlayPoints,
+            symPlaneVerts = symPlanes,
+            depthTriVerts = depthTris,
+        )
+    }
+
+    private fun resolveDepthLines(req: ViewportRenderRequest, drawWire: Boolean, onSolid: Boolean): FloatArray {
+        if (!drawWire && !req.inSubEdit) return FloatArray(0)
+        val key = overlayKey(req.meshes, (if (drawWire) 1L else 0L) * 4L + (if (onSolid) 2L else 0L) + if (req.inSubEdit) 1L else 0L)
+        if (key == cachedDepthLinesKey) return cachedDepthLines
+        val wire = if (drawWire) GpuOverlayBatch.buildWireframeLines(req.meshes, onSolidMesh = onSolid) else FloatArray(0)
+        val seams = if (req.inSubEdit) GpuOverlayBatch.buildUvSeamEdges(req.meshes) else FloatArray(0)
+        val selEdges = if (req.inSubEdit) GpuOverlayBatch.buildSelectedEdges(req.meshes) else FloatArray(0)
+        cachedDepthLines = concatFloats(concatFloats(wire, seams), selEdges)
+        cachedDepthLinesKey = key
+        return cachedDepthLines
+    }
+
+    private fun resolveSelectedFaces(req: ViewportRenderRequest): FloatArray {
+        if (!req.inSubEdit) return FloatArray(0)
+        val key = overlayKey(req.meshes, KEY_TAG_FACES)
+        if (key == cachedDepthTrisKey) return cachedDepthTris
+        cachedDepthTris = GpuOverlayBatch.buildSelectedFaces(req.meshes)
+        cachedDepthTrisKey = key
+        return cachedDepthTris
+    }
+
+    private fun resolveIdlePoints(req: ViewportRenderRequest): FloatArray {
+        if (!req.inSubEdit || req.editContext != EditContext.Vertex) return FloatArray(0)
+        val key = overlayKey(req.meshes, KEY_TAG_IDLE_PTS)
+        if (key == cachedDepthPointsKey) return cachedDepthPoints
+        cachedDepthPoints = GpuOverlayBatch.buildIdleVertexPoints(req.meshes, req.editContext)
+        cachedDepthPointsKey = key
+        return cachedDepthPoints
+    }
+
+    private fun resolveSelectedPoints(req: ViewportRenderRequest): FloatArray {
+        if (!req.inSubEdit) return FloatArray(0)
+        val key = overlayKey(req.meshes, KEY_TAG_SEL_PTS)
+        if (key == cachedOverlayPointsKey) return cachedOverlayPoints
+        cachedOverlayPoints = GpuOverlayBatch.buildSelectedVertexPoints(req.meshes)
+        cachedOverlayPointsKey = key
+        return cachedOverlayPoints
+    }
+
+    private fun overlayKey(meshes: List<RenderMeshInput>, tag: Long): Long {
+        var key = CACHE_SEED * CACHE_PRIME + tag
+        for (m in meshes) {
+            val g = m.surfaceView.generations
+            val ov = m.overlayView
+            val rv = m.overlayRenderView
+            key = key * CACHE_PRIME + m.id
+            key = key * CACHE_PRIME + g.geometry
+            key = key * CACHE_PRIME + g.topology
+            key = key * CACHE_PRIME + g.attribute
+            key = key * CACHE_PRIME + if (m.selected) 1L else 0L
+            key = key * CACHE_PRIME + (rv?.vertexCount ?: -1)
+            key = key * CACHE_PRIME + (ov?.edges?.edgeCount ?: -1)
+            key = key * CACHE_PRIME + (ov?.selection?.vertSelectWordCount ?: -1)
+            key = key * CACHE_PRIME + (ov?.selection?.faceSelectWordCount ?: -1)
+            key = key * CACHE_PRIME + m.triToFaceCount
+        }
+        return key
+    }
+
+    private fun concatFloats(a: FloatArray, b: FloatArray): FloatArray = when {
+        a.isEmpty() -> b
+        b.isEmpty() -> a
+        else -> FloatArray(a.size + b.size).also { out ->
+            a.copyInto(out, 0)
+            b.copyInto(out, a.size)
+        }
+    }
+
+    private fun ensureRing(w: Int, h: Int, bridge: DirectViewportBridge) {
+        if (ringWidth == w && ringHeight == h && ring[0] != null) return
+        bridge.clearUnderLock(::closeRing)
+        val byteLen = w * h * BYTES_PER_PIXEL
+        val info = ImageInfo(w, h, ColorType.BGRA_8888, ColorAlphaType.OPAQUE)
+        for (i in 0 until RING_SIZE) {
+            val bmp = Bitmap()
+            bmp.allocPixels(info)
+            val pixmap = bmp.peekPixels() ?: error("Skia Bitmap peekPixels returned null for ${w}x$h")
+            val addr = pixmap.addr
+            pixmap.close()
+            ring[i] = RingSlot(i, bmp, bmp.asComposeImageBitmap(), addr, byteLen)
+        }
+        ringWidth = w
+        ringHeight = h
+    }
+
+    private fun closeRing() {
+        for (i in 0 until RING_SIZE) {
+            ring[i]?.bitmap?.close()
+            ring[i] = null
+        }
+        ringWidth = 0
+        ringHeight = 0
     }
 
     private fun buildFrameSpec(req: ViewportRenderRequest, w: Int, h: Int): GpuFrameSpec {
@@ -137,13 +359,30 @@ class VulkanViewportRenderer(private val scene: DittoScene) : AutoCloseable {
         )
     }
 
-    override fun close() {
+    fun close(bridge: DirectViewportBridge?) {
+        if (bridge != null) {
+            bridge.clearUnderLock(::closeRing)
+        } else {
+            closeRing()
+        }
         gpu?.close()
         gpu = null
-        textureKeys.clear()
+        textures.clear()
     }
+
+    override fun close() = close(bridge = null)
 
     private companion object {
         const val BYTES_PER_PIXEL = 4
+        const val RING_SIZE = 3
+        const val RECT_H_IDX = 3
+        const val NANOS_PER_MS = 1_000_000.0
+        const val EMA_KEEP = 0.85
+        const val EMA_NEW = 0.15
+        const val CACHE_SEED = 17L
+        const val CACHE_PRIME = 31L
+        const val KEY_TAG_FACES = 11L
+        const val KEY_TAG_IDLE_PTS = 13L
+        const val KEY_TAG_SEL_PTS = 19L
     }
 }

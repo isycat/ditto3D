@@ -14,7 +14,7 @@ private class DesktopMaterialPreview : MaterialPreview {
     private val actor = JvmSceneActor()
     override val presentation = DirectViewportBridge()
     override val hasRenderedFrame get() = presentation.currentFrame != null
-    private val gpu = GpuViewportThread(actor.nativeLock, presentation)
+    private val gpu = GpuViewportThread(actor.nativeLock, presentation, actor::activeScene)
     private var mesh: RenderMeshInput? = null
     private var lastView: MaterialView? = null
 

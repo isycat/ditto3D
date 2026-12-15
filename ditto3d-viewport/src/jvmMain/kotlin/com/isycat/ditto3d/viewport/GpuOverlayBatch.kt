@@ -117,6 +117,41 @@ internal object GpuOverlayBatch {
         return out.toArray()
     }
 
+    /** Builds 7-float `[x, y, z, r, g, b, a]` wireframe line vertices for `dittomesh-gpu` depth-tested overlays. */
+    fun buildWireframeLines(meshes: List<RenderMeshInput>, onSolidMesh: Boolean = true): FloatArray {
+        val totalEdges = meshes.sumOf { it.overlayView?.edges?.edgeCount ?: 0 }
+        if (totalEdges == 0) return FloatArray(0)
+        val out = FloatBatch(totalEdges * LINE_VERTEX_FLOATS * 2)
+        val (selWire, idleWire) = wireEdgeColors(onSolidMesh)
+        val pickedEdge = selectionMagentaRgba(1f)
+        val seamEdge = Rgba(SEAM_RED_R, SEAM_RED_G, SEAM_RED_B, 1f)
+        val uvCutEdge = Rgba(UV_CUT_ORANGE_R, UV_CUT_ORANGE_G, UV_CUT_ORANGE_B, 1f)
+        for (mesh in meshes) {
+            val ov = mesh.overlayView ?: continue
+            val rv = mesh.overlayRenderView ?: continue
+            val stride = DittoMeshNative.MOONSHINE_VERTEX_BYTES
+            val vSeg = rv.moonshineVertices
+            val pairs = ov.edges.edgePairs
+            val flags = ov.edges.edgeFlags
+            val baseCol = if (mesh.selected) selWire else idleWire
+            for (e in 0 until ov.edges.edgeCount) {
+                val base = e.toLong() * EDGE_PAIR_BYTES
+                val a = pairs.get(ValueLayout.JAVA_INT, base)
+                val c = pairs.get(ValueLayout.JAVA_INT, base + INT_BYTES)
+                if (a !in 0 until rv.vertexCount || c !in 0 until rv.vertexCount) continue
+                val edgeFlag = flags.get(ValueLayout.JAVA_BYTE, e.toLong()).toInt()
+                val col = when {
+                    (edgeFlag and EditOverlayView.EDGE_SELECTED_BIT) != 0 -> pickedEdge
+                    (edgeFlag and EditOverlayView.EDGE_SEAM_BIT) != 0 -> seamEdge
+                    (edgeFlag and EditOverlayView.EDGE_UV_CUT_BIT) != 0 -> uvCutEdge
+                    else -> baseCol
+                }
+                pushLine(out, readPos(vSeg, a, stride), readPos(vSeg, c, stride), col)
+            }
+        }
+        return out.toArray()
+    }
+
     /** Builds bright 3D UV seam & active UV-cut boundary edges rendered clearly on top of meshes. */
     fun buildUvSeamEdges(meshes: List<RenderMeshInput>): FloatArray {
         val out = FloatBatch(256)

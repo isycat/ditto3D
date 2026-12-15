@@ -50,4 +50,5 @@ class GpuOverlayVerts(
     val depthPointVerts: FloatArray = FloatArray(0),
     val overlayPointVerts: FloatArray = FloatArray(0),
     val symPlaneVerts: FloatArray = FloatArray(0),
+    val depthTriVerts: FloatArray = FloatArray(0),
 )

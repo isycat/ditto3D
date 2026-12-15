@@ -1,10 +1,14 @@
 package com.isycat.ditto3d.viewport
 
+import com.isycat.ditto3d.core.EditContext
 import com.isycat.ditto3d.core.OrbitCamera
 import com.isycat.ditto3d.core.ShadingMode
 import com.isycat.ditto3d.kernel.DittoScene
+import com.isycat.ditto3d.kernel.MeshMode
+import com.isycat.ditto3d.kernel.SelectionDomain
 import kotlin.math.abs
 import kotlin.test.Test
+import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 
@@ -45,6 +49,53 @@ class VulkanViewportRendererTest {
                     abs(l1 - l0)
                 }
                 assertTrue(maxStep < 14, "Top-down SculptClay must have zero circular discontinuity (maxStep=$maxStep)")
+            }
+        }
+    }
+
+    @Test
+    fun vulkanBridgeRingReusesAtMostThreeBitmapsAndRendersEditOverlays() {
+        val bridge = DirectViewportBridge()
+        DittoScene.open().use { scene ->
+            val cubeId = scene.primitives.createCube(1.8f)
+            scene.setMode(cubeId, MeshMode.Edit)
+            scene.edit.setSelected(cubeId, SelectionDomain.Face, 0, true)
+            val srv = scene.surface.syncSurfaceRenderView(cubeId)
+            val ov = scene.views.syncEditOverlay(cubeId)
+            val rv = scene.views.syncRenderView(cubeId)
+            val t2f = scene.surface.triToFace(cubeId)
+            val mesh = RenderMeshInput(cubeId, srv, ov, rv, t2f.triToFace, t2f.count, selected = true)
+
+            val gpu = VulkanViewportRenderer(scene)
+            try {
+                val seen = java.util.Collections.newSetFromMap(
+                    java.util.IdentityHashMap<androidx.compose.ui.graphics.ImageBitmap, Boolean>(),
+                )
+                for (i in 0 until 20) {
+                    val req = ViewportRenderRequest(
+                        width = 240,
+                        height = 180,
+                        camera = OrbitCamera(yawRad = 0.5f + i * 0.05f, pitchRad = 0.4f, distance = 4.2f),
+                        meshes = listOf(mesh),
+                        shading = ShadingMode.StudioPbr,
+                        showGrid = true,
+                        showWireframeOverlay = true,
+                        editContext = EditContext.Face,
+                        inSubEdit = true,
+                    )
+                    assertTrue(gpu.renderToBridge(req, bridge), "Vulkan renderToBridge failed on frame $i")
+                    val bmp = assertNotNull(bridge.currentFrame)
+                    assertEquals(240, bmp.width)
+                    assertEquals(180, bmp.height)
+                    seen.add(bmp)
+                }
+                assertTrue(seen.size <= 3, "Recycled Vulkan ring must allocate <= 3 ImageBitmaps, saw ${seen.size}")
+                assertTrue(
+                    bridge.gpuRendererName.startsWith("Vulkan") || bridge.gpuRendererName.startsWith("Metal"),
+                    "HUD renderer label must report Vulkan/Metal, got ${bridge.gpuRendererName}",
+                )
+            } finally {
+                gpu.close(bridge)
             }
         }
     }

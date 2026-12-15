@@ -61,6 +61,8 @@ class JvmSceneActor(private val libraryPath: Path = DittoMeshLibrary.locate()) :
     @Volatile
     private var scene: DittoScene? = null
 
+    fun activeScene(): DittoScene? = scene
+
     private fun ensureScene(): DittoScene = scene ?: DittoScene.open(libraryPath).also { scene = it }
 
     override suspend fun ingestCadTessellation(

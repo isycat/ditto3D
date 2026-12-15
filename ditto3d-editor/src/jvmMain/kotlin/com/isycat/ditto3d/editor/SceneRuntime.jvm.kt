@@ -40,10 +40,8 @@ internal actual class SceneRuntime actual constructor(private val doc: Ditto3dDo
     actual suspend fun exportProject() = doc.paint.exportPaintedScene()
     actual fun updateBrushCursor(cursor: SculptCursorState?) = directViewport.updateBrushCursor(cursor)
     actual val viewportPresentation: ViewportPresentation? get() = directViewport
-    internal val directViewport: DirectViewportBridge = DirectViewportBridge().apply {
-        configureDirectGl(actor.nativeLock, doc::buildViewportRenderRequest)
-    }
-    internal val gpuThread = GpuViewportThread(actor.nativeLock, directViewport)
+    internal val directViewport: DirectViewportBridge = DirectViewportBridge()
+    internal val gpuThread = GpuViewportThread(actor.nativeLock, directViewport, actor::activeScene)
     internal var materialStack: DittoSceneMaterialStack? = null
     internal val rigsByObjectId: MutableMap<Long, DittoSceneRig> = LinkedHashMap()
     internal val rig: DittoSceneRig?

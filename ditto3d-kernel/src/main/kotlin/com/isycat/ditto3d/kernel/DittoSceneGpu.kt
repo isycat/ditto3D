@@ -50,6 +50,13 @@ class DittoSceneGpuViewport internal constructor(private val scene: DittoScene, 
         }
     }
 
+    /** Zero-copy off-heap texture upload directly from a native ARGB `MemorySegment`. */
+    fun uploadTextureBgraSegment(texKey: Long, width: Int, height: Int, pixelsSeg: MemorySegment, revision: Long): Boolean {
+        val fn = gpu.dmGpuUploadTextureBgra ?: return false
+        if (!canUploadSegment(texKey, width, height, pixelsSeg)) return false
+        return (fn.invokeExact(gpuPtr, texKey, width, height, pixelsSeg, revision) as Int) != 0
+    }
+
     fun uploadTextureRectBgra(texKey: Long, rect: GpuTextureRect, fullPixelsArgb: IntArray, revision: Long): Boolean {
         val fn = gpu.dmGpuUploadTextureRectBgra ?: return false
         if (!canUploadTexture(texKey, rect.fullWidth, rect.fullHeight, fullPixelsArgb.size)) return false
@@ -61,6 +68,33 @@ class DittoSceneGpuViewport internal constructor(private val scene: DittoScene, 
         }
     }
 
+    /** Zero-copy off-heap sub-rect texture upload directly from a native ARGB `MemorySegment`. */
+    fun uploadTextureRectBgraSegment(texKey: Long, rect: GpuTextureRect, fullPixelsSeg: MemorySegment, revision: Long): Boolean {
+        val fn = gpu.dmGpuUploadTextureRectBgra ?: return false
+        if (!canUploadSegment(texKey, rect.fullWidth, rect.fullHeight, fullPixelsSeg)) return false
+        val ok = fn.invokeExact(
+            gpuPtr,
+            texKey,
+            rect.fullWidth,
+            rect.fullHeight,
+            rect.x,
+            rect.y,
+            rect.rw,
+            rect.rh,
+            fullPixelsSeg,
+            revision,
+        ) as Int
+        return ok != 0
+    }
+
+    private fun canUploadSegment(texKey: Long, width: Int, height: Int, seg: MemorySegment): Boolean {
+        val ready = gpuPtr != MemorySegment.NULL && texKey != 0L
+        val validDims = width > 0 && height > 0
+        val neededBytes = width.toLong() * height.toLong() * BYTES_PER_PIXEL
+        val hasBytes = seg != MemorySegment.NULL && seg.byteSize() >= neededBytes
+        return ready && validDims && hasBytes
+    }
+
     fun removeTexture(texKey: Long) {
         if (gpuPtr != MemorySegment.NULL) {
             gpu.dmGpuRemoveTexture?.invokeExact(gpuPtr, texKey)
@@ -68,33 +102,55 @@ class DittoSceneGpuViewport internal constructor(private val scene: DittoScene, 
     }
 
     fun renderFrame(spec: GpuFrameSpec, draws: List<GpuMeshDrawSpec>, overlays: GpuOverlayVerts, outBgra: ByteArray): Int {
-        val fn = gpu.dmGpuRenderFrame ?: return -1
-        if (gpuPtr == MemorySegment.NULL) return -1
         val needed = spec.width.coerceAtLeast(1) * spec.height.coerceAtLeast(1) * BYTES_PER_PIXEL
         if (outBgra.size < needed) return -1
         ensureReadbackBuffer(needed)
+        val written = renderFrameToSegment(spec, draws, overlays, readbackSeg, readbackCap)
+        if (written > 0) {
+            MemorySegment.copy(readbackSeg, ValueLayout.JAVA_BYTE, 0L, outBgra, 0, written)
+        }
+        return written
+    }
 
+    /** Zero-allocation render straight into a native pixel buffer address (e.g., Skia Bitmap ring slot). */
+    fun renderFrameToAddress(
+        spec: GpuFrameSpec,
+        draws: List<GpuMeshDrawSpec>,
+        overlays: GpuOverlayVerts,
+        dstAddress: Long,
+        dstCap: Int,
+    ): Int {
+        if (dstAddress == 0L || dstCap <= 0) return -1
+        val dstSeg = MemorySegment.ofAddress(dstAddress).reinterpret(dstCap.toLong())
+        return renderFrameToSegment(spec, draws, overlays, dstSeg, dstCap)
+    }
+
+    private fun renderFrameToSegment(
+        spec: GpuFrameSpec,
+        draws: List<GpuMeshDrawSpec>,
+        overlays: GpuOverlayVerts,
+        dstSeg: MemorySegment,
+        dstCap: Int,
+    ): Int {
+        val fn = gpu.dmGpuRenderFrame ?: return -1
+        if (gpuPtr == MemorySegment.NULL) return -1
+        val needed = spec.width.coerceAtLeast(1) * spec.height.coerceAtLeast(1) * BYTES_PER_PIXEL
+        if (dstCap < needed) return -1
         return Arena.ofConfined().use { arena ->
             val frameSeg = arena.allocate(DittoMeshGpuNative.FRAME_DESC_LAYOUT)
             writeFrameDesc(frameSeg, spec)
-
             val drawSeg = writeMeshDraws(arena, draws)
             val ovSeg = writeOverlays(arena, overlays)
-
-            val written = fn.invokeExact(
+            fn.invokeExact(
                 gpuPtr,
                 scene.scenePtr,
                 frameSeg,
                 drawSeg,
                 draws.size,
                 ovSeg,
-                readbackSeg,
-                readbackCap,
+                dstSeg,
+                dstCap,
             ) as Int
-            if (written > 0) {
-                MemorySegment.copy(readbackSeg, ValueLayout.JAVA_BYTE, 0L, outBgra, 0, written)
-            }
-            written
         }
     }
 
@@ -200,12 +256,13 @@ class DittoSceneGpuViewport internal constructor(private val scene: DittoScene, 
         ovSeg.set(ValueLayout.ADDRESS, OV_OFF_DEPTH_POINTS, allocFloats(overlays.depthPointVerts))
         ovSeg.set(ValueLayout.ADDRESS, OV_OFF_OVERLAY_POINTS, allocFloats(overlays.overlayPointVerts))
         ovSeg.set(ValueLayout.ADDRESS, OV_OFF_SYM_PLANES, allocFloats(overlays.symPlaneVerts))
+        ovSeg.set(ValueLayout.ADDRESS, OV_OFF_DEPTH_TRIS, allocFloats(overlays.depthTriVerts))
         ovSeg.set(ValueLayout.JAVA_INT, OV_OFF_DEPTH_LINE_CNT, overlays.depthLineVerts.size / FLOATS_PER_LINE_VERT)
         ovSeg.set(ValueLayout.JAVA_INT, OV_OFF_OVERLAY_LINE_CNT, overlays.overlayLineVerts.size / FLOATS_PER_LINE_VERT)
         ovSeg.set(ValueLayout.JAVA_INT, OV_OFF_DEPTH_POINT_CNT, overlays.depthPointVerts.size / FLOATS_PER_POINT_VERT)
         ovSeg.set(ValueLayout.JAVA_INT, OV_OFF_OVERLAY_POINT_CNT, overlays.overlayPointVerts.size / FLOATS_PER_POINT_VERT)
         ovSeg.set(ValueLayout.JAVA_INT, OV_OFF_SYM_PLANE_CNT, overlays.symPlaneVerts.size / FLOATS_PER_SYM_VERT)
-        ovSeg.set(ValueLayout.JAVA_INT, OV_OFF_PAD, 0)
+        ovSeg.set(ValueLayout.JAVA_INT, OV_OFF_DEPTH_TRI_CNT, overlays.depthTriVerts.size / FLOATS_PER_LINE_VERT)
         return ovSeg
     }
 
@@ -257,11 +314,12 @@ class DittoSceneGpuViewport internal constructor(private val scene: DittoScene, 
         const val OV_OFF_DEPTH_POINTS = 16L
         const val OV_OFF_OVERLAY_POINTS = 24L
         const val OV_OFF_SYM_PLANES = 32L
-        const val OV_OFF_DEPTH_LINE_CNT = 40L
-        const val OV_OFF_OVERLAY_LINE_CNT = 44L
-        const val OV_OFF_DEPTH_POINT_CNT = 48L
-        const val OV_OFF_OVERLAY_POINT_CNT = 52L
-        const val OV_OFF_SYM_PLANE_CNT = 56L
-        const val OV_OFF_PAD = 60L
+        const val OV_OFF_DEPTH_TRIS = 40L
+        const val OV_OFF_DEPTH_LINE_CNT = 48L
+        const val OV_OFF_OVERLAY_LINE_CNT = 52L
+        const val OV_OFF_DEPTH_POINT_CNT = 56L
+        const val OV_OFF_OVERLAY_POINT_CNT = 60L
+        const val OV_OFF_SYM_PLANE_CNT = 64L
+        const val OV_OFF_DEPTH_TRI_CNT = 68L
     }
 }

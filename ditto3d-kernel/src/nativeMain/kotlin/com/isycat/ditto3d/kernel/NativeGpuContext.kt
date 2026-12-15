@@ -167,12 +167,13 @@ class NativeGpuContext private constructor(private var handle: CPointer<DmGpuCon
         ovDesc.depth_point_verts = pinPtr(overlays.depthPointVerts)
         ovDesc.overlay_point_verts = pinPtr(overlays.overlayPointVerts)
         ovDesc.sym_plane_verts = pinPtr(overlays.symPlaneVerts)
+        ovDesc.depth_tri_verts = pinPtr(overlays.depthTriVerts)
         ovDesc.depth_line_vert_count = (overlays.depthLineVerts.size / FLOATS_PER_LINE_VERT).toUInt()
         ovDesc.overlay_line_vert_count = (overlays.overlayLineVerts.size / FLOATS_PER_LINE_VERT).toUInt()
         ovDesc.depth_point_vert_count = (overlays.depthPointVerts.size / FLOATS_PER_POINT_VERT).toUInt()
         ovDesc.overlay_point_vert_count = (overlays.overlayPointVerts.size / FLOATS_PER_POINT_VERT).toUInt()
         ovDesc.sym_plane_vert_count = (overlays.symPlaneVerts.size / FLOATS_PER_SYM_VERT).toUInt()
-        ovDesc._pad = 0u
+        ovDesc.depth_tri_vert_count = (overlays.depthTriVerts.size / FLOATS_PER_LINE_VERT).toUInt()
     }
 
     override fun close() {

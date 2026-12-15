@@ -3,6 +3,7 @@ package com.isycat.ditto3d.viewport
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asComposeImageBitmap
 import androidx.compose.ui.graphics.toComposeImageBitmap
+import com.isycat.ditto3d.kernel.DittoScene
 import org.jetbrains.skia.Bitmap
 import org.jetbrains.skia.ColorAlphaType
 import org.jetbrains.skia.ColorType
@@ -218,12 +219,19 @@ internal class AsyncPboReadback {
 }
 
 /**
- * Dedicated single-threaded OpenGL viewport renderer thread decoupled from `ditto3d-kernel`:
- * coalesces rapid camera orbit / brush cursor / sculpt frame requests via an atomic latest-slot
- * and presents straight into [bridge]'s zero-allocation 3-slot Skia ring.
+ * Dedicated single-threaded hardware 3D viewport renderer thread decoupled from `ditto3d-kernel`:
+ * uses `dittomesh-gpu` Vulkan (Windows/Linux) / Metal (macOS) via [VulkanViewportRenderer] when a
+ * [DittoScene] is supplied, coalescing rapid camera orbit / brush / sculpt requests via an atomic
+ * latest-slot into [bridge]'s zero-allocation 3-slot Skia ring.
  */
-class GpuViewportThread(private val syncLock: ReentrantLock, private val bridge: DirectViewportBridge) : AutoCloseable {
-    private val renderer = GpuViewportRenderer()
+class GpuViewportThread(
+    private val syncLock: ReentrantLock,
+    private val bridge: DirectViewportBridge,
+    private val sceneProvider: (() -> DittoScene?)? = null,
+) : AutoCloseable {
+    private var vulkan: VulkanViewportRenderer? = null
+    private var vulkanTried: Boolean = false
+    private val fallbackRenderer = GpuViewportRenderer()
     private val executor = Executors.newSingleThreadScheduledExecutor { runnable ->
         Thread(runnable, "ditto3d-gpu").apply { isDaemon = true }
     }
@@ -232,6 +240,21 @@ class GpuViewportThread(private val syncLock: ReentrantLock, private val bridge:
     private val scheduled = AtomicBoolean(false)
     private val closed = AtomicBoolean(false)
     private var flushTask: ScheduledFuture<*>? = null
+
+    private fun resolveVulkan(): VulkanViewportRenderer? {
+        vulkan?.let { return it }
+        val scene = if (vulkanTried) null else sceneProvider?.invoke()
+        return scene?.let { activeScene ->
+            vulkanTried = true
+            val candidate = VulkanViewportRenderer(activeScene)
+            if (candidate.isAvailable) {
+                candidate.also { vulkan = it }
+            } else {
+                candidate.close()
+                null
+            }
+        }
+    }
 
     fun submit(asyncPbo: Boolean = true, requestProvider: () -> ViewportRenderRequest) {
         if (closed.get()) return
@@ -243,24 +266,31 @@ class GpuViewportThread(private val syncLock: ReentrantLock, private val bridge:
     }
 
     fun renderSync(request: ViewportRenderRequest): ImageBitmap = executor.submit<ImageBitmap> {
-        renderer.renderToImageBitmap(request, syncLock = syncLock, asyncPbo = false)
+        resolveVulkan()?.renderToImageBitmap(request, syncLock = syncLock)
+            ?: fallbackRenderer.renderToImageBitmap(request, syncLock = syncLock, asyncPbo = false)
     }.get()
 
     private fun drain() {
         flushTask?.cancel(false)
         flushTask = null
         try {
+            var usedVulkan = false
             while (!closed.get()) {
                 val provider = pending.getAndSet(null) ?: break
                 val useAsync = pendingAsync.getAndSet(true)
                 val req = provider()
-                renderer.renderToBridge(req, bridge, syncLock = syncLock, asyncPbo = useAsync)
+                val vk = resolveVulkan()
+                if (vk != null && vk.renderToBridge(req, bridge, syncLock = syncLock)) {
+                    usedVulkan = true
+                } else {
+                    fallbackRenderer.renderToBridge(req, bridge, syncLock = syncLock, asyncPbo = useAsync)
+                }
             }
-            if (!closed.get() && pending.get() == null) {
+            if (!usedVulkan && !closed.get() && pending.get() == null) {
                 flushTask = executor.schedule(
                     {
                         if (!closed.get() && pending.get() == null) {
-                            renderer.flushPendingToBridge(bridge)
+                            fallbackRenderer.flushPendingToBridge(bridge)
                         }
                     },
                     IDLE_PBO_FLUSH_MS,
@@ -279,7 +309,13 @@ class GpuViewportThread(private val syncLock: ReentrantLock, private val bridge:
         if (!closed.compareAndSet(false, true)) return
         pending.set(null)
         flushTask?.cancel(false)
-        runCatching { executor.submit { renderer.close(bridge) }.get() }
+        runCatching {
+            executor.submit {
+                vulkan?.close(bridge)
+                vulkan = null
+                fallbackRenderer.close(bridge)
+            }.get()
+        }
         executor.shutdown()
     }
 

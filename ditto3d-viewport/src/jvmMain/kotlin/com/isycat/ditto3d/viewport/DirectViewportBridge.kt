@@ -64,6 +64,8 @@ class DirectViewportBridge : ViewportPresentation {
     internal val fpsHudText = mutableStateOf("")
 
     @Volatile internal var gpuRendererName: String = "GPU"
+
+    @Volatile internal var lastVulkanGpuMs: Double = 0.0
     internal val sceneVersion = AtomicLong(0L)
     internal val directRenderedCount = AtomicLong(0L)
     private val directGlActive = AtomicBoolean(false)
@@ -283,10 +285,10 @@ private class DirectGlViewportNode(
         } else {
             0
         }
-        val gpuLabel = if (drewDirect) activeBridge.gpuRendererName else "${activeBridge.gpuRendererName} (PBO)"
+        val gpuLabel = activeBridge.gpuRendererName
         val winMsText = "%.1f".format(java.util.Locale.US, smoothedDrawMs)
-        val gpuMs = directHost?.lastGpuMs ?: 0.0
-        val gpuPart = if (drewDirect && gpuMs > 0.0) " · ${"%.1f".format(java.util.Locale.US, gpuMs)} ms GPU" else ""
+        val gpuMs = if (drewDirect) directHost?.lastGpuMs ?: 0.0 else activeBridge.lastVulkanGpuMs
+        val gpuPart = if (gpuMs > 0.0) " · ${"%.1f".format(java.util.Locale.US, gpuMs)} ms GPU" else ""
         activeBridge.fpsHudText.value = "$fps FPS · $winMsText ms win$gpuPart · $gpuLabel"
     }
 

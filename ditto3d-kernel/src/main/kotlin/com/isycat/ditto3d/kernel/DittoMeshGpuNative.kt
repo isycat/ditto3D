@@ -155,12 +155,13 @@ class DittoMeshGpuNative(private val linker: Linker, private val lookup: SymbolL
             ValueLayout.ADDRESS.withName("depth_point_verts"),
             ValueLayout.ADDRESS.withName("overlay_point_verts"),
             ValueLayout.ADDRESS.withName("sym_plane_verts"),
+            ValueLayout.ADDRESS.withName("depth_tri_verts"),
             ValueLayout.JAVA_INT.withName("depth_line_vert_count"),
             ValueLayout.JAVA_INT.withName("overlay_line_vert_count"),
             ValueLayout.JAVA_INT.withName("depth_point_vert_count"),
             ValueLayout.JAVA_INT.withName("overlay_point_vert_count"),
             ValueLayout.JAVA_INT.withName("sym_plane_vert_count"),
-            ValueLayout.JAVA_INT.withName("_pad"),
+            ValueLayout.JAVA_INT.withName("depth_tri_vert_count"),
         )
     }
 }
