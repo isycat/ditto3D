@@ -17,6 +17,7 @@ import androidx.compose.ui.graphics.toComposeImageBitmap
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import cnames.structs.DmScene
+import com.isycat.ditto3d.core.EditContext
 import com.isycat.ditto3d.core.OrbitCamera
 import com.isycat.ditto3d.core.ShadingMode
 import com.isycat.ditto3d.core.Vec3
@@ -30,6 +31,7 @@ import com.isycat.ditto3d.kernel.GpuMeshDrawSpec
 import com.isycat.ditto3d.kernel.GpuOverlayVerts
 import com.isycat.ditto3d.kernel.GpuPaletteFrame
 import com.isycat.ditto3d.kernel.GpuRenderFlags
+import com.isycat.ditto3d.kernel.GpuTextureRect
 import com.isycat.ditto3d.kernel.NativeGpuContext
 import kotlinx.cinterop.CPointer
 import org.jetbrains.skia.ColorAlphaType
@@ -48,17 +50,35 @@ data class NativeMeshDrawRequest(
     val materialTextures: List<PbrTextureSet> = emptyList(),
 )
 
+data class NativeViewportShading(
+    val shading: ShadingMode = ShadingMode.StudioPbr,
+    val showGrid: Boolean = true,
+    val showWireframeOverlay: Boolean = false,
+    val channelSolo: PbrChannelSolo = PbrChannelSolo.Lit,
+    val showMaterialBumps: Boolean = true,
+    val bloom: Boolean = true,
+)
+
+data class NativeViewportOverlays(
+    val editContext: EditContext = EditContext.Scene,
+    val inSubEdit: Boolean = false,
+    val sculptCursor: SculptCursorState? = null,
+    val symmetryOverlay: SymmetryPlaneOverlay? = null,
+    val constructionOverlays: List<ConstructionOverlayItem> = emptyList(),
+    val boneSegments: List<BoneOverlaySegment> = emptyList(),
+)
+
 data class NativeViewportRenderRequest(
     val width: Int,
     val height: Int,
     val camera: OrbitCamera,
     val meshes: List<NativeMeshDrawRequest>,
-    val shading: ShadingMode = ShadingMode.StudioPbr,
-    val showGrid: Boolean = true,
-    val channelSolo: PbrChannelSolo = PbrChannelSolo.Lit,
-    val bloom: Boolean = true,
-    val overlays: GpuOverlayVerts = GpuOverlayVerts(),
-)
+    val style: NativeViewportShading = NativeViewportShading(),
+    val sceneOverlays: NativeViewportOverlays = NativeViewportOverlays(),
+) {
+    var measureOverlay: MeasureOverlayData? = null
+    var explicitOverlays: GpuOverlayVerts? = null
+}
 
 /**
  * Hardware Vulkan (Windows/Linux) + Metal (macOS) [ViewportPresentation] for Kotlin/Native desktop.
@@ -69,6 +89,8 @@ data class NativeViewportRenderRequest(
 class NativeViewportBridge :
     ViewportPresentation,
     AutoCloseable {
+    private class TexEntry(val key: Long, var uploadedRev: Long, val width: Int, val height: Int)
+
     private var gpu: NativeGpuContext? = null
     private var gpuInitialized: Boolean = false
     private var pixelBuffer: ByteArray = ByteArray(0)
@@ -76,7 +98,7 @@ class NativeViewportBridge :
     private val frameTick = mutableLongStateOf(0L)
     private val cursorTick = mutableLongStateOf(0L)
     private val hudState = mutableStateOf("")
-    private val textureKeys = HashMap<Texture2D, Long>()
+    private val textures = HashMap<Texture2D, TexEntry>()
     private var nextTextureKey: Long = 1L
     private var brushCursor: SculptCursorState? = null
     private val ringPath = Path()
@@ -109,27 +131,29 @@ class NativeViewportBridge :
             pixelBuffer = ByteArray(neededBytes)
         }
 
+        val showOutline = !request.sceneOverlays.inSubEdit && request.style.shading != ShadingMode.Wireframe
         val draws = request.meshes.map { mesh ->
             val slots = mesh.materialTextures.map { pbr ->
                 GpuMaterialSlotSpec(
                     baseTexKey = syncTexture(ctx, pbr.baseColor),
                     aormTexKey = syncTexture(ctx, pbr.aorm),
                     emissiveTexKey = syncTexture(ctx, pbr.emissive),
-                    normalTexKey = syncTexture(ctx, pbr.normal),
+                    normalTexKey = if (request.style.showMaterialBumps) syncTexture(ctx, pbr.normal) else 0L,
                     udimCols = pbr.udimCols.coerceAtLeast(1),
                     udimRows = pbr.udimRows.coerceAtLeast(1),
                 )
             }
             GpuMeshDrawSpec(
                 meshId = mesh.id,
-                selected = mesh.selected,
+                selected = showOutline && mesh.selected,
                 opacity = mesh.opacity,
                 slots = slots,
             )
         }
 
         val spec = buildFrameSpec(request, w, h)
-        val written = ctx.renderFrame(scene, spec, draws, request.overlays, pixelBuffer)
+        val overlays = request.explicitOverlays ?: NativeOverlayBatch.build(scene, request)
+        val written = ctx.renderFrame(scene, spec, draws, overlays, pixelBuffer)
         if (written < neededBytes) return null
 
         val info = ImageInfo(w, h, ColorType.BGRA_8888, ColorAlphaType.OPAQUE)
@@ -161,8 +185,20 @@ class NativeViewportBridge :
 
     private fun syncTexture(ctx: NativeGpuContext, tex: Texture2D?): Long {
         if (tex == null || tex.width <= 0 || tex.height <= 0) return 0L
-        val key = textureKeys.getOrPut(tex) { nextTextureKey++ }
-        ctx.uploadTextureBgra(key, tex.width, tex.height, tex.pixels, tex.revision)
+        val existing = textures[tex]
+        val sameSize = existing != null && existing.width == tex.width && existing.height == tex.height
+        if (sameSize && existing.uploadedRev == tex.revision) return existing.key
+        val key = existing?.key ?: nextTextureKey++
+        val (rev, dirtyRect) = tex.consumeRevisionAndDirty()
+        val uploaded = if (sameSize && dirtyRect != null) {
+            val rect = GpuTextureRect(tex.width, tex.height, dirtyRect[0], dirtyRect[1], dirtyRect[2], dirtyRect[RECT_H_IDX])
+            ctx.uploadTextureRectBgra(key, rect, tex.pixels, rev)
+        } else {
+            ctx.uploadTextureBgra(key, tex.width, tex.height, tex.pixels, rev)
+        }
+        if (uploaded) {
+            if (sameSize) existing.uploadedRev = rev else textures[tex] = TexEntry(key, rev, tex.width, tex.height)
+        }
         return key
     }
 
@@ -210,10 +246,10 @@ class NativeViewportBridge :
                 gridAxisZColor = floatArrayOf(axisZ.red, axisZ.green, axisZ.blue, 1f),
             ),
             flags = GpuRenderFlags(
-                shadingMode = req.shading.ordinal,
-                channelSolo = req.channelSolo.ordinal,
-                showGrid = req.showGrid,
-                bloom = req.bloom,
+                shadingMode = req.style.shading.ordinal,
+                channelSolo = req.style.channelSolo.ordinal,
+                showGrid = req.style.showGrid,
+                bloom = req.style.bloom,
             ),
         )
     }
@@ -269,12 +305,13 @@ class NativeViewportBridge :
     override fun close() {
         gpu?.close()
         gpu = null
-        textureKeys.clear()
+        textures.clear()
         currentBitmap = null
     }
 
     private companion object {
         const val BYTES_PER_PIXEL = 4
+        const val RECT_H_IDX = 3
         const val RING_SEGMENTS = 40
         const val HALF = 0.5f
         const val CLIP_W_EPS = 1e-4f

@@ -1,0 +1,110 @@
+package com.isycat.ditto3d.editor
+
+import com.isycat.ditto3d.viewport.Texture2D
+import org.jetbrains.skia.Bitmap
+import org.jetbrains.skia.ColorAlphaType
+import org.jetbrains.skia.ColorType
+import org.jetbrains.skia.EncodedImageFormat
+import org.jetbrains.skia.Image
+import org.jetbrains.skia.ImageInfo
+
+internal object NativeImageCodec {
+    private const val WEBP_QUALITY = 92
+    private const val BYTE_MASK = 0xFF
+    private const val INV_255 = 1f / 255f
+    private const val LUM_R = 0.299f
+    private const val LUM_G = 0.587f
+    private const val LUM_B = 0.114f
+    private const val BYTES_PER_PIXEL = 4
+    private const val ALPHA_OFFSET = 3
+    private const val SHIFT_R = 16
+    private const val SHIFT_G = 8
+    private const val SHIFT_A = 24
+
+    fun decodeBrushAlpha(bytes: ByteArray, fileName: String): DecodedBrushAlpha? {
+        val decoded = if (fileName.lowercase().endsWith(".tga")) {
+            TgaImage.decode(bytes)?.let { Triple(it.width, it.height, brushAlphaPixels(it.argb)) }
+        } else {
+            decodeSkiaGrayscale(bytes)
+        } ?: return null
+        val (w, h, raw) = decoded
+        val (outW, outH, resampled) = downsampleIfNeeded(w, h, raw)
+        return DecodedBrushAlpha(outW, outH, resampled, fileName)
+    }
+
+    fun decodeTexture2D(bytes: ByteArray, fileName: String): Texture2D? {
+        if (fileName.lowercase().endsWith(".tga")) {
+            return TgaImage.decode(bytes)?.let { Texture2D(it.width, it.height, it.argb) }
+        }
+        val img = runCatching { Image.makeFromEncoded(bytes) }.getOrNull() ?: return null
+        return try {
+            val w = img.width
+            val h = img.height
+            if (w <= 0 || h <= 0) return null
+            val bmp = Bitmap().apply { allocPixels(ImageInfo(w, h, ColorType.BGRA_8888, ColorAlphaType.UNPREMUL)) }
+            val raw = if (img.readPixels(bmp)) bmp.readPixels() else null
+            bmp.close()
+            raw?.let { bgra ->
+                val argb = IntArray(w * h) { i ->
+                    val o = i * BYTES_PER_PIXEL
+                    val b = bgra[o].toInt() and BYTE_MASK
+                    val g = bgra[o + 1].toInt() and BYTE_MASK
+                    val r = bgra[o + 2].toInt() and BYTE_MASK
+                    val a = bgra[o + ALPHA_OFFSET].toInt() and BYTE_MASK
+                    (a shl SHIFT_A) or (r shl SHIFT_R) or (g shl SHIFT_G) or b
+                }
+                Texture2D(w, h, argb)
+            }
+        } finally {
+            img.close()
+        }
+    }
+
+    fun encodeTextureToWebp(tex: Texture2D, quality: Int = WEBP_QUALITY): ByteArray? {
+        val pixels = tex.pixels
+        val w = tex.width
+        val h = tex.height
+        if (w <= 0 || h <= 0 || pixels.size < w * h) return null
+        val rgba = ByteArray(w * h * BYTES_PER_PIXEL)
+        for (i in 0 until w * h) {
+            val argb = pixels[i]
+            val o = i * BYTES_PER_PIXEL
+            rgba[o] = ((argb ushr SHIFT_R) and BYTE_MASK).toByte()
+            rgba[o + 1] = ((argb ushr SHIFT_G) and BYTE_MASK).toByte()
+            rgba[o + 2] = (argb and BYTE_MASK).toByte()
+            rgba[o + ALPHA_OFFSET] = ((argb ushr SHIFT_A) and BYTE_MASK).toByte()
+        }
+        val info = ImageInfo(w, h, ColorType.RGBA_8888, ColorAlphaType.UNPREMUL)
+        val img = Image.makeRaster(info, rgba, w * BYTES_PER_PIXEL)
+        return try {
+            img.encodeToData(EncodedImageFormat.WEBP, quality)?.bytes
+        } finally {
+            img.close()
+        }
+    }
+
+    private fun decodeSkiaGrayscale(bytes: ByteArray): Triple<Int, Int, FloatArray>? {
+        val img = runCatching { Image.makeFromEncoded(bytes) }.getOrNull() ?: return null
+        return try {
+            val w = img.width
+            val h = img.height
+            val bmp = Bitmap().apply { allocPixels(ImageInfo(w, h, ColorType.RGBA_8888, ColorAlphaType.UNPREMUL)) }
+            val rgba = if (w > 0 && h > 0 && img.readPixels(bmp)) bmp.readPixels() else null
+            bmp.close()
+            rgba?.let { raw ->
+                val count = w * h
+                val gray = FloatArray(count) { i ->
+                    val o = i * BYTES_PER_PIXEL
+                    val r = (raw[o].toInt() and BYTE_MASK) * INV_255
+                    val g = (raw[o + 1].toInt() and BYTE_MASK) * INV_255
+                    val b = (raw[o + 2].toInt() and BYTE_MASK) * INV_255
+                    val a = (raw[o + ALPHA_OFFSET].toInt() and BYTE_MASK) * INV_255
+                    ((LUM_R * r + LUM_G * g + LUM_B * b) * a).coerceIn(0f, 1f)
+                }
+                Triple(w, h, gray)
+            }
+        } finally {
+            img.close()
+        }
+    }
+}

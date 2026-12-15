@@ -11,6 +11,7 @@ import com.isycat.ditto3d.kernel.cinterop.dm_scene_destroy
 import com.isycat.ditto3d.viewport.NativeMeshDrawRequest
 import com.isycat.ditto3d.viewport.NativeViewportBridge
 import com.isycat.ditto3d.viewport.NativeViewportRenderRequest
+import com.isycat.ditto3d.viewport.NativeViewportShading
 import com.isycat.ditto3d.viewport.PbrTextureSet
 import kotlinx.cinterop.CPointer
 import kotlinx.coroutines.Dispatchers
@@ -62,9 +63,11 @@ private class NativeMaterialPreview : MaterialPreview {
                                 materialTextures = listOf(textures),
                             ),
                         ),
-                        shading = ShadingMode.StudioPbr,
-                        showGrid = false,
-                        channelSolo = view.solo,
+                        style = NativeViewportShading(
+                            shading = ShadingMode.StudioPbr,
+                            showGrid = false,
+                            channelSolo = view.solo,
+                        ),
                     ),
                 )
             }
