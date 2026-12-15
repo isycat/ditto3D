@@ -11,17 +11,28 @@ import com.isycat.ditto3d.i18n.Ditto3dStrings as Labels
 internal object Ditto3dModeMenus {
     private fun canEditMesh(doc: Ditto3dDocument): Boolean = doc.state.activeObject()?.let { !it.locked } == true
 
-    /** Sculpt-mode-only vertex mask menu (shown in Sculpt right-click menu, never leaked into Edit mode). */
+    /** Sculpt-mode-only vertex mask menu (shown in top bar and Sculpt right-click menu, never leaked into Edit mode). */
     fun sculptMaskMenu(doc: Ditto3dDocument): MenuItem {
         val en = canEditMesh(doc)
+        val maskOn = doc.state.brushPrefs.maskEnabled
         return MenuItem(
             label = Labels.brushMask(),
             enabled = en,
             children = listOf(
-                MenuItem(Labels.paintMaskClear(), enabled = en) { doc.actions.sculptMaskOp("clear") },
-                MenuItem(Labels.paintMaskInvert(), enabled = en) { doc.actions.sculptMaskOp("invert") },
+                MenuItem(
+                    label = Labels.sculptMaskEnabled(),
+                    shortcut = "Ctrl+Alt+M",
+                    checked = maskOn,
+                    enabled = en,
+                ) { doc.actions.setSculptMaskEnabled(!maskOn) },
+                MenuItem.SEPARATOR,
+                MenuItem(Labels.paintMaskClear(), shortcut = "Alt+M", enabled = en) { doc.actions.sculptMaskOp("clear") },
+                MenuItem(Labels.paintMaskInvert(), shortcut = "Ctrl+I", enabled = en) { doc.actions.sculptMaskOp("invert") },
                 MenuItem(Labels.brushMaskSmooth(), enabled = en) { doc.actions.sculptMaskOp("smooth") },
                 MenuItem(Labels.meshSharpenMask(), enabled = en) { Ditto3dBlenderDispatcher.runSculptMenuAction(doc, "mask-sharpen") },
+                MenuItem(Labels.sculptMaskGrow(), enabled = en) { doc.actions.sculptMaskOp("grow") },
+                MenuItem(Labels.sculptMaskShrink(), enabled = en) { doc.actions.sculptMaskOp("shrink") },
+                MenuItem.SEPARATOR,
                 MenuItem(Labels.meshMaskByCavity(), enabled = en) { doc.actions.sculptMaskOp("cavity") },
                 MenuItem(Labels.meshMaskByTopNormal(), enabled = en) { Ditto3dBlenderDispatcher.runSculptMenuAction(doc, "mask-normal") },
                 MenuItem(Labels.meshSliceMask(), enabled = en) { Ditto3dBlenderDispatcher.runSculptMenuAction(doc, "mask-slice") },

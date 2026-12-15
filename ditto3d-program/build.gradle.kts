@@ -3,11 +3,59 @@ import org.jetbrains.kotlin.gradle.plugin.mpp.Executable
 import org.jetbrains.kotlin.gradle.plugin.mpp.KotlinNativeTarget
 import org.jetbrains.kotlin.gradle.plugin.mpp.NativeBuildType
 import org.jetbrains.kotlin.konan.target.KonanTarget
+import java.io.File
 
 plugins {
     alias(libs.plugins.kotlin.multiplatform)
     alias(libs.plugins.kotlin.compose)
     alias(libs.plugins.isycat.native)
+}
+
+val windowsIconObject = layout.buildDirectory.file("icons/ditto3d-icon.o")
+
+val compileWindowsIcon by tasks.registering {
+    onlyIf { System.getProperty("os.name").startsWith("Windows") }
+    dependsOn(":ditto3d-app:appIcons")
+    val icoFile = project(":ditto3d-app").layout.buildDirectory.file("icons/ditto3d.ico")
+    val rcFile = layout.buildDirectory.file("icons/ditto3d.rc")
+    val outObj = windowsIconObject
+    inputs.file(icoFile)
+    outputs.file(outObj)
+    doLast {
+        val ico = icoFile.get().asFile
+        check(ico.isFile) { "Missing generated icon: ${ico.absolutePath}" }
+        val rc = rcFile.get().asFile.apply { parentFile.mkdirs() }
+        val escapedIco = ico.absolutePath.replace('\\', '/')
+        rc.writeText("1 ICON \"$escapedIco\"\n")
+        val konanDeps = File(System.getProperty("user.home"), ".konan/dependencies")
+        val windres = konanDeps.listFiles()
+            ?.asSequence()
+            ?.filter { it.isDirectory && it.name.startsWith("msys2-mingw-w64-x86_64") }
+            ?.map { File(it, "bin/windres.exe") }
+            ?.firstOrNull { it.isFile }
+            ?: error("Kotlin/Native mingw windres.exe not found under ${konanDeps.absolutePath}")
+        val out = outObj.get().asFile.apply { parentFile.mkdirs() }
+        val mingwBin = windres.parentFile
+        val gcc = File(mingwBin, "gcc.exe")
+        val pb = ProcessBuilder(
+            windres.absolutePath,
+            "--use-temp-file",
+            "--preprocessor=${gcc.absolutePath}",
+            "--preprocessor-arg=-E",
+            "--preprocessor-arg=-xc-header",
+            "--preprocessor-arg=-DRC_INVOKED",
+            "-O",
+            "coff",
+            "-i",
+            rc.absolutePath,
+            "-o",
+            out.absolutePath,
+        ).redirectErrorStream(true)
+        pb.environment()["PATH"] = "${mingwBin.absolutePath}${File.pathSeparator}${pb.environment()["PATH"].orEmpty()}"
+        val proc = pb.start()
+        val log = proc.inputStream.bufferedReader().readText()
+        check(proc.waitFor() == 0) { "windres failed:\n$log" }
+    }
 }
 
 kotlin {
@@ -21,7 +69,13 @@ kotlin {
             freeCompilerArgs += "-Xllvm-module-passes=globaldce"
             WindowedProgram.apply(this)
             if (target.konanTarget == KonanTarget.MINGW_X64) {
-                linkTaskProvider.configure { enabled = System.getProperty("os.name").startsWith("Windows") }
+                if (System.getProperty("os.name").startsWith("Windows")) {
+                    linkerOpts(windowsIconObject.get().asFile.absolutePath)
+                }
+                linkTaskProvider.configure {
+                    enabled = System.getProperty("os.name").startsWith("Windows")
+                    dependsOn(compileWindowsIcon)
+                }
             }
         }
     }

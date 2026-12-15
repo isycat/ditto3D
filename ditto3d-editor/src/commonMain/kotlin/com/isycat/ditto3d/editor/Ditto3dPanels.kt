@@ -203,6 +203,7 @@ private fun SculptBrushSection(doc: Ditto3dDocument) {
             )
         }
     }
+    SculptMaskSection(doc)
     FaceGroupsSection(doc, ModelToolMode.Sculpt)
     ZbrushSculptLayersSection(doc)
 }

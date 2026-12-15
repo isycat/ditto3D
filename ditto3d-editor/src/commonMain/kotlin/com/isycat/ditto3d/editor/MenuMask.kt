@@ -15,3 +15,7 @@ internal expect suspend fun Ditto3dDocument.maskSharpen(meshId: Long, contrast: 
 internal expect suspend fun Ditto3dDocument.maskSlice(meshId: Long, threshold: Float = 0.5f)
 
 internal expect suspend fun Ditto3dDocument.maskSmooth(meshId: Long, iterations: Int = 3)
+
+internal expect suspend fun Ditto3dDocument.maskGrowShrink(meshId: Long, grow: Boolean, iterations: Int = 1)
+
+internal expect suspend fun Ditto3dDocument.setMaskEnabled(meshId: Long, enabled: Boolean)

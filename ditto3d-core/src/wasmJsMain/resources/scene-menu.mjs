@@ -85,6 +85,9 @@ export function sceneMenu(k, scene, { op, id, other, args }) {
         case "maskSharpen": return k.dm_sculpt_mask_sharpen(scene, id, ...args);
         case "maskSlice": return edit(k.dm_sculpt_mask_slice);
         case "maskSmooth": return k.dm_sculpt_mask_smooth(scene, id, ...args);
+        case "maskGrowShrink": return k.dm_sculpt_mask_grow_shrink(scene, id, ...args);
+        case "setMaskEnabled": return k.dm_sculpt_set_mask_enabled(scene, id, ...args);
+        case "getMaskEnabled": return k.dm_sculpt_get_mask_enabled(scene, id);
         case "meshFairing": return k.dm_sculpt_mesh_fairing(scene, id, ...args);
         case "meshFilter": return k.dm_sculpt_mesh_filter(scene, id, ...args);
         case "multiresAddLevel": return k.dm_multires_add_level(scene, id);

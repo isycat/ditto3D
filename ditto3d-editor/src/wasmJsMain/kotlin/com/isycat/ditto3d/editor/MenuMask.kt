@@ -32,3 +32,11 @@ internal actual suspend fun Ditto3dDocument.maskSlice(meshId: Long, threshold: F
 internal actual suspend fun Ditto3dDocument.maskSmooth(meshId: Long, iterations: Int) {
     actor.sceneMenu("maskSmooth", meshId, iterations)
 }
+
+internal actual suspend fun Ditto3dDocument.maskGrowShrink(meshId: Long, grow: Boolean, iterations: Int) {
+    actor.sceneMenu("maskGrowShrink", meshId, if (grow) 1 else 0, iterations)
+}
+
+internal actual suspend fun Ditto3dDocument.setMaskEnabled(meshId: Long, enabled: Boolean) {
+    actor.sceneMenu("setMaskEnabled", meshId, if (enabled) 1 else 0)
+}

@@ -83,7 +83,12 @@ fun Ditto3dDocumentActions.sculptMaskOp(kind: String) {
         "clear" -> Labels.brushMaskClear()
         "invert" -> Labels.brushMaskInvert()
         "smooth" -> Labels.brushMaskSmooth()
+        "grow" -> Labels.sculptMaskGrow()
+        "shrink" -> Labels.sculptMaskShrink()
         else -> Labels.brushMaskCavity()
+    }
+    if (kind != "clear" && !doc.state.brushPrefs.maskEnabled) {
+        doc.updateBrushPrefs { it.copy(maskEnabled = true) }
     }
     runMeshModifier(label) { scene, id ->
         scene.primitives.setMode(id, MeshMode.Sculpt)
@@ -91,6 +96,8 @@ fun Ditto3dDocumentActions.sculptMaskOp(kind: String) {
             "clear" -> scene.maskClear(id)
             "invert" -> scene.maskInvert(id)
             "smooth" -> scene.maskSmooth(id)
+            "grow" -> scene.maskGrowShrink(id, grow = true)
+            "shrink" -> scene.maskGrowShrink(id, grow = false)
             else -> scene.maskByCavity(id)
         }
     }

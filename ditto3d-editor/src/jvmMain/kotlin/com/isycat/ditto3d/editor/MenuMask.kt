@@ -4,10 +4,12 @@ import com.isycat.ditto3d.kernel.maskByCavity
 import com.isycat.ditto3d.kernel.maskByNormal
 import com.isycat.ditto3d.kernel.maskClear
 import com.isycat.ditto3d.kernel.maskExtract
+import com.isycat.ditto3d.kernel.maskGrowShrink
 import com.isycat.ditto3d.kernel.maskInvert
 import com.isycat.ditto3d.kernel.maskSharpen
 import com.isycat.ditto3d.kernel.maskSlice
 import com.isycat.ditto3d.kernel.maskSmooth
+import com.isycat.ditto3d.kernel.setMaskEnabled
 
 internal actual suspend fun Ditto3dDocument.maskByCavity(meshId: Long, factor: Float, invert: Boolean) {
     actor.runOnKernel { it.sculpt.maskByCavity(meshId, factor, invert) }
@@ -38,4 +40,12 @@ internal actual suspend fun Ditto3dDocument.maskSlice(meshId: Long, threshold: F
 
 internal actual suspend fun Ditto3dDocument.maskSmooth(meshId: Long, iterations: Int) {
     actor.runOnKernel { it.sculpt.maskSmooth(meshId, iterations) }
+}
+
+internal actual suspend fun Ditto3dDocument.maskGrowShrink(meshId: Long, grow: Boolean, iterations: Int) {
+    actor.runOnKernel { it.sculpt.maskGrowShrink(meshId, grow, iterations) }
+}
+
+internal actual suspend fun Ditto3dDocument.setMaskEnabled(meshId: Long, enabled: Boolean) {
+    actor.runOnKernel { it.sculpt.setMaskEnabled(meshId, enabled) }
 }

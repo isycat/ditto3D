@@ -339,6 +339,8 @@ data class BrushPreferencesState(
     val meshFilterStrength: Float = 0.35f,
     val strokeSpacing: Float = 0.07f,
     val frontFacesOnly: Boolean = true,
+    val maskErase: Boolean = false,
+    val maskEnabled: Boolean = true,
     val symmetryX: Boolean = false,
     val symmetryY: Boolean = false,
     val symmetryZ: Boolean = false,

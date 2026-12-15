@@ -138,6 +138,24 @@ class DittoMeshPaintEditNative internal constructor(private val linker: Linker, 
         "dm_sculpt_mask_smooth",
         FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.JAVA_LONG, ValueLayout.JAVA_INT),
     )
+    val dmSculptMaskGrowShrink: MethodHandle = downcall(
+        "dm_sculpt_mask_grow_shrink",
+        FunctionDescriptor.of(
+            ValueLayout.JAVA_INT,
+            ValueLayout.ADDRESS,
+            ValueLayout.JAVA_LONG,
+            ValueLayout.JAVA_INT,
+            ValueLayout.JAVA_INT,
+        ),
+    )
+    val dmSculptSetMaskEnabled: MethodHandle = downcall(
+        "dm_sculpt_set_mask_enabled",
+        FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.JAVA_LONG, ValueLayout.JAVA_INT),
+    )
+    val dmSculptGetMaskEnabled: MethodHandle = downcall(
+        "dm_sculpt_get_mask_enabled",
+        FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.JAVA_LONG),
+    )
     val dmSculptMaskByCavity: MethodHandle = downcall(
         "dm_sculpt_mask_by_cavity",
         FunctionDescriptor.of(

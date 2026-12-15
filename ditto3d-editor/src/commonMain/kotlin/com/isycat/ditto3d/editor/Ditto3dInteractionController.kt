@@ -627,6 +627,9 @@ private suspend fun applyInitialPaintDab(doc: Ditto3dDocument, targetId: Long, h
 }
 
 private suspend fun applyInitialSculptDab(doc: Ditto3dDocument, spec: InitialSculptDabSpec) {
+    if (spec.brush == BrushKind.Mask && !spec.prefs.maskEnabled) {
+        doc.updateBrushPrefs { it.copy(maskEnabled = true) }
+    }
     val sym = spec.prefs.effectiveSymmetry(doc.state.sceneSymmetry)
     val params = buildSculptParams(spec.brush, spec.prefs, spec.ctrl, sym = sym)
     doc.sculptCursor = SculptCursorState(
@@ -728,7 +731,7 @@ private fun buildSculptParams(
     falloff = FalloffCurve.entries.getOrElse(prefs.falloffOrdinal) { FalloffCurve.Smooth },
     radius = radius,
     strength = strength.coerceIn(MIN_BRUSH_STRENGTH, 1.0f),
-    invert = ctrl,
+    invert = if (brush == BrushKind.Mask) ctrl xor prefs.maskErase else ctrl,
     symmetryMask = sym.axisMask,
     secondary = if (brush == BrushKind.Simplify) prefs.dyntopoDetailSize else 0f,
     radialX = if (sym.radialAxis == 0) sym.effectiveRadialCount else 1,

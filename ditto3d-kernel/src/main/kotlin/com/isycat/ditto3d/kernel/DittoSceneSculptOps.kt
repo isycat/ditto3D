@@ -35,5 +35,14 @@ fun DittoSceneSculpt.maskInvert(meshId: Long): Boolean =
 fun DittoSceneSculpt.maskSmooth(meshId: Long, iterations: Int = 3): Boolean =
     (scene.native.ops.dmSculptMaskSmooth.invokeExact(scene.scenePtr, meshId, iterations) as Int) != 0
 
+fun DittoSceneSculpt.maskGrowShrink(meshId: Long, grow: Boolean, iterations: Int = 1): Boolean =
+    (scene.native.ops.dmSculptMaskGrowShrink.invokeExact(scene.scenePtr, meshId, if (grow) 1 else 0, iterations) as Int) != 0
+
+fun DittoSceneSculpt.setMaskEnabled(meshId: Long, enabled: Boolean): Boolean =
+    (scene.native.ops.dmSculptSetMaskEnabled.invokeExact(scene.scenePtr, meshId, if (enabled) 1 else 0) as Int) != 0
+
+fun DittoSceneSculpt.isMaskEnabled(meshId: Long): Boolean =
+    (scene.native.ops.dmSculptGetMaskEnabled.invokeExact(scene.scenePtr, meshId) as Int) != 0
+
 fun DittoSceneSculpt.maskByCavity(meshId: Long, factor: Float = 1.5f, invert: Boolean = false): Int =
     scene.native.ops.dmSculptMaskByCavity.invokeExact(scene.scenePtr, meshId, factor, if (invert) 1 else 0) as Int

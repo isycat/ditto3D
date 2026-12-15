@@ -66,14 +66,22 @@ internal fun handleDitto3dKeyEvent(doc: Ditto3dDocument, ev: KeyEvent): Boolean 
     val alt = ev.isAltPressed
     return when {
         ev.key == Key.Escape -> handleEscapeStack(doc)
-        ctrl && alt && ev.key == Key.DirectionLeft -> true.also { doc.navigation.back() }
-        ctrl && alt && ev.key == Key.DirectionRight -> true.also { doc.navigation.forward() }
+        ctrl && alt -> handleCtrlAltShortcut(doc, ev.key)
         !ctrl && !alt && handleNumericTransformKey(doc, ev.key) -> true
         ctrl -> handleCtrlShortcut(doc, ev.key, shift)
         alt -> handleAltShortcut(doc, ev.key)
         shift -> handleShiftShortcut(doc, ev.key)
         else -> handlePlainShortcut(doc, ev.key)
     }
+}
+
+private fun handleCtrlAltShortcut(doc: Ditto3dDocument, key: Key): Boolean = when (key) {
+    Key.DirectionLeft -> true.also { doc.navigation.back() }
+    Key.DirectionRight -> true.also { doc.navigation.forward() }
+    Key.M -> (doc.state.macroMode == MacroMode.Model && doc.state.toolMode == ModelToolMode.Sculpt).also {
+        if (it) doc.actions.setSculptMaskEnabled(!doc.state.brushPrefs.maskEnabled)
+    }
+    else -> false
 }
 
 private fun handleCtrlShortcut(doc: Ditto3dDocument, key: Key, shift: Boolean): Boolean = if (shift) {
@@ -150,6 +158,12 @@ internal fun handlePlainShortcut(doc: Ditto3dDocument, key: Key): Boolean = when
 
 private fun handleSculptShortcut(doc: Ditto3dDocument, key: Key): Boolean {
     if (doc.state.macroMode != MacroMode.Model || doc.state.toolMode != ModelToolMode.Sculpt) return false
+    if (key == Key.X && doc.activeBrush == BrushKind.Mask) {
+        val nextErase = !doc.state.brushPrefs.maskErase
+        doc.updateBrushPrefs { it.copy(maskErase = nextErase) }
+        doc.announce(if (nextErase) Labels.sculptMaskModeErase() else Labels.sculptMaskModePaint())
+        return true
+    }
     val brush = when (key) {
         Key.D, Key.B -> BrushKind.Draw
         Key.C -> BrushKind.Clay

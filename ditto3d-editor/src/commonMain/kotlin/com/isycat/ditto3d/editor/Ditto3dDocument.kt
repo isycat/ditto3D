@@ -99,7 +99,13 @@ class Ditto3dDocument(context: DocumentContext, initialFile: FilePath, isUntitle
             icon = Icons.Animation,
             children = Ditto3dModeMenus.rigMenus(this),
         ),
-    ) + documentUtilityMenuItems(this)
+    ) + sculptTopMenus() + documentUtilityMenuItems(this)
+
+    private fun sculptTopMenus(): List<MenuItem> = if (state.macroMode == MacroMode.Model && state.toolMode == ModelToolMode.Sculpt) {
+        listOf(Ditto3dModeMenus.sculptMaskMenu(this))
+    } else {
+        emptyList()
+    }
 
     override fun perform(command: Command): Boolean = when (command) {
         Command.COPY -> true.also { actions.copyActive() }
