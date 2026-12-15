@@ -8,6 +8,10 @@ export class WorkerScene extends RequestWorker {
     primitive(symbol, parameters) {
         return this.command("primitive", { symbol, parameters });
     }
+    evalGeoGraph(targetId, kinds, in0s, in1s, params, outputIdx) {
+        return this.command("evalGeoGraph", { targetId: BigInt(targetId), kinds, in0s, in1s, params, outputIdx },
+            [kinds.buffer, in0s.buffer, in1s.buffer, params.buffer]);
+    }
     rigCommand(op, skeletonId, meshId, args) {
         return this.command("rigCommand", {op, skeletonId: BigInt(skeletonId), meshId: BigInt(meshId), args});
     }

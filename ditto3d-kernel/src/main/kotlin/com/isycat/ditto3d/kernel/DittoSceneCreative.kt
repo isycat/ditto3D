@@ -99,6 +99,8 @@ class DittoSceneModifiers internal constructor(private val scene: DittoScene) {
     }
 }
 
+class GeoBytecodeSpec(val kinds: IntArray, val in0s: IntArray, val in1s: IntArray, val params: FloatArray, val outputIndex: Int)
+
 class DittoSceneNodes internal constructor(private val scene: DittoScene) {
     fun evaluateNoiseSphere(radius: Float = 1.2f, subdivisions: Int = 3, amplitude: Float = 0.25f, seed: Int = 1): Long {
         val c = scene.native.creative
@@ -138,6 +140,31 @@ class DittoSceneNodes internal constructor(private val scene: DittoScene) {
             c.dmGeoGraphEvaluateIntoScene.invokeExact(g, scene.scenePtr) as Long
         } finally {
             c.dmGeoGraphDestroy.invokeExact(g)
+        }
+    }
+
+    fun evaluateBytecode(targetMeshId: Long, spec: GeoBytecodeSpec): Long {
+        val count = spec.kinds.size
+        if (count == 0) return 0L
+        return Arena.ofConfined().use { arena ->
+            val kindsSeg = arena.allocate(ValueLayout.JAVA_INT, count.toLong())
+            MemorySegment.copy(spec.kinds, 0, kindsSeg, ValueLayout.JAVA_INT, 0L, count)
+            val in0Seg = arena.allocate(ValueLayout.JAVA_INT, count.toLong())
+            MemorySegment.copy(spec.in0s, 0, in0Seg, ValueLayout.JAVA_INT, 0L, count)
+            val in1Seg = arena.allocate(ValueLayout.JAVA_INT, count.toLong())
+            MemorySegment.copy(spec.in1s, 0, in1Seg, ValueLayout.JAVA_INT, 0L, count)
+            val paramsSeg = arena.allocate(ValueLayout.JAVA_FLOAT, spec.params.size.toLong())
+            MemorySegment.copy(spec.params, 0, paramsSeg, ValueLayout.JAVA_FLOAT, 0L, spec.params.size)
+            scene.native.creative.dmGeoGraphEvalBytecode.invokeExact(
+                scene.scenePtr,
+                targetMeshId,
+                count,
+                kindsSeg,
+                in0Seg,
+                in1Seg,
+                paramsSeg,
+                spec.outputIndex,
+            ) as Long
         }
     }
 

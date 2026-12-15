@@ -36,6 +36,7 @@ import com.isycat.ditto3d.kernel.cinterop.dm_geo_graph_add_instance_on_points
 import com.isycat.ditto3d.kernel.cinterop.dm_geo_graph_add_set_position_noise
 import com.isycat.ditto3d.kernel.cinterop.dm_geo_graph_create
 import com.isycat.ditto3d.kernel.cinterop.dm_geo_graph_destroy
+import com.isycat.ditto3d.kernel.cinterop.dm_geo_graph_eval_bytecode
 import com.isycat.ditto3d.kernel.cinterop.dm_geo_graph_evaluate_into_scene
 import com.isycat.ditto3d.kernel.cinterop.dm_geo_graph_set_output
 import com.isycat.ditto3d.kernel.cinterop.dm_io_export_fbx_binary
@@ -206,6 +207,29 @@ class NativeSceneActor :
     }
 
     override suspend fun cube(size: Float) = runOnKernel { dm_mesh_create_cube(it, size).toLong() }
+
+    override suspend fun evaluateGeoGraph(targetMeshId: Long, graph: GeoGraphBytecode): Long = runOnKernel { sc ->
+        val count = graph.kinds.size
+        if (count == 0) return@runOnKernel 0L
+        graph.kinds.usePinned { kPin ->
+            graph.in0s.usePinned { i0Pin ->
+                graph.in1s.usePinned { i1Pin ->
+                    graph.params.usePinned { pPin ->
+                        dm_geo_graph_eval_bytecode(
+                            sc,
+                            targetMeshId.toULong(),
+                            count.toUInt(),
+                            kPin.addressOf(0).reinterpret(),
+                            i0Pin.addressOf(0).reinterpret(),
+                            i1Pin.addressOf(0).reinterpret(),
+                            pPin.addressOf(0),
+                            graph.outputIndex.toUInt(),
+                        ).toLong()
+                    }
+                }
+            }
+        }
+    }
     override suspend fun sphere(radius: Float, segments: Int, rings: Int) =
         runOnKernel { dm_mesh_create_uv_sphere(it, radius, segments.toUInt(), rings.toUInt()).toLong() }
     override suspend fun icosphere(radius: Float, subdivisions: Int) =

@@ -187,6 +187,20 @@ function execute(k, op, bytes) {
             if (!id) throw Error("Kernel rejected primitive");
             return id.toString();
         }
+        case "evalGeoGraph": {
+            const { targetId, kinds, in0s, in1s, params, outputIdx } = bytes;
+            const totalBytes = kinds.byteLength + in0s.byteLength + in1s.byteLength + params.byteLength;
+            const id = withAllocation(k, totalBytes, ptr => {
+                let p = ptr;
+                const kp = p; new Uint8Array(k.memory.buffer, kp, kinds.byteLength).set(new Uint8Array(kinds.buffer, kinds.byteOffset, kinds.byteLength)); p += kinds.byteLength;
+                const i0p = p; new Uint8Array(k.memory.buffer, i0p, in0s.byteLength).set(new Uint8Array(in0s.buffer, in0s.byteOffset, in0s.byteLength)); p += in0s.byteLength;
+                const i1p = p; new Uint8Array(k.memory.buffer, i1p, in1s.byteLength).set(new Uint8Array(in1s.buffer, in1s.byteOffset, in1s.byteLength)); p += in1s.byteLength;
+                const pp = p; new Uint8Array(k.memory.buffer, pp, params.byteLength).set(new Uint8Array(params.buffer, params.byteOffset, params.byteLength));
+                return k.dm_geo_graph_eval_bytecode(scene, targetId, kinds.length, kp, i0p, i1p, pp, outputIdx >>> 0);
+            });
+            if (!id) throw Error("Geometry graph evaluation failed");
+            return id.toString();
+        }
         case "surfaceSnapshot":
             return { ...snapshot(k, BigInt(bytes)), points: new ArrayBuffer(0), seams: new ArrayBuffer(0) };
         case "editSnapshot":

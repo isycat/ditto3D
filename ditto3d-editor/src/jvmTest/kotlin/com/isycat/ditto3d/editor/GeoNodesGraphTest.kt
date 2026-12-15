@@ -1,0 +1,75 @@
+package com.isycat.ditto3d.editor
+
+import com.isycat.ditto3d.core.JvmSceneActor
+import kotlinx.coroutines.runBlocking
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertNotEquals
+import kotlin.test.assertNotNull
+import kotlin.test.assertTrue
+
+class GeoNodesGraphTest {
+    @Test
+    fun allFiveStarterPresetsCompileAndEvaluateLiveInPlace() = runBlocking {
+        val actor = JvmSceneActor()
+        try {
+            var liveId = 0L
+            for (preset in listOf("noise", "helix", "scatter", "boolean", "dual")) {
+                val graph = GeoNodesGraphState.preset(preset)
+                val bytecode = assertNotNull(graph.compileBytecode(), "Preset $preset must compile")
+                val id = actor.evaluateGeoGraph(liveId, bytecode)
+                assertTrue(id > 0L, "Preset $preset must evaluate to a valid mesh id")
+                if (liveId == 0L) {
+                    liveId = id
+                } else {
+                    assertEquals(liveId, id, "Live preset $preset must update target mesh in-place")
+                }
+                val info = actor.objectInfo(id, "GeoNodes")
+                assertTrue(info.triangleCount > 12, "Preset $preset must generate real geometry: ${info.triangleCount}")
+            }
+
+            // Changing a node parameter and re-evaluating updates the exact same mesh id with new geometry!
+            val baseGraph = GeoNodesGraphState.preset("noise", targetMeshId = liveId)
+            val id1 = actor.evaluateGeoGraph(liveId, assertNotNull(baseGraph.compileBytecode()))
+            val tris1 = actor.objectInfo(id1, "GeoNodes").triangleCount
+            val bumped = baseGraph.copy(
+                nodes = baseGraph.nodes.map { n ->
+                    if (n.id == 1) n.copy(params = padGeoParams(1.2f, 2f)) else n
+                },
+            )
+            val id2 = actor.evaluateGeoGraph(liveId, assertNotNull(bumped.compileBytecode()))
+            assertEquals(id1, id2)
+            assertNotEquals(tris1, actor.objectInfo(id2, "GeoNodes").triangleCount)
+        } finally {
+            actor.close()
+        }
+    }
+
+    @Test
+    fun cycleDetectionSocketTypesAndAutoLayoutBehaveCorrectly() {
+        val graph = GeoNodesGraphState.preset("dual")
+        // 1 (Icosphere) -> 2 (DualMesh) -> 3 (Solidify)
+        assertTrue(graph.wouldCreateCycle(sourceId = 3, targetId = 1))
+        assertTrue(graph.wouldCreateCycle(sourceId = 2, targetId = 2))
+        assertFalse(graph.wouldCreateCycle(sourceId = 1, targetId = 3))
+
+        // Socket type compatibility
+        assertTrue(GeoSocketType.Mesh.accepts(GeoSocketType.Mesh))
+        assertFalse(GeoSocketType.Mesh.accepts(GeoSocketType.Curve))
+        assertTrue(GeoSocketType.Curve.accepts(GeoSocketType.Curve))
+        assertTrue(GeoSocketType.Points.accepts(GeoSocketType.Points))
+        assertFalse(GeoSocketType.Points.accepts(GeoSocketType.Mesh))
+
+        // Auto-layout places upstream nodes strictly left of downstream nodes
+        val scrambled = graph.copy(nodes = graph.nodes.map { it.copy(x = 500f, y = 500f) })
+        val laid = scrambled.autoLayout()
+        val x1 = laid.nodeById(1)!!.x
+        val x2 = laid.nodeById(2)!!.x
+        val x3 = laid.nodeById(3)!!.x
+        assertTrue(
+            x1 < x2 && x2 < x3 && x3 < laid.outputX,
+            "Auto-layout must order columns left-to-right: $x1 < $x2 < $x3 < ${laid.outputX}",
+        )
+    }
+}

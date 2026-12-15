@@ -397,4 +397,18 @@ class DittoMeshCreativeNative internal constructor(private val linker: Linker, p
         "dm_geo_graph_evaluate_into_scene",
         FunctionDescriptor.of(ValueLayout.JAVA_LONG, ValueLayout.ADDRESS, ValueLayout.ADDRESS),
     )
+    val dmGeoGraphEvalBytecode: MethodHandle = downcall(
+        "dm_geo_graph_eval_bytecode",
+        FunctionDescriptor.of(
+            ValueLayout.JAVA_LONG,
+            ValueLayout.ADDRESS,
+            ValueLayout.JAVA_LONG,
+            ValueLayout.JAVA_INT,
+            ValueLayout.ADDRESS,
+            ValueLayout.ADDRESS,
+            ValueLayout.ADDRESS,
+            ValueLayout.ADDRESS,
+            ValueLayout.JAVA_INT,
+        ),
+    )
 }

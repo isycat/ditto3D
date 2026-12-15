@@ -4,6 +4,9 @@ import com.isycat.ditto3d.kernel.FaceGroupInfo
 import com.isycat.ditto3d.kernel.MeshMode
 import com.isycat.ditto3d.kernel.SelectionDomain
 
+/** Flat-encoded Geometry Nodes DAG evaluated atomically in `dittomesh` (`9` float params per node). */
+class GeoGraphBytecode(val kinds: IntArray, val in0s: IntArray, val in1s: IntArray, val params: FloatArray, val outputIndex: Int)
+
 /** Kernel operations used by both the material preview and the scene's Add menu. */
 interface ScenePrimitives :
     SceneMeshModifiers,
@@ -11,6 +14,7 @@ interface ScenePrimitives :
     SceneMeshSelection,
     SceneObjectOperations {
     suspend fun evaluateNodes(preset: String): Long
+    suspend fun evaluateGeoGraph(targetMeshId: Long, graph: GeoGraphBytecode): Long = 0L
     val uv: SceneUvOperations
     val meshTools: SceneMeshTools
     suspend fun ingestCadTessellation(

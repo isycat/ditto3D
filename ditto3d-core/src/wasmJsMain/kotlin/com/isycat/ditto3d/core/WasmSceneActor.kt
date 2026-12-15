@@ -34,6 +34,7 @@ internal external class WorkerScene {
     fun setVertexColors(id: String, rgba: JsAny): Promise<JsBoolean>
     fun exportMesh(id: String, format: String): Promise<JsAny>
     fun primitive(symbol: String, parameters: JsArray<JsNumber>): Promise<JsString>
+    fun evalGeoGraph(targetId: String, kinds: JsAny, in0s: JsAny, in1s: JsAny, params: JsAny, outputIdx: Int): Promise<JsString>
     fun snapshot(meshId: String): Promise<JsAny>
     fun remove(meshId: String): Promise<JsAny?>
     fun close()
@@ -73,6 +74,18 @@ class WasmSceneActor :
     ).await<JsString>().toString().toLong()
 
     override suspend fun evaluateNodes(preset: String) = primitive("nodes:$preset")
+
+    override suspend fun evaluateGeoGraph(targetMeshId: Long, graph: GeoGraphBytecode): Long {
+        if (graph.kinds.isEmpty()) return 0L
+        return worker.evalGeoGraph(
+            targetMeshId.toString(),
+            graph.kinds.toJsInts(),
+            graph.in0s.toJsInts(),
+            graph.in1s.toJsInts(),
+            graph.params.toJsFloats(),
+            graph.outputIndex,
+        ).await<JsString>().toString().toLong()
+    }
 
     override suspend fun cube(size: Float) = primitive("cube", size.toDouble())
     override suspend fun sphere(radius: Float, segments: Int, rings: Int) =

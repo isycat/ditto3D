@@ -2,6 +2,7 @@ package com.isycat.ditto3d.core
 
 import com.isycat.ditto3d.kernel.DittoMeshLibrary
 import com.isycat.ditto3d.kernel.DittoScene
+import com.isycat.ditto3d.kernel.GeoBytecodeSpec
 import com.isycat.ditto3d.kernel.MeshExportFormat
 import com.isycat.ditto3d.kernel.MeshExporter
 import com.isycat.ditto3d.kernel.MeshMode
@@ -86,6 +87,13 @@ class JvmSceneActor(private val libraryPath: Path = DittoMeshLibrary.locate()) :
             "scatter" -> it.nodes.evaluateScatteredCubes()
             else -> it.nodes.evaluateNoiseSphere()
         }
+    }
+
+    override suspend fun evaluateGeoGraph(targetMeshId: Long, graph: GeoGraphBytecode): Long = runOnKernel {
+        it.nodes.evaluateBytecode(
+            targetMeshId,
+            GeoBytecodeSpec(graph.kinds, graph.in0s, graph.in1s, graph.params, graph.outputIndex),
+        )
     }
 
     override suspend fun cube(size: Float) = runOnKernel { it.primitives.createCube(size) }
