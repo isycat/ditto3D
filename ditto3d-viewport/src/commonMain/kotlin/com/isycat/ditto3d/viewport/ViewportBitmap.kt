@@ -7,9 +7,28 @@ import org.jetbrains.skia.ColorType
 import org.jetbrains.skia.ImageInfo
 import org.jetbrains.skia.Image as SkiaImage
 
-fun IntArray.toViewportImageBitmap(width: Int, height: Int): ImageBitmap {
+fun IntArray.toViewportImageBitmap(width: Int, height: Int): ImageBitmap = rasterBitmap(width, height) { this[it] }
+
+/** Sample texel centers directly, bounding both source reads and BGRA scratch space (1 MiB). */
+fun Texture2D.previewBitmap(): ImageBitmap {
+    val longest = maxOf(width, height)
+    val edge = minOf(longest, PREVIEW_EDGE)
+    val w = (width * edge / longest).coerceAtLeast(1)
+    val h = (height * edge / longest).coerceAtLeast(1)
+    return withTextureLock(this) {
+        val source = previewSource()
+        rasterBitmap(w, h) { index ->
+            val x = ((index % w) * 2 + 1) * width / (2 * w)
+            val y = ((index / w) * 2 + 1) * height / (2 * h)
+            source.argbAt(y * width + x)
+        }
+    }
+}
+
+private inline fun rasterBitmap(width: Int, height: Int, pixel: (Int) -> Int): ImageBitmap {
     val bytes = ByteArray(width * height * BYTES_PER_PIXEL)
-    forEachIndexed { index, argb ->
+    repeat(width * height) { index ->
+        val argb = pixel(index)
         val offset = index * BYTES_PER_PIXEL
         bytes[offset] = argb.toByte()
         bytes[offset + 1] = (argb ushr Byte.SIZE_BITS).toByte()
@@ -20,5 +39,6 @@ fun IntArray.toViewportImageBitmap(width: Int, height: Int): ImageBitmap {
     return SkiaImage.makeRaster(info, bytes, width * BYTES_PER_PIXEL).toComposeImageBitmap()
 }
 
+private const val PREVIEW_EDGE = 512
 private const val ALPHA_BYTE = 3
 private const val BYTES_PER_PIXEL = 4

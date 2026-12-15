@@ -126,8 +126,8 @@ fun UvEditorCanvas(
     var transformUndoSent by remember { mutableStateOf(false) }
     var contextMenuPos by remember { mutableStateOf<Offset?>(null) }
 
-    val backdropBitmap: ImageBitmap? = remember(backdropTexture, textureRevision) {
-        backdropTexture?.let { it.pixels.toViewportImageBitmap(it.width, it.height) }
+    val backdropBitmap = remember(backdropMode, backdropTexture, textureRevision) {
+        if (backdropMode == UvBackdropMode.Texture) backdropTexture?.previewBitmap() else null
     }
 
     fun effectiveScale(): Float {

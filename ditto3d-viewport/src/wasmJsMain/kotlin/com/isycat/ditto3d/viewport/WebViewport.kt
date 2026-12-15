@@ -200,9 +200,7 @@ class WebViewport private constructor(private val surface: Surface) :
 fun paintTexture(width: Int, height: Int, rgba: JsAny) = Texture2D(width, height, pixelSource = PackedPaintPixels(rgba))
 
 private class PackedPaintPixels(private val rgba: JsAny) : TexturePixelSource {
-    override fun copyArgbTo(destination: IntArray, count: Int) {
-        for (index in 0 until count) destination[index] = argb(rgba, index)
-    }
+    override fun argbAt(index: Int): Int = argb(rgba, index)
 
     // Posting the original buffer would detach it from the CPU preview and subsequent GPU sessions.
     fun copyForUpload(): JsAny = copyBuffer(rgba)

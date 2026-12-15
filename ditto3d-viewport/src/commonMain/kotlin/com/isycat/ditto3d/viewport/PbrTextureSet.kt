@@ -4,7 +4,11 @@ import kotlin.concurrent.Volatile
 import kotlin.math.floor
 
 fun interface TexturePixelSource {
-    fun copyArgbTo(destination: IntArray, count: Int)
+    fun argbAt(index: Int): Int
+
+    fun copyArgbTo(destination: IntArray, count: Int) {
+        for (index in 0 until count) destination[index] = argbAt(index)
+    }
 }
 
 internal expect inline fun <T> withTextureLock(texture: Texture2D, block: () -> T): T
@@ -23,7 +27,7 @@ class Texture2D(
 
     /**
      * Lazily synchronized CPU ARGB pixel array: live GPU painting writes strictly into [pixelSource]
-     * with zero JVM heap copies, while CPU fallbacks, 2D/UV previews, and tests automatically read
+     * with zero JVM heap copies, while CPU fallbacks and tests automatically read
      * up-to-date pixels on demand.
      */
     val pixels: IntArray
@@ -44,6 +48,12 @@ class Texture2D(
     private var hasPartialDirty: Boolean = false
     private val dirtyRectList = IntArray(MAX_DIRTY_RECTS * RECT_STRIDE)
     private var dirtyRectCount: Int = 0
+
+    internal fun previewSource(): TexturePixelSource {
+        if (cpuPixelsDirty && pixelSource != null) return pixelSource
+        val data = pixels
+        return TexturePixelSource(data::get)
+    }
 
     fun syncCpuPixelsIfNeeded() {
         val seg = pixelSource ?: return

@@ -44,7 +44,7 @@ import com.isycat.ditto3d.viewport.PointerSteps
 import com.isycat.ditto3d.viewport.Texture2D
 import com.isycat.ditto3d.viewport.UvOverlaySnapshot
 import com.isycat.ditto3d.viewport.canvasPointerDrag
-import com.isycat.ditto3d.viewport.toViewportImageBitmap
+import com.isycat.ditto3d.viewport.previewBitmap
 import com.isycat.ditto3d.viewport.viewportPointerSteps
 import toolkit.ui.IconButton
 import toolkit.ui.Icons
@@ -108,7 +108,7 @@ internal fun Texture2dFloatingPane(
         Texture2dChannel.Emissive -> texSet?.emissive
     }
     val bmp: ImageBitmap? = remember(displayTex, doc.textureRevision) {
-        displayTex?.let { it.pixels.toViewportImageBitmap(it.width, it.height) }
+        displayTex?.previewBitmap()
     }
     val tileSummary = if (cols * rows > 1) "${cols}x$rows UDIM" else null
 

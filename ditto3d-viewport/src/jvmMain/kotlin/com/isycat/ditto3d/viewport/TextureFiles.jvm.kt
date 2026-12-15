@@ -9,6 +9,8 @@ import java.nio.file.Path
 internal actual inline fun <T> withTextureLock(texture: Texture2D, block: () -> T): T = synchronized(texture, block)
 
 private class NativePixels(val segment: MemorySegment) : TexturePixelSource {
+    override fun argbAt(index: Int): Int = segment.getAtIndex(ValueLayout.JAVA_INT, index.toLong())
+
     override fun copyArgbTo(destination: IntArray, count: Int) {
         MemorySegment.copy(segment, ValueLayout.JAVA_INT, 0L, destination, 0, count)
     }
