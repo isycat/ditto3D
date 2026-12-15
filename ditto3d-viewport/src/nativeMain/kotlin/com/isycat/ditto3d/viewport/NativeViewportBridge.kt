@@ -92,7 +92,6 @@ data class NativeViewportRenderRequest(
 class NativeViewportBridge :
     ViewportPresentation,
     AutoCloseable {
-    private class TexEntry(val key: Long, var uploadedRev: Long, val width: Int, val height: Int)
     private class RingSlot(val bitmap: Bitmap, val composeBitmap: ImageBitmap)
 
     private var gpu: NativeGpuContext? = null
@@ -107,8 +106,7 @@ class NativeViewportBridge :
     private val frameTick = mutableLongStateOf(0L)
     private val cursorTick = mutableLongStateOf(0L)
     private val hudState = mutableStateOf("")
-    private val textures = HashMap<Texture2D, TexEntry>()
-    private var nextTextureKey: Long = 1L
+    private val resources = GpuResourceTracker()
     private var brushCursor: SculptCursorState? = null
     private val ringPath = Path()
     private var smoothedGpuMs: Double = 0.0
@@ -146,7 +144,9 @@ class NativeViewportBridge :
         ensureRing(w, h)
 
         val showOutline = !request.sceneOverlays.inSubEdit && request.style.shading != ShadingMode.Wireframe
+        resources.beginFrame()
         val draws = request.meshes.map { mesh ->
+            resources.markMeshActive(mesh.id)
             val slots = mesh.materialTextures.map { pbr ->
                 GpuMaterialSlotSpec(
                     baseTexKey = syncTexture(ctx, pbr.baseColor),
@@ -164,6 +164,7 @@ class NativeViewportBridge :
                 slots = slots,
             )
         }
+        resources.evictUnused(onRemoveTexture = ctx::removeTexture, onRemoveMesh = ctx::removeMesh)
 
         val spec = buildFrameSpec(request, w, h)
         val overlays = request.explicitOverlays ?: NativeOverlayBatch.build(scene, request, overlayCache)
@@ -243,21 +244,16 @@ class NativeViewportBridge :
 
     private fun syncTexture(ctx: NativeGpuContext, tex: Texture2D?): Long {
         if (tex == null || tex.width <= 0 || tex.height <= 0) return 0L
-        val existing = textures[tex]
-        val sameSize = existing != null && existing.width == tex.width && existing.height == tex.height
-        if (sameSize && existing.uploadedRev == tex.revision) return existing.key
-        val key = existing?.key ?: nextTextureKey++
-        val (rev, dirtyRect) = tex.consumeRevisionAndDirty()
-        val uploaded = if (sameSize && dirtyRect != null) {
-            val rect = GpuTextureRect(tex.width, tex.height, dirtyRect[0], dirtyRect[1], dirtyRect[2], dirtyRect[RECT_H_IDX])
-            ctx.uploadTextureRectBgra(key, rect, tex.pixels, rev)
-        } else {
-            ctx.uploadTextureBgra(key, tex.width, tex.height, tex.pixels, rev)
+        return resources.resolveTextureKey(tex) { key, _, sameSize ->
+            val (rev, dirtyRect) = tex.consumeRevisionAndDirty()
+            val uploaded = if (sameSize && dirtyRect != null) {
+                val rect = GpuTextureRect(tex.width, tex.height, dirtyRect[0], dirtyRect[1], dirtyRect[2], dirtyRect[RECT_H_IDX])
+                ctx.uploadTextureRectBgra(key, rect, tex.pixels, rev)
+            } else {
+                ctx.uploadTextureBgra(key, tex.width, tex.height, tex.pixels, rev)
+            }
+            rev.takeIf { uploaded }
         }
-        if (uploaded) {
-            if (sameSize) existing.uploadedRev = rev else textures[tex] = TexEntry(key, rev, tex.width, tex.height)
-        }
-        return key
     }
 
     private fun buildFrameSpec(req: NativeViewportRenderRequest, w: Int, h: Int): GpuFrameSpec {
@@ -365,7 +361,7 @@ class NativeViewportBridge :
         overlayCache.invalidate()
         gpu?.close()
         gpu = null
-        textures.clear()
+        resources.clear()
     }
 
     private companion object {

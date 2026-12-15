@@ -23,7 +23,6 @@ import org.jetbrains.skia.ColorAlphaType
 import org.jetbrains.skia.ColorType
 import org.jetbrains.skia.Image
 import org.jetbrains.skia.ImageInfo
-import java.util.IdentityHashMap
 import java.util.concurrent.locks.ReentrantLock
 
 /**
@@ -36,14 +35,12 @@ import java.util.concurrent.locks.ReentrantLock
  * - Caches edit-mode wireframe, selection, and vertex dot batches across camera-only orbits
  */
 class VulkanViewportRenderer(private val scene: DittoScene) : AutoCloseable {
-    private class TexEntry(val key: Long, var uploadedRev: Long, val width: Int, val height: Int)
     private class RingSlot(val index: Int, val bitmap: Bitmap, val composeBitmap: ImageBitmap, val pixelAddr: Long, val byteLen: Int)
 
     private var gpu: DittoSceneGpuViewport? = null
     private var initialized: Boolean = false
     private var pixelBuffer: ByteArray = ByteArray(0)
-    private val textures = IdentityHashMap<Texture2D, TexEntry>()
-    private var nextTextureKey: Long = 1L
+    private val resources = GpuResourceTracker()
 
     private val ring = arrayOfNulls<RingSlot>(RING_SIZE)
     private var ringWidth: Int = 0
@@ -138,7 +135,10 @@ class VulkanViewportRenderer(private val scene: DittoScene) : AutoCloseable {
 
     private fun buildMeshDraws(ctx: DittoSceneGpuViewport, req: ViewportRenderRequest): List<GpuMeshDrawSpec> {
         val showOutline = !req.inSubEdit && req.shading != ShadingMode.Wireframe
-        return req.meshes.map { mesh ->
+        val opacity = if (req.shading == ShadingMode.XRay) XRAY_OPACITY else 1f
+        resources.beginFrame()
+        val draws = req.meshes.map { mesh ->
+            resources.markMeshActive(mesh.id)
             val slots = mesh.materialTextures.map { pbr ->
                 GpuMaterialSlotSpec(
                     baseTexKey = syncTexture(ctx, pbr.baseColor),
@@ -152,34 +152,26 @@ class VulkanViewportRenderer(private val scene: DittoScene) : AutoCloseable {
             GpuMeshDrawSpec(
                 meshId = mesh.id,
                 selected = showOutline && mesh.selected,
-                opacity = 1f,
+                opacity = opacity,
                 slots = slots,
             )
         }
+        resources.evictUnused(onRemoveTexture = ctx::removeTexture, onRemoveMesh = ctx::removeMesh)
+        return draws
     }
 
     private fun syncTexture(ctx: DittoSceneGpuViewport, tex: Texture2D?): Long {
         if (tex == null || tex.width <= 0 || tex.height <= 0) return 0L
-        val existing = textures[tex]
-        val isSameSize = existing != null && existing.width == tex.width && existing.height == tex.height
-        if (isSameSize && existing.uploadedRev == tex.revision) return existing.key
-
-        val key = existing?.key ?: nextTextureKey++
-        val (rev, dirtyRect) = tex.consumeRevisionAndDirty()
-        val nativeSeg = tex.nativePixels
-        val uploaded = when {
-            isSameSize && dirtyRect != null -> uploadSubRect(ctx, key, tex, dirtyRect, rev)
-            nativeSeg != null -> ctx.uploadTextureBgraSegment(key, tex.width, tex.height, nativeSeg, rev)
-            else -> ctx.uploadTextureBgra(key, tex.width, tex.height, tex.pixels, rev)
-        }
-        if (uploaded) {
-            if (isSameSize) {
-                existing.uploadedRev = rev
-            } else {
-                textures[tex] = TexEntry(key, rev, tex.width, tex.height)
+        return resources.resolveTextureKey(tex) { key, _, isSameSize ->
+            val (rev, dirtyRect) = tex.consumeRevisionAndDirty()
+            val nativeSeg = tex.nativePixels
+            val uploaded = when {
+                isSameSize && dirtyRect != null -> uploadSubRect(ctx, key, tex, dirtyRect, rev)
+                nativeSeg != null -> ctx.uploadTextureBgraSegment(key, tex.width, tex.height, nativeSeg, rev)
+                else -> ctx.uploadTextureBgra(key, tex.width, tex.height, tex.pixels, rev)
             }
+            rev.takeIf { uploaded }
         }
-        return key
     }
 
     private fun uploadSubRect(ctx: DittoSceneGpuViewport, key: Long, tex: Texture2D, dirtyRect: IntArray, rev: Long): Boolean {
@@ -367,7 +359,7 @@ class VulkanViewportRenderer(private val scene: DittoScene) : AutoCloseable {
         }
         gpu?.close()
         gpu = null
-        textures.clear()
+        resources.clear()
     }
 
     override fun close() = close(bridge = null)
@@ -376,6 +368,7 @@ class VulkanViewportRenderer(private val scene: DittoScene) : AutoCloseable {
         const val BYTES_PER_PIXEL = 4
         const val RING_SIZE = 3
         const val RECT_H_IDX = 3
+        const val XRAY_OPACITY = 0.55f
         const val NANOS_PER_MS = 1_000_000.0
         const val EMA_KEEP = 0.85
         const val EMA_NEW = 0.15

@@ -44,6 +44,7 @@ import com.isycat.ditto3d.viewport.NativeViewportOverlays
 import com.isycat.ditto3d.viewport.NativeViewportRenderRequest
 import com.isycat.ditto3d.viewport.NativeViewportShading
 import com.isycat.ditto3d.viewport.SculptCursorState
+import com.isycat.ditto3d.viewport.UvCanvasRenderer
 import com.isycat.ditto3d.viewport.UvOverlaySnapshot
 import com.isycat.ditto3d.viewport.ViewportPresentation
 import kotlinx.cinterop.CPointer
@@ -93,7 +94,11 @@ internal actual class SceneRuntime actual constructor(private val doc: Ditto3dDo
         }
     }
 
-    actual suspend fun readUvPreview(meshId: Long): Pair<UvOverlaySnapshot, ImageBitmap?> = readUvOverlay(meshId) to null
+    actual suspend fun readUvPreview(meshId: Long): Pair<UvOverlaySnapshot, ImageBitmap?> {
+        val overlay = readUvOverlay(meshId)
+        val backdrop = doc.texturesByMesh[meshId]?.firstOrNull()?.baseColor
+        return overlay to UvCanvasRenderer.render(UV_PREVIEW_PX, overlay, backdrop)
+    }
 
     actual fun requestFastRender() = scheduleRender(computeSubSelection = false)
 
@@ -276,6 +281,7 @@ internal actual class SceneRuntime actual constructor(private val doc: Ditto3dDo
     private companion object {
         val SUB_EDIT_CONTEXTS = setOf(EditContext.Vertex, EditContext.Edge, EditContext.Face)
         const val UV_FLOATS_PER_EDGE = 4
+        const val UV_PREVIEW_PX = 512
         const val VEC3_STRIDE = 3
         const val XRAY_OPACITY = 0.55f
         const val HEAT_DIFFUSION_STEPS = 8u

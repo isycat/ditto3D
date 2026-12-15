@@ -56,9 +56,9 @@ internal actual class SceneRuntime actual constructor(private val doc: Ditto3dDo
     actual suspend fun readUvOverlay(meshId: Long): UvOverlaySnapshot = actor.runOnKernel { it.surface.syncUvOverlay(meshId).toSnapshot() }
 
     actual suspend fun readUvPreview(meshId: Long): Pair<UvOverlaySnapshot, ImageBitmap?> = actor.runOnKernel { scene ->
-        val overlay = scene.surface.syncUvOverlay(meshId)
+        val snapshot = scene.surface.syncUvOverlay(meshId).toSnapshot()
         val backdrop = doc.texturesByMesh[meshId]?.firstOrNull()?.baseColor
-        overlay.toSnapshot() to UvCanvasRenderer.render(UV_PREVIEW_PX, overlay, backdrop)
+        snapshot to UvCanvasRenderer.render(UV_PREVIEW_PX, snapshot, backdrop)
     }
 
     actual val sceneFiles: SceneFileReader get() = actor
