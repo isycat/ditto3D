@@ -40,14 +40,14 @@ internal fun RigFloatingActionBar(doc: Ditto3dDocument, modifier: Modifier = Mod
     val hasActive = doc.state.activeObject() != null
     val isWeight = doc.rigSubMode == RigSubMode.WeightPaint
     FloatingActionBarRow(modifier = modifier) {
-        BarIcon(Icons.Animation, "Skeleton & Pose", selected = !isWeight) {
+        BarIcon(Icons.Animation, Ditto3dStrings.rigBarSkeletonPose(), selected = !isWeight) {
             Ditto3dRigWeightOps.setSubMode(doc, RigSubMode.Skeleton)
         }
-        BarIcon(Icons.Paint, "Weight Paint", selected = isWeight, enabled = hasBone) {
+        BarIcon(Icons.Paint, Ditto3dStrings.rigBarWeightPaint(), selected = isWeight, enabled = hasBone) {
             Ditto3dRigWeightOps.setSubMode(doc, RigSubMode.WeightPaint)
         }
         BarDivider()
-        BarIcon(Icons.Plus, "Add Child Bone") { Ditto3dRigWeightOps.addChildBone(doc) }
+        BarIcon(Icons.Plus, Ditto3dStrings.rigBarAddChildBone()) { Ditto3dRigWeightOps.addChildBone(doc) }
         BarIcon(Ditto3dActionIcons.subdivide, Ditto3dStrings.rigSubdivideBone(), enabled = hasBone) {
             Ditto3dBlenderDispatcher.runRigMenuAction(doc, "subdiv-bone")
         }
@@ -93,40 +93,40 @@ internal fun RigInspectorSections(doc: Ditto3dDocument) {
     val boundCount = Ditto3dHierarchyOps.boundMeshIds(doc, skelId).size
 
     InspectorSection(title = Ditto3dStrings.rigSectionSkeleton(), icon = Icons.Animation) {
-        TippedFieldRow("Rig Mode", "Switch between Skeleton editing/posing and interactive 3D Weight Painting.") {
+        TippedFieldRow(Ditto3dStrings.rigModeLabel(), Ditto3dStrings.rigModeTip()) {
             DittoPillSegmented(
                 selected = doc.rigSubMode,
                 options = RigSubMode.entries,
-                label = { it.label },
+                label = { it.localizedLabel() },
                 onSelect = { mode -> Ditto3dRigWeightOps.setSubMode(doc, mode) },
                 modifier = Modifier.weight(1f),
             )
         }
-        FieldRow("Skeleton") {
-            Label(skelObj?.name ?: "None", color = colors.text, modifier = Modifier.weight(1f))
-            Button("New") { Ditto3dHierarchyOps.addSkeletonObject(doc) }
+        FieldRow(Ditto3dStrings.rigLabelSkeleton()) {
+            Label(skelObj?.name ?: Ditto3dStrings.rigLabelNone(), color = colors.text, modifier = Modifier.weight(1f))
+            Button(Ditto3dStrings.rigBtnNew()) { Ditto3dHierarchyOps.addSkeletonObject(doc) }
         }
         if (skelId != null && skelObj != null) {
             val targetOptions: List<Long?> = listOf(null) + bindTargets.map { it.id }
-            FieldRow("Attach To") {
+            FieldRow(Ditto3dStrings.rigLabelAttachTo()) {
                 DittoDropdown(
                     selected = skelObj.targetGroupId?.takeIf { id -> bindTargets.any { it.id == id } },
                     options = targetOptions,
-                    label = { tid -> tid?.let { doc.state.objectById(it)?.name } ?: "Active Mesh" },
+                    label = { tid -> tid?.let { doc.state.objectById(it)?.name } ?: Ditto3dStrings.rigLabelActiveMesh() },
                     onSelect = { tid -> Ditto3dHierarchyOps.attachSkeletonTarget(doc, skelId, tid) },
                     modifier = Modifier.weight(1f),
                 )
             }
-            FieldRow("Bound Meshes") {
+            FieldRow(Ditto3dStrings.rigLabelBoundMeshes()) {
                 Label("$boundCount", color = colors.textSecondary, modifier = Modifier.weight(1f))
             }
         }
         FieldRow(Ditto3dStrings.rigBoneCount()) {
             Label("${bones.size}", color = colors.text, modifier = Modifier.weight(1f))
-            Button("+ Bone") { Ditto3dRigWeightOps.addChildBone(doc) }
+            Button(Ditto3dStrings.rigBtnAddBone()) { Ditto3dRigWeightOps.addChildBone(doc) }
         }
         if (bones.isNotEmpty()) {
-            FieldRow("Active Bone") {
+            FieldRow(Ditto3dStrings.rigLabelActiveBone()) {
                 DittoDropdown(
                     selected = safeIdx,
                     options = bones.indices.toList(),
@@ -176,29 +176,29 @@ internal fun RigInspectorSections(doc: Ditto3dDocument) {
 @Composable
 private fun RigWeightPaintInspectorSection(doc: Ditto3dDocument) {
     val wb = doc.weightBrush
-    InspectorSection(title = "Weight Brush", icon = Icons.Paint) {
-        TippedFieldRow("Operation", "Add, Subtract, Set exact weight, or Smooth skin weights on the active bone (hold Ctrl to subtract).") {
+    InspectorSection(title = Ditto3dStrings.weightSectionBrush(), icon = Icons.Paint) {
+        TippedFieldRow(Ditto3dStrings.weightLabelOp(), Ditto3dStrings.weightOpTip()) {
             DittoPillSegmented(
                 selected = wb.op,
                 options = WeightBrushOp.entries,
-                label = { it.label },
+                label = { it.localizedLabel() },
                 onSelect = { op -> doc.weightBrush = wb.copy(op = op) },
                 modifier = Modifier.weight(1f),
             )
         }
-        TippedFieldRow("Weight", "Target bone weight painted by Add or Set (0% = blue none, 100% = red full).") {
+        TippedFieldRow(Ditto3dStrings.weightLabelWeight(), Ditto3dStrings.weightWeightTip()) {
             DpiPercentSlider(wb.targetWeight, { v -> doc.weightBrush = wb.copy(targetWeight = v) }, Modifier.weight(1f))
         }
-        TippedFieldRow(Ditto3dStrings.brushRadius(), "World-space influence radius of the weight paint brush.") {
+        TippedFieldRow(Ditto3dStrings.brushRadius(), Ditto3dStrings.weightRadiusTip()) {
             DpiMatchedSlider(wb.radius, 0.02..2.5, { v -> doc.weightBrush = wb.copy(radius = v) }, Modifier.weight(1f), decimals = 3)
         }
-        TippedFieldRow(Ditto3dStrings.brushStrength(), "Weight brush strength per dab.") {
+        TippedFieldRow(Ditto3dStrings.brushStrength(), Ditto3dStrings.weightStrengthTip()) {
             DpiPercentSlider(wb.strength, { v -> doc.weightBrush = wb.copy(strength = v) }, Modifier.weight(1f), 0.05..1.0)
         }
-        TippedFieldRow("Auto-Normalize", "Keep total bone weights per vertex equal to 100% while painting.") {
+        TippedFieldRow(Ditto3dStrings.weightLabelAutoNormalize(), Ditto3dStrings.weightAutoNormalizeTip()) {
             Checkbox(wb.autoNormalize, onChange = { on -> doc.weightBrush = wb.copy(autoNormalize = on) })
         }
-        TippedFieldRow("X-Mirror", "Mirror weight strokes across the X axis simultaneously.") {
+        TippedFieldRow(Ditto3dStrings.weightLabelXMirror(), Ditto3dStrings.weightXMirrorTip()) {
             Checkbox(wb.xMirror, onChange = { on -> doc.weightBrush = wb.copy(xMirror = on) })
         }
     }

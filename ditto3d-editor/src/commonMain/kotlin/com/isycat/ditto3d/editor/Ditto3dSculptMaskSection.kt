@@ -34,13 +34,13 @@ internal fun SculptMaskSection(doc: Ditto3dDocument) {
     ) {
         TippedFieldRow(
             Ditto3dStrings.sculptMaskEnabled(),
-            "Temporarily bypass and hide the sculpt mask without clearing it (Ctrl+Alt+M).",
+            Ditto3dStrings.sculptMaskEnabledTip(),
         ) {
             Checkbox(prefs.maskEnabled, onChange = { on -> doc.actions.setSculptMaskEnabled(on) })
         }
         TippedFieldRow(
             Ditto3dStrings.sculptMaskMode(),
-            "Switch Mask brush between painting and erasing (X, or hold Ctrl while dragging).",
+            Ditto3dStrings.sculptMaskModeTip(),
         ) {
             FlatSegmentedRail(Modifier.weight(1f)) {
                 FlatSegmentItem(Ditto3dStrings.sculptMaskPaint(), !prefs.maskErase) {

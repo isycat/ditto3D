@@ -10,25 +10,25 @@ import toolkit.ui.MenuItem
 
 internal fun documentUtilityMenuItems(doc: Ditto3dDocument): List<MenuItem> = listOf(
     MenuItem(
-        label = "Previous Selection",
+        label = Ditto3dStrings.utilPrevSelection(),
         shortcut = doc.shortcutHint(Ditto3dKeys.selectionBack),
         enabled = doc.navigation.canGoBack,
     ) { doc.navigation.back() },
     MenuItem(
-        label = "Next Selection",
+        label = Ditto3dStrings.utilNextSelection(),
         shortcut = doc.shortcutHint(Ditto3dKeys.selectionForward),
         enabled = doc.navigation.canGoForward,
     ) { doc.navigation.forward() },
     MenuItem(
-        label = "Toggle Show FPS",
+        label = Ditto3dStrings.utilToggleFps(),
         checked = doc.state.viewportPrefs.showFps,
     ) { doc.view.toggleShowFps() },
     MenuItem(
-        label = "Toggle Bloom",
+        label = Ditto3dStrings.utilToggleBloom(),
         checked = doc.state.viewportPrefs.bloom,
     ) { doc.toggleViewportBloom() },
     MenuItem(
-        label = "Project Settings...",
+        label = Ditto3dStrings.utilProjectSettings(),
     ) { doc.projectSettingsDialog = ProjectSettingsDialogState() },
 )
 
@@ -66,7 +66,7 @@ internal fun addPrimitivesSubmenu(doc: Ditto3dDocument): MenuItem = MenuItem(
         MenuItem(Ditto3dDocument.stripMnemonic(Ditto3dStrings.actionAddSculptGrid())) { doc.actions.addPrimitive("grid") },
         MenuItem.SEPARATOR,
         MenuItem(
-            label = "Procedural",
+            label = Ditto3dStrings.actionProceduralMenu(),
             children = listOf(
                 MenuItem(Ditto3dStrings.nodeNoiseSphere()) { doc.studio.evaluateNodePreset("noise") },
                 MenuItem(Ditto3dStrings.nodeHelixPipe()) { doc.studio.evaluateNodePreset("helix") },
@@ -74,8 +74,8 @@ internal fun addPrimitivesSubmenu(doc: Ditto3dDocument): MenuItem = MenuItem(
             ),
         ),
         Ditto3dConstructionOps.constructionAddSubmenu(doc),
-        MenuItem("Group (Folder)") { Ditto3dHierarchyOps.addEmptyGroup(doc) },
-        MenuItem("Skeleton (Armature)") { Ditto3dHierarchyOps.addSkeletonObject(doc) },
+        MenuItem(Ditto3dStrings.actionAddGroupFolder()) { Ditto3dHierarchyOps.addEmptyGroup(doc) },
+        MenuItem(Ditto3dStrings.actionAddSkeleton()) { Ditto3dHierarchyOps.addSkeletonObject(doc) },
     ),
 )
 

@@ -26,6 +26,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import com.isycat.ditto3d.core.EditContext
 import com.isycat.ditto3d.core.ModelToolMode
+import com.isycat.ditto3d.i18n.Ditto3dStrings
 import com.isycat.ditto3d.kernel.FaceGroupInfo
 import kotlinx.coroutines.launch
 import toolkit.ui.Button
@@ -127,24 +128,24 @@ internal fun FaceGroupsSection(doc: Ditto3dDocument, mode: ModelToolMode) {
     val isolatedId = doc.state.paintBrush.activeFaceGroupId
     var featherPx by remember { mutableFloatStateOf(DEFAULT_MASK_FEATHER_PX) }
 
-    InspectorSection(title = "Face Groups", icon = Icons.Layers, defaultCollapsed = true) {
+    InspectorSection(title = Ditto3dStrings.faceGroupsSection(), icon = Icons.Layers, defaultCollapsed = true) {
         FlowRow(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(4.dp),
             verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
             if (mode == ModelToolMode.MeshEdit) {
-                Button("+ Selection") { Ditto3dFaceGroupActions.assignFromSelection(doc) }
+                Button(Ditto3dStrings.faceGroupsAddSelection()) { Ditto3dFaceGroupActions.assignFromSelection(doc) }
             } else if (mode == ModelToolMode.Sculpt) {
-                Button("+ Mask") { Ditto3dFaceGroupActions.assignFromMask(doc) }
+                Button(Ditto3dStrings.faceGroupsAddMask()) { Ditto3dFaceGroupActions.assignFromMask(doc) }
             }
-            Button("Loose Islands") { Ditto3dFaceGroupActions.initAutoGroups(doc) }
+            Button(Ditto3dStrings.faceGroupsLooseIslands()) { Ditto3dFaceGroupActions.initAutoGroups(doc) }
             if (mode == ModelToolMode.Paint && isolatedId != null) {
-                Button("All Groups") { Ditto3dFaceGroupActions.togglePaintIsolation(doc, isolatedId) }
+                Button(Ditto3dStrings.faceGroupsAllGroups()) { Ditto3dFaceGroupActions.togglePaintIsolation(doc, isolatedId) }
             }
         }
         if (mode == ModelToolMode.Paint) {
-            FieldRow("Mask Feather") {
+            FieldRow(Ditto3dStrings.faceGroupsMaskFeather()) {
                 DpiMatchedSlider(featherPx, 0.0..12.0, { featherPx = it }, Modifier.weight(1f), decimals = 1, suffix = " px")
             }
         }
@@ -174,7 +175,7 @@ private fun FaceGroupRow(
 ) {
     val colors = LocalColors.current
     val nameKey = meshId to info.groupId
-    val displayName = doc.faceGroupNames[nameKey] ?: if (info.groupId == 0) "Default" else "Group ${info.groupId}"
+    val displayName = doc.faceGroupNames[nameKey] ?: if (info.groupId == 0) Ditto3dStrings.faceGroupsDefault() else "Group ${info.groupId}"
     val bg = if (isolated) colors.selection else Color.Transparent
 
     Row(
@@ -211,7 +212,7 @@ private fun FaceGroupRow(
         )
         Label("${info.faceCount}f", style = LocalType.current.small, color = colors.textMuted)
         if (mode == ModelToolMode.Paint) {
-            Button("Mask") { Ditto3dFaceGroupActions.maskLayerToGroup(doc, info.groupId, featherPx) }
+            Button(Ditto3dStrings.faceGroupsMaskBtn()) { Ditto3dFaceGroupActions.maskLayerToGroup(doc, info.groupId, featherPx) }
         }
     }
 }

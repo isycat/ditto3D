@@ -45,16 +45,30 @@ import toolkit.ui.model.Edit
 import toolkit.ui.model.UndoStack
 import kotlin.concurrent.Volatile
 
-internal enum class RigSubMode(val label: String) {
-    Skeleton("Skeleton"),
-    WeightPaint("Weight Paint"),
+internal enum class RigSubMode {
+    Skeleton,
+    WeightPaint,
+    ;
+
+    fun localizedLabel(): String = when (this) {
+        Skeleton -> Ditto3dStrings.rigSubmodeSkeleton()
+        WeightPaint -> Ditto3dStrings.rigSubmodeWeightPaint()
+    }
 }
 
-internal enum class WeightBrushOp(val label: String, val brushKindCode: Int, val blendModeCode: Int) {
-    Add("Add", brushKindCode = 0, blendModeCode = 1),
-    Subtract("Subtract", brushKindCode = 0, blendModeCode = 2),
-    Set("Set", brushKindCode = 0, blendModeCode = 0),
-    Smooth("Smooth", brushKindCode = 1, blendModeCode = 0),
+internal enum class WeightBrushOp(val brushKindCode: Int, val blendModeCode: Int) {
+    Add(brushKindCode = 0, blendModeCode = 1),
+    Subtract(brushKindCode = 0, blendModeCode = 2),
+    Set(brushKindCode = 0, blendModeCode = 0),
+    Smooth(brushKindCode = 1, blendModeCode = 0),
+    ;
+
+    fun localizedLabel(): String = when (this) {
+        Add -> Ditto3dStrings.weightOpAdd()
+        Subtract -> Ditto3dStrings.weightOpSubtract()
+        Set -> Ditto3dStrings.weightOpSet()
+        Smooth -> Ditto3dStrings.weightOpSmooth()
+    }
 }
 
 internal data class WeightBrushState(
