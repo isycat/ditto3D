@@ -129,7 +129,7 @@ class Page:
         return self.evaluate("!!document.querySelector('canvas[style*=fixed]')")
 
 
-def check(page, url, work, mask_only=False):
+def check(page, url, work, mask_only=False, modifiers_only=False):
     for domain in ("Page", "DOM", "Runtime", "Network"):
         page.call(domain + ".enable")
     page.call("Page.setInterceptFileChooserDialog", enabled=True)
@@ -152,6 +152,9 @@ def check(page, url, work, mask_only=False):
     if mask_only:
         check_sculpt_mask(page)
         return
+    if modifiers_only:
+        check_modifiers(page)
+        return
     sphere = page.center_pixels()
     for event in ("keyDown", "keyUp"):
         page.call("Input.dispatchKeyEvent", type=event, key="Delete", code="Delete", windowsVirtualKeyCode=46)
@@ -171,6 +174,30 @@ def check(page, url, work, mask_only=False):
     second = save_scene(page, work, "reopened")
     assert second.read_bytes() == data, "The native scene changed when reopened and saved"
     check_paint(page, work)
+
+
+def check_modifiers(page):
+    page.click(834, 68)  # Add
+    time.sleep(.4)
+    page.click(871, 105)  # Cube
+    until(lambda: page.meshes() == 2, "Cube was not added")
+    time.sleep(.5)
+    page.click(1017, 106)  # Collapse Transform to keep modifier controls visible
+    time.sleep(.5)
+    cube = page.center_pixels()
+    page.click(1160, 175)
+    time.sleep(.5)
+    page.click(1090, 19)  # Subdivision Surface
+    until(lambda: page.center_pixels() != cube, "Subdivision did not change the rendered cube")
+    time.sleep(.5)
+    subdivided = page.center_pixels()
+    assert subdivided != cube, "Subdivision did not persist"
+    page.click(1029, 207)  # Visibility
+    until(lambda: page.center_pixels() == cube, "Hiding Subdivision did not restore the cube")
+    page.click(1029, 207)
+    until(lambda: page.center_pixels() == subdivided, "Showing Subdivision did not restore the preview")
+    page.click(1295, 207)  # Remove
+    until(lambda: page.center_pixels() == cube, "Removing Subdivision did not restore the cube")
 
 
 def check_sculpt_mask(page):
@@ -296,6 +323,7 @@ def check_paint(page, work):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--browser", required=True, type=Path)
+    parser.add_argument("--modifiers", action="store_true", help="Check live Subdivision on a cube")
     parser.add_argument("--sculpt-mask", action="store_true", help="Check Sculpt Mask on the startup sphere")
     parser.add_argument("url")
     args = parser.parse_args()
@@ -315,10 +343,12 @@ def main():
                 tab = next(tab for tab in json.load(response) if tab["type"] == "page" and tab["url"] == "about:blank")
             socket = websocket.create_connection(tab["webSocketDebuggerUrl"], suppress_origin=True, timeout=30)
             try:
-                check(Page(socket), args.url, work, mask_only=args.sculpt_mask)
+                check(Page(socket), args.url, work, mask_only=args.sculpt_mask, modifiers_only=args.modifiers)
             finally:
                 socket.close()
-    if args.sculpt_mask:
+    if args.modifiers:
+        print("Cube Subdivision, hide, show and remove passed")
+    elif args.sculpt_mask:
         print("Sculpt Mask, bypass, halo, grow, shrink and erase passed")
     else:
         print("New Scene, Delete, Undo, Redo, file selection, 1024 paint, save/reopen and painted UV preview passed")

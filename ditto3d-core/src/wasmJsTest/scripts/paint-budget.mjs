@@ -23,15 +23,29 @@ try {
     }
     // Keep room for the UI, the GPU worker, undo and the browser under the 2 GiB job limit.
     const initial = k.memory.buffer.byteLength;
-    if (initial > 320 * mib) throw Error("Default stack exceeded 320 MiB of Wasm memory");
+    if (initial > 256 * mib) throw Error("Default stack exceeded 256 MiB of Wasm memory");
     call("saveUndo");
     call("properties", fill, 0, .35, 0, 7);
     if (call("layers")[0].visible) throw Error("Layer visibility did not change");
     if (!call("undo") || !call("layers")[0].visible) throw Error("Layer undo failed");
     if (!call("redo") || call("layers")[0].visible) throw Error("Layer redo failed");
     const peak = k.memory.buffer.byteLength;
-    if (peak > 480 * mib) throw Error("Default stack and layer undo exceeded 480 MiB");
-    print("Paint Wasm memory (MiB), initial and after layer undo/redo:", initial / mib, peak / mib);
+    if (peak > initial + 16 * mib) throw Error("Layer properties undo copied pixel buffers");
+    // Five active RGBA float buffers per 1K layer cost 80 MiB. Untouched normal,
+    // AO and emissive would cost another 48 MiB each time if allocated eagerly.
+    for (let i = 0; i < 2; i++) {
+        call("saveUndo");
+        call("paint");
+        if (call("snapshotRgba").width !== size) throw Error("Paint layer readback failed");
+    }
+    const expanded = k.memory.buffer.byteLength;
+    if (expanded > peak + 192 * mib) throw Error("Two extra Paint layers exceeded 192 MiB of growth");
+    for (const [command, count] of [["undo", 3], ["undo", 2], ["redo", 3], ["redo", 4]]) {
+        if (!call(command) || call("layers").length !== count) throw Error("Structural " + command + " failed");
+    }
+    const restored = k.memory.buffer.byteLength;
+    if (restored > expanded + 16 * mib) throw Error("Structural undo/redo copied pixel buffers");
+    print("Paint Wasm MiB, initial, properties, two layers, undo/redo:", initial / mib, peak / mib, expanded / mib, restored / mib);
 } finally {
     releasePaintStack(k, mesh);
     k.dm_scene_destroy(scene);
