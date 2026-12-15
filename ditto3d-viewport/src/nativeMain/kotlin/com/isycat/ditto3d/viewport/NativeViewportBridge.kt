@@ -7,13 +7,12 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.asComposeImageBitmap
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.graphics.toComposeImageBitmap
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import cnames.structs.DmScene
@@ -34,14 +33,17 @@ import com.isycat.ditto3d.kernel.GpuRenderFlags
 import com.isycat.ditto3d.kernel.GpuTextureRect
 import com.isycat.ditto3d.kernel.NativeGpuContext
 import kotlinx.cinterop.CPointer
+import org.jetbrains.skia.Bitmap
 import org.jetbrains.skia.ColorAlphaType
 import org.jetbrains.skia.ColorType
-import org.jetbrains.skia.Image
 import org.jetbrains.skia.ImageInfo
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.cos
+import kotlin.math.roundToInt
 import kotlin.math.sin
+import kotlin.time.DurationUnit
+import kotlin.time.TimeSource
 
 data class NativeMeshDrawRequest(
     val id: Long,
@@ -84,17 +86,24 @@ data class NativeViewportRenderRequest(
  * Hardware Vulkan (Windows/Linux) + Metal (macOS) [ViewportPresentation] for Kotlin/Native desktop.
  *
  * Uses `NativeGpuContext` (`dittomesh-gpu` via `wgpu`, statically linked in `libdittomesh.a`) with
- * zero-swizzle `BGRA_8888` raster handoff into Skia and draw-phase-only 3D brush cursor rendering.
+ * a recycled 3-slot Skia `Bitmap` ring (`BGRA_8888`, zero per-frame allocation), generation-keyed
+ * edit overlay caching, honest GPU frame timing HUD, and draw-phase-only 3D brush cursor rendering.
  */
 class NativeViewportBridge :
     ViewportPresentation,
     AutoCloseable {
     private class TexEntry(val key: Long, var uploadedRev: Long, val width: Int, val height: Int)
+    private class RingSlot(val bitmap: Bitmap, val composeBitmap: ImageBitmap)
 
     private var gpu: NativeGpuContext? = null
     private var gpuInitialized: Boolean = false
     private var pixelBuffer: ByteArray = ByteArray(0)
+    private val ring = arrayOfNulls<RingSlot>(RING_SIZE)
+    private var ringWidth: Int = 0
+    private var ringHeight: Int = 0
+    private var ringCursor: Int = 0
     private var currentBitmap: ImageBitmap? = null
+    private val overlayCache = NativeOverlayCache()
     private val frameTick = mutableLongStateOf(0L)
     private val cursorTick = mutableLongStateOf(0L)
     private val hudState = mutableStateOf("")
@@ -102,6 +111,10 @@ class NativeViewportBridge :
     private var nextTextureKey: Long = 1L
     private var brushCursor: SculptCursorState? = null
     private val ringPath = Path()
+    private var smoothedGpuMs: Double = 0.0
+    private var fpsWindowStart = TimeSource.Monotonic.markNow()
+    private var fpsFrameCount: Int = 0
+    private var measuredFps: Int = 0
 
     override val hudText: String get() = hudState.value
     val hasFrame: Boolean get() = currentBitmap != null
@@ -130,6 +143,7 @@ class NativeViewportBridge :
         if (pixelBuffer.size < neededBytes) {
             pixelBuffer = ByteArray(neededBytes)
         }
+        ensureRing(w, h)
 
         val showOutline = !request.sceneOverlays.inSubEdit && request.style.shading != ShadingMode.Wireframe
         val draws = request.meshes.map { mesh ->
@@ -152,16 +166,21 @@ class NativeViewportBridge :
         }
 
         val spec = buildFrameSpec(request, w, h)
-        val overlays = request.explicitOverlays ?: NativeOverlayBatch.build(scene, request)
+        val overlays = request.explicitOverlays ?: NativeOverlayBatch.build(scene, request, overlayCache)
+        val renderStart = TimeSource.Monotonic.markNow()
         val written = ctx.renderFrame(scene, spec, draws, overlays, pixelBuffer)
         if (written < neededBytes) return null
+        val gpuMs = renderStart.elapsedNow().toDouble(DurationUnit.MILLISECONDS)
 
+        val slot = requireNotNull(ring[ringCursor])
+        ringCursor = (ringCursor + 1) % RING_SIZE
         val info = ImageInfo(w, h, ColorType.BGRA_8888, ColorAlphaType.OPAQUE)
-        val imgBytes = if (pixelBuffer.size == neededBytes) pixelBuffer else pixelBuffer.copyOf(neededBytes)
-        val bitmap = Image.makeRaster(info, imgBytes, w * BYTES_PER_PIXEL).toComposeImageBitmap()
-        currentBitmap = bitmap
+        slot.bitmap.installPixels(info, pixelBuffer, w * BYTES_PER_PIXEL)
+        slot.bitmap.notifyPixelsChanged()
+        currentBitmap = slot.composeBitmap
+        recordFrameTiming(ctx.backendName, gpuMs)
         frameTick.longValue = frameTick.longValue + 1L
-        return bitmap
+        return slot.composeBitmap
     }
 
     @Composable
@@ -181,6 +200,45 @@ class NativeViewportBridge :
             }
             brushCursor?.let { drawBrushRing3d(it, cameraProvider(), dstW, dstH) }
         }
+    }
+
+    private fun ensureRing(w: Int, h: Int) {
+        if (ringWidth == w && ringHeight == h && ring[0] != null) return
+        closeRing()
+        val info = ImageInfo(w, h, ColorType.BGRA_8888, ColorAlphaType.OPAQUE)
+        for (i in 0 until RING_SIZE) {
+            val bmp = Bitmap()
+            bmp.allocPixels(info)
+            ring[i] = RingSlot(bmp, bmp.asComposeImageBitmap())
+        }
+        ringWidth = w
+        ringHeight = h
+        ringCursor = 0
+    }
+
+    private fun closeRing() {
+        currentBitmap = null
+        for (i in 0 until RING_SIZE) {
+            ring[i]?.bitmap?.close()
+            ring[i] = null
+        }
+        ringWidth = 0
+        ringHeight = 0
+        ringCursor = 0
+    }
+
+    private fun recordFrameTiming(backend: String, gpuMs: Double) {
+        smoothedGpuMs = if (smoothedGpuMs <= 0.0) gpuMs else smoothedGpuMs * EMA_KEEP + gpuMs * EMA_NEW
+        fpsFrameCount++
+        val elapsedMs = fpsWindowStart.elapsedNow().toDouble(DurationUnit.MILLISECONDS)
+        if (elapsedMs >= FPS_WINDOW_MS) {
+            measuredFps = ((fpsFrameCount * MS_PER_SEC) / elapsedMs).roundToInt()
+            fpsFrameCount = 0
+            fpsWindowStart = TimeSource.Monotonic.markNow()
+        }
+        val tenths = (smoothedGpuMs * TENTHS_SCALE).roundToInt()
+        val msLabel = "${tenths / TENTHS_DIV}.${tenths % TENTHS_DIV} ms GPU"
+        hudState.value = if (measuredFps > 0) "$measuredFps FPS · $msLabel · $backend" else "$msLabel · $backend"
     }
 
     private fun syncTexture(ctx: NativeGpuContext, tex: Texture2D?): Long {
@@ -303,15 +361,23 @@ class NativeViewportBridge :
     }
 
     override fun close() {
+        closeRing()
+        overlayCache.invalidate()
         gpu?.close()
         gpu = null
         textures.clear()
-        currentBitmap = null
     }
 
     private companion object {
         const val BYTES_PER_PIXEL = 4
+        const val RING_SIZE = 3
         const val RECT_H_IDX = 3
+        const val EMA_KEEP = 0.85
+        const val EMA_NEW = 0.15
+        const val FPS_WINDOW_MS = 500.0
+        const val MS_PER_SEC = 1000.0
+        const val TENTHS_SCALE = 10.0
+        const val TENTHS_DIV = 10
         const val RING_SEGMENTS = 40
         const val HALF = 0.5f
         const val CLIP_W_EPS = 1e-4f

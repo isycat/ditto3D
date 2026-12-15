@@ -21,10 +21,29 @@ import kotlinx.cinterop.memScoped
 import kotlinx.cinterop.ptr
 import kotlinx.cinterop.value
 
+internal class NativeOverlayCache {
+    var key: Long = Long.MIN_VALUE
+    var depthLines: FloatArray = FloatArray(0)
+    var depthTris: FloatArray = FloatArray(0)
+    var depthPts: FloatArray = FloatArray(0)
+    var selPts: FloatArray = FloatArray(0)
+
+    fun invalidate() {
+        key = Long.MIN_VALUE
+        depthLines = FloatArray(0)
+        depthTris = FloatArray(0)
+        depthPts = FloatArray(0)
+        selPts = FloatArray(0)
+    }
+}
+
 /**
  * Builds packed GPU overlay batches directly from native `DmScene` pointers for `dittomesh-gpu`
  * (Vulkan/Metal) in Kotlin/Native: wireframe edges, UV seams, selected faces/edges/vertices,
  * symmetry planes, brush cursor, construction geometry, bones, and measure overlays.
+ *
+ * Static mesh overlays are cached by native `(geometry, topology, attribute)` generations so
+ * camera-only orbits do O(meshes) cache hits instead of re-walking edges and faces every frame.
  */
 internal object NativeOverlayBatch {
     private const val EDGE_SELECTED_BIT = 1
@@ -54,6 +73,11 @@ internal object NativeOverlayBatch {
     private const val POINT_VERTEX_FLOATS = 10
     private const val QUAD_VERTS_PER_POINT = 6
     private const val DEFAULT_BATCH_CAP = 256
+    private const val CACHE_SEED = 17L
+    private const val CACHE_PRIME = 31L
+    private const val FLAG_WIRE = 1L
+    private const val FLAG_SOLID = 2L
+    private const val FLAG_SUBEDIT = 4L
 
     private val quadCorners = floatArrayOf(-1f, -1f, 1f, -1f, 1f, 1f, -1f, -1f, 1f, 1f, -1f, 1f)
 
@@ -66,50 +90,41 @@ internal object NativeOverlayBatch {
         val vCount: Int,
     )
 
-    fun build(scene: CPointer<DmScene>, req: NativeViewportRenderRequest): GpuOverlayVerts {
+    fun build(scene: CPointer<DmScene>, req: NativeViewportRenderRequest, cache: NativeOverlayCache? = null): GpuOverlayVerts {
         val style = req.style
         val scOv = req.sceneOverlays
         val drawWire = style.shading == ShadingMode.Wireframe || style.showWireframeOverlay || scOv.inSubEdit
         val onSolid = style.shading != ShadingMode.Wireframe
-        val depthLines = FloatBatch(DEFAULT_BATCH_CAP)
-        val depthTris = FloatBatch(DEFAULT_BATCH_CAP)
-        val depthPts = FloatBatch(DEFAULT_BATCH_CAP)
-        val selPts = FloatBatch(DEFAULT_BATCH_CAP)
+        val needStatic = drawWire || scOv.inSubEdit
 
-        if (drawWire || scOv.inSubEdit) {
-            val (selWire, idleWire) = wireColors(onSolid)
-            val pickedCol = Rgba(SELECTION_MAGENTA_R, SELECTION_MAGENTA_G, SELECTION_MAGENTA_B, 1f)
-            val palette = WirePalette(
-                sel = selWire,
-                idle = idleWire,
-                picked = pickedCol,
-                seam = Rgba(SEAM_RED_R, SEAM_RED_G, SEAM_RED_B, 1f),
-                cut = Rgba(UV_CUT_ORANGE_R, UV_CUT_ORANGE_G, UV_CUT_ORANGE_B, 1f),
-            )
-            val faceFillCol = Rgba(SELECTION_MAGENTA_R, SELECTION_MAGENTA_G, SELECTION_MAGENTA_B, FACE_SEL_ALPHA)
-            val idlePtCol = accentRgba(IDLE_VERT_ALPHA)
+        val staticKey = if (needStatic) computeStaticKey(scene, req, drawWire, onSolid) else 0L
+        val depthLines: FloatArray
+        val depthTris: FloatArray
+        val depthPts: FloatArray
+        val selPts: FloatArray
 
-            for (mesh in req.meshes) {
-                memScoped {
-                    val rv = alloc<DmRenderView>()
-                    val ov = alloc<DmEditOverlayView>()
-                    if (dm_mesh_sync_render_view(scene, mesh.id.toULong(), rv.ptr) == 0) return@memScoped
-                    if (dm_mesh_sync_edit_overlay(scene, mesh.id.toULong(), ov.ptr) == 0) return@memScoped
-                    val verts = rv.moonshine_vertices ?: return@memScoped
-                    val views = NativeMeshViews(rv, ov, verts, rv.vertex_count.toInt())
-                    if (drawWire) {
-                        appendEdges(depthLines, views, mesh.selected, palette)
-                    }
-                    if (scOv.inSubEdit) {
-                        val t2fCount = alloc<UIntVar>()
-                        val t2fPtr = dm_mesh_tri_to_face(scene, mesh.id.toULong(), t2fCount.ptr)
-                        appendSelectedFaces(depthTris, views, t2fPtr, t2fCount.value.toInt(), faceFillCol)
-                        if (mesh.selected && scOv.editContext == EditContext.Vertex) {
-                            appendIdleVertexDots(depthPts, verts, views.vCount, idlePtCol)
-                        }
-                        appendSelectedVertexDots(selPts, views, pickedCol)
-                    }
-                }
+        if (!needStatic) {
+            depthLines = FloatArray(0)
+            depthTris = FloatArray(0)
+            depthPts = FloatArray(0)
+            selPts = FloatArray(0)
+        } else if (cache != null && cache.key == staticKey) {
+            depthLines = cache.depthLines
+            depthTris = cache.depthTris
+            depthPts = cache.depthPts
+            selPts = cache.selPts
+        } else {
+            val built = rebuildStaticBatches(scene, req, drawWire, onSolid)
+            depthLines = built.depthLines
+            depthTris = built.depthTris
+            depthPts = built.depthPts
+            selPts = built.selPts
+            cache?.apply {
+                key = staticKey
+                this.depthLines = depthLines
+                this.depthTris = depthTris
+                this.depthPts = depthPts
+                this.selPts = selPts
             }
         }
 
@@ -118,13 +133,91 @@ internal object NativeOverlayBatch {
         val fgExtras = GpuSceneExtrasOverlayBatch.build(scOv.constructionOverlays, scOv.boneSegments, req.measureOverlay)
         val overlayLines = concat(fgCursor, fgExtras)
         return GpuOverlayVerts(
-            depthLineVerts = depthLines.toArray(),
+            depthLineVerts = depthLines,
             overlayLineVerts = overlayLines,
-            depthPointVerts = depthPts.toArray(),
-            overlayPointVerts = selPts.toArray(),
+            depthPointVerts = depthPts,
+            overlayPointVerts = selPts,
             symPlaneVerts = symPlanes,
-            depthTriVerts = depthTris.toArray(),
+            depthTriVerts = depthTris,
         )
+    }
+
+    private class StaticBatches(val depthLines: FloatArray, val depthTris: FloatArray, val depthPts: FloatArray, val selPts: FloatArray)
+
+    private fun computeStaticKey(scene: CPointer<DmScene>, req: NativeViewportRenderRequest, drawWire: Boolean, onSolid: Boolean): Long {
+        val scOv = req.sceneOverlays
+        val flags = (if (drawWire) FLAG_WIRE else 0L) +
+            (if (onSolid) FLAG_SOLID else 0L) +
+            (if (scOv.inSubEdit) FLAG_SUBEDIT else 0L)
+        var h = CACHE_SEED * CACHE_PRIME + flags
+        h = h * CACHE_PRIME + scOv.editContext.ordinal.toLong()
+        memScoped {
+            val rv = alloc<DmRenderView>()
+            val ov = alloc<DmEditOverlayView>()
+            for (mesh in req.meshes) {
+                h = h * CACHE_PRIME + mesh.id
+                h = h * CACHE_PRIME + if (mesh.selected) 1L else 0L
+                if (dm_mesh_sync_render_view(scene, mesh.id.toULong(), rv.ptr) != 0) {
+                    h = h * CACHE_PRIME + rv.geometry_generation.toLong()
+                    h = h * CACHE_PRIME + rv.topology_generation.toLong()
+                    h = h * CACHE_PRIME + rv.attribute_generation.toLong()
+                }
+                if (dm_mesh_sync_edit_overlay(scene, mesh.id.toULong(), ov.ptr) != 0) {
+                    h = h * CACHE_PRIME + ov.edge_count.toLong()
+                    h = h * CACHE_PRIME + ov.vert_select_word_count.toLong()
+                    h = h * CACHE_PRIME + ov.face_select_word_count.toLong()
+                }
+            }
+        }
+        return h
+    }
+
+    private fun rebuildStaticBatches(
+        scene: CPointer<DmScene>,
+        req: NativeViewportRenderRequest,
+        drawWire: Boolean,
+        onSolid: Boolean,
+    ): StaticBatches {
+        val scOv = req.sceneOverlays
+        val depthLines = FloatBatch(DEFAULT_BATCH_CAP)
+        val depthTris = FloatBatch(DEFAULT_BATCH_CAP)
+        val depthPts = FloatBatch(DEFAULT_BATCH_CAP)
+        val selPts = FloatBatch(DEFAULT_BATCH_CAP)
+        val (selWire, idleWire) = wireColors(onSolid)
+        val pickedCol = Rgba(SELECTION_MAGENTA_R, SELECTION_MAGENTA_G, SELECTION_MAGENTA_B, 1f)
+        val palette = WirePalette(
+            sel = selWire,
+            idle = idleWire,
+            picked = pickedCol,
+            seam = Rgba(SEAM_RED_R, SEAM_RED_G, SEAM_RED_B, 1f),
+            cut = Rgba(UV_CUT_ORANGE_R, UV_CUT_ORANGE_G, UV_CUT_ORANGE_B, 1f),
+        )
+        val faceFillCol = Rgba(SELECTION_MAGENTA_R, SELECTION_MAGENTA_G, SELECTION_MAGENTA_B, FACE_SEL_ALPHA)
+        val idlePtCol = accentRgba(IDLE_VERT_ALPHA)
+
+        for (mesh in req.meshes) {
+            memScoped {
+                val rv = alloc<DmRenderView>()
+                val ov = alloc<DmEditOverlayView>()
+                if (dm_mesh_sync_render_view(scene, mesh.id.toULong(), rv.ptr) == 0) return@memScoped
+                if (dm_mesh_sync_edit_overlay(scene, mesh.id.toULong(), ov.ptr) == 0) return@memScoped
+                val verts = rv.moonshine_vertices ?: return@memScoped
+                val views = NativeMeshViews(rv, ov, verts, rv.vertex_count.toInt())
+                if (drawWire) {
+                    appendEdges(depthLines, views, mesh.selected, palette)
+                }
+                if (scOv.inSubEdit) {
+                    val t2fCount = alloc<UIntVar>()
+                    val t2fPtr = dm_mesh_tri_to_face(scene, mesh.id.toULong(), t2fCount.ptr)
+                    appendSelectedFaces(depthTris, views, t2fPtr, t2fCount.value.toInt(), faceFillCol)
+                    if (mesh.selected && scOv.editContext == EditContext.Vertex) {
+                        appendIdleVertexDots(depthPts, verts, views.vCount, idlePtCol)
+                    }
+                    appendSelectedVertexDots(selPts, views, pickedCol)
+                }
+            }
+        }
+        return StaticBatches(depthLines.toArray(), depthTris.toArray(), depthPts.toArray(), selPts.toArray())
     }
 
     private fun wireColors(onSolidMesh: Boolean): Pair<Rgba, Rgba> {
