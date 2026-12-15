@@ -26,6 +26,12 @@ Desktop uses the native library through FFM. The browser scene worker owns the R
 
 Browser file dialogs use native file inputs. Explicit saves download blobs. The session's storage paths are internal. A project starts with the native D3D1 scene. For painted projects the editor appends editable DMPAINT1 stacks, a UTF-8 JSON index, its little-endian 32-bit byte length and the eight bytes `D3DPAINT`. The index maps stacks to mesh ordinals in kernel export order and preserves fill parameters and custom channel names. On import, resolve ordinals against the newly allocated mesh IDs. Older readers can load the underlying geometry but cannot retain the appended paint when saving again.
 
+## Browser paint memory
+
+New browser scenes start at 1024 pixels per tile. Desktop starts at 2048. The resolution picker and saved paint stack dimensions are independent of this default. At 2048, the composite and first paint layer each use eight RGBA float buffers, including scratch or alpha. Together they occupy 1 GiB before UV data, undo history, packed textures or browser rendering. At 1024 those buffers occupy 256 MiB. A structural undo snapshot can add another 128 MiB per paint layer at 1024. Large stacks and higher resolutions can still exhaust browser memory.
+
+Use the worker's `layers` command for metadata when the textures are already available. A full `snapshotRgba` transfers four packed texture maps, 16 MiB at 1024 or 64 MiB at 2048. The d8 `paint-budget.mjs` check measures Wasm linear memory separately from these transferred buffers. The default browser check verifies the dimensions in the saved project and the painted UV preview after reopening.
+
 ## Verification
 
 ```powershell

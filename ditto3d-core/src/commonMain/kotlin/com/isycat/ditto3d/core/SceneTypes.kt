@@ -489,6 +489,8 @@ enum class Texture2dViewMode {
 private const val EMISSIVE_CHANNEL_BIT = 1 shl 6
 private const val OPACITY_CHANNEL_BIT = 1 shl 7
 
+internal expect val defaultPaintResolution: Int
+
 data class PaintBrushState(
     val tool: PaintToolKind = PaintToolKind.Brush,
     val radius: Float = 0.30f,
@@ -535,7 +537,7 @@ data class PaintBrushState(
     val polygonFillMode: PolygonFillModeKind = PolygonFillModeKind.Face,
     val seamBlendPx: Int = 0,
     val activeFaceGroupId: Int? = null,
-    val textureResolution: Int = 2048,
+    val textureResolution: Int = defaultPaintResolution,
     val displacementStrength: Float = 0.08f,
 ) {
     val channelMask: Int

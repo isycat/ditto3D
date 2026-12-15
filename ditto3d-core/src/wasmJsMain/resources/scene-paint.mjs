@@ -254,6 +254,7 @@ export function paintCommand(kernel, scene, {mesh, command, args, maps}) {
         case "bakeColors":
             kernel.dm_mat_stack_sync_uv_gutter(ptr, scene, mesh);
             return !!kernel.dm_mat_stack_bake_vertex_colors(ptr, scene, mesh, args[0]);
+        case "layers": return layerInfo(kernel, ptr);
         case "snapshot": case "snapshotRgba":
             return {layers: layerInfo(kernel, ptr), maps: readTextures(kernel, stack, command === "snapshotRgba"), width: stack.width, height: stack.height, columns: stack.columns, rows: stack.rows};
         default: throw Error("Unknown paint operation");

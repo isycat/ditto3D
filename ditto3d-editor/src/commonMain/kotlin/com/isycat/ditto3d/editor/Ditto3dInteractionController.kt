@@ -617,7 +617,7 @@ private suspend fun applyInitialPaintDab(doc: Ditto3dDocument, targetId: Long, h
     )
     if (!isPick) doc.paint.beginPaintStroke(targetId)
     val tex = doc.paint.paintRibbon(targetId, listOf(hitPos), triIndex, recordUndo = !isPick)
-    val updatedLayers = if (isMask) doc.paint.readStack(targetId).first else null
+    val updatedLayers = if (isMask) doc.paint.readLayers(targetId) else null
     doc.paint.attachTexture(targetId, tex)
     if (updatedLayers != null && doc.state.activeObjectId == targetId) {
         doc.materialLayers = updatedLayers

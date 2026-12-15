@@ -200,23 +200,29 @@ internal actual class Ditto3dPaintController actual constructor(doc: Ditto3dDocu
         }
     }
 
+    override suspend fun readLayers(meshId: Long): List<MaterialLayerItem> = changes.withLock {
+        ensureStack(meshId)
+        layerItems(asLayers(doc.actor.paintCommand(meshId, "layers")))
+    }
+
+    private fun layerItems(layers: JsArray<StackLayer>): List<MaterialLayerItem> = List(layers.length) { index ->
+        val layer = checkNotNull(layers[index])
+        MaterialLayerItem(
+            layer.id,
+            layer.name,
+            if (layer.kind == KIND_PAINT) "Paint" else "Fill",
+            layer.visible,
+            layer.opacity,
+            layer.blend,
+            layer.channels,
+            layer.mask,
+        )
+    }
+
     private suspend fun snapshot(meshId: Long): Pair<List<MaterialLayerItem>, PbrTextureSet> {
         val snapshot = asSnapshot(doc.actor.paintCommand(meshId, "snapshotRgba"))
-        val layers = List(snapshot.layers.length) { index ->
-            val layer = checkNotNull(snapshot.layers[index])
-            MaterialLayerItem(
-                layer.id,
-                layer.name,
-                if (layer.kind == KIND_PAINT) "Paint" else "Fill",
-                layer.visible,
-                layer.opacity,
-                layer.blend,
-                layer.channels,
-                layer.mask,
-            )
-        }
         fun texture(slot: Int): Texture2D = paintTexture(snapshot.width, snapshot.height, checkNotNull(snapshot.maps[slot]))
-        return layers to
+        return layerItems(snapshot.layers) to
             PbrTextureSet(
                 baseColor = texture(0),
                 aorm = texture(1),
@@ -433,6 +439,9 @@ private external fun asInt(value: JsAny): Int
 
 @JsFun("(value) => value")
 private external fun asSnapshot(value: JsAny): StackSnapshot
+
+@JsFun("(value) => value")
+private external fun asLayers(value: JsAny): JsArray<StackLayer>
 
 private fun textArgument(text: String): JsArray<JsAny?> = JsArray<JsAny?>().also { it[0] = text.encodeToByteArray().toJsBytes() }
 

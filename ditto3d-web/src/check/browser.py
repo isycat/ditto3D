@@ -90,6 +90,26 @@ class Page:
         # Sample the sphere well inside its silhouette, including the stroke's soft edge.
         clip = self.center_clip()
         clip.update(x=clip["x"] - 52, y=clip["y"] - 52, width=200, height=200)
+        return base64.b64decode(self.sample_pixels(clip, """
+            let result = '';
+            for (let i = 0; i < pixels.length; i += 4) result += String.fromCharCode(pixels[i + 1]);
+            return btoa(result);
+        """))
+
+    def painted_uv_visible(self):
+        # Inside the left UV tile, require cut boundaries, the neutral fill and the light purple brush stroke.
+        return self.sample_pixels(dict(x=265, y=135, width=450, height=450, scale=1), """
+            let cuts = 0, fill = 0, stroke = 0;
+            for (let i = 0; i < pixels.length; i += 4) {
+                const r = pixels[i], g = pixels[i + 1], b = pixels[i + 2];
+                if (r > 225 && g < 165 && b < 110) cuts++;
+                if (Math.abs(r - 181) < 6 && Math.abs(g - 183) < 6 && Math.abs(b - 189) < 6) fill++;
+                if (r > 200 && g > 198 && b > 225 && b > r + 8) stroke++;
+            }
+            return cuts > 500 && fill > 20000 && stroke > 200;
+        """)
+
+    def sample_pixels(self, clip, sample):
         png = self.call("Page.captureScreenshot", clip=clip)["data"]
         expression = """(async () => {
             const image = new Image();
@@ -98,14 +118,12 @@ class Page:
             const ctx = new OffscreenCanvas(image.width, image.height).getContext('2d');
             ctx.drawImage(image, 0, 0);
             const pixels = ctx.getImageData(0, 0, image.width, image.height).data;
-            let result = '';
-            for (let i = 0; i < pixels.length; i += 4) result += String.fromCharCode(pixels[i + 1]);
-            return btoa(result);
-        })()""" % png
+            %s
+        })()""" % (png, sample)
         reply = self.call("Runtime.evaluate", expression=expression, awaitPromise=True, returnByValue=True)
         if "exceptionDetails" in reply:
             raise RuntimeError(reply["exceptionDetails"])
-        return base64.b64decode(reply["result"]["value"])
+        return reply["result"]["value"]
 
     def has_viewport(self):
         return self.evaluate("!!document.querySelector('canvas[style*=fixed]')")
@@ -257,6 +275,9 @@ def check_paint(page, work):
     saved = save_scene(page, work, "painted")
     data = saved.read_bytes()
     assert b"DMPAINT1" in data and data.endswith(b"D3DPAINT"), "Missing paint stack"
+    header = data.index(b"DMPAINT1") + 8
+    dimensions = [int.from_bytes(data[i:i + 4], "little") for i in (header, header + 4)]
+    assert dimensions == [1024, 1024], f"Unexpected browser paint dimensions {dimensions}"
     reopen_scene(page, saved)
     page.click(560, 66)
     until(lambda: page.center_pixels() == surface, "Paint moved or disappeared on reopen")
@@ -268,6 +289,8 @@ def check_paint(page, work):
     page.click(560, 66)
     until(lambda: page.center_pixels() != surface, "New stroke did not change surface")
     assert save_scene(page, work, "edited").read_bytes() != data, "New stroke was not saved"
+    page.click(724, 66)
+    until(page.painted_uv_visible, "UV preview did not show the texture, paint stroke and UV cuts")
 
 
 def main():
@@ -298,7 +321,7 @@ def main():
     if args.sculpt_mask:
         print("Sculpt Mask, bypass, halo, grow, shrink and erase passed")
     else:
-        print("New Scene, Delete, Undo, Redo, rendered pixels, native file selection, scene and paint save/reopen passed")
+        print("New Scene, Delete, Undo, Redo, file selection, 1024 paint, save/reopen and painted UV preview passed")
 
 
 if __name__ == "__main__":

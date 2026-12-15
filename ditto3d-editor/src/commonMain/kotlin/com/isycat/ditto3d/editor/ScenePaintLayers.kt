@@ -33,11 +33,17 @@ internal interface PaintStrokes {
     ): PbrTextureSet
 }
 
-internal abstract class ScenePaintLayers(internal val doc: Ditto3dDocument) : PaintStrokes {
+internal interface PaintStackReader {
+    suspend fun readStack(meshId: Long): Pair<List<MaterialLayerItem>, PbrTextureSet>
+    suspend fun readLayers(meshId: Long): List<MaterialLayerItem> = readStack(meshId).first
+}
+
+internal abstract class ScenePaintLayers(internal val doc: Ditto3dDocument) :
+    PaintStrokes,
+    PaintStackReader {
     internal val fillConfigs = mutableStateMapOf<Pair<Long, Int>, FillLayerConfig>()
     internal val customChannels = mutableStateListOf<String>()
 
-    internal abstract suspend fun readStack(meshId: Long): Pair<List<MaterialLayerItem>, PbrTextureSet>
     internal abstract suspend fun resizeStack(meshId: Long, resolution: Int): Pair<Int, PbrTextureSet>
     internal abstract suspend fun displace(meshId: Long, strength: Float, midlevel: Float): Int
     internal abstract suspend fun setAlpha(meshId: Long, width: Int, height: Int, values: FloatArray?, angle: Float)
@@ -181,11 +187,12 @@ internal fun ScenePaintLayers.syncActiveMeshLayers() {
         return
     }
     doc.context.scope.launch {
-        val (layers, tex) = readStack(meshId)
+        val snapshot = if (doc.texturesByMesh[meshId].isNullOrEmpty()) readStack(meshId) else null
+        val layers = snapshot?.first ?: readLayers(meshId)
         if (doc.state.activeObjectId != meshId) return@launch
         doc.materialLayers = layers
-        if (doc.texturesByMesh[meshId].isNullOrEmpty()) {
-            attachTexture(meshId, tex)
+        if (snapshot != null && doc.texturesByMesh[meshId].isNullOrEmpty()) {
+            attachTexture(meshId, snapshot.second)
         }
         if (doc.activePaintLayerId == null || layers.none { it.id == doc.activePaintLayerId }) {
             doc.activePaintLayerId = layers.lastOrNull { it.kind == "Paint" }?.id ?: layers.lastOrNull()?.id
