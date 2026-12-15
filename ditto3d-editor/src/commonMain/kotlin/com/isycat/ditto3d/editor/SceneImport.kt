@@ -30,8 +30,13 @@ suspend fun SceneEditorDocument.loadBytesSync(extension: String, name: String, b
                 primitives.objectInfo(mesh.id, label) to mesh.materialNames
             }
         }
-        if (paint != null) projectLayers.restoreProjectPaint(bytes, paint, importedPairs.map { it.first.id })
-        applyImportedObjects(importedPairs, sourcePath)
+        val finalPairs = if (paint != null) {
+            projectLayers.restoreProjectPaint(bytes, paint, importedPairs.map { it.first.id })
+            restoreProjectExtras(paint.index, importedPairs)
+        } else {
+            importedPairs
+        }
+        applyImportedObjects(finalPairs, sourcePath)
     } finally {
         liveHeadsUp = ""
     }

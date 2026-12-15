@@ -353,6 +353,7 @@ private fun GroupOutputCard(
                             outputX = dragOriginX + (s.x - pressX) / density,
                             outputY = dragOriginY + (s.y - pressY) / density,
                         )
+                        doc.geoGraphDirty = true
                     },
                     onRelease = { Unit },
                 )
@@ -375,6 +376,7 @@ private fun GroupOutputCard(
                         onWireToOutput(pendingSourceId)
                     } else {
                         doc.geoGraphState = doc.geoGraphState.copy(outputNodeId = null)
+                        doc.geoGraphDirty = true
                     }
                 },
             )

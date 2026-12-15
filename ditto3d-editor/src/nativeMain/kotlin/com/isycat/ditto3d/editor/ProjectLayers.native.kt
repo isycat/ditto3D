@@ -37,7 +37,7 @@ internal suspend fun Ditto3dPaintController.exportPaintedScene(): ByteArray = do
         val ptr = dm_scene_export_d3d(sc, doc.rig, len.ptr)
         NativeSceneActor.copyAndFreeBytes(ptr, len.value.toLong())
     }
-    if (stacks.isEmpty() && customChannels.isEmpty()) return@runOnKernel sceneBytes
+    if (stacks.isEmpty() && !hasProjectExtras()) return@runOnKernel sceneBytes
     val meshIds = memScoped {
         val count = dm_scene_mesh_count(sc).toInt().coerceAtLeast(0)
         if (count == 0) {

@@ -25,4 +25,34 @@ class ProjectPaintTest {
         bytes[bytes.size - 9] = -1
         assertFailsWith<IllegalArgumentException> { ProjectPaint.read(bytes) }
     }
+
+    @Test
+    fun roundTripsModifiersAndGeoGraphWithoutPaintStacks() {
+        val scene = ByteArray(48) { it.toByte() }
+        val mods = mapOf(
+            0 to listOf(
+                SavedModifierSlot(kind = 0, enabled = true, collapsed = false, params = listOf(2f)),
+                SavedModifierSlot(kind = 2, enabled = false, collapsed = true, params = listOf(0.08f, -0.5f)),
+            ),
+        )
+        val graph = SavedGeoNodesGraph(
+            nodes = listOf(
+                SavedGeoNode(id = 1, kind = 0, x = 24f, y = 40f, params = listOf(1.5f)),
+                SavedGeoNode(id = 2, kind = 15, x = 260f, y = 40f, in0 = 1, params = listOf(2f)),
+            ),
+            outputNodeId = 2,
+            selectedNodeId = 2,
+            targetMeshOrdinal = 0,
+            nextNodeId = 3,
+            outputX = 500f,
+            outputY = 40f,
+            autoEvaluate = false,
+        )
+        val index = ProjectPaint(emptyList(), emptyList(), modifiers = mods, geoGraph = graph)
+        val bytes = index.append(scene, emptyList())
+        val restored = checkNotNull(ProjectPaint.read(bytes))
+        assertEquals(index, restored.index)
+        assertEquals(scene.size, restored.offset)
+        assertContentEquals(scene, bytes.copyOf(restored.offset))
+    }
 }

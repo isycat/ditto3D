@@ -102,6 +102,7 @@ abstract class SceneEditorDocument internal constructor(
     internal val objectModifiers = androidx.compose.runtime.mutableStateMapOf<Long, List<ObjectModifierItem>>()
     internal var nextModifierUid = 1L
     internal var geoGraphState by mutableStateOf(GeoNodesGraphState.preset("noise"))
+    internal var geoGraphDirty by mutableStateOf(false)
 
     internal abstract val viewportPresentation: ViewportPresentation?
     internal abstract val primitives: ScenePrimitives

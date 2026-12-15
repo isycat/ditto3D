@@ -8,7 +8,7 @@ import kotlinx.coroutines.sync.withLock
 
 internal suspend fun Ditto3dPaintController.exportPaintedScene(): ByteArray = changes.withLock {
     val scene = doc.actor.exportProject(projectNames())
-    if (ready.isEmpty() && customChannels.isEmpty()) return@withLock scene
+    if (ready.isEmpty() && !hasProjectExtras()) return@withLock scene
     val ids = doc.actor.projectMeshIds()
     val stacks = ids.filter { it in ready }.associateWith { doc.actor.paintCommand(it, "archive").toBytes() }
     appendProjectPaint(scene, stacks, ids)

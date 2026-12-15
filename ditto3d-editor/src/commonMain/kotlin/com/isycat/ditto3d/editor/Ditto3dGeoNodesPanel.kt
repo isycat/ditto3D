@@ -114,10 +114,14 @@ internal fun GeoNodesWorkspace(doc: SceneEditorDocument, leftClearance: Dp, modi
                     )
                 }
             }
-            Button(Ditto3dStrings.geoAutoLayout()) { doc.geoGraphState = doc.geoGraphState.autoLayout() }
+            Button(Ditto3dStrings.geoAutoLayout()) {
+                doc.geoGraphState = doc.geoGraphState.autoLayout()
+                doc.geoGraphDirty = true
+            }
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                 Checkbox(graph.autoEvaluate, onChange = { on ->
                     doc.geoGraphState = doc.geoGraphState.copy(autoEvaluate = on)
+                    doc.geoGraphDirty = true
                     if (on) doc.evaluateGeoNodesGraph(spawnNew = false)
                 })
                 Label(Ditto3dStrings.geoLive(), style = LocalType.current.small, color = colors.textSecondary)
