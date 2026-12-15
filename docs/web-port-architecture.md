@@ -34,3 +34,7 @@ python ditto3d-web/src/check/browser.py --browser "C:\Program Files (x86)\Micros
 ```
 
 The browser check requires Python with `websocket-client`. It launches a private headless Chromium profile and uses software WebGPU. The scripts under `ditto3d-core/src/wasmJsTest/scripts` exercise the worker APIs with V8 d8. Pass the built `dittomesh_wasm.wasm` path after `--` to each script.
+
+Use the shared `browser_tree` launcher for every browser check. It allows one check at a time and stops the browser after 120 seconds. On Windows, it starts Chromium suspended, assigns it to a Job Object, and resumes it only after containment succeeds. The job limits the process tree to 24 processes and 2 GiB of committed memory. Closing the final job handle terminates the tree even if the Python runner exits unexpectedly. Normal cleanup checks the job for remaining processes. On POSIX, the launcher uses a private process group and a file lock. The Windows memory and process limits do not apply there.
+
+Run `python ditto3d-web/src/check/test_browser_process.py` on Windows before using the launcher. These checks use short-lived Python helpers to exercise failure cleanup, overlapping launches, timeout and reuse.

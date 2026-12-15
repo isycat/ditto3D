@@ -4,13 +4,14 @@ import argparse
 import base64
 import hashlib
 import json
-import subprocess
 import tempfile
 import time
 import urllib.request
 from pathlib import Path
 
 import websocket
+
+from browser_process import browser_tree
 
 
 def until(read, description, seconds=30):
@@ -205,13 +206,12 @@ def main():
     with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as temp:
         work = Path(temp)
         profile = work / "profile"
-        process = subprocess.Popen(
-            [str(args.browser), "--headless=new", "--disable-sync", "--no-first-run", "--disable-background-networking",
-             "--enable-unsafe-webgpu", "--use-angle=swiftshader", "--enable-unsafe-swiftshader",
-             "--remote-debugging-port=0", "--user-data-dir=" + str(profile), "about:blank"],
-            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-        )
-        try:
+        command = [
+            str(args.browser), "--headless=new", "--disable-sync", "--no-first-run", "--disable-background-networking",
+            "--enable-unsafe-webgpu", "--use-angle=swiftshader", "--enable-unsafe-swiftshader",
+            "--remote-debugging-port=0", "--user-data-dir=" + str(profile), "about:blank",
+        ]
+        with browser_tree(command):
             portfile = profile / "DevToolsActivePort"
             until(portfile.exists, "Chromium did not start")
             port = portfile.read_text().splitlines()[0]
@@ -222,13 +222,6 @@ def main():
                 check(Page(socket), args.url, work)
             finally:
                 socket.close()
-        finally:
-            process.terminate()
-            try:
-                process.wait(timeout=5)
-            except subprocess.TimeoutExpired:
-                process.kill()
-                process.wait(timeout=5)
     print("New Scene, Delete, Undo, Redo, rendered pixels, native file selection, scene and paint save/reopen passed")
 
 
