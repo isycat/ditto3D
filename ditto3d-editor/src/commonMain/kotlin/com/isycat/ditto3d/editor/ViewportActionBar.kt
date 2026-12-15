@@ -238,7 +238,7 @@ private fun MeshEditActionButtons(doc: Ditto3dDocument) {
     ) { doc.actions.extrudeActive() }
     BarIcon(
         Ditto3dActionIcons.measure,
-        "Measure Feature-to-Feature (Shift+M)",
+        Ditto3dStrings.toolMeasureFeature(),
         selected = doc.measureSession.active,
     ) { Ditto3dMeasureTool.toggle(doc) }
     AccessibilityBasicActionBarButtons(doc = doc, hasSelection = hasSelection, inSubEdit = inSubEdit)
@@ -284,7 +284,7 @@ private fun PaintActionButtons(doc: Ditto3dDocument) {
     BarIcon(Icons.Erase, Ditto3dStrings.paintToolEraser(), selected = tool == PaintToolKind.Eraser) {
         doc.paint.updateBrush { it.copy(tool = PaintToolKind.Eraser) }
     }
-    BarIcon(Icons.Smooth, "Smudge", selected = tool == PaintToolKind.Smudge) {
+    BarIcon(Icons.Smooth, Ditto3dStrings.paintToolSmudge(), selected = tool == PaintToolKind.Smudge) {
         doc.paint.updateBrush { it.copy(tool = PaintToolKind.Smudge) }
     }
     BarIcon(Ditto3dActionIcons.polyFill, Ditto3dStrings.paintToolPolyFill(), selected = tool == PaintToolKind.PolygonFill) {
@@ -298,8 +298,14 @@ private fun PaintActionButtons(doc: Ditto3dDocument) {
     }
     val maskTip = when {
         !maskActive -> Ditto3dStrings.paintToolMask()
-        brush.maskPaintWhite -> "${Ditto3dStrings.paintToolMask()}: ${Ditto3dStrings.paintMaskPaintWhite()} (click to hide)"
-        else -> "${Ditto3dStrings.paintToolMask()}: ${Ditto3dStrings.paintMaskPaintBlack()} (click to reveal)"
+        brush.maskPaintWhite -> Ditto3dStrings.paintMaskClickToHide(
+            tool = Ditto3dStrings.paintToolMask(),
+            mode = Ditto3dStrings.paintMaskPaintWhite(),
+        )
+        else -> Ditto3dStrings.paintMaskClickToReveal(
+            tool = Ditto3dStrings.paintToolMask(),
+            mode = Ditto3dStrings.paintMaskPaintBlack(),
+        )
     }
     BarIcon(maskIcon, maskTip, selected = maskActive) {
         if (maskActive) {

@@ -156,7 +156,13 @@ class Ditto3dRound8ParityTest {
         assertEquals(0f, vx)
         assertEquals(-18f, vy)
 
-        val (dx, dy) = Ditto3dBrushGesture.applyAngularDeadzone(dxPx = 12f, dyPx = 12f)
+        // Default 45-degree full gap locks strictly to the dominant cardinal axis (zero cross-bleed).
+        val (fullX, fullY) = Ditto3dBrushGesture.applyAngularDeadzone(dxPx = 12f, dyPx = 12f)
+        assertEquals(12f, fullX)
+        assertEquals(0f, fullY)
+
+        // Smaller user-configured deadzone preserves 45-degree diagonals while still locking near-cardinal drags.
+        val (dx, dy) = Ditto3dBrushGesture.applyAngularDeadzone(dxPx = 12f, dyPx = 12f, deadzoneDeg = 25f)
         assertEquals(12f, dx)
         assertEquals(12f, dy)
 

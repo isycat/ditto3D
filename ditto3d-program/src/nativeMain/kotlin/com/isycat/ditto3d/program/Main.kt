@@ -30,10 +30,10 @@ fun main(args: Array<String>) {
     }
     Ditto3dHostHooks.onPickImageFile = {
         SystemDialogs.openFile(
-            title = "Load Image",
+            title = Ditto3dStrings.actionLoadImage(),
             directory = null,
             patterns = IMAGE_PATTERNS,
-            description = "Images",
+            description = Ditto3dStrings.fileFilterImages(),
         )
     }
     val abiVersion = dm_abi_version().toInt()
