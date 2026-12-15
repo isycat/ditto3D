@@ -102,7 +102,12 @@ internal object GpuViewportShaders {
         void main() {
             vWorldPos = aPos;
             vVertNormal = decodeOct(aOctNormal);
-            vColor = aColor.rgb;
+            // Resolve default clay before interpolation so partial masks cannot form a white rim.
+            vec3 vc = aColor.rgb;
+            if (vc.r > 0.98 && vc.g > 0.98 && vc.b > 0.98) {
+                vc = vec3(0.71, 0.72, 0.74);
+            }
+            vColor = vc;
             vUv = aUv0;
             vec4 clip = uViewProj * vec4(aPos, 1.0);
             clip.y = -clip.y;
@@ -331,9 +336,6 @@ internal object GpuViewportShaders {
             float ndotv = max(0.0, rawNdotV);
 
             vec3 base = vColor;
-            if (base.r > 0.98 && base.g > 0.98 && base.b > 0.98) {
-                base = vec3(0.71, 0.72, 0.74);
-            }
             float ao = 1.0;
             float rough = 0.48;
             float metal = 0.0;

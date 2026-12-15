@@ -86,11 +86,32 @@ class Page:
         pixels = base64.b64decode(self.call("Page.captureScreenshot", clip=clip)["data"])
         return hashlib.sha256(pixels).digest()
 
+    def sculpt_pixels(self):
+        # Sample the sphere well inside its silhouette, including the stroke's soft edge.
+        clip = self.center_clip()
+        clip.update(x=clip["x"] - 52, y=clip["y"] - 52, width=200, height=200)
+        png = self.call("Page.captureScreenshot", clip=clip)["data"]
+        expression = """(async () => {
+            const image = new Image();
+            image.src = 'data:image/png;base64,%s';
+            await image.decode();
+            const ctx = new OffscreenCanvas(image.width, image.height).getContext('2d');
+            ctx.drawImage(image, 0, 0);
+            const pixels = ctx.getImageData(0, 0, image.width, image.height).data;
+            let result = '';
+            for (let i = 0; i < pixels.length; i += 4) result += String.fromCharCode(pixels[i + 1]);
+            return btoa(result);
+        })()""" % png
+        reply = self.call("Runtime.evaluate", expression=expression, awaitPromise=True, returnByValue=True)
+        if "exceptionDetails" in reply:
+            raise RuntimeError(reply["exceptionDetails"])
+        return base64.b64decode(reply["result"]["value"])
+
     def has_viewport(self):
         return self.evaluate("!!document.querySelector('canvas[style*=fixed]')")
 
 
-def check(page, url, work):
+def check(page, url, work, mask_only=False):
     for domain in ("Page", "DOM", "Runtime", "Network"):
         page.call(domain + ".enable")
     page.call("Page.setInterceptFileChooserDialog", enabled=True)
@@ -110,6 +131,9 @@ def check(page, url, work):
     until(page.has_viewport, "Home > New scene did not open the WebGPU viewport")
     until(lambda: page.meshes() == 1, "The startup mesh was not presented")
     time.sleep(0.5)
+    if mask_only:
+        check_sculpt_mask(page)
+        return
     sphere = page.center_pixels()
     for event in ("keyDown", "keyUp"):
         page.call("Input.dispatchKeyEvent", type=event, key="Delete", code="Delete", windowsVirtualKeyCode=46)
@@ -129,6 +153,54 @@ def check(page, url, work):
     second = save_scene(page, work, "reopened")
     assert second.read_bytes() == data, "The native scene changed when reopened and saved"
     check_paint(page, work)
+
+
+def check_sculpt_mask(page):
+    page.click(617, 66)
+    time.sleep(0.5)
+    page.shortcut("m", modifiers=0)
+    time.sleep(0.5)
+    clip = page.center_clip()
+    x, y = clip["x"] + 48, clip["y"] + 48
+
+    def stroke():
+        page.call("Input.dispatchMouseEvent", type="mouseMoved", x=x - 26, y=y)
+        page.call("Input.dispatchMouseEvent", type="mousePressed", x=x - 26, y=y,
+                  button="left", buttons=1, clickCount=1)
+        for dx in range(-23, 27, 3):
+            page.call("Input.dispatchMouseEvent", type="mouseMoved", x=x + dx, y=y, button="left", buttons=1)
+            time.sleep(0.07)
+        page.call("Input.dispatchMouseEvent", type="mouseReleased", x=x + 26, y=y, button="left", clickCount=1)
+        page.call("Input.dispatchMouseEvent", type="mouseMoved", x=x + 260, y=y + 140)
+        time.sleep(0.6)
+
+    bare = page.sculpt_pixels()
+
+    def coverage(pixels):
+        # A mask can only darken clay. A white rim would raise the edge above its unmasked value.
+        delta = [a - b for a, b in zip(bare, pixels, strict=True)]
+        assert min(delta) >= -2, "Sculpt mask produced a bright halo"
+        return sum(d > 5 for d in delta)
+
+    stroke()
+    painted = page.sculpt_pixels()
+    area = coverage(painted)
+    assert area > 100, "Mask stroke did not darken the sphere"
+    page.shortcut("m", modifiers=3)
+    until(lambda: page.sculpt_pixels() == bare, "Ctrl+Alt+M did not hide the mask")
+    page.shortcut("m", modifiers=3)
+    until(lambda: page.sculpt_pixels() == painted, "Ctrl+Alt+M did not preserve the mask")
+    page.click(1087, 506)  # Grow
+    grown = until(lambda: (n if (n := coverage(page.sculpt_pixels())) > area else None),
+                  "Grow did not expand the mask")
+    page.click(1236, 506)  # Shrink
+    shrunk = until(lambda: (n if 0 < (n := coverage(page.sculpt_pixels())) < grown else None),
+                   "Shrink did not contract the mask")
+    page.shortcut("x", modifiers=0)
+    stroke()
+    erased = coverage(page.sculpt_pixels())
+    assert erased < shrunk, "X did not switch to erasing"
+    print(f"Sculpt Mask pixels during paint, grow, shrink and erase: {area}, {grown}, {shrunk}, {erased}")
 
 
 def save_scene(page, work, name):
@@ -201,6 +273,7 @@ def check_paint(page, work):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--browser", required=True, type=Path)
+    parser.add_argument("--sculpt-mask", action="store_true", help="Check Sculpt Mask on the startup sphere")
     parser.add_argument("url")
     args = parser.parse_args()
     with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as temp:
@@ -219,10 +292,13 @@ def main():
                 tab = next(tab for tab in json.load(response) if tab["type"] == "page" and tab["url"] == "about:blank")
             socket = websocket.create_connection(tab["webSocketDebuggerUrl"], suppress_origin=True, timeout=30)
             try:
-                check(Page(socket), args.url, work)
+                check(Page(socket), args.url, work, mask_only=args.sculpt_mask)
             finally:
                 socket.close()
-    print("New Scene, Delete, Undo, Redo, rendered pixels, native file selection, scene and paint save/reopen passed")
+    if args.sculpt_mask:
+        print("Sculpt Mask, bypass, halo, grow, shrink and erase passed")
+    else:
+        print("New Scene, Delete, Undo, Redo, rendered pixels, native file selection, scene and paint save/reopen passed")
 
 
 if __name__ == "__main__":

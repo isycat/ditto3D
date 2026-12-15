@@ -43,6 +43,13 @@ const halves = (await menu("planarSplit", 0, 0, 0, 0, 1, 0, 1)).split(",").map(B
 check(halves.length === 2 && halves.every(value => value > 0n) && halves[0] !== halves[1], "plane split");
 check(await menu("planarCut", 0, 0, 0, 0, 1, 0, 1, 1) > 0, "plane cut");
 await operation("setMode", 2);
+check(await menu("getMaskEnabled") === "1", "mask initially enabled");
+check(await menu("setMaskEnabled", 0) === "1", "bypass mask");
+check(await menu("getMaskEnabled") === "0", "read bypassed mask");
+check(await menu("setMaskEnabled", 1) === "1", "enable mask");
+check(await menu("getMaskEnabled") === "1", "read enabled mask");
 check(await menu("maskInvert") === "1", "invert mask");
+check(await menu("maskGrowShrink", 1, 1) === "1", "grow mask");
+check(await menu("maskGrowShrink", 0, 1) === "1", "shrink mask");
 check(BigInt(await menu("maskExtract", 0.5, 0.06)) > 0n, "mask extraction");
 print("Scene menu topology, history, UV, cuts and sculpt passed.");
