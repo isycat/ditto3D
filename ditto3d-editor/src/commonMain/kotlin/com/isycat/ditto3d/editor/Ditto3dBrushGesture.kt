@@ -5,6 +5,7 @@ import com.isycat.ditto3d.core.BrushGesturePreferences
 import com.isycat.ditto3d.core.MacroMode
 import com.isycat.ditto3d.core.ModelToolMode
 import com.isycat.ditto3d.core.NumberFormatter
+import com.isycat.ditto3d.i18n.Ditto3dStrings
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.exp
@@ -152,9 +153,9 @@ internal object Ditto3dBrushGesture {
         val rStr = NumberFormatter.decimal(radius.toDouble(), decimals)
         val sStr = NumberFormatter.decimal(strength.toDouble(), 2)
         return if (flow != null) {
-            "Radius $rStr · Strength $sStr · Flow ${NumberFormatter.decimal(flow.toDouble(), 2)}"
+            Ditto3dStrings.brushHudPaint(radius = rStr, strength = sStr, flow = NumberFormatter.decimal(flow.toDouble(), 2))
         } else {
-            "Radius $rStr · Strength $sStr"
+            Ditto3dStrings.brushHudSculpt(radius = rStr, strength = sStr)
         }
     }
 }

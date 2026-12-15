@@ -250,20 +250,24 @@ private fun SculptLayerRow(doc: Ditto3dDocument, layer: SculptLayerItem, layerCo
 
 private fun sculptLayerMenuItems(doc: Ditto3dDocument, layer: SculptLayerItem, layerCount: Int): List<MenuItem> = buildList {
     add(
-        MenuItem(if (layer.muted) "Unmute Layer" else "Mute Layer") {
+        MenuItem(if (layer.muted) Ditto3dStrings.sculptLayerUnmute() else Ditto3dStrings.sculptLayerMute()) {
             Ditto3dZbrushActions.toggleSculptLayerMute(doc, layer.index)
         },
     )
     if (layer.index > 0) {
-        add(MenuItem("Move Up") { Ditto3dZbrushActions.moveSculptLayer(doc, layer.index, layer.index - 1) })
+        add(MenuItem(Ditto3dStrings.sculptLayerMoveUp()) { Ditto3dZbrushActions.moveSculptLayer(doc, layer.index, layer.index - 1) })
     }
     if (layer.index < layerCount - 1) {
-        add(MenuItem("Move Down") { Ditto3dZbrushActions.moveSculptLayer(doc, layer.index, layer.index + 1) })
+        add(MenuItem(Ditto3dStrings.sculptLayerMoveDown()) { Ditto3dZbrushActions.moveSculptLayer(doc, layer.index, layer.index + 1) })
     }
-    add(MenuItem("Merge Down") { Ditto3dZbrushActions.mergeSculptLayerDown(doc, layer.index) })
-    add(MenuItem("Delete Layer", icon = Icons.Trash) { Ditto3dZbrushActions.removeSculptLayer(doc, layer.index) })
+    add(MenuItem(Ditto3dStrings.sculptLayerMergeDown()) { Ditto3dZbrushActions.mergeSculptLayerDown(doc, layer.index) })
+    add(
+        MenuItem(Ditto3dStrings.sculptLayerDelete(), icon = Icons.Trash) {
+            Ditto3dZbrushActions.removeSculptLayer(doc, layer.index)
+        },
+    )
     add(MenuItem.SEPARATOR)
-    add(MenuItem("Bake All Sculpt Layers") { Ditto3dZbrushActions.bakeAllSculptLayers(doc) })
+    add(MenuItem(Ditto3dStrings.sculptLayerBakeAll()) { Ditto3dZbrushActions.bakeAllSculptLayers(doc) })
 }
 
 internal object Ditto3dZbrushActions {
@@ -303,7 +307,7 @@ internal object Ditto3dZbrushActions {
         }
         doc.context.scope.launch {
             if (doc.primitives.meshTools.removeSculptLayer(id, layerIdx)) {
-                doc.refreshGeometryAfterEdit(id, "Delete Sculpt Layer")
+                doc.refreshGeometryAfterEdit(id, Ditto3dStrings.sculptLayerUndoDelete())
             }
         }
     }
@@ -324,7 +328,7 @@ internal object Ditto3dZbrushActions {
         }
         doc.context.scope.launch {
             if (doc.primitives.meshTools.moveSculptLayer(id, fromIdx, toIdx)) {
-                doc.refreshGeometryAfterEdit(id, "Reorder Sculpt Layer")
+                doc.refreshGeometryAfterEdit(id, Ditto3dStrings.sculptLayerUndoReorder())
             }
         }
     }
@@ -338,7 +342,7 @@ internal object Ditto3dZbrushActions {
                     .mapIndexed { i, item -> item.copy(index = i) }
                 doc.sculptLayers = nextList
                 doc.activeSculptLayerIndex = if (nextList.isEmpty()) -1 else (layerIdx - 1).coerceIn(0, nextList.lastIndex)
-                doc.refreshGeometryAfterEdit(id, "Merge Sculpt Layer")
+                doc.refreshGeometryAfterEdit(id, Ditto3dStrings.sculptLayerUndoMerge())
             }
         }
     }
@@ -349,7 +353,7 @@ internal object Ditto3dZbrushActions {
             if (doc.primitives.meshTools.bakeSculptLayers(id)) {
                 doc.sculptLayers = emptyList()
                 doc.activeSculptLayerIndex = -1
-                doc.refreshGeometryAfterEdit(id, "Bake Sculpt Layers")
+                doc.refreshGeometryAfterEdit(id, Ditto3dStrings.sculptLayerUndoBake())
             }
         }
     }
