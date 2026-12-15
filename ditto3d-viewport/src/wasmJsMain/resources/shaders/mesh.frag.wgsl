@@ -841,14 +841,6 @@ fn main_1() {
     ndotv_7 = max(0f, _e122);
     let _e125 = vColor_1;
     base = _e125;
-    let _e127 = base;
-    let _e131 = base;
-    let _e136 = base;
-    if (((_e127.x > 0.98f) && (_e131.y > 0.98f)) && (_e136.z > 0.98f)) {
-        {
-            base = vec3<f32>(0.71f, 0.72f, 0.74f);
-        }
-    }
     let _e154 = vUv_1;
     let _e157 = vUv_1;
     uvFlipped = vec2<f32>(_e154.x, (1f - _e157.y));

@@ -89,7 +89,11 @@ fn main_1() {
     let _e12 = decodeOct(_e11);
     vVertNormal = _e12;
     let _e13 = aColor_1;
-    vColor = _e13.xyz;
+    var vc = _e13.xyz;
+    if (((vc.x > 0.98f) && (vc.y > 0.98f)) && (vc.z > 0.98f)) {
+        vc = vec3<f32>(0.71f, 0.72f, 0.74f);
+    }
+    vColor = vc;
     let _e15 = aUv0_1;
     vUv = _e15;
     let _e16 = global.uViewProj;

@@ -525,14 +525,16 @@ internal class Ditto3dInteractionController(internal val doc: Ditto3dDocument) {
             ?: return
         if ((targetPos - prevDab).length() < b.minStep) return
         val dabPt = DabPoint(targetPos.x, targetPos.y, targetPos.z, nextNorm.x, nextNorm.y, nextNorm.z)
-        val allowDyntopo = spec.prefs.dyntopoEnabled &&
-            supportsDynamicDetail(b.params.kind) &&
-            b.params.kind != BrushKind.Simplify
+        val allowDyntopo = spec.prefs.dyntopoEnabled && allowsDynamicDetail(b.params.kind)
         val dynStep = max(b.effectiveRadius * DYNTOPO_STEP_RATIO, spec.prefs.dyntopoDetailSize)
         val refine = allowDyntopo && (targetPos - prevDyn).length() >= dynStep
         val nextDyn = if (refine) targetPos else prevDyn
         val detail = if (refine) DyntopoRefineSpec(dabPt, b.effectiveRadius, spec.prefs.dyntopoDetailSize, b.sym) else null
-        val rake = if (b.grabLike) null else topologyRake(spec.prefs.topologyRake, RakeStrokeSpec(prevDab, targetPos, b.effectiveRadius))
+        val rake = if (b.grabLike || b.params.kind == BrushKind.Mask) {
+            null
+        } else {
+            topologyRake(spec.prefs.topologyRake, RakeStrokeSpec(prevDab, targetPos, b.effectiveRadius))
+        }
         doc.input.sculpt(
             spec.activeId,
             SculptStep(dabPt, b.params, b.sym.origin, null, spec.prefs.strokeSpacing, detail?.refinements().orEmpty(), rake),
@@ -636,7 +638,7 @@ private suspend fun applyInitialSculptDab(doc: Ditto3dDocument, spec: InitialScu
         innerRatio = spec.prefs.falloffHardness,
     )
     val point = DabPoint(spec.hitPos.x, spec.hitPos.y, spec.hitPos.z, spec.strokeNormal.x, spec.strokeNormal.y, spec.strokeNormal.z)
-    val refine = spec.prefs.dyntopoEnabled && supportsDynamicDetail(spec.brush) && spec.brush != BrushKind.Simplify
+    val refine = spec.prefs.dyntopoEnabled && allowsDynamicDetail(spec.brush)
     val detail = if (refine) DyntopoRefineSpec(point, spec.prefs.radius, spec.prefs.dyntopoDetailSize, sym) else null
     doc.input.sculpt(
         spec.targetId,
@@ -701,6 +703,9 @@ private fun domainForEditCtx(ctx: EditContext): SelectionDomain = when (ctx) {
     EditContext.Edge -> SelectionDomain.Edge
     else -> SelectionDomain.Face
 }
+
+private fun allowsDynamicDetail(brush: BrushKind): Boolean =
+    supportsDynamicDetail(brush) && brush != BrushKind.Simplify && brush != BrushKind.Mask
 
 private fun isGrabLikeBrush(brush: BrushKind): Boolean = brush in setOf(
     BrushKind.Grab,
