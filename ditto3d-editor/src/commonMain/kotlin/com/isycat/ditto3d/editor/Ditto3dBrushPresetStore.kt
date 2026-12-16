@@ -1,6 +1,7 @@
 package com.isycat.ditto3d.editor
 
 import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.runtime.snapshots.SnapshotStateList
 import com.isycat.ditto3d.core.BrushAlignmentMode
 import com.isycat.ditto3d.core.BrushChannelPresetParams
@@ -10,7 +11,9 @@ import com.isycat.ditto3d.core.BrushStrokePresetParams
 import com.isycat.ditto3d.core.PaintAlphaPreset
 import com.isycat.ditto3d.core.ParticleBrushKind
 import com.isycat.ditto3d.core.defaultBrushPresets
-import kotlinx.coroutines.MainScope
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -20,12 +23,15 @@ import kotlinx.coroutines.sync.withLock
  */
 internal object Ditto3dBrushPresetStore {
     val presets: SnapshotStateList<BrushPreset> = mutableStateListOf<BrushPreset>().apply { addAll(defaultBrushPresets()) }
-    private val scope = MainScope()
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private val changes = Mutex()
     private val loaded = scope.launch {
-        val props = readBrushProperties()
+        val props = runCatching { readBrushProperties() }.getOrDefault(emptyMap())
         val count = props["count"]?.toIntOrNull() ?: 0
-        presets.addAll((0 until count).mapNotNull { readPresetProps(props, "p$it.") })
+        val extra = (0 until count).mapNotNull { readPresetProps(props, "p$it.") }
+        if (extra.isNotEmpty()) {
+            Snapshot.withMutableSnapshot { presets.addAll(extra) }
+        }
     }
 
     fun savePreset(preset: BrushPreset) {
@@ -46,11 +52,12 @@ internal object Ditto3dBrushPresetStore {
         scope.launch {
             loaded.join()
             changes.withLock {
-                if (update()) {
-                    val custom = presets.filterNot { it.builtIn }
+                val changed = Snapshot.withMutableSnapshot { update() }
+                if (changed) {
+                    val custom = Snapshot.withMutableSnapshot { presets.filterNot { it.builtIn } }
                     val props = mutableMapOf("count" to custom.size.toString())
                     custom.forEachIndexed { index, preset -> writePresetProps(props, "p$index.", preset) }
-                    writeBrushProperties(props)
+                    runCatching { writeBrushProperties(props) }
                 }
             }
         }

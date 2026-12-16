@@ -75,6 +75,7 @@ kotlin {
                 linkTaskProvider.configure {
                     enabled = System.getProperty("os.name").startsWith("Windows")
                     dependsOn(compileWindowsIcon)
+                    inputs.file(windowsIconObject)
                 }
             }
         }
@@ -123,10 +124,13 @@ kotlin.targets.withType<KotlinNativeTarget>().configureEach {
     binaries.withType<Executable>().configureEach {
         val executable = this
         linkTaskProvider.configure {
+            dependsOn(":ditto3d-app:appIcons")
             val directory = executable.outputDirectory
             val font = symbolsFont.elements.map { jars -> jars.map { it.asFile } }
+            val iconPng = project(":ditto3d-app").layout.buildDirectory.file("icons/ditto3d.png")
             val operations = objects.newInstance<BesideOperations>()
             inputs.files(symbolsFont)
+            inputs.file(iconPng)
             doLast {
                 operations.files.copy {
                     font.get().forEach {
@@ -134,6 +138,7 @@ kotlin.targets.withType<KotlinNativeTarget>().configureEach {
                             include("fonts/toolkit-symbols.ttf", "toolkit/ui/spell/**")
                         }
                     }
+                    from(iconPng)
                     into(directory)
                 }
             }

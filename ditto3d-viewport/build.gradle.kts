@@ -55,6 +55,9 @@ kotlin {
             implementation(kotlin("test"))
             implementation(skikoRuntime)
         }
+        nativeTest.dependencies {
+            implementation(kotlin("test"))
+        }
     }
 }
 

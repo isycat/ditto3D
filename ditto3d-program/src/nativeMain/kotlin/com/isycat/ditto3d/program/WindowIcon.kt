@@ -8,7 +8,49 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathFillType
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.painter.Painter
+import androidx.compose.ui.graphics.skiaCanvas
+import kotlinx.coroutines.runBlocking
+import org.jetbrains.skia.FilterMipmap
+import org.jetbrains.skia.FilterMode
+import org.jetbrains.skia.Image
+import org.jetbrains.skia.MipmapMode
+import org.jetbrains.skia.Rect
+import toolkit.files.programDirectory
+import toolkit.files.systemFiles
+
+/**
+ * Native window/taskbar icon loaded from `ditto3d.png` placed beside the executable (matching `dittoCODE`'s
+ * `WindowIcon`), with a deterministic vector fallback if the PNG is absent.
+ */
+internal class BesideWindowIcon private constructor(private val picture: Image) : Painter() {
+    override val intrinsicSize: Size = Size(picture.width.toFloat(), picture.height.toFloat())
+
+    override fun DrawScope.onDraw() {
+        drawIntoCanvas { canvas ->
+            canvas.skiaCanvas.drawImageRect(
+                picture,
+                Rect.makeWH(picture.width.toFloat(), picture.height.toFloat()),
+                Rect.makeWH(size.width, size.height),
+                FilterMipmap(FilterMode.LINEAR, MipmapMode.LINEAR),
+                null,
+                true,
+            )
+        }
+    }
+
+    companion object {
+        private const val ICON_FILE = "ditto3d.png"
+
+        fun loadOrFallback(): Painter = programDirectory()
+            ?.resolve(ICON_FILE)
+            ?.let { file -> runCatching { runBlocking { systemFiles.read(file) } }.getOrNull() }
+            ?.let { bytes -> runCatching { Image.makeFromEncoded(bytes) }.getOrNull() }
+            ?.let(::BesideWindowIcon)
+            ?: WindowIcon
+    }
+}
 
 internal object WindowIcon : Painter() {
     private const val INTRINSIC_PX = 256f
