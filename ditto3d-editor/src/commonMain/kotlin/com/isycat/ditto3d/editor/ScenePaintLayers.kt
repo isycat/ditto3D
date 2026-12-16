@@ -31,6 +31,13 @@ internal interface PaintStrokes {
         isStylus: Boolean = false,
         isEraser: Boolean = false,
     ): PbrTextureSet
+
+    fun attachTextureAfterDrag(meshId: Long, textures: PbrTextureSet, rendered: Boolean)
+
+    suspend fun stepPaintDragAndRender(
+        request: PaintDragStepRequest,
+        buildPoints: (Vec3, Vec3, Float) -> List<Vec3>,
+    ): PaintDragStepOutcome?
 }
 
 internal interface PaintStackReader {
@@ -51,6 +58,11 @@ internal abstract class ScenePaintLayers(internal val doc: Ditto3dDocument) :
 
     internal abstract suspend fun reprojectAfterUvChange(meshId: Long): PbrTextureSet?
     internal abstract fun attachTexture(meshId: Long, textures: PbrTextureSet)
+    override fun attachTextureAfterDrag(meshId: Long, textures: PbrTextureSet, rendered: Boolean) = attachTexture(meshId, textures)
+    override suspend fun stepPaintDragAndRender(
+        request: PaintDragStepRequest,
+        buildPoints: (Vec3, Vec3, Float) -> List<Vec3>,
+    ): PaintDragStepOutcome? = defaultStepPaintDragAndRender(request, buildPoints)
     internal abstract suspend fun executeEdit(meshId: Long, edit: LayerEdit, saveUndo: Boolean): LayerEditResult
 
     private val pending = mutableMapOf<Pair<Long, Int>, LayerEdit>()
@@ -79,28 +91,6 @@ internal abstract class ScenePaintLayers(internal val doc: Ditto3dDocument) :
                 draining = false
             }
         }
-    }
-
-    internal fun paintTileShape(detectedColumns: Int): PaintTileShape {
-        val columns = detectedColumns.coerceIn(1, doc.state.uvPrefs.udimTiles.coerceAtLeast(1))
-        val requested = doc.state.paintBrush.textureResolution.coerceIn(MIN_TILE_RES, MAX_TILE_RES)
-        return PaintTileShape(if (columns > LARGE_UDIM_THRESHOLD) requested.coerceAtMost(LARGE_UDIM_TILE_RES) else requested, columns)
-    }
-
-    internal inline fun initializePaintLayers(meshId: Long, addFill: (FillLayerConfig) -> Int, addPaint: () -> Int): Int {
-        val fill =
-            FillLayerConfig(
-                baseR = DEFAULT_BASE_R,
-                baseG = DEFAULT_BASE_G,
-                baseB = DEFAULT_BASE_B,
-                metallic = 0f,
-                roughness = DEFAULT_ROUGH,
-            )
-        val fillId = addFill(fill)
-        fillConfigs[meshId to fillId] = fill
-        val paintId = addPaint()
-        if (doc.state.activeObjectId == meshId) doc.activePaintLayerId = paintId
-        return paintId
     }
 
     internal companion object {
@@ -198,4 +188,33 @@ internal fun ScenePaintLayers.syncActiveMeshLayers() {
             doc.activePaintLayerId = layers.lastOrNull { it.kind == "Paint" }?.id ?: layers.lastOrNull()?.id
         }
     }
+}
+
+internal fun ScenePaintLayers.paintTileShape(detectedColumns: Int): PaintTileShape {
+    val columns = detectedColumns.coerceIn(1, doc.state.uvPrefs.udimTiles.coerceAtLeast(1))
+    val requested = doc.state.paintBrush.textureResolution.coerceIn(
+        ScenePaintLayers.MIN_TILE_RES,
+        ScenePaintLayers.MAX_TILE_RES,
+    )
+    val tileSize = if (columns > ScenePaintLayers.LARGE_UDIM_THRESHOLD) {
+        requested.coerceAtMost(ScenePaintLayers.LARGE_UDIM_TILE_RES)
+    } else {
+        requested
+    }
+    return PaintTileShape(tileSize, columns)
+}
+
+internal inline fun ScenePaintLayers.initializePaintLayers(meshId: Long, addFill: (FillLayerConfig) -> Int, addPaint: () -> Int): Int {
+    val fill = FillLayerConfig(
+        baseR = ScenePaintLayers.DEFAULT_BASE_R,
+        baseG = ScenePaintLayers.DEFAULT_BASE_G,
+        baseB = ScenePaintLayers.DEFAULT_BASE_B,
+        metallic = 0f,
+        roughness = ScenePaintLayers.DEFAULT_ROUGH,
+    )
+    val fillId = addFill(fill)
+    fillConfigs[meshId to fillId] = fill
+    val paintId = addPaint()
+    if (doc.state.activeObjectId == meshId) doc.activePaintLayerId = paintId
+    return paintId
 }

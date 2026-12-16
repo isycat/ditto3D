@@ -6,6 +6,7 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
@@ -115,6 +116,7 @@ class NativeViewportBridge :
     private var fpsWindowStart = TimeSource.Monotonic.markNow()
     private var fpsFrameCount: Int = 0
     private var measuredFps: Int = 0
+    private var hudInitialized: Boolean = false
 
     override val hudText: String get() = hudState.value
     val hasFrame: Boolean get() = currentBitmap != null
@@ -176,8 +178,11 @@ class NativeViewportBridge :
         ringCursor = (ringCursor + 1) % RING_SIZE
         slot.bitmap.notifyPixelsChanged()
         currentBitmap = slot.composeBitmap
-        recordFrameTiming(ctx.backendName, gpuMs)
-        frameTick.longValue = frameTick.longValue + 1L
+        val nextHud = recordFrameTiming(ctx.backendName, gpuMs)
+        Snapshot.withMutableSnapshot {
+            if (nextHud != null) hudState.value = nextHud
+            frameTick.longValue = frameTick.longValue + 1L
+        }
         return slot.composeBitmap
     }
 
@@ -233,27 +238,46 @@ class NativeViewportBridge :
         ringCursor = 0
     }
 
-    private fun recordFrameTiming(backend: String, gpuMs: Double) {
+    private fun recordFrameTiming(backend: String, gpuMs: Double): String? {
         smoothedGpuMs = if (smoothedGpuMs <= 0.0) gpuMs else smoothedGpuMs * EMA_KEEP + gpuMs * EMA_NEW
         fpsFrameCount++
         val elapsedMs = fpsWindowStart.elapsedNow().toDouble(DurationUnit.MILLISECONDS)
-        if (elapsedMs >= FPS_WINDOW_MS) {
+        val windowRolled = elapsedMs >= FPS_WINDOW_MS
+        if (windowRolled) {
             measuredFps = ((fpsFrameCount * MS_PER_SEC) / elapsedMs).roundToInt()
             fpsFrameCount = 0
             fpsWindowStart = TimeSource.Monotonic.markNow()
         }
+        if (!windowRolled && hudInitialized) return null
+        hudInitialized = true
         val tenths = (smoothedGpuMs * TENTHS_SCALE).roundToInt()
         val msLabel = "${tenths / TENTHS_DIV}.${tenths % TENTHS_DIV} ms GPU"
-        hudState.value = if (measuredFps > 0) "$measuredFps FPS · $msLabel · $backend" else "$msLabel · $backend"
+        return if (measuredFps > 0) "$measuredFps FPS · $msLabel · $backend" else "$msLabel · $backend"
     }
 
     private fun syncTexture(ctx: NativeGpuContext, tex: Texture2D?): Long {
         if (tex == null || tex.width <= 0 || tex.height <= 0) return 0L
         return resources.resolveTextureKey(tex) { key, _, sameSize ->
-            val (rev, dirtyRect) = tex.consumeRevisionAndDirty()
-            val uploaded = if (sameSize && dirtyRect != null) {
-                val rect = GpuTextureRect(tex.width, tex.height, dirtyRect[0], dirtyRect[1], dirtyRect[2], dirtyRect[RECT_H_IDX])
-                ctx.uploadTextureRectBgra(key, rect, tex.pixels, rev)
+            val (rev, dirtyRects) = tex.consumeRevisionAndDirtyRects()
+            val uploaded = if (sameSize && dirtyRects != null && dirtyRects.size >= RECT_STRIDE) {
+                var ok = true
+                var idx = 0
+                while (idx + RECT_H_IDX < dirtyRects.size) {
+                    val rect = GpuTextureRect(
+                        fullWidth = tex.width,
+                        fullHeight = tex.height,
+                        x = dirtyRects[idx],
+                        y = dirtyRects[idx + 1],
+                        rw = dirtyRects[idx + 2],
+                        rh = dirtyRects[idx + RECT_H_IDX],
+                    )
+                    if (!ctx.uploadTextureRectBgra(key, rect, tex.pixels, rev)) {
+                        ok = false
+                        break
+                    }
+                    idx += RECT_STRIDE
+                }
+                ok
             } else {
                 ctx.uploadTextureBgra(key, tex.width, tex.height, tex.pixels, rev)
             }
@@ -372,6 +396,7 @@ class NativeViewportBridge :
     private companion object {
         const val BYTES_PER_PIXEL = 4
         const val RING_SIZE = 3
+        const val RECT_STRIDE = 4
         const val RECT_H_IDX = 3
         const val EMA_KEEP = 0.85
         const val EMA_NEW = 0.15

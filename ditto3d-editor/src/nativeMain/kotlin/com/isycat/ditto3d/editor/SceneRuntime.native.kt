@@ -43,6 +43,7 @@ import com.isycat.ditto3d.viewport.NativeViewportBridge
 import com.isycat.ditto3d.viewport.NativeViewportOverlays
 import com.isycat.ditto3d.viewport.NativeViewportRenderRequest
 import com.isycat.ditto3d.viewport.NativeViewportShading
+import com.isycat.ditto3d.viewport.PbrTextureSet
 import com.isycat.ditto3d.viewport.SculptCursorState
 import com.isycat.ditto3d.viewport.UvCanvasRenderer
 import com.isycat.ditto3d.viewport.UvOverlaySnapshot
@@ -104,6 +105,15 @@ internal actual class SceneRuntime actual constructor(private val doc: Ditto3dDo
 
     actual fun requestRender() = scheduleRender(computeSubSelection = true)
 
+    internal fun renderImmediately(
+        sc: CPointer<DmScene>,
+        snap: SceneDocumentState,
+        texturesOverride: Map<Long, List<PbrTextureSet>>? = null,
+    ) {
+        val req = buildRenderRequest(snap, isSubEdit(snap), texturesOverride)
+        viewport.render(sc, req)
+    }
+
     private fun scheduleRender(computeSubSelection: Boolean) {
         val ticket = actor.nextRevision()
         val snap = doc.state
@@ -122,12 +132,16 @@ internal actual class SceneRuntime actual constructor(private val doc: Ditto3dDo
         }
     }
 
-    private fun buildRenderRequest(snap: SceneDocumentState, inSubEdit: Boolean): NativeViewportRenderRequest {
+    private fun buildRenderRequest(
+        snap: SceneDocumentState,
+        inSubEdit: Boolean,
+        texturesOverride: Map<Long, List<PbrTextureSet>>? = null,
+    ): NativeViewportRenderRequest {
         val inUvMode = snap.macroMode == MacroMode.Uv
         val uvEditCtx = snap.editContext.takeIf { it in SUB_EDIT_CONTEXTS } ?: EditContext.Face
         val effectiveEditCtx = if (inUvMode) uvEditCtx else snap.editContext
         val selected = snap.selectedIds.ifEmpty { setOfNotNull(snap.activeObjectId) }
-        val texMap = doc.texturesByMesh
+        val texMap = texturesOverride ?: doc.texturesByMesh
         val shading = snap.viewportPrefs.shadingFor(snap.macroMode, snap.toolMode)
         val meshes = snap.order.mapNotNull { id ->
             val obj = snap.objectsById[id]?.takeIf { it.isMesh } ?: return@mapNotNull null

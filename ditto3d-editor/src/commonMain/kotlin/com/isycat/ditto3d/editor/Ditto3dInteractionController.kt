@@ -488,27 +488,29 @@ internal class Ditto3dInteractionController(internal val doc: Ditto3dDocument) {
         val effectiveRadius = brush.radius * pen.radiusMultiplier(step.pressure, step.isStylus)
         val floorDist = min(effectiveRadius * STEP_FLOOR_RATIO, MIN_STEP_DIST).coerceAtLeast(MIN_MICRO_STEP)
         val minDist = max(effectiveRadius * brush.spacing, floorDist)
-        val prevDab = lastDabPos
-        val hit = doc.input.raycastMesh(
-            activeId,
-            ray.query(),
-        ) ?: return
-        val hitPos = Vec3(hit.posX, hit.posY, hit.posZ)
-        val dist = (hitPos - prevDab).length()
-        if (dist < minDist) return
-        val pts = buildPaintRibbonPoints(brush.tool, prevDab, hitPos, dist, minDist)
-        val tex = doc.paint.paintRibbon(activeId, pts, hit.triIndex, false, step.pressure, step.isStylus, step.isEraser)
-        val rawNorm = Vec3(hit.normX, hit.normY, hit.normZ).normalized()
-        lastDabPos = hitPos
+        val request = PaintDragStepRequest(
+            meshId = activeId,
+            ray = ray.query(),
+            prevDab = lastDabPos,
+            minDist = minDist,
+            pressure = step.pressure,
+            isStylus = step.isStylus,
+            isEraser = step.isEraser,
+        )
+        val outcome = doc.paint.stepPaintDragAndRender(request) { prev, hit, dist ->
+            buildPaintRibbonPoints(brush.tool, prev, hit, dist, minDist)
+        } ?: return
+        val rawNorm = outcome.hitNormal.normalized()
+        lastDabPos = outcome.hitPos
         if (rawNorm.length() > NORM_EPS) strokeNormal = rawNorm
         doc.sculptCursor = SculptCursorState(
-            hitPos,
+            outcome.hitPos,
             strokeNormal,
             effectiveRadius,
             stroking = true,
             innerRatio = brush.falloffHardness,
         )
-        doc.paint.attachTexture(activeId, tex)
+        doc.paint.attachTextureAfterDrag(activeId, outcome.textures, outcome.rendered)
     }
 
     private fun resolveEffectiveSculptBrush(step: PendingStrokeStep, pen: PenTabletPreferences): BrushKind = when {
@@ -657,7 +659,10 @@ private fun finishPaintBrushStroke(doc: Ditto3dDocument, targetId: Long, label: 
             doc.paint.editLayer(targetId, LayerEdit.Undo)
             return@launch
         }
-        if (recorded) doc.paint.recordPaintEdit(targetId, label)
+        if (recorded) {
+            doc.textureRevision++
+            doc.paint.recordPaintEdit(targetId, label)
+        }
         if (strokes != null && doc.paintStrokeCount != strokes) {
             doc.paintStrokeCount = strokes
         }

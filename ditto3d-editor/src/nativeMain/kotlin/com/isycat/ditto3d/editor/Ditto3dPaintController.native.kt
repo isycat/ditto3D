@@ -5,10 +5,13 @@ package com.isycat.ditto3d.editor
 import cnames.structs.DmMaterialStack
 import cnames.structs.DmScene
 import com.isycat.ditto3d.core.BrushEmissionMode
+import com.isycat.ditto3d.core.MacroMode
 import com.isycat.ditto3d.core.PaintToolKind
+import com.isycat.ditto3d.core.Texture2dViewMode
 import com.isycat.ditto3d.core.Vec3
 import com.isycat.ditto3d.core.facing
 import com.isycat.ditto3d.i18n.Ditto3dStrings
+import com.isycat.ditto3d.kernel.RayHit
 import com.isycat.ditto3d.kernel.cinterop.DmUvOverlayView
 import com.isycat.ditto3d.kernel.cinterop.dm_mat_stack_add_fill_layer
 import com.isycat.ditto3d.kernel.cinterop.dm_mat_stack_add_paint_layer
@@ -43,6 +46,7 @@ import com.isycat.ditto3d.kernel.cinterop.dm_mat_stack_set_seam_blend
 import com.isycat.ditto3d.kernel.cinterop.dm_mat_stack_stroke_count
 import com.isycat.ditto3d.kernel.cinterop.dm_mat_stack_sync_uv_gutter
 import com.isycat.ditto3d.kernel.cinterop.dm_mesh_detect_udim_grid
+import com.isycat.ditto3d.kernel.cinterop.dm_mesh_raycast
 import com.isycat.ditto3d.kernel.cinterop.dm_mesh_sync_uv_overlay
 import com.isycat.ditto3d.kernel.cinterop.dm_uv_smart_project
 import com.isycat.ditto3d.viewport.PbrTextureSet
@@ -59,6 +63,7 @@ import kotlinx.cinterop.alloc
 import kotlinx.cinterop.memScoped
 import kotlinx.cinterop.ptr
 import kotlinx.cinterop.reinterpret
+import kotlinx.cinterop.useContents
 import kotlinx.cinterop.usePinned
 import kotlinx.cinterop.value
 
@@ -213,6 +218,8 @@ internal actual class Ditto3dPaintController actual constructor(doc: Ditto3dDocu
         recorded to dm_mat_stack_stroke_count(stack.ptr).toInt()
     }
 
+    private class NativeRibbonCall(val meshId: Long, val points: List<Vec3>, val triIndex: Int, val recordUndo: Boolean, val pen: PaintPen)
+
     override suspend fun paintRibbon(
         meshId: Long,
         points: List<Vec3>,
@@ -222,14 +229,56 @@ internal actual class Ditto3dPaintController actual constructor(doc: Ditto3dDocu
         isStylus: Boolean,
         isEraser: Boolean,
     ): PbrTextureSet = doc.actor.runOnKernel { sc ->
-        val stack = ensureStackSync(sc, meshId)
+        applyPaintRibbonSync(sc, NativeRibbonCall(meshId, points, triIndex, recordUndo, PaintPen(pressure, isStylus, isEraser)))
+    }
+
+    override suspend fun stepPaintDragAndRender(
+        request: PaintDragStepRequest,
+        buildPoints: (Vec3, Vec3, Float) -> List<Vec3>,
+    ): PaintDragStepOutcome? {
+        val snap = doc.state
+        val baseTexMap = doc.texturesByMesh
+        return doc.actor.runOnKernel { sc ->
+            val hit = dm_mesh_raycast(
+                sc,
+                request.meshId.toULong(),
+                request.ray.ox,
+                request.ray.oy,
+                request.ray.oz,
+                request.ray.dx,
+                request.ray.dy,
+                request.ray.dz,
+                request.ray.tMax,
+            ).useContents {
+                if (hit == 0u) null else RayHit(t, tri_index.toInt(), face_index.toInt(), pos_x, pos_y, pos_z, norm_x, norm_y, norm_z)
+            } ?: return@runOnKernel null
+            val hitPos = Vec3(hit.posX, hit.posY, hit.posZ)
+            val dist = (hitPos - request.prevDab).length()
+            if (dist < request.minDist) return@runOnKernel null
+            val pts = buildPoints(request.prevDab, hitPos, dist)
+            val pen = PaintPen(request.pressure, request.isStylus, request.isEraser)
+            val tex = applyPaintRibbonSync(sc, NativeRibbonCall(request.meshId, pts, hit.triIndex, recordUndo = false, pen = pen))
+            val existing = baseTexMap[request.meshId]?.firstOrNull()
+            val texMap = if (existing === tex) baseTexMap else baseTexMap + (request.meshId to listOf(tex))
+            doc.platform.renderImmediately(sc, snap, texMap)
+            PaintDragStepOutcome(
+                hitPos = hitPos,
+                hitNormal = Vec3(hit.normX, hit.normY, hit.normZ),
+                textures = tex,
+                rendered = true,
+            )
+        }
+    }
+
+    private fun applyPaintRibbonSync(sc: CPointer<DmScene>, call: NativeRibbonCall): PbrTextureSet {
+        val stack = ensureStackSync(sc, call.meshId)
         val brush = doc.state.paintBrush
-        if (points.isEmpty()) return@runOnKernel packStackTextures(meshId, stack)
+        if (call.points.isEmpty()) return packStackTextures(call.meshId, stack)
         val layerId = resolveTargetLayerId(stack, brush.tool)
-        val spec = ribbonSpec(meshId, points, triIndex, layerId, recordUndo, PaintPen(pressure, isStylus, isEraser))
+        val spec = ribbonSpec(call.meshId, call.points, call.triIndex, layerId, call.recordUndo, call.pen)
         if (brush.tool == PaintToolKind.Eyedropper) {
-            points.lastOrNull()?.let { pickSurfaceMaterialSync(sc, stack, meshId, it) }
-            return@runOnKernel packStackTextures(meshId, stack)
+            call.points.lastOrNull()?.let { pickSurfaceMaterialSync(sc, stack, call.meshId, it) }
+            return packStackTextures(call.meshId, stack)
         }
         val sym = spec.sym
         val emMul = if (brush.paintEmissive) brush.emissiveStrength else 0f
@@ -246,7 +295,7 @@ internal actual class Ditto3dPaintController actual constructor(doc: Ditto3dDocu
             sym.radialAxis.toUInt(),
         )
         dispatchPaintRibbonSync(sc, stack, spec)
-        packStackTextures(meshId, stack, updateStrokeCount = false)
+        return packStackTextures(call.meshId, stack, updateStrokeCount = false)
     }
 
     override suspend fun readStack(meshId: Long): Pair<List<MaterialLayerItem>, PbrTextureSet> = doc.actor.runOnKernel { sc ->
@@ -262,10 +311,16 @@ internal actual class Ditto3dPaintController actual constructor(doc: Ditto3dDocu
         LayerEditResult(id, readMaterialLayers(stack), packStackTextures(meshId, stack))
     }
 
-    override fun attachTexture(meshId: Long, textures: PbrTextureSet) {
-        doc.texturesByMesh = doc.texturesByMesh + (meshId to listOf(textures))
-        doc.textureRevision++
-        doc.requestFastRender()
+    override fun attachTexture(meshId: Long, textures: PbrTextureSet) = attachTextureAfterDrag(meshId, textures, rendered = false)
+
+    override fun attachTextureAfterDrag(meshId: Long, textures: PbrTextureSet, rendered: Boolean) {
+        if (doc.texturesByMesh[meshId]?.firstOrNull() !== textures) {
+            doc.texturesByMesh = doc.texturesByMesh + (meshId to listOf(textures))
+        }
+        if (doc.texture2dViewMode != Texture2dViewMode.Hidden || doc.state.macroMode == MacroMode.Uv) {
+            doc.textureRevision++
+        }
+        if (!rendered) doc.requestFastRender()
     }
 
     fun closeAll() {
