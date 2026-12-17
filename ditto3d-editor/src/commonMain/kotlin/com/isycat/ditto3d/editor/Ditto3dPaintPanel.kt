@@ -584,7 +584,7 @@ private fun PaintLayersToolbar(doc: Ditto3dDocument, selectedLayer: MaterialLaye
                     onDismiss = { exportMenuOpen = false },
                     items = PbrExportPreset.entries.map { preset ->
                         MenuItem(preset.label) { Ditto3dSubstanceParity.exportWithPreset(doc, preset) }
-                    },
+                    } + listOf(MenuItem.SEPARATOR) + bambuThreeMfMenuItems(doc),
                 )
             }
         }

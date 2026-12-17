@@ -16,6 +16,7 @@ import com.isycat.editormodule.host.HostPlatform
 import com.isycat.editormodule.host.HostSettings
 import com.isycat.editormodule.host.SessionHome
 import kotlinx.coroutines.CoroutineScope
+import toolkit.files.FilePath
 import toolkit.files.Preferences
 
 /** Installed by every standalone ditto3D host. Embedded hosts can also discover each extension independently. */
@@ -45,4 +46,12 @@ private fun bindDitto3dDocuments(documents: HostDocuments, dialogs: HostDialogs)
     DittoMatHostHooks.onOpenDocument = documents::show
     Ditto3dHostHooks.onPickImportFile = { pick(Ditto3dStrings.pickImportMesh(), scenes.extensions + scenes.imports) }
     Ditto3dHostHooks.onPickImageFile = { pick(Ditto3dStrings.pickAlphaImage(), listOf("png", "webp", "tga", "jpg", "jpeg", "bmp")) }
+    Ditto3dHostHooks.onPickExport3mfFile = { suggested ->
+        dialogs.saveFile(
+            title = Ditto3dStrings.export3mfTitle(),
+            suggested = FilePath.of(suggested),
+            patterns = listOf("*.3mf"),
+            description = Ditto3dStrings.export3mfFilter(),
+        )
+    }
 }

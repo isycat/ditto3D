@@ -54,6 +54,7 @@ import com.isycat.ditto3d.kernel.cinterop.dm_mesh_create_sculpt_grid
 import com.isycat.ditto3d.kernel.cinterop.dm_mesh_create_torus
 import com.isycat.ditto3d.kernel.cinterop.dm_mesh_create_uv_sphere
 import com.isycat.ditto3d.kernel.cinterop.dm_mesh_decimate_qem
+import com.isycat.ditto3d.kernel.cinterop.dm_mesh_export_3mf
 import com.isycat.ditto3d.kernel.cinterop.dm_mesh_export_stl
 import com.isycat.ditto3d.kernel.cinterop.dm_mesh_get_name
 import com.isycat.ditto3d.kernel.cinterop.dm_mesh_import_obj
@@ -424,6 +425,16 @@ class NativeSceneActor :
             val lenVar = alloc<size_tVar>()
             val ptr = when (format) {
                 MeshExportFormat.Stl -> dm_mesh_export_stl(sc, meshId.toULong(), lenVar.ptr)
+                MeshExportFormat.ThreeMf -> dm_mesh_export_3mf(
+                    sc,
+                    meshId.toULong(),
+                    null,
+                    null,
+                    DEFAULT_3MF_COLORS,
+                    DEFAULT_3MF_SCALE_MM,
+                    DEFAULT_3MF_SUBDIV,
+                    lenVar.ptr,
+                )
                 MeshExportFormat.Glb -> dm_io_export_glb_scene(sc, meshId.toULong(), null, lenVar.ptr)
                 MeshExportFormat.Fbx -> dm_io_export_fbx_binary(sc, meshId.toULong(), null, lenVar.ptr)
                 MeshExportFormat.Usda -> dm_io_export_usda(sc, meshId.toULong(), null, lenVar.ptr)
@@ -544,3 +555,6 @@ private const val NATIVE_MOD_P4 = 4
 private const val NATIVE_MOD_P5 = 5
 private const val NATIVE_MOD_P6 = 6
 private const val NATIVE_MOD_P7 = 7
+private const val DEFAULT_3MF_COLORS = 8u
+private const val DEFAULT_3MF_SCALE_MM = 1000f
+private const val DEFAULT_3MF_SUBDIV = 2u

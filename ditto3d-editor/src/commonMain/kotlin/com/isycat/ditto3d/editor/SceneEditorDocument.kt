@@ -277,12 +277,13 @@ abstract class SceneEditorDocument internal constructor(
 
     override fun snapshot(): DocumentSnapshot? {
         val primaryId = state.activeObjectId ?: state.order.firstOrNull() ?: return null
+        val primaryName = state.objectById(primaryId)?.name ?: title
         return object : DocumentSnapshot {
             override suspend fun write(files: FileStore, file: FilePath) {
-                val bytes = if (file.extension.equals("ditto3d", ignoreCase = true)) {
-                    exportProject()
-                } else {
-                    meshExporter.exportMesh(primaryId, MeshExportFormat.fromExtension(file.extension))
+                val bytes = when {
+                    file.extension.equals("ditto3d", ignoreCase = true) -> exportProject()
+                    file.extension.equals("3mf", ignoreCase = true) -> projectLayers.exportPaintedThreeMf(primaryId, primaryName)
+                    else -> meshExporter.exportMesh(primaryId, MeshExportFormat.fromExtension(file.extension))
                 }
                 files.write(file, bytes)
             }

@@ -57,6 +57,13 @@ internal abstract class ScenePaintLayers(internal val doc: Ditto3dDocument) :
     internal var customAlpha: DecodedBrushAlpha? = null
 
     internal abstract suspend fun reprojectAfterUvChange(meshId: Long): PbrTextureSet?
+    internal abstract suspend fun exportPaintedThreeMf(
+        meshId: Long,
+        modelName: String,
+        maxColors: Int = DEFAULT_3MF_MAX_COLORS,
+        scaleToMm: Float = DEFAULT_3MF_SCALE_MM,
+        maxSubdiv: Int = DEFAULT_3MF_MAX_SUBDIV,
+    ): ByteArray
     internal abstract fun attachTexture(meshId: Long, textures: PbrTextureSet)
     override fun attachTextureAfterDrag(meshId: Long, textures: PbrTextureSet, rendered: Boolean) = attachTexture(meshId, textures)
     override suspend fun stepPaintDragAndRender(
@@ -109,6 +116,9 @@ internal abstract class ScenePaintLayers(internal val doc: Ditto3dDocument) :
         const val DEFAULT_BASE_G = 0.476f
         const val DEFAULT_BASE_B = 0.506f
         const val DEFAULT_ROUGH = 0.48f
+        const val DEFAULT_3MF_MAX_COLORS = 8
+        const val DEFAULT_3MF_SCALE_MM = 1000f
+        const val DEFAULT_3MF_MAX_SUBDIV = 2
     }
 }
 

@@ -5,11 +5,13 @@ enum class MeshExportFormat {
     Glb,
     Fbx,
     Usda,
+    ThreeMf,
     ;
 
     companion object {
         fun fromExtension(extension: String): MeshExportFormat = when (extension.lowercase()) {
             "stl" -> Stl
+            "3mf" -> ThreeMf
             "fbx" -> Fbx
             "usd", "usda" -> Usda
             else -> Glb

@@ -84,6 +84,17 @@ internal actual class Ditto3dPaintController actual constructor(doc: Ditto3dDocu
     override suspend fun reprojectAfterUvChange(meshId: Long): PbrTextureSet? =
         doc.actor.runOnKernel { scene -> syncAfterUvChangeSync(scene, meshId) }
 
+    override suspend fun exportPaintedThreeMf(
+        meshId: Long,
+        modelName: String,
+        maxColors: Int,
+        scaleToMm: Float,
+        maxSubdiv: Int,
+    ): ByteArray = doc.actor.runOnKernel { scene ->
+        val stack = stacks[meshId]?.also { it.evaluateDirty() }
+        scene.interchange.exportThreeMf(meshId, stack, modelName, maxColors, scaleToMm, maxSubdiv)
+    }
+
     fun ensureStackSync(scene: DittoScene, meshId: Long): DittoSceneMaterialStack {
         // Fast path: never re-run UV overlay sync on every brush dab once the stack exists.
         stacks[meshId]?.let { return it }

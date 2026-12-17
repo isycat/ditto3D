@@ -6,6 +6,7 @@ import cnames.structs.DmMaterialStack
 import cnames.structs.DmScene
 import com.isycat.ditto3d.core.BrushEmissionMode
 import com.isycat.ditto3d.core.MacroMode
+import com.isycat.ditto3d.core.NativeSceneActor
 import com.isycat.ditto3d.core.PaintToolKind
 import com.isycat.ditto3d.core.Texture2dViewMode
 import com.isycat.ditto3d.core.Vec3
@@ -47,6 +48,7 @@ import com.isycat.ditto3d.kernel.cinterop.dm_mat_stack_set_seam_blend
 import com.isycat.ditto3d.kernel.cinterop.dm_mat_stack_stroke_count
 import com.isycat.ditto3d.kernel.cinterop.dm_mat_stack_sync_uv_gutter
 import com.isycat.ditto3d.kernel.cinterop.dm_mesh_detect_udim_grid
+import com.isycat.ditto3d.kernel.cinterop.dm_mesh_export_3mf
 import com.isycat.ditto3d.kernel.cinterop.dm_mesh_raycast
 import com.isycat.ditto3d.kernel.cinterop.dm_mesh_sync_uv_overlay
 import com.isycat.ditto3d.kernel.cinterop.dm_uv_smart_project
@@ -67,6 +69,7 @@ import kotlinx.cinterop.reinterpret
 import kotlinx.cinterop.useContents
 import kotlinx.cinterop.usePinned
 import kotlinx.cinterop.value
+import platform.posix.size_tVar
 
 internal class NativeMaterialStackHandle(
     val ptr: CPointer<DmMaterialStack>,
@@ -169,6 +172,14 @@ internal actual class Ditto3dPaintController actual constructor(doc: Ditto3dDocu
         reusableTextures.remove(meshId)
         packStackTextures(meshId, stack)
     }
+
+    override suspend fun exportPaintedThreeMf(
+        meshId: Long,
+        modelName: String,
+        maxColors: Int,
+        scaleToMm: Float,
+        maxSubdiv: Int,
+    ): ByteArray = exportNativePaintedThreeMf(meshId, modelName, maxColors, scaleToMm, maxSubdiv)
 
     internal fun ensureStackSync(sc: CPointer<DmScene>, meshId: Long): NativeMaterialStackHandle {
         stacks[meshId]?.let { return it }
@@ -783,4 +794,28 @@ private fun flipPixelsY(pixels: IntArray?, w: Int, h: Int, fallback: Int): IntAr
         out.fill(fallback)
     }
     return out
+}
+
+private suspend fun Ditto3dPaintController.exportNativePaintedThreeMf(
+    meshId: Long,
+    modelName: String,
+    maxColors: Int,
+    scaleToMm: Float,
+    maxSubdiv: Int,
+): ByteArray = doc.actor.runOnKernel { sc ->
+    val stack = stacks[meshId]?.also { dm_mat_stack_evaluate_dirty(it.ptr) }
+    memScoped {
+        val lenVar = alloc<size_tVar>()
+        val ptr = dm_mesh_export_3mf(
+            sc,
+            meshId.toULong(),
+            stack?.ptr,
+            modelName.takeIf { it.isNotBlank() },
+            maxColors.toUInt(),
+            scaleToMm,
+            maxSubdiv.toUInt(),
+            lenVar.ptr,
+        )
+        NativeSceneActor.copyAndFreeBytes(ptr, lenVar.value.toLong())
+    }
 }

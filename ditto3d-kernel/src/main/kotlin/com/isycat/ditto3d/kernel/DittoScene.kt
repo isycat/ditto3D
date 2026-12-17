@@ -594,6 +594,30 @@ class DittoSceneInterchange internal constructor(private val scene: DittoScene) 
         scene.native.dmMeshExportStl.invokeExact(scene.scenePtr, meshId, outLenBuf) as MemorySegment
     }
 
+    fun exportThreeMf(
+        meshId: Long,
+        stack: DittoSceneMaterialStack? = null,
+        modelName: String = "",
+        maxColors: Int = DEFAULT_3MF_MAX_COLORS,
+        scaleToMm: Float = DEFAULT_3MF_SCALE_MM,
+        maxSubdiv: Int = DEFAULT_3MF_MAX_SUBDIV,
+    ): ByteArray = Arena.ofConfined().use { callArena ->
+        val nameSeg = if (modelName.isBlank()) MemorySegment.NULL else callArena.allocateFrom(modelName)
+        val stackPtr = stack?.stackPtr ?: MemorySegment.NULL
+        exportNativeBytes {
+            scene.native.dmMeshExport3mf.invokeExact(
+                scene.scenePtr,
+                meshId,
+                stackPtr,
+                nameSeg,
+                maxColors,
+                scaleToMm,
+                maxSubdiv,
+                outLenBuf,
+            ) as MemorySegment
+        }
+    }
+
     fun exportGlb(meshId: Long): ByteArray = exportNativeBytes {
         scene.native.dmIoExportGlbScene.invokeExact(scene.scenePtr, meshId, MemorySegment.NULL, outLenBuf) as MemorySegment
     }
@@ -634,6 +658,9 @@ class DittoSceneInterchange internal constructor(private val scene: DittoScene) 
 
     private companion object {
         const val MAX_D3D_MESHES = 1024
+        const val DEFAULT_3MF_MAX_COLORS = 8
+        const val DEFAULT_3MF_SCALE_MM = 1000f
+        const val DEFAULT_3MF_MAX_SUBDIV = 2
     }
 
     private inline fun exportNativeBytes(call: () -> MemorySegment): ByteArray {

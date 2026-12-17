@@ -14,6 +14,7 @@ import platform.posix.fclose
 import platform.posix.fopen
 import platform.posix.fputs
 import platform.posix.getenv
+import toolkit.files.FilePath
 import toolkit.files.Preferences
 import toolkit.files.Product
 import toolkit.shell.Outside
@@ -42,6 +43,14 @@ fun main(args: Array<String>) {
             directory = null,
             patterns = IMAGE_PATTERNS,
             description = Ditto3dStrings.fileFilterImages(),
+        )
+    }
+    Ditto3dHostHooks.onPickExport3mfFile = { suggested ->
+        SystemDialogs.saveFile(
+            title = Ditto3dStrings.export3mfTitle(),
+            suggested = FilePath.of(suggested),
+            patterns = listOf("*.3mf"),
+            description = Ditto3dStrings.export3mfFilter(),
         )
     }
     val abiVersion = dm_abi_version().toInt()

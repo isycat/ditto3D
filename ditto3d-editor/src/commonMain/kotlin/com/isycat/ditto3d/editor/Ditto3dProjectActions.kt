@@ -28,6 +28,10 @@ internal fun documentUtilityMenuItems(doc: Ditto3dDocument): List<MenuItem> = li
         checked = doc.state.viewportPrefs.bloom,
     ) { doc.toggleViewportBloom() },
     MenuItem(
+        label = Ditto3dStrings.export3mfMenu(),
+        children = bambuThreeMfMenuItems(doc),
+    ),
+    MenuItem(
         label = Ditto3dStrings.utilProjectSettings(),
     ) { doc.projectSettingsDialog = ProjectSettingsDialogState() },
 )

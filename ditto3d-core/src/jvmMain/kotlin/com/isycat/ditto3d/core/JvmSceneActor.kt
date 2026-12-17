@@ -215,6 +215,7 @@ class JvmSceneActor(private val libraryPath: Path = DittoMeshLibrary.locate()) :
     override suspend fun exportMesh(meshId: Long, format: MeshExportFormat): ByteArray = runOnKernel { scene ->
         when (format) {
             MeshExportFormat.Stl -> scene.interchange.exportStl(meshId)
+            MeshExportFormat.ThreeMf -> scene.interchange.exportThreeMf(meshId)
             MeshExportFormat.Glb -> scene.interchange.exportGlb(meshId)
             MeshExportFormat.Fbx -> scene.interchange.exportFbxBinary(meshId)
             MeshExportFormat.Usda -> scene.interchange.exportUsda(meshId)
