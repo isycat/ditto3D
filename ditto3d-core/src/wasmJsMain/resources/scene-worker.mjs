@@ -2,7 +2,7 @@ import { sceneInput } from "./scene-input.mjs";
 import { sceneMenu } from "./scene-menu.mjs";
 import { meshIds, readSceneFile, withAllocation, writeSceneFile } from "./scene-files.mjs";
 import { meshTool } from "./mesh-tools.mjs";
-import { paintCommand, releasePaintStack } from "./scene-paint.mjs";
+import { paintCommand, paintStackPointer, releasePaintStack } from "./scene-paint.mjs";
 // The worker owns every scene pointer. Only snapshots cross the worker boundary.
 const ready = (async () => {
     const response = await fetch(new URL("dittomesh_wasm.wasm", import.meta.url));
@@ -256,7 +256,7 @@ function execute(k, op, bytes) {
                 };
             });
         case "export":
-            return writeSceneFile(k, scene, skeleton, bytes.id, bytes.format);
+            return writeSceneFile(k, scene, skeleton, bytes.id, bytes.format, paintStackPointer(bytes.id), bytes);
         case "projectMeshIds": return meshIds(k, scene).map(String);
         case "exportProject":
             for (let i = 0; i < (bytes?.length ?? 0); i += 2) {

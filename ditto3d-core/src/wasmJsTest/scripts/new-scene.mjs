@@ -1,6 +1,7 @@
 // Exercise the real browser worker message handler and native Wasm ABI in V8.
 const wasmBytes = readbuffer(arguments[0]);
 globalThis.self = globalThis;
+globalThis.TextDecoder ??= class { decode(bytes) { return String.fromCharCode(...bytes); } };
 globalThis.URL ??= class { constructor(path) { this.pathname = path; } };
 globalThis.fetch = async () => ({ok: true});
 WebAssembly.instantiateStreaming = async () => WebAssembly.instantiate(wasmBytes);
@@ -27,8 +28,8 @@ await operation("clear", 0);
 await operation("setMode", 0);
 const onFloor = await send("summary", id);
 check(Math.abs(onFloor.minY) < 1e-5, "New Scene ground placement");
-const mesh = await send("snapshot", id);
-check(mesh.vertices.byteLength > 0 && mesh.indices.byteLength === 12 * before.triangleCount, "WebGPU surface snapshot");
+const surface = await send("snapshot", id);
+check(surface.vertices.byteLength > 0 && surface.indices.byteLength === 12 * before.triangleCount, "WebGPU surface snapshot");
 const hit = await send("raycast", [0, onFloor.maxY + 2, 0, 0, -1, 0, 1000]);
 check(hit?.meshId === id.toString() && Math.abs(hit.posY - onFloor.maxY) < 0.01, "pick default object");
 await operation("smartProject", Math.PI / 3, 0.02);
@@ -64,3 +65,30 @@ const levels = await send("multiresInfo", [output]);
 await send("multiresOp", [output, "add"]);
 check((await send("multiresInfo", [output]))[0] > levels[0], "Multires level not added");
 print("New Scene worker: placement, snapshot, raycast, UV, rig, Geometry Nodes, shape keys and multires passed.");
+
+// 3MF entries are stored without compression. Check that the worker uses the selected
+// mesh's live stack even before the next viewport snapshot, and respects the color limit.
+const mesh = BigInt(await send("primitive", {symbol: "cube", parameters: [2]}));
+const paint = (command, ...args) => send("paintCommand", {mesh, command, args});
+const threeMf = async (target, maxColors) => {
+    const bytes = await send("export", {id: target, format: "ThreeMf", maxColors, scaleToMm: 10, maxSubdiv: 1});
+    check(bytes[0] === 80 && bytes[1] === 75, "Missing 3MF ZIP");
+    let xml = "";
+    for (let i = 0; i < bytes.length; i += 8192) xml += String.fromCharCode(...bytes.subarray(i, i + 8192));
+    check(xml.includes("Metadata/project_settings.config") && xml.includes("filament_colour"), "Missing AMS settings");
+    return xml;
+};
+const bare = await threeMf(mesh, 4);
+check(bare.includes('x="10') && !bare.includes('paint_color="'), "Unpainted 3MF scale or colors");
+await paint("create", 32, await paint("prepare", .95, .02), 0);
+await paint("fill", 1, 0, 0, 1, 0, .4, 0);
+const layer = await paint("paint");
+await send("paintCommand", {mesh, command: "dabs2d",
+    args: [layer, 0, 0, 0, 0, 1, 0, 1, 0, 0, .4, .5, .28, 1, 0, 0, 0, 1],
+    maps: [Float32Array.of(.4, .4, .5, .4)]});
+const painted = await threeMf(mesh, 4);
+check(painted.includes('paint_color="8"') && painted.includes("<m:colorgroup"), "Paint missing in 3MF");
+check(!(await threeMf(mesh, 1)).includes('paint_color="'), "3MF color limit ignored");
+await paint("release");
+check(await threeMf(mesh, 4) === bare, "3MF reused a released paint stack");
+print("Painted 3MF worker export, scaling, filament limit and unpainted fallback passed.");

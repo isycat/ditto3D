@@ -42,6 +42,9 @@ export class WorkerScene extends RequestWorker {
     exportMesh(id, format) {
         return this.command("export", { id: BigInt(id), format });
     }
+    exportThreeMf(id, name, maxColors, scaleToMm, maxSubdiv) {
+        return this.command("export", {id: BigInt(id), format: "ThreeMf", name, maxColors, scaleToMm, maxSubdiv});
+    }
 }
 
 export default WorkerScene;

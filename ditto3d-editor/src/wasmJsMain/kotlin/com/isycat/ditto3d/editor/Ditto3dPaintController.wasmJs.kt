@@ -89,7 +89,9 @@ internal actual class Ditto3dPaintController actual constructor(doc: Ditto3dDocu
         maxColors: Int,
         scaleToMm: Float,
         maxSubdiv: Int,
-    ): ByteArray = doc.meshExporter.exportMesh(meshId, com.isycat.ditto3d.kernel.MeshExportFormat.ThreeMf)
+    ): ByteArray = changes.withLock {
+        doc.actor.exportPaintedThreeMf(meshId, modelName, maxColors, scaleToMm, maxSubdiv)
+    }
 
     private suspend fun target(meshId: Long): Int {
         val mask = doc.state.paintBrush.tool == PaintToolKind.MaskPaint

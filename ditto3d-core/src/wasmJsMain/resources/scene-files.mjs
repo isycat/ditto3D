@@ -73,7 +73,18 @@ export function readSceneFile(kernel, scene, extension, bytes, setRig) {
     });
 }
 
-export function writeSceneFile(kernel, scene, rig, id, format) {
+function exportThreeMf(kernel, scene, id, stack, {name, maxColors = 8, scaleToMm = 1000, maxSubdiv = 2}, length) {
+    if (stack) kernel.dm_mat_stack_evaluate_dirty(stack);
+    const write = ptr => kernel.dm_mesh_export_3mf(scene, id, stack, ptr, maxColors, scaleToMm, maxSubdiv, length);
+    if (!name) return write(0);
+    const utf8 = new TextEncoder().encode(name + "\0");
+    return withAllocation(kernel, utf8.length, ptr => {
+        new Uint8Array(kernel.memory.buffer, ptr, utf8.length).set(utf8);
+        return write(ptr);
+    });
+}
+
+export function writeSceneFile(kernel, scene, rig, id, format, stack = 0, options = {}) {
     return withAllocation(kernel, 4, length => {
         let ptr;
         switch (format) {
@@ -82,6 +93,7 @@ export function writeSceneFile(kernel, scene, rig, id, format) {
             case "Glb": ptr = kernel.dm_io_export_glb_scene(scene, id, rig, length); break;
             case "Fbx": ptr = kernel.dm_io_export_fbx_binary(scene, id, rig, length); break;
             case "Usda": ptr = kernel.dm_io_export_usda(scene, id, rig, length); break;
+            case "ThreeMf": ptr = exportThreeMf(kernel, scene, id, stack, options, length); break;
             default: throw Error("Unknown mesh export format");
         }
         if (!ptr) throw Error("Scene export failed");

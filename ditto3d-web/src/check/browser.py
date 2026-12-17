@@ -7,6 +7,8 @@ import json
 import tempfile
 import time
 import urllib.request
+import xml.etree.ElementTree as ET
+import zipfile
 from pathlib import Path
 
 import websocket
@@ -129,7 +131,7 @@ class Page:
         return self.evaluate("!!document.querySelector('canvas[style*=fixed]')")
 
 
-def check(page, url, work, mask_only=False, modifiers_only=False, nodes_only=False):
+def check(page, url, work, mask_only=False, modifiers_only=False, nodes_only=False, three_mf=False):
     for domain in ("Page", "DOM", "Runtime", "Network"):
         page.call(domain + ".enable")
     page.call("Page.setInterceptFileChooserDialog", enabled=True)
@@ -157,6 +159,9 @@ def check(page, url, work, mask_only=False, modifiers_only=False, nodes_only=Fal
         return
     if nodes_only:
         check_nodes(page)
+        return
+    if three_mf:
+        check_paint(page, work, export_3mf=True)
         return
     sphere = page.center_pixels()
     for event in ("keyDown", "keyUp"):
@@ -297,7 +302,31 @@ def reopen_scene(page, saved):
     time.sleep(0.5)
 
 
-def check_paint(page, work):
+def check_three_mf(page, work):
+    destination = work / "filaments"
+    destination.mkdir()
+    page.call("Browser.setDownloadBehavior", behavior="allow", downloadPath=str(destination))
+    page.click(1222, 418)  # Layers > Export
+    time.sleep(.5)
+    page.click(1100, 319)  # Bambu AMS, 4 colors
+    saved = until(lambda: next(destination.glob("*.3mf"), None), "Painted 3MF did not download")
+    with zipfile.ZipFile(saved) as archive:
+        assert archive.testzip() is None
+        palette = json.loads(archive.read("Metadata/project_settings.config"))["filament_colour"]
+        ET.fromstring(archive.read("Metadata/model_settings.config"))
+        root = ET.fromstring(archive.read("3D/3dmodel.model"))
+        assert root.get("unit") == "millimeter"
+        obj = ET.fromstring(archive.read("3D/Objects/object_1.model"))
+        colors = [c.get("color")[:7].upper() for c in obj.findall(".//{*}colorgroup/{*}color")]
+        assert 2 <= len(colors) <= 4 and colors == [c[:7].upper() for c in palette], palette
+        triangles = obj.findall(".//{*}triangle")
+        slots = {int(t.attrib["p1"]) for t in triangles}
+        assert slots == set(range(len(colors))), slots
+        assert all(t.get("paint_color") == (None, "8", "0C", "1C")[int(t.attrib["p1"])] for t in triangles)
+        print(saved.name, len(triangles), "triangles", colors)
+
+
+def check_paint(page, work, export_3mf=False):
     def paint_mode():
         page.shortcut("p", modifiers=0)
         time.sleep(2)
@@ -321,6 +350,9 @@ def check_paint(page, work):
     x, y = clip["x"] + 48, clip["y"] + 48
     paint_mode()
     stroke(0)
+    if export_3mf:
+        check_three_mf(page, work)
+        return
     painted = page.center_pixels()
     page.shortcut("z")
     until(lambda: page.center_pixels() != painted, "Undo did not remove the stroke")
@@ -355,6 +387,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--browser", required=True, type=Path)
     modes = parser.add_mutually_exclusive_group()
+    modes.add_argument("--three-mf", action="store_true", help="Download and validate painted Bambu 3MF")
     modes.add_argument("--nodes", action="store_true", help="Check live Geometry Nodes presets and parameters")
     modes.add_argument("--modifiers", action="store_true", help="Check live Subdivision on a cube")
     modes.add_argument("--sculpt-mask", action="store_true", help="Check Sculpt Mask on the startup sphere")
@@ -377,10 +410,12 @@ def main():
             socket = websocket.create_connection(tab["webSocketDebuggerUrl"], suppress_origin=True, timeout=30)
             try:
                 check(Page(socket), args.url, work, mask_only=args.sculpt_mask, modifiers_only=args.modifiers,
-                      nodes_only=args.nodes)
+                      nodes_only=args.nodes, three_mf=args.three_mf)
             finally:
                 socket.close()
-    if args.nodes:
+    if args.three_mf:
+        print("Painted 3MF download, filament palette and triangle colors passed")
+    elif args.nodes:
         print("Geometry Nodes, Noise Asteroid, live parameter changes and Helix Pipe passed")
     elif args.modifiers:
         print("Cube Subdivision, hide, show and remove passed")

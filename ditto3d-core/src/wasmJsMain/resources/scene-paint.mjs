@@ -2,6 +2,11 @@ import {withAllocation} from "./scene-files.mjs";
 
 const stacks = new Map();
 
+// Borrow only during the synchronous export. Unpainted meshes use the kernel's vertex colors.
+export function paintStackPointer(mesh) {
+    return stacks.get(mesh)?.ptr ?? 0;
+}
+
 export function releasePaintStack(kernel, mesh) {
     const stack = stacks.get(mesh);
     if (!stack) return;

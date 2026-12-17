@@ -33,6 +33,7 @@ internal external class WorkerScene {
     fun paintCommand(id: String, command: String, args: JsArray<JsNumber>, maps: JsArray<JsAny?>?): Promise<JsAny>
     fun setVertexColors(id: String, rgba: JsAny): Promise<JsBoolean>
     fun exportMesh(id: String, format: String): Promise<JsAny>
+    fun exportThreeMf(id: String, name: String, maxColors: Int, scaleToMm: Float, maxSubdiv: Int): Promise<JsAny>
     fun primitive(symbol: String, parameters: JsArray<JsNumber>): Promise<JsString>
     fun evalGeoGraph(targetId: String, kinds: JsAny, in0s: JsAny, in1s: JsAny, params: JsAny, outputIdx: Int): Promise<JsString>
     fun snapshot(meshId: String): Promise<JsAny>
@@ -220,6 +221,9 @@ class WasmSceneActor :
 
     override suspend fun exportMesh(meshId: Long, format: MeshExportFormat): ByteArray =
         worker.exportMesh(meshId.toString(), format.name).await<JsAny>().toBytes()
+
+    suspend fun exportPaintedThreeMf(meshId: Long, name: String, maxColors: Int, scaleToMm: Float, maxSubdiv: Int): ByteArray =
+        worker.exportThreeMf(meshId.toString(), name, maxColors, scaleToMm, maxSubdiv).await<JsAny>().toBytes()
     override suspend fun raycastScene(ray: RayQuery): SceneRayHit? {
         val args = JsArray<JsNumber>()
         with(ray) {
