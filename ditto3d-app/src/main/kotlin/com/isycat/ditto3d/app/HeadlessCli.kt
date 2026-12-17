@@ -367,10 +367,6 @@ object HeadlessCli {
                 }
                 options.newScene -> docs.newDocument()
             }
-            val active3d = docs.front as? Ditto3dDocument
-            if (active3d != null && options.mode != null) {
-                applyRequestedMode(active3d, options.mode)
-            }
             docsRef = docs
         }
         return requireNotNull(docsRef)

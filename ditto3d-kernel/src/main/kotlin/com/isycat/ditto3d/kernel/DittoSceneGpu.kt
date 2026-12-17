@@ -226,6 +226,7 @@ class DittoSceneGpuViewport internal constructor(private val scene: DittoScene, 
                     sSeg.set(ValueLayout.JAVA_LONG, sb + SLOT_OFF_AORM, slot.aormTexKey)
                     sSeg.set(ValueLayout.JAVA_LONG, sb + SLOT_OFF_EMISSIVE, slot.emissiveTexKey)
                     sSeg.set(ValueLayout.JAVA_LONG, sb + SLOT_OFF_NORMAL, slot.normalTexKey)
+                    sSeg.set(ValueLayout.JAVA_LONG, sb + SLOT_OFF_OPENPBR, slot.openPbrTexKey)
                     sSeg.set(ValueLayout.JAVA_INT, sb + SLOT_OFF_UDIM_COLS, slot.udimCols)
                     sSeg.set(ValueLayout.JAVA_INT, sb + SLOT_OFF_UDIM_ROWS, slot.udimRows)
                 }
@@ -299,8 +300,9 @@ class DittoSceneGpuViewport internal constructor(private val scene: DittoScene, 
         const val SLOT_OFF_AORM = 8L
         const val SLOT_OFF_EMISSIVE = 16L
         const val SLOT_OFF_NORMAL = 24L
-        const val SLOT_OFF_UDIM_COLS = 32L
-        const val SLOT_OFF_UDIM_ROWS = 36L
+        const val SLOT_OFF_OPENPBR = 32L
+        const val SLOT_OFF_UDIM_COLS = 40L
+        const val SLOT_OFF_UDIM_ROWS = 44L
 
         const val DRAW_OFF_MESH_ID = 0L
         const val DRAW_OFF_SELECTED = 8L

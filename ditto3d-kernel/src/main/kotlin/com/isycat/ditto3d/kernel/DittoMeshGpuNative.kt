@@ -110,6 +110,7 @@ class DittoMeshGpuNative(private val linker: Linker, private val lookup: SymbolL
             ValueLayout.JAVA_LONG.withName("aorm_tex_key"),
             ValueLayout.JAVA_LONG.withName("emissive_tex_key"),
             ValueLayout.JAVA_LONG.withName("normal_tex_key"),
+            ValueLayout.JAVA_LONG.withName("openpbr_tex_key"),
             ValueLayout.JAVA_INT.withName("udim_cols"),
             ValueLayout.JAVA_INT.withName("udim_rows"),
         )

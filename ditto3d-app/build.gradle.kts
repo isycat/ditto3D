@@ -274,8 +274,8 @@ tasks.register("captureUiModes") {
         val cpStr = "${distLibDir.get().asFile.absolutePath}${File.separator}*"
         val specs = listOf(
             "edit" to listOf("--new-scene", "--mode", "edit"),
-            "sculpt" to listOf("--new-scene", "--mode", "sculpt"),
-            "paint" to listOf("--new-scene", "--mode", "paint-stroke"),
+            "sculpt" to listOf("--sculpt-demo"),
+            "paint" to listOf("--sculpt-demo", "--mode", "paint-stroke"),
             "uv" to listOf("--new-scene", "--mode", "uv"),
             "nodes" to listOf("--new-scene", "--mode", "nodes"),
             "rig" to listOf("--new-scene", "--mode", "rig"),

@@ -145,6 +145,7 @@ class VulkanViewportRenderer(private val scene: DittoScene) : AutoCloseable {
                     aormTexKey = syncTexture(ctx, pbr.aorm),
                     emissiveTexKey = syncTexture(ctx, pbr.emissive),
                     normalTexKey = if (req.showMaterialBumps) syncTexture(ctx, pbr.normal) else 0L,
+                    openPbrTexKey = syncTexture(ctx, pbr.openPbr),
                     udimCols = pbr.udimCols.coerceAtLeast(1),
                     udimRows = pbr.udimRows.coerceAtLeast(1),
                 )
