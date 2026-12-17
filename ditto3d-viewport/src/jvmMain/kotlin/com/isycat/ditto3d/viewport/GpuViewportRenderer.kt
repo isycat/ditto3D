@@ -200,10 +200,12 @@ class GpuViewportRenderer : AutoCloseable {
         val aormTex: Int = glGetUniformLocation(program, "uAormTex")
         val emissiveTex: Int = glGetUniformLocation(program, "uEmissiveTex")
         val normalTex: Int = glGetUniformLocation(program, "uNormalTex")
+        val openPbrTex: Int = glGetUniformLocation(program, "uOpenPbrTex")
         val hasBaseColor: Int = glGetUniformLocation(program, "uHasBaseColor")
         val hasAorm: Int = glGetUniformLocation(program, "uHasAorm")
         val hasEmissive: Int = glGetUniformLocation(program, "uHasEmissive")
         val hasNormal: Int = glGetUniformLocation(program, "uHasNormal")
+        val hasOpenPbr: Int = glGetUniformLocation(program, "uHasOpenPbr")
         val udimGrid: Int = glGetUniformLocation(program, "uUdimGrid")
     }
 
@@ -506,6 +508,7 @@ class GpuViewportRenderer : AutoCloseable {
         glUniform1i(u.aormTex, 1)
         glUniform1i(u.emissiveTex, 2)
         glUniform1i(u.normalTex, NORMAL_TEX_UNIT)
+        glUniform1i(u.openPbrTex, OPENPBR_TEX_UNIT)
 
         val splitElevation = req.elevateSelected &&
             req.meshes.any { it.selected } &&
@@ -592,6 +595,7 @@ class GpuViewportRenderer : AutoCloseable {
                 hasAorm = u.hasAorm,
                 hasEmissive = u.hasEmissive,
                 hasNormal = u.hasNormal,
+                hasOpenPbr = u.hasOpenPbr,
             ),
             sync = TextureUploadSync(lock = syncLock, nonBlocking = nonBlockingSync),
         )
@@ -838,5 +842,6 @@ class GpuViewportRenderer : AutoCloseable {
         const val POLY_OFFSET_FACTOR = 2.0f
         const val POLY_OFFSET_UNITS = 2.0f
         const val NORMAL_TEX_UNIT = 3
+        const val OPENPBR_TEX_UNIT = 4
     }
 }

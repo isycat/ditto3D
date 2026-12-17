@@ -5,6 +5,7 @@ data class GpuMaterialSlotSpec(
     val aormTexKey: Long = 0L,
     val emissiveTexKey: Long = 0L,
     val normalTexKey: Long = 0L,
+    val openPbrTexKey: Long = 0L,
     val udimCols: Int = 1,
     val udimRows: Int = 1,
 )

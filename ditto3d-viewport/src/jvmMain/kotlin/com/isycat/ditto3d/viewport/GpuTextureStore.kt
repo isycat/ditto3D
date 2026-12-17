@@ -24,6 +24,7 @@ import org.lwjgl.opengl.GL13.GL_TEXTURE0
 import org.lwjgl.opengl.GL13.GL_TEXTURE1
 import org.lwjgl.opengl.GL13.GL_TEXTURE2
 import org.lwjgl.opengl.GL13.GL_TEXTURE3
+import org.lwjgl.opengl.GL13.GL_TEXTURE4
 import org.lwjgl.opengl.GL13.glActiveTexture
 import org.lwjgl.opengl.GL20.glUniform1i
 import org.lwjgl.opengl.GL20.glUniform2i
@@ -38,6 +39,7 @@ internal data class PbrTextureUniforms(
     val hasAorm: Int,
     val hasEmissive: Int,
     val hasNormal: Int,
+    val hasOpenPbr: Int = -1,
 )
 
 internal class TextureUploadSync(val lock: ReentrantLock? = null, val nonBlocking: Boolean = false)
@@ -58,6 +60,9 @@ internal class GpuTextureStore {
         bindUnit(GL_TEXTURE1, tex.aorm, multiTile, u.hasAorm, sync)
         bindUnit(GL_TEXTURE2, tex.emissive, multiTile, u.hasEmissive, sync)
         bindUnit(GL_TEXTURE3, if (showBumps) tex.normal else null, multiTile, u.hasNormal, sync)
+        if (u.hasOpenPbr >= 0) {
+            bindUnit(GL_TEXTURE4, tex.openPbr, multiTile, u.hasOpenPbr, sync)
+        }
     }
 
     fun bindSingleTexture(tex: Texture2D?, unitIndex: Int, clampEdge: Boolean = false, sync: TextureUploadSync = DEFAULT_SYNC): Boolean {

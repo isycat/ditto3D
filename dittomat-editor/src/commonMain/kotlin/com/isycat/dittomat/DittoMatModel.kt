@@ -108,7 +108,11 @@ data class MatLayer(
 data class DittoMatData(
     val name: String,
     val layers: List<MatLayer>,
-    val customChannels: List<CustomChannelDef> = listOf(CustomChannelDef("Coat", 0f), CustomChannelDef("Subsurface", 0f)),
+    val customChannels: List<CustomChannelDef> = listOf(
+        CustomChannelDef("Coat", 0f),
+        CustomChannelDef("Subsurface", 0f),
+        CustomChannelDef("Sheen", 0f),
+    ),
     val alignment: MatAlignment = MatAlignment.ModelAligned,
     val version: Int = CURRENT_VERSION,
 ) {

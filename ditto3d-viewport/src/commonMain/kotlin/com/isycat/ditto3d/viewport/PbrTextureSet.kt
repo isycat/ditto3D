@@ -238,10 +238,11 @@ data class PbrTextureSet(
     val aorm: Texture2D? = null,
     val emissive: Texture2D? = null,
     val normal: Texture2D? = null,
+    val openPbr: Texture2D? = null,
     val udimCols: Int = 1,
     val udimRows: Int = 1,
 ) {
-    val hasAny: Boolean get() = baseColor != null || aorm != null || emissive != null || normal != null
+    val hasAny: Boolean get() = baseColor != null || aorm != null || emissive != null || normal != null || openPbr != null
 
     private data class TextureGroup(val key: String, val tokens: Set<String>, val files: List<String>)
 

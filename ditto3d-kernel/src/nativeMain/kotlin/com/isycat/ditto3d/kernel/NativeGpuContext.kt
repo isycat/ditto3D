@@ -167,6 +167,7 @@ class NativeGpuContext private constructor(private var handle: CPointer<DmGpuCon
                         slotArr[s].aorm_tex_key = src.aormTexKey.toULong()
                         slotArr[s].emissive_tex_key = src.emissiveTexKey.toULong()
                         slotArr[s].normal_tex_key = src.normalTexKey.toULong()
+                        slotArr[s].openpbr_tex_key = src.openPbrTexKey.toULong()
                         slotArr[s].udim_cols = src.udimCols
                         slotArr[s].udim_rows = src.udimRows
                     }

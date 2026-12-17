@@ -273,9 +273,11 @@ object DittoMatEvaluator {
         val basePixels = IntArray(count)
         val aormPixels = IntArray(count)
         val emPixels = IntArray(count)
+        val opacityBuf = findCustom(ch, "opacity")
         var hasEmissive = false
         for (i in 0 until count) {
-            basePixels[i] = packRgb(ch.color.r[i], ch.color.g[i], ch.color.b[i])
+            val alpha = opacityBuf?.get(i) ?: 1f
+            basePixels[i] = packRgba(ch.color.r[i], ch.color.g[i], ch.color.b[i], alpha)
             aormPixels[i] = packRgba(ch.surface.ao[i], ch.surface.rough[i], ch.surface.metal[i], ch.surface.height[i])
             val e = ch.surface.em[i]
             if (e > EMISSIVE_EPSILON) {
@@ -291,8 +293,36 @@ object DittoMatEvaluator {
             aorm = Texture2D(size, size, aormPixels),
             emissive = if (hasEmissive) Texture2D(size, size, emPixels) else null,
             normal = normalPixels?.let { Texture2D(size, size, it) },
+            openPbr = packOpenPbrTexture(ch, size),
         )
     }
+
+    private fun packOpenPbrTexture(ch: MaterialChannels, size: Int): Texture2D? {
+        val coatBuf = findCustom(ch, "coat", "clearcoat")
+        val coatRBuf = findCustom(ch, "coat_roughness", "coat roughness")
+        val fuzzBuf = findCustom(ch, "sheen", "fuzz")
+        val sssBuf = findCustom(ch, "subsurface")
+        val count = size * size
+        val active = (0 until count).any { hasActiveOpenPbr(coatBuf, fuzzBuf, sssBuf, it) }
+        if (!active) return null
+        val lobePixels = IntArray(count) { i ->
+            packRgba(
+                r = coatBuf?.get(i) ?: 0f,
+                g = coatRBuf?.get(i) ?: DEFAULT_COAT_ROUGH,
+                b = fuzzBuf?.get(i) ?: 0f,
+                a = sssBuf?.get(i) ?: 0f,
+            )
+        }
+        return Texture2D(size, size, lobePixels)
+    }
+
+    private fun findCustom(ch: MaterialChannels, vararg names: String): FloatArray? =
+        ch.custom.entries.firstOrNull { entry -> names.any { entry.key.equals(it, ignoreCase = true) } }?.value
+
+    private fun hasActiveOpenPbr(coat: FloatArray?, fuzz: FloatArray?, sss: FloatArray?, idx: Int): Boolean =
+        (coat != null && coat[idx] > LOBE_EPSILON) ||
+            (fuzz != null && fuzz[idx] > LOBE_EPSILON) ||
+            (sss != null && sss[idx] > LOBE_EPSILON)
 
     private fun buildSobelNormals(height: FloatArray, size: Int): IntArray? {
         var minH = height[0]
@@ -359,4 +389,6 @@ object DittoMatEvaluator {
     private const val BRICK_MAX_Y = 0.92f
     private const val NORMAL_EPS = 1e-4f
     private const val NORMAL_STRENGTH = 3.2f
+    private const val LOBE_EPSILON = 1e-3f
+    private const val DEFAULT_COAT_ROUGH = 0.1f
 }

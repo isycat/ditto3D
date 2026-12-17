@@ -133,11 +133,13 @@ internal object GpuViewportShaders {
         uniform int uHasAorm;
         uniform int uHasEmissive;
         uniform int uHasNormal;
+        uniform int uHasOpenPbr;
         uniform ivec2 uUdimGrid;
         uniform sampler2D uBaseColorTex;
         uniform sampler2D uAormTex;
         uniform sampler2D uEmissiveTex;
         uniform sampler2D uNormalTex;
+        uniform sampler2D uOpenPbrTex;
 
         out vec4 fragColor;
 
@@ -237,32 +239,93 @@ internal object GpuViewportShaders {
             return vec2(-1.04, 1.04) * a004 + r.zw;
         }
 
-        vec3 evalOpenPbrLight(vec3 N, vec3 V, vec3 L, vec3 radiance, vec3 baseLin, float rough, float metal) {
-            float ndotl = max(dot(N, L), 0.0);
-            if (ndotl <= 1e-5) return vec3(0.0);
+        float D_Charlie(float ndoth, float rough) {
+            float r = clamp(rough, 0.08, 1.0);
+            float invR = 1.0 / (r * r);
+            float sin2h = max(1.0 - ndoth * ndoth, 0.0078125);
+            return (2.0 + invR) * pow(sin2h, invR * 0.5) / (2.0 * 3.14159265);
+        }
+
+        float V_Neubelt(float ndotv, float ndotl) {
+            return 1.0 / max(4.0 * (ndotl + ndotv - ndotl * ndotv), 1e-4);
+        }
+
+        vec3 evalOpenPbrLight(
+            vec3 N,
+            vec3 V,
+            vec3 L,
+            vec3 radiance,
+            vec3 baseLin,
+            float rough,
+            float metal,
+            float coatW,
+            float coatR,
+            float fuzzW,
+            float sssW
+        ) {
+            float rawNdotL = dot(N, L);
+            float ndotl = max(rawNdotL, 0.0);
             float ndotv = max(dot(N, V), 1e-4);
-            vec3 H = normalize(V + L);
-            float ndoth = max(dot(N, H), 0.0);
-            float vdoth = max(dot(V, H), 0.0);
-            float r = clamp(rough, 0.045, 1.0);
-            float a = r * r;
-            float a2 = a * a;
-            vec3 f0 = mix(vec3(0.04), baseLin, metal);
-            vec3 F = F_OpenPbr(vdoth, f0, metal);
-            float D = D_GGX(ndoth, a2);
-            float Vis = V_SmithGGXCorrelated(ndotv, ndotl, a2);
-            // OpenPBR / Turquin multi-scatter compensation from single-scatter directional albedo.
-            vec2 abV = envBRDFApprox(r, ndotv);
-            vec2 abL = envBRDFApprox(r, ndotl);
-            float eSs = clamp(abV.x + abV.y, 0.08, 1.0);
-            vec3 multiScatter = 1.0 + f0 * (1.0 / eSs - 1.0);
-            vec3 spec = (D * Vis) * F * multiScatter;
-            // OpenPBR directional-albedo specular-diffuse energy coupling + EON diffuse lobe.
-            vec3 eSpecV = clamp(f0 * abV.x + vec3(abV.y), vec3(0.0), vec3(1.0));
-            vec3 eSpecL = clamp(f0 * abL.x + vec3(abL.y), vec3(0.0), vec3(1.0));
-            vec3 kd = (vec3(1.0) - max(eSpecV, eSpecL)) * (1.0 - metal);
-            vec3 diff = kd * baseLin * evalEonDiffuse(ndotl, ndotv, dot(V, L), r);
-            return (diff + spec) * radiance * ndotl;
+
+            // OpenPBR §6.4.2 internal reflection coat darkening (coat IOR = 1.5 -> K_r = 0.5733).
+            float kR = 0.573333;
+            vec3 baseDark = baseLin * (1.0 - kR) / max(vec3(1.0) - kR * baseLin, vec3(1e-3));
+            vec3 baseUnder = mix(baseLin, baseDark, coatW * 0.85);
+
+            vec3 slab = vec3(0.0);
+            if (ndotl > 1e-5) {
+                vec3 H = normalize(V + L);
+                float ndoth = max(dot(N, H), 0.0);
+                float vdoth = max(dot(V, H), 0.0);
+                float r = clamp(rough, 0.045, 1.0);
+                float a = r * r;
+                float a2 = a * a;
+                vec3 f0 = mix(vec3(0.04), baseUnder, metal);
+                vec3 F = F_OpenPbr(vdoth, f0, metal);
+                float D = D_GGX(ndoth, a2);
+                float Vis = V_SmithGGXCorrelated(ndotv, ndotl, a2);
+                vec2 abV = envBRDFApprox(r, ndotv);
+                vec2 abL = envBRDFApprox(r, ndotl);
+                float eSs = clamp(abV.x + abV.y, 0.08, 1.0);
+                vec3 multiScatter = 1.0 + f0 * (1.0 / eSs - 1.0);
+                vec3 spec = (D * Vis) * F * multiScatter;
+                vec3 eSpecV = clamp(f0 * abV.x + vec3(abV.y), vec3(0.0), vec3(1.0));
+                vec3 eSpecL = clamp(f0 * abL.x + vec3(abL.y), vec3(0.0), vec3(1.0));
+                vec3 kd = (vec3(1.0) - max(eSpecV, eSpecL)) * (1.0 - metal);
+                vec3 eonDiff = kd * baseUnder * evalEonDiffuse(ndotl, ndotv, dot(V, L), r) * ndotl;
+                vec3 baseDirect = eonDiff * (1.0 - sssW) + spec * ndotl;
+
+                if (coatW > 1e-4) {
+                    float cr = clamp(coatR, 0.045, 1.0);
+                    float ca = cr * cr;
+                    float ca2 = ca * ca;
+                    float u = 1.0 - vdoth;
+                    float u2 = u * u;
+                    float fCoat = 0.04 + 0.96 * (u2 * u2 * u);
+                    float coatSpec = D_GGX(ndoth, ca2) * V_SmithGGXCorrelated(ndotv, ndotl, ca2) * fCoat;
+                    slab = baseDirect * (1.0 - coatW * fCoat) + vec3(coatW * coatSpec * ndotl);
+                } else {
+                    slab = baseDirect;
+                }
+
+                if (fuzzW > 1e-4) {
+                    vec3 fuzzCol = mix(vec3(1.0), baseLin * 0.65 + vec3(0.35), 0.35);
+                    float eFuzz = clamp(0.18 + 0.55 * pow(1.0 - ndotv, 2.2), 0.0, 0.85);
+                    float fuzzBrdf = D_Charlie(ndoth, 0.5) * V_Neubelt(ndotv, ndotl);
+                    slab = slab * (1.0 - fuzzW * eFuzz) + fuzzCol * (fuzzW * fuzzBrdf * ndotl);
+                }
+            }
+
+            if (sssW > 1e-4 && metal < 0.999) {
+                float wrap = 0.55 * sssW;
+                float ndotlWrap = clamp((rawNdotL + wrap) / ((1.0 + wrap) * (1.0 + wrap)), 0.0, 1.0);
+                vec3 sssTint = mix(baseUnder, pow(max(baseUnder, vec3(1e-4)), vec3(0.75)) * vec3(1.18, 0.86, 0.74), 0.55);
+                float back = pow(clamp(dot(V, -L), 0.0, 1.0), 3.0) * 0.25 * sssW;
+                float coatAtt = 1.0 - coatW * 0.04;
+                vec3 sssContrib = (1.0 - metal) * sssW * coatAtt * sssTint * (ndotlWrap * 0.318309886 + back * 0.318309886);
+                slab += sssContrib;
+            }
+            return slab * radiance;
         }
 
         const vec3 STUDIO_SOFT1_DIR = vec3(0.5517, 0.7222, 0.4213);
@@ -389,6 +452,18 @@ internal object GpuViewportShaders {
 
             vec3 baseLin = srgbToLinear(base);
             float texAlpha = uHasBaseColor != 0 ? (multiTile ? textureGrad(uBaseColorTex, uv, gradX, gradY).a : texture(uBaseColorTex, uv).a) : 1.0;
+            if (texAlpha < 0.01) discard;
+            float coatW = 0.0;
+            float coatR = 0.1;
+            float fuzzW = 0.0;
+            float sssW = 0.0;
+            if (uHasOpenPbr != 0) {
+                vec4 op = multiTile ? textureGrad(uOpenPbrTex, uv, gradX, gradY) : texture(uOpenPbrTex, uv);
+                coatW = clamp(op.r, 0.0, 1.0);
+                coatR = clamp(op.g, 0.045, 1.0);
+                fuzzW = clamp(op.b, 0.0, 1.0);
+                sssW = clamp(op.a, 0.0, 1.0);
+            }
             if (uShadingMode == 1) {
                 vec3 matcapLit = evalViewSpaceMatcap(n, viewDir, baseLin);
                 fragColor = vec4(clamp(matcapLit, 0.0, 1.0), texAlpha);
@@ -419,14 +494,17 @@ internal object GpuViewportShaders {
                 fragColor = vec4(clamp(linearToSrgb(pbrNeutralToneMap(hdrSimple)), 0.0, 1.0), texAlpha);
                 return;
             }
-            vec3 direct = evalOpenPbrLight(n, viewDir, KEY_LIGHT_DIR, vec3(2.45, 2.42, 2.38), baseLin, rough, metal)
-                        + evalOpenPbrLight(n, viewDir, FILL_LIGHT_DIR, vec3(0.78, 0.82, 0.90), baseLin, rough, metal)
-                        + evalOpenPbrLight(n, viewDir, RIM_LIGHT_DIR, vec3(0.52, 0.55, 0.62), baseLin, rough, metal);
+            vec3 direct = evalOpenPbrLight(n, viewDir, KEY_LIGHT_DIR, vec3(2.45, 2.42, 2.38), baseLin, rough, metal, coatW, coatR, fuzzW, sssW)
+                        + evalOpenPbrLight(n, viewDir, FILL_LIGHT_DIR, vec3(0.78, 0.82, 0.90), baseLin, rough, metal, coatW, coatR, fuzzW, sssW)
+                        + evalOpenPbrLight(n, viewDir, RIM_LIGHT_DIR, vec3(0.52, 0.55, 0.62), baseLin, rough, metal, coatW, coatR, fuzzW, sssW);
 
             // OpenPBR split-sum studio IBL using Karis GGX envBRDF + roughness-weighted dominant reflection
             // direction so 100% rough dielectrics stay genuinely matte with zero fake grazing glare.
             float rClamped = clamp(rough, 0.045, 1.0);
-            vec3 f0 = mix(vec3(0.04), baseLin, metal);
+            float kRIbl = 0.573333;
+            vec3 baseDarkIbl = baseLin * (1.0 - kRIbl) / max(vec3(1.0) - kRIbl * baseLin, vec3(1e-3));
+            vec3 baseIblAlbedo = mix(baseLin, baseDarkIbl, coatW * 0.85);
+            vec3 f0 = mix(vec3(0.04), baseIblAlbedo, metal);
             vec2 envAb = envBRDFApprox(rClamped, ndotv);
             vec3 specBrdf = max(f0 * envAb.x + vec3(envAb.y), vec3(0.0));
             vec3 kd_ibl = max(vec3(1.0) - specBrdf, vec3(0.0)) * (1.0 - metal);
@@ -436,7 +514,22 @@ internal object GpuViewportShaders {
             vec3 specDir = normalize(mix(n, reflDir, smoothness * (sqrt(smoothness) + rClamped)));
             vec3 prefilt = evalStudioIbl(specDir, n, rClamped);
             float specOcc = clamp(pow(ndotv + ao, exp2(-16.0 * rClamped - 1.0)) - 1.0 + ao, 0.0, 1.0);
-            vec3 ibl = kd_ibl * baseLin * irrad * ao + specBrdf * prefilt * specOcc;
+            vec3 ibl = kd_ibl * baseIblAlbedo * irrad * ao + specBrdf * prefilt * specOcc;
+            if (coatW > 1e-4) {
+                float cr = clamp(coatR, 0.045, 1.0);
+                vec2 coatAb = envBRDFApprox(cr, ndotv);
+                float coatEnvF = clamp(0.04 * coatAb.x + coatAb.y, 0.0, 1.0);
+                float coatSmooth = clamp(1.0 - cr, 0.0, 1.0);
+                vec3 coatDir = normalize(mix(n, reflDir, coatSmooth * (sqrt(coatSmooth) + cr)));
+                vec3 coatPrefilt = evalStudioIbl(coatDir, n, cr);
+                float coatOcc = clamp(pow(ndotv + ao, exp2(-16.0 * cr - 1.0)) - 1.0 + ao, 0.0, 1.0);
+                ibl = ibl * (1.0 - coatW * coatEnvF) + vec3(coatW * coatEnvF) * coatPrefilt * coatOcc;
+            }
+            if (fuzzW > 1e-4) {
+                vec3 fuzzCol = mix(vec3(1.0), baseLin * 0.65 + vec3(0.35), 0.35);
+                float eFuzz = clamp(0.18 + 0.55 * pow(1.0 - ndotv, 2.2), 0.0, 0.85);
+                ibl = ibl * (1.0 - fuzzW * eFuzz) + fuzzCol * (fuzzW * eFuzz) * irrad * ao;
+            }
 
             vec3 hdr = direct * (0.25 + 0.75 * ao) + ibl + emLin * 2.4;
             vec3 lit = linearToSrgb(pbrNeutralToneMap(hdr));

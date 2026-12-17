@@ -28,6 +28,7 @@ import com.isycat.ditto3d.kernel.cinterop.dm_mat_stack_has_mask
 import com.isycat.ditto3d.kernel.cinterop.dm_mat_stack_layer_count
 import com.isycat.ditto3d.kernel.cinterop.dm_mat_stack_layer_info
 import com.isycat.ditto3d.kernel.cinterop.dm_mat_stack_pack_dirty_pbr_tiles_argb_flipped
+import com.isycat.ditto3d.kernel.cinterop.dm_mat_stack_pack_openpbr_lobes_argb_flipped
 import com.isycat.ditto3d.kernel.cinterop.dm_mat_stack_paint_3d_material_ribbon
 import com.isycat.ditto3d.kernel.cinterop.dm_mat_stack_paint_3d_smudge
 import com.isycat.ditto3d.kernel.cinterop.dm_mat_stack_paint_mask_3d_ribbon
@@ -106,8 +107,8 @@ internal actual class Ditto3dPaintController actual constructor(doc: Ditto3dDocu
     internal val reusableTextures = HashMap<Long, PbrTextureSet>()
     internal val cachedMaterialMaps = HashMap<String, Pair<DittoMatData, NativeMaterialMaps>>()
     internal val bakedMeshes = HashSet<Long>()
-    private val ribbonPoints = FloatArray(MAX_RIBBON_FLOATS)
-    private val tileRects = IntArray(MAX_DIRTY_TILE_RECTS * RECT_STRIDE)
+    internal val ribbonPoints = FloatArray(MAX_RIBBON_FLOATS)
+    internal val tileRects = IntArray(MAX_DIRTY_TILE_RECTS * RECT_STRIDE)
 
     override suspend fun resizeStack(meshId: Long, resolution: Int): Pair<Int, PbrTextureSet> = doc.actor.runOnKernel { sc ->
         val stack = ensureStackSync(sc, meshId)
@@ -463,16 +464,12 @@ internal actual class Ditto3dPaintController actual constructor(doc: Ditto3dDocu
         if (rectCount <= 0) return set
         val isFullRect = needsRecreate || (rectCount == 1 && tileRects[2] == w && tileRects[RECT_H_IDX] == h)
         val ch = if (isFullRect) -1 else chMask
+        val outSet = packOpenPbrLobes(meshId, stack, set, rectCount, isFullRect)
         notifyDirty((ch and PACK_CH_BASE) != 0, baseTex, rectCount, isFullRect)
         notifyDirty((ch and PACK_CH_AORM) != 0, aormTex, rectCount, isFullRect)
         notifyDirty((ch and PACK_CH_NORMAL) != 0, normalTex, rectCount, isFullRect)
         notifyDirty((ch and PACK_CH_EMISSIVE) != 0, emTex, rectCount, isFullRect)
-        return set
-    }
-
-    private fun notifyDirty(dirty: Boolean, tex: Texture2D, rectCount: Int, isFullRect: Boolean) {
-        if (!dirty) return
-        if (isFullRect) tex.bumpRevision() else tex.markDirtyRects(tileRects, rectCount)
+        return outSet
     }
 
     private fun resolveOrCreateTextureSet(
@@ -692,31 +689,6 @@ internal actual class Ditto3dPaintController actual constructor(doc: Ditto3dDocu
         doc.announce(Ditto3dStrings.paintPickedMaterial())
     }
 
-    private fun copyRibbonPoints(points: List<Vec3>): Int {
-        val count = points.size.coerceAtMost(MAX_RIBBON_POINTS)
-        for (i in 0 until count) {
-            val pt = points[i]
-            val o = i * VEC3_STRIDE
-            ribbonPoints[o] = pt.x
-            ribbonPoints[o + 1] = pt.y
-            ribbonPoints[o + 2] = pt.z
-        }
-        return count
-    }
-
-    private fun flipPixelsY(pixels: IntArray?, w: Int, h: Int, fallback: Int): IntArray {
-        val count = w * h
-        val out = IntArray(count)
-        if (pixels != null && pixels.size >= count) {
-            for (y in 0 until h) {
-                pixels.copyInto(out, destinationOffset = y * w, startIndex = (h - 1 - y) * w, endIndex = (h - y) * w)
-            }
-        } else {
-            out.fill(fallback)
-        }
-        return out
-    }
-
     internal companion object {
         const val NAME_BUF_CAP = 256
         const val MAX_DIRTY_TILE_RECTS = 64
@@ -747,4 +719,68 @@ internal actual class Ditto3dPaintController actual constructor(doc: Ditto3dDocu
             if (ok) cols.value.toInt().coerceAtLeast(1) to rows.value.toInt().coerceAtLeast(1) else 1 to 1
         }
     }
+}
+
+private fun Ditto3dPaintController.packOpenPbrLobes(
+    meshId: Long,
+    stack: NativeMaterialStackHandle,
+    set: PbrTextureSet,
+    rectCount: Int,
+    isFullRect: Boolean,
+): PbrTextureSet {
+    if (doc.paint.customChannels.isEmpty() && set.openPbr == null) return set
+    val baseTex = requireNotNull(set.baseColor)
+    val count = stack.width * stack.height
+    val existing = set.openPbr
+    val lobeTex = existing ?: Texture2D(stack.width, stack.height, IntArray(count))
+    val active = lobeTex.pixels.usePinned { lobePin ->
+        baseTex.pixels.usePinned { basePin ->
+            tileRects.usePinned { rectPin ->
+                dm_mat_stack_pack_openpbr_lobes_argb_flipped(
+                    stack.ptr,
+                    lobePin.addressOf(0),
+                    basePin.addressOf(0),
+                    count.toUInt(),
+                    rectPin.addressOf(0),
+                    rectCount.toUInt(),
+                ) != 0
+            }
+        }
+    }
+    if (!active) return set
+    notifyDirty(true, lobeTex, rectCount, isFullRect || existing == null)
+    if (existing != null) return set
+    val updated = set.copy(openPbr = lobeTex)
+    reusableTextures[meshId] = updated
+    return updated
+}
+
+private fun Ditto3dPaintController.notifyDirty(dirty: Boolean, tex: Texture2D, rectCount: Int, isFullRect: Boolean) {
+    if (!dirty) return
+    if (isFullRect) tex.bumpRevision() else tex.markDirtyRects(tileRects, rectCount)
+}
+
+private fun Ditto3dPaintController.copyRibbonPoints(points: List<Vec3>): Int {
+    val count = points.size.coerceAtMost(Ditto3dPaintController.MAX_RIBBON_POINTS)
+    for (i in 0 until count) {
+        val pt = points[i]
+        val o = i * Ditto3dPaintController.VEC3_STRIDE
+        ribbonPoints[o] = pt.x
+        ribbonPoints[o + 1] = pt.y
+        ribbonPoints[o + 2] = pt.z
+    }
+    return count
+}
+
+private fun flipPixelsY(pixels: IntArray?, w: Int, h: Int, fallback: Int): IntArray {
+    val count = w * h
+    val out = IntArray(count)
+    if (pixels != null && pixels.size >= count) {
+        for (y in 0 until h) {
+            pixels.copyInto(out, destinationOffset = y * w, startIndex = (h - 1 - y) * w, endIndex = (h - y) * w)
+        }
+    } else {
+        out.fill(fallback)
+    }
+    return out
 }
