@@ -13,6 +13,7 @@ import com.isycat.ditto3d.kernel.ReprojectStrokesParams
 import com.isycat.ditto3d.kernel.detectUdimGrid
 import com.isycat.ditto3d.kernel.displaceMeshFromHeight
 import com.isycat.ditto3d.kernel.packDirtyPbrTiles
+import com.isycat.ditto3d.kernel.packOpenPbrLobes
 import com.isycat.ditto3d.kernel.reprojectStrokes
 import com.isycat.ditto3d.kernel.setSeamBlendPx
 import com.isycat.ditto3d.kernel.strokeCount
@@ -67,7 +68,28 @@ internal fun Ditto3dPaintController.packStackTextures(
     markChannelTilesDirty((ch and PACK_CH_AORM) != 0, set.aorm, packed, isFullRect)
     markChannelTilesDirty((ch and PACK_CH_NORMAL) != 0, set.normal, packed, isFullRect)
     markChannelTilesDirty((ch and PACK_CH_EMISSIVE) != 0, set.emissive, packed, isFullRect)
-    return set
+    return packOpenPbrLobes(meshId, stack, set, packed, isFullRect)
+}
+
+private fun Ditto3dPaintController.packOpenPbrLobes(
+    meshId: Long,
+    stack: DittoSceneMaterialStack,
+    set: PbrTextureSet,
+    packed: PackedDirtyTilesResult,
+    isFullRect: Boolean,
+): PbrTextureSet {
+    val hasCustom = doc.paint.customChannels.isNotEmpty() || doc.state.projectSettings.customChannels().isNotEmpty()
+    val staging = packBuffers[meshId]
+    if ((!hasCustom && set.openPbr == null) || staging == null) return set
+    val count = stack.width * stack.height
+    val lobeSeg = staging.openPbrArgbSeg ?: mapArena.allocate(ValueLayout.JAVA_INT, count.toLong()).also {
+        staging.openPbrArgbSeg = it
+    }
+    if (!stack.packOpenPbrLobes(lobeSeg, staging.targets.baseArgbSeg, count, tileRectsSeg, packed.rectCount)) return set
+    val existing = set.openPbr
+    val lobeTex = existing ?: nativeTexture2D(stack.width, stack.height, lobeSeg)
+    markChannelTilesDirty(true, lobeTex, packed, isFullRect || existing == null)
+    return if (existing != null) set else set.copy(openPbr = lobeTex).also { reusableTextures[meshId] = it }
 }
 
 private fun markChannelTilesDirty(dirty: Boolean, tex: Texture2D?, packed: PackedDirtyTilesResult, isFullRect: Boolean) {

@@ -12,10 +12,10 @@ internal object Ditto3dSubstanceParity {
         doc.context.scope.launch {
             val count = doc.paint.exportPaintMaps(meshId, baseName, preset)
             if (count > 0) {
-                val label = if (preset == PbrExportPreset.OpenExr16) {
-                    Ditto3dStrings.paintExportedExr()
-                } else {
-                    "${Ditto3dStrings.paintExportedMaps()} ($count)"
+                val label = when (preset) {
+                    PbrExportPreset.OpenExr16 -> Ditto3dStrings.paintExportedExr()
+                    PbrExportPreset.OpenPbrMaterialX -> Ditto3dStrings.paintExportedMtlx()
+                    else -> "${Ditto3dStrings.paintExportedMaps()} ($count)"
                 }
                 doc.announce(label)
             }
@@ -32,7 +32,7 @@ internal fun PbrTextureSet.webpMaps() = listOfNotNull(
     emissive?.let { "Emissive" to it },
 )
 
-internal enum class PaintMapKind { Channel, Tile, Packed, Exr }
+internal enum class PaintMapKind { Channel, Tile, Packed, Exr, Mtlx }
 
 internal data class PaintMap(val suffix: String, val kind: PaintMapKind, val code: Int, val u: Int = 0, val v: Int = 0)
 
@@ -41,6 +41,7 @@ internal fun PbrExportPreset.paintMaps(columns: Int, rows: Int): List<PaintMap> 
     val png = channels.mapIndexed { i, name -> PaintMap("$name.png", PaintMapKind.Channel, i) }
     return when (this) {
         PbrExportPreset.OpenExr16 -> listOf(PaintMap("PBR.exr", PaintMapKind.Exr, 1))
+        PbrExportPreset.OpenPbrMaterialX -> png + PaintMap("OpenPBR.mtlx", PaintMapKind.Mtlx, 0)
         PbrExportPreset.StandardPbr -> if (columns <= 1 && rows <= 1) {
             png
         } else {

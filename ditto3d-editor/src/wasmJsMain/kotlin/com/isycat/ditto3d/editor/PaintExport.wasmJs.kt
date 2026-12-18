@@ -4,6 +4,7 @@ package com.isycat.ditto3d.editor
 
 import com.isycat.ditto3d.core.PbrExportPreset
 import com.isycat.ditto3d.core.toBytes
+import com.isycat.ditto3d.core.toJsBytes
 import kotlinx.coroutines.sync.withLock
 
 internal actual suspend fun Ditto3dPaintController.exportPaintMaps(meshId: Long, baseName: String, preset: PbrExportPreset): Int {
@@ -20,7 +21,12 @@ internal actual suspend fun Ditto3dPaintController.exportPaintMaps(meshId: Long,
         val actor = doc.actor
         val dimensions = toGrid(actor.paintCommand(meshId, "grid"))
         preset.paintMaps(dimensions.columns, dimensions.rows).count { map ->
-            val bytes = actor.paintCommand(meshId, "export${map.kind.name}", map.code, map.u, map.v)
+            val bytes = if (map.kind == PaintMapKind.Mtlx) {
+                val nameMaps = JsArray<JsAny?>().also { it[0] = baseName.encodeToByteArray().toJsBytes() }
+                actor.paintCommand(meshId, "exportMtlx", maps = nameMaps)
+            } else {
+                actor.paintCommand(meshId, "export${map.kind.name}", map.code, map.u, map.v)
+            }
             save(map.suffix, bytes.toBytes())
         }
     }

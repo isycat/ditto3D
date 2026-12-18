@@ -211,4 +211,33 @@ class DittoMeshRound2Native internal constructor(private val linker: Linker, pri
         "dm_mat_stack_export_exr",
         FunctionDescriptor.of(ValueLayout.ADDRESS, ValueLayout.ADDRESS, ValueLayout.JAVA_INT, ValueLayout.ADDRESS),
     )
+    val dmMatStackExportMtlx: MethodHandle = downcall(
+        "dm_mat_stack_export_mtlx",
+        FunctionDescriptor.of(ValueLayout.ADDRESS, ValueLayout.ADDRESS, ValueLayout.ADDRESS, ValueLayout.ADDRESS),
+    )
+    val dmMatStackPackOpenPbrLobes: MethodHandle = downcall(
+        "dm_mat_stack_pack_openpbr_lobes_argb_flipped",
+        FunctionDescriptor.of(
+            ValueLayout.JAVA_INT,
+            ValueLayout.ADDRESS,
+            ValueLayout.ADDRESS,
+            ValueLayout.ADDRESS,
+            ValueLayout.JAVA_INT,
+            ValueLayout.ADDRESS,
+            ValueLayout.JAVA_INT,
+        ),
+    )
+    val dmMatStackSetFillCustomChannel: MethodHandle = downcall(
+        "dm_mat_stack_set_fill_custom_channel",
+        FunctionDescriptor.of(
+            ValueLayout.JAVA_INT,
+            ValueLayout.ADDRESS,
+            ValueLayout.JAVA_INT,
+            ValueLayout.ADDRESS,
+            ValueLayout.JAVA_FLOAT,
+            ValueLayout.JAVA_FLOAT,
+            ValueLayout.JAVA_FLOAT,
+            ValueLayout.JAVA_FLOAT,
+        ),
+    )
 }

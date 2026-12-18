@@ -29,6 +29,7 @@ import com.isycat.ditto3d.kernel.cinterop.dm_mat_stack_set_active_face_group
 import com.isycat.ditto3d.kernel.cinterop.dm_mat_stack_set_anchor
 import com.isycat.ditto3d.kernel.cinterop.dm_mat_stack_set_brush_emissive
 import com.isycat.ditto3d.kernel.cinterop.dm_mat_stack_set_channel_override
+import com.isycat.ditto3d.kernel.cinterop.dm_mat_stack_set_fill_custom_channel
 import com.isycat.ditto3d.kernel.cinterop.dm_mat_stack_set_fill_pbr_maps
 import com.isycat.ditto3d.kernel.cinterop.dm_mat_stack_set_fill_values
 import com.isycat.ditto3d.kernel.cinterop.dm_mat_stack_set_layer_props
@@ -106,6 +107,10 @@ private fun Ditto3dPaintController.createLayer(
     is LayerEdit.Fill -> with(edit.config) {
         val id = dm_mat_stack_add_fill_layer(stack.ptr, baseR, baseG, baseB, 1f, metallic, roughness, 0f).toInt()
         materialPresetName?.let { setFillMaps(stack, id, resolveMaterialMaps(it)) }
+        customValues.forEach { (name, value) ->
+            val v = value.coerceIn(0f, 1f)
+            dm_mat_stack_set_fill_custom_channel(stack.ptr, id.toUInt(), name, v, v, v, 1f)
+        }
         id
     }
     is LayerEdit.Smart -> applySmart(meshId, edit.preset) { editNativeStack(sc, meshId, stack, it) }
@@ -148,6 +153,10 @@ private fun Ditto3dPaintController.configureFill(
             edit.emissiveG,
             edit.emissiveB,
         )
+        customValues.forEach { (name, value) ->
+            val v = value.coerceIn(0f, 1f)
+            dm_mat_stack_set_fill_custom_channel(stack.ptr, edit.layerId.toUInt(), name, v, v, v, 1f)
+        }
     }
 }
 

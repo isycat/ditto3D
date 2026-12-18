@@ -61,7 +61,12 @@ internal actual class Ditto3dPaintController actual constructor(doc: Ditto3dDocu
     internal val tileRectsSeg: MemorySegment = mapArena.allocate(ValueLayout.JAVA_INT, MAX_DIRTY_TILE_RECTS * RECT_INT_COUNT)
     internal val channelMaskSeg: MemorySegment = mapArena.allocate(ValueLayout.JAVA_INT, 1L)
 
-    internal class PackStagingBuffers(val width: Int, val height: Int, val targets: DirtyPbrPackTargets)
+    internal class PackStagingBuffers(
+        val width: Int,
+        val height: Int,
+        val targets: DirtyPbrPackTargets,
+        var openPbrArgbSeg: MemorySegment? = null,
+    )
 
     override suspend fun resizeStack(meshId: Long, resolution: Int): Pair<Int, PbrTextureSet> = doc.actor.runOnKernel { scene ->
         val stack = ensureStackSync(scene, meshId)

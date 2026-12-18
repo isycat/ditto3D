@@ -27,6 +27,7 @@ import com.isycat.ditto3d.kernel.setActiveFaceGroup
 import com.isycat.ditto3d.kernel.setAnchorName
 import com.isycat.ditto3d.kernel.setBrushEmissive
 import com.isycat.ditto3d.kernel.setChannelOverride
+import com.isycat.ditto3d.kernel.setFillCustomChannel
 import com.isycat.ditto3d.kernel.setFillPbrMaps
 import com.isycat.ditto3d.kernel.setFillValues
 import com.isycat.ditto3d.kernel.setLayerProps
@@ -78,6 +79,7 @@ private fun Ditto3dPaintController.createLayer(meshId: Long, stack: DittoSceneMa
     is LayerEdit.Fill -> with(edit.config) {
         val id = stack.addFillLayer(baseR, baseG, baseB, metallic, roughness)
         materialPresetName?.let { stack.setFillPbrMaps(id, resolveNativeMaterialMaps(it)) }
+        customValues.forEach { (name, value) -> stack.setFillCustomChannel(id, name, value) }
         id
     }
     is LayerEdit.Smart -> applySmart(meshId, edit.preset) { editNativeStack(meshId, stack, it) }
@@ -115,6 +117,7 @@ private fun Ditto3dPaintController.configureFill(meshId: Long, stack: DittoScene
                 edit.emissiveB,
             ),
         )
+        customValues.forEach { (name, value) -> stack.setFillCustomChannel(edit.layerId, name, value) }
     }
 }
 

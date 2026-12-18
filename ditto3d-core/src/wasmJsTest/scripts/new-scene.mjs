@@ -104,9 +104,28 @@ check(
     Math.abs(openPbrBytes[2] - 153) <= 1 && Math.abs(openPbrBytes[3] - 102) <= 1,
     "OpenPBR RGBA packing mismatch: " + Array.from(openPbrBytes),
 );
+const mtlxFloat = (xml, name) => Number(xml.match(new RegExp(`name="${name}" type="float" value="([0-9.]+)"`))?.[1]);
+const mtlxInitial = new TextDecoder().decode(
+    await send("paintCommand", {mesh, command: "exportMtlx", args: [], maps: [utf8("BrowserCoat")]}),
+);
+const coat1 = mtlxFloat(mtlxInitial, "coat_weight");
+const fuzz1 = mtlxFloat(mtlxInitial, "fuzz_weight");
+const sss1 = mtlxFloat(mtlxInitial, "subsurface_weight");
+check(
+    mtlxInitial.includes('<materialx version="1.39">') &&
+    mtlxInitial.includes('<open_pbr_surface name="SR_BrowserCoat"') &&
+    coat1 > 0.6 && fuzz1 > 0.45 && sss1 > 0.3,
+    "MaterialX export missing OpenPBR inputs: " + mtlxInitial,
+);
+await send("paintCommand", {mesh, command: "fillCustom", args: [fillId, 0.25, 0.25, 0.25, 1], maps: [utf8("Coat")]});
+const mtlxUpdated = new TextDecoder().decode(
+    await send("paintCommand", {mesh, command: "exportMtlx", args: [], maps: [utf8("BrowserCoat")]}),
+);
+const coat2 = mtlxFloat(mtlxUpdated, "coat_weight");
+check(coat2 > 0.15 && coat2 < coat1 * 0.4, "MaterialX did not update after Fill edit: " + coat1 + " -> " + coat2);
 await paint("release");
 check(await threeMf(mesh, 4) === bare, "3MF reused a released paint stack");
-print("Painted 3MF worker export, scaling, filament limit, OpenPBR lobe packing and unpainted fallback passed.");
+print("Painted 3MF worker export, scaling, filament limit, OpenPBR lobe packing, MaterialX and unpainted fallback passed.");
 
 const grid = size => send("primitive", {symbol: "grid", parameters: [2, 2, size, size]});
 const sourceGrid = await grid(4);

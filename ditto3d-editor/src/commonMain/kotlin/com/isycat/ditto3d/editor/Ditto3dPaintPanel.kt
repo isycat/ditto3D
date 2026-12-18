@@ -349,6 +349,15 @@ private fun FillLayerPropertiesSection(doc: Ditto3dDocument, layerId: Int) {
                 doc.paint.updateFillLayer(layerId) { it.copy(emissiveStrength = v) }
             }, Modifier.weight(1f))
         }
+        val customChannels = doc.state.projectSettings.customChannels()
+        for (channel in customChannels) {
+            val currentVal = cfg.customValues[channel.name] ?: channel.defaultValue
+            TippedFieldRow(channel.name, Ditto3dStrings.paintFillCustomTip()) {
+                DpiPercentSlider(currentVal, { v ->
+                    doc.paint.updateFillLayer(layerId) { it.copy(customValues = it.customValues + (channel.name to v)) }
+                }, Modifier.weight(1f))
+            }
+        }
     }
 }
 

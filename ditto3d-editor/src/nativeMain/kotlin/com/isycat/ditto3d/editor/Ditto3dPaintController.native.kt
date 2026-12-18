@@ -739,7 +739,8 @@ private fun Ditto3dPaintController.packOpenPbrLobes(
     rectCount: Int,
     isFullRect: Boolean,
 ): PbrTextureSet {
-    if (doc.paint.customChannels.isEmpty() && set.openPbr == null) return set
+    val hasCustom = doc.paint.customChannels.isNotEmpty() || doc.state.projectSettings.customChannels().isNotEmpty()
+    if (!hasCustom && set.openPbr == null) return set
     val baseTex = requireNotNull(set.baseColor)
     val count = stack.width * stack.height
     val existing = set.openPbr
@@ -760,10 +761,7 @@ private fun Ditto3dPaintController.packOpenPbrLobes(
     }
     if (!active) return set
     notifyDirty(true, lobeTex, rectCount, isFullRect || existing == null)
-    if (existing != null) return set
-    val updated = set.copy(openPbr = lobeTex)
-    reusableTextures[meshId] = updated
-    return updated
+    return if (existing != null) set else set.copy(openPbr = lobeTex).also { reusableTextures[meshId] = it }
 }
 
 private fun Ditto3dPaintController.notifyDirty(dirty: Boolean, tex: Texture2D, rectCount: Int, isFullRect: Boolean) {

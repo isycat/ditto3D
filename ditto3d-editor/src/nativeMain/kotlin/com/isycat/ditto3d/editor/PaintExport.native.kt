@@ -6,6 +6,7 @@ import com.isycat.ditto3d.core.NativeSceneActor
 import com.isycat.ditto3d.core.PbrExportPreset
 import com.isycat.ditto3d.kernel.cinterop.dm_mat_stack_evaluate_dirty
 import com.isycat.ditto3d.kernel.cinterop.dm_mat_stack_export_exr
+import com.isycat.ditto3d.kernel.cinterop.dm_mat_stack_export_mtlx
 import com.isycat.ditto3d.kernel.cinterop.dm_mat_stack_export_packed_png
 import com.isycat.ditto3d.kernel.cinterop.dm_mat_stack_export_png
 import com.isycat.ditto3d.kernel.cinterop.dm_mat_stack_export_udim_tile_png
@@ -40,6 +41,7 @@ internal actual suspend fun Ditto3dPaintController.exportPaintMaps(meshId: Long,
                     PaintMapKind.Tile -> exportUdimTilePng(stack, map.code, map.u, map.v)
                     PaintMapKind.Packed -> exportPackedPng(stack, map.code)
                     PaintMapKind.Exr -> exportExrBytes(stack)
+                    PaintMapKind.Mtlx -> exportMtlxBytes(stack, baseName)
                 }
                 bytes?.takeIf { it.isNotEmpty() }?.let { map.suffix to it }
             }
@@ -89,5 +91,11 @@ private fun exportPackedPng(stack: NativeMaterialStackHandle, code: Int): ByteAr
 private fun exportExrBytes(stack: NativeMaterialStackHandle): ByteArray = memScoped {
     val len = alloc<size_tVar>()
     val ptr = dm_mat_stack_export_exr(stack.ptr, 1u, len.ptr)
+    NativeSceneActor.copyAndFreeBytes(ptr, len.value.toLong())
+}
+
+private fun exportMtlxBytes(stack: NativeMaterialStackHandle, materialName: String): ByteArray = memScoped {
+    val len = alloc<size_tVar>()
+    val ptr = dm_mat_stack_export_mtlx(stack.ptr, materialName, len.ptr)
     NativeSceneActor.copyAndFreeBytes(ptr, len.value.toLong())
 }

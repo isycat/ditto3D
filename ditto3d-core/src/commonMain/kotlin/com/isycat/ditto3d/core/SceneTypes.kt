@@ -419,6 +419,7 @@ enum class PaintAlphaPreset(val label: String) {
 private const val EXPORT_STANDARD_CODE = -1
 private const val EXPORT_EXR_CODE = -2
 private const val EXPORT_WEBP_CODE = -3
+private const val EXPORT_MTLX_CODE = -4
 private const val EXPORT_ORM_CODE = 0
 private const val EXPORT_MASKMAP_CODE = 1
 private const val EXPORT_GLTF_CODE = 2
@@ -430,6 +431,7 @@ enum class PbrExportPreset(val label: String, val packCode: Int) {
     UnityMaskMap("Unity HDRP/URP (MaskMap)", EXPORT_MASKMAP_CODE),
     GltfMetallicRoughness("glTF 2.0 (MetalRough)", EXPORT_GLTF_CODE),
     OpenExr16("OpenEXR 16-bit HDR", EXPORT_EXR_CODE),
+    OpenPbrMaterialX("OpenPBR MaterialX (.mtlx)", EXPORT_MTLX_CODE),
 }
 
 enum class SmartMaterialPreset(val label: String) {
@@ -580,6 +582,7 @@ data class FillLayerConfig(
     val triplanarHardness: Float = 4f,
     val tileEdgeBlend: Float = 0f,
     val projection: FillProjectionKind = FillProjectionKind.Uv,
+    val customValues: Map<String, Float> = emptyMap(),
 )
 
 enum class UvToolKind {

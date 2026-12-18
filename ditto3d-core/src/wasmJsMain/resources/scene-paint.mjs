@@ -132,8 +132,8 @@ export function paintCommand(kernel, scene, {mesh, command, args, maps}) {
             });
         case "override": return kernel.dm_mat_stack_set_channel_override(ptr, ...args, 0, 1);
         case "grid": return {columns: stack.columns, rows: stack.rows};
-        case "exportChannel": case "exportExr": case "exportPacked": case "exportTile":
-            return exportMap(kernel, ptr, command, args);
+        case "exportChannel": case "exportExr": case "exportPacked": case "exportTile": case "exportMtlx":
+            return exportMap(kernel, ptr, command, args, maps);
         case "target": {
             const [selected, mask] = args;
             const layers = layerInfo(kernel, ptr);
@@ -293,8 +293,29 @@ export function paintCommand(kernel, scene, {mesh, command, args, maps}) {
     }
 }
 
-function exportMap(kernel, ptr, command, [code, u, v]) {
+function exportMap(kernel, ptr, command, [code, u, v], maps) {
     kernel.dm_mat_stack_evaluate_dirty(ptr);
+    if (command === "exportMtlx") {
+        const nameBytes = maps?.[0];
+        const nameLen = nameBytes ? nameBytes.length : 0;
+        return withAllocation(kernel, nameLen + 5, buf => {
+            const lenPtr = buf;
+            const namePtr = nameLen ? buf + 4 : 0;
+            if (nameLen) {
+                const utf8 = new Uint8Array(kernel.memory.buffer, namePtr, nameLen + 1);
+                utf8.set(nameBytes);
+                utf8[nameLen] = 0;
+            }
+            const bytes = kernel.dm_mat_stack_export_mtlx(ptr, namePtr, lenPtr);
+            if (!bytes) return new Uint8Array();
+            const size = new DataView(kernel.memory.buffer).getUint32(lenPtr, true);
+            try {
+                return new Uint8Array(kernel.memory.buffer, bytes, size).slice();
+            } finally {
+                kernel.dm_bytes_free(bytes, size);
+            }
+        });
+    }
     if (command === "exportTile") {
         const copy = (out, cap) => kernel.dm_mat_stack_export_udim_tile_png(ptr, code, u, v, out, cap);
         const size = copy(0, 0);

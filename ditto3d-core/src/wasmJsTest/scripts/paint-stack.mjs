@@ -99,7 +99,23 @@ try {
         throw Error("Unexpected RGBA OpenPBR byte order: " + Array.from(rgbaBytes));
     const baseRgbaBytes = new Uint8Array(openPbrRgba[0].buffer, 0, 4);
     if (baseRgbaBytes[3] !== baseAlpha) throw Error("Unexpected RGBA base alpha: " + baseRgbaBytes[3]);
-    print("Paint layers, undo/redo, mapped material fill, 2D and 3D strokes, sampling, PBR exports, packing, OpenPBR lobes and UV reprojection passed.");
+    // Verify MaterialX v1.39 export reflects composited OpenPBR Fill values and updates after Fill edit.
+    const mtlxFloat = (xml, name) => Number(xml.match(new RegExp(`name="${name}" type="float" value="([0-9.]+)"`))?.[1]);
+    const mtlx1 = new TextDecoder().decode(paintCommand(k, scene, {mesh, command: "exportMtlx", args: [], maps: [utf8("LacquerVelvet")]}));
+    const coat1 = mtlxFloat(mtlx1, "coat_weight");
+    const fuzz1 = mtlxFloat(mtlx1, "fuzz_weight");
+    const sss1 = mtlxFloat(mtlx1, "subsurface_weight");
+    if (!mtlx1.includes('<materialx version="1.39">') || !mtlx1.includes('<open_pbr_surface name="SR_LacquerVelvet"') ||
+        !(coat1 > 0.2 && fuzz1 > 0.15 && sss1 > 0.1)) {
+        throw Error("Unexpected MaterialX export: " + mtlx1);
+    }
+    paintCommand(k, scene, {mesh, command: "fillCustom", args: [fillLayer, 0.25, 0.25, 0.25, 1], maps: [utf8("Coat")]});
+    const mtlx2 = new TextDecoder().decode(paintCommand(k, scene, {mesh, command: "exportMtlx", args: [], maps: [utf8("LacquerVelvet")]}));
+    const coat2 = mtlxFloat(mtlx2, "coat_weight");
+    if (!(coat2 > 0.05 && coat2 < coat1 * 0.45)) {
+        throw Error("MaterialX export did not reflect updated Fill coat value: " + coat1 + " -> " + coat2);
+    }
+    print("Paint layers, undo/redo, mapped material fill, 2D and 3D strokes, sampling, PBR exports, packing, OpenPBR lobes, MaterialX and UV reprojection passed.");
 } finally {
     releasePaintStack(k, mesh);
     k.dm_scene_destroy(scene);

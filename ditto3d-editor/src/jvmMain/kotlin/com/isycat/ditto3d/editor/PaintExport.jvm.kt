@@ -3,6 +3,7 @@ package com.isycat.ditto3d.editor
 import com.isycat.ditto3d.core.PbrExportPreset
 import com.isycat.ditto3d.kernel.exportChannelPng
 import com.isycat.ditto3d.kernel.exportExr
+import com.isycat.ditto3d.kernel.exportMaterialX
 import com.isycat.ditto3d.kernel.exportPackedPresetPng
 import com.isycat.ditto3d.kernel.exportUdimTilePng
 import java.nio.file.Files
@@ -29,6 +30,7 @@ internal actual suspend fun Ditto3dPaintController.exportPaintMaps(meshId: Long,
                     PaintMapKind.Tile -> stack.exportUdimTilePng(map.code, map.u, map.v)
                     PaintMapKind.Packed -> stack.exportPackedPresetPng(map.code)
                     PaintMapKind.Exr -> stack.exportExr(halfFloat = true)
+                    PaintMapKind.Mtlx -> stack.exportMaterialX(baseName)
                 }
                 save(map.suffix, bytes)
             }

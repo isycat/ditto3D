@@ -333,6 +333,10 @@ internal actual class Ditto3dPaintController actual constructor(doc: Ditto3dDocu
                 edit.emissiveG,
                 edit.emissiveB,
             )
+            customValues.forEach { (name, value) ->
+                val v = value.coerceIn(0f, 1f)
+                actor.paintCommand(meshId, "fillCustom", edit.layerId, v, v, v, 1f, maps = textArgument(name))
+            }
         }
     }
 
@@ -383,6 +387,10 @@ internal actual class Ditto3dPaintController actual constructor(doc: Ditto3dDocu
         val actor = doc.actor
         val id = asInt(actor.paintCommand(meshId, "fill", fill.baseR, fill.baseG, fill.baseB, 1, fill.metallic, fill.roughness, 0))
         fill.materialPresetName?.let { applyMaps(meshId, id, it) }
+        fill.customValues.forEach { (name, value) ->
+            val v = value.coerceIn(0f, 1f)
+            actor.paintCommand(meshId, "fillCustom", id, v, v, v, 1f, maps = textArgument(name))
+        }
         return id
     }
 
