@@ -120,6 +120,7 @@ class NativeSceneActor :
     override val meshTools: SceneMeshTools = NativeSceneMeshTools(this)
     override val multires: SceneMultiresOperations = NativeMultiresOperations(this)
     override val shapeKeys: SceneShapeKeyOperations = NativeShapeKeyOperations(this)
+    override val filters: SceneSculptFilterOperations = NativeSculptFilterOperations(this)
 
     private val mutex = Mutex()
     private var scene: CPointer<DmScene>? = null

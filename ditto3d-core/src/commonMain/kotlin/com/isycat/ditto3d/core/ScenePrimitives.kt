@@ -19,6 +19,7 @@ interface ScenePrimitives :
     val meshTools: SceneMeshTools
     val multires: SceneMultiresOperations get() = NoOpMultiresOperations
     val shapeKeys: SceneShapeKeyOperations get() = NoOpShapeKeyOperations
+    val filters: SceneSculptFilterOperations get() = NoOpSculptFilterOperations
     suspend fun ingestCadTessellation(
         bodyId: Long,
         positions: FloatArray,

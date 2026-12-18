@@ -341,6 +341,7 @@ data class BrushPreferencesState(
     val frontFacesOnly: Boolean = true,
     val maskErase: Boolean = false,
     val maskEnabled: Boolean = true,
+    val autoMaskFlags: Int = 0,
     val symmetryX: Boolean = false,
     val symmetryY: Boolean = false,
     val symmetryZ: Boolean = false,

@@ -272,6 +272,36 @@ class DittoMeshBlenderMenuNative internal constructor(private val linker: Linker
             ValueLayout.JAVA_INT,
         ),
     )
+    val dmSculptSetAutoMask: MethodHandle = downcall(
+        "dm_sculpt_set_auto_mask",
+        FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.JAVA_LONG, ValueLayout.JAVA_INT),
+    )
+    val dmSculptGetAutoMask: MethodHandle = meshIntOp("dm_sculpt_get_auto_mask")
+    val dmSculptColorFilter: MethodHandle = downcall(
+        "dm_sculpt_color_filter",
+        FunctionDescriptor.of(
+            ValueLayout.JAVA_INT,
+            ValueLayout.ADDRESS,
+            ValueLayout.JAVA_LONG,
+            ValueLayout.JAVA_INT,
+            ValueLayout.JAVA_FLOAT,
+            ValueLayout.JAVA_FLOAT,
+            ValueLayout.JAVA_FLOAT,
+            ValueLayout.JAVA_FLOAT,
+            ValueLayout.JAVA_FLOAT,
+        ),
+    )
+    val dmMeshTransferData: MethodHandle = downcall(
+        "dm_mesh_transfer_data",
+        FunctionDescriptor.of(
+            ValueLayout.JAVA_INT,
+            ValueLayout.ADDRESS,
+            ValueLayout.JAVA_LONG,
+            ValueLayout.JAVA_LONG,
+            ValueLayout.JAVA_INT,
+            ValueLayout.JAVA_FLOAT,
+        ),
+    )
     val dmSculptFaceSetInitLoose: MethodHandle = meshIntOp("dm_sculpt_face_set_init_loose")
     val dmSculptFaceSetFromMasked: MethodHandle = downcall(
         "dm_sculpt_face_set_from_masked",

@@ -204,8 +204,11 @@ private fun SculptBrushSection(doc: Ditto3dDocument) {
         }
     }
     SculptMaskSection(doc)
+    SculptAutoMaskSection(doc)
     SculptMultiresSection(doc)
     SculptMeshFilterSection(doc)
+    SculptClothFilterSection(doc)
+    SculptColorFilterSection(doc)
     FaceGroupsSection(doc, ModelToolMode.Sculpt)
     ZbrushSculptLayersSection(doc)
 }

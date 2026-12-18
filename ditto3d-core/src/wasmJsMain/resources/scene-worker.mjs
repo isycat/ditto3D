@@ -293,6 +293,29 @@ function execute(k, op, bytes) {
         }
         case "sculptMeshFilter":
             return k.dm_sculpt_mesh_filter(scene, BigInt(bytes[0]), Number(bytes[1]), Number(bytes[2]), Number(bytes[3]));
+        case "sculptSetAutoMask":
+            return typeof k.dm_sculpt_set_auto_mask === "function"
+                ? k.dm_sculpt_set_auto_mask(scene, BigInt(bytes[0]), Number(bytes[1]))
+                : 0;
+        case "sculptGetAutoMask":
+            return typeof k.dm_sculpt_get_auto_mask === "function"
+                ? k.dm_sculpt_get_auto_mask(scene, BigInt(bytes[0]))
+                : 0;
+        case "sculptClothFilter":
+            return typeof k.dm_sculpt_cloth_step === "function"
+                ? k.dm_sculpt_cloth_step(scene, BigInt(bytes[0]), Number(bytes[1]), 0, 0, 0, 0, -1, 0, 0, Number(bytes[2]), Number(bytes[3]))
+                : 0;
+        case "sculptColorFilter":
+            return typeof k.dm_sculpt_color_filter === "function"
+                ? k.dm_sculpt_color_filter(
+                    scene, BigInt(bytes[0]), Number(bytes[1]),
+                    Number(bytes[2]), Number(bytes[3]), Number(bytes[4]), Number(bytes[5]), Number(bytes[6]),
+                )
+                : 0;
+        case "meshTransferData":
+            return typeof k.dm_mesh_transfer_data === "function"
+                ? k.dm_mesh_transfer_data(scene, BigInt(bytes[0]), BigInt(bytes[1]), Number(bytes[2]), Number(bytes[3]))
+                : 0;
         case "shapeKeysList": {
             const id = BigInt(bytes[0]), count = k.dm_shapekey_count(scene, id), out = [];
             if (count <= 0) return out;
