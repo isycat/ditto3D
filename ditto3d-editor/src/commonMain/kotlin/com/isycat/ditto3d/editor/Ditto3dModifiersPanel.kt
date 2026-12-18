@@ -31,6 +31,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
 import com.isycat.ditto3d.i18n.Ditto3dStrings
 import com.isycat.ditto3d.viewport.ActionBarPopupMenu
+import com.isycat.ditto3d.viewport.DittoDropdown
 import com.isycat.ditto3d.viewport.DittoPillSegmented
 import com.isycat.ditto3d.viewport.DittoSliderField
 import com.isycat.ditto3d.viewport.TippedFieldRow
@@ -51,6 +52,8 @@ private val MOD_AXIS_LABELS = listOf("X", "Y", "Z")
 private val MOD_AXIS_OPTIONS = listOf(0, 1, 2)
 private val MOD_DEFORM_OPTIONS = listOf(0, 1, 2, 3)
 private val MOD_TRI_OPTIONS = listOf(0, 1, 2)
+private val MOD_SHRINKWRAP_MODES = listOf(0, 1)
+private const val MAX_SHRINKWRAP_OFFSET = 0.25f
 private const val MOD_CARD_CORNER = 5
 private const val MOD_DRAG_SLOP_PX = 4f
 private const val MOD_DRAG_Z = 4f
@@ -281,6 +284,7 @@ private fun ModifierParamRows(doc: SceneEditorDocument, meshId: Long, mod: Objec
         ObjectModifierKind.VoxelRemesh,
         ObjectModifierKind.SimpleDeform,
         -> DeformModifierParams(doc, meshId, mod)
+        ObjectModifierKind.Shrinkwrap -> ShrinkwrapModifierParams(doc, meshId, mod)
         ObjectModifierKind.SmoothByAngle,
         ObjectModifierKind.WeightedNormal,
         ObjectModifierKind.Weld,
@@ -640,6 +644,41 @@ private fun TopologyNormalModifierParams(doc: SceneEditorDocument, meshId: Long,
             }
         }
         else -> Unit
+    }
+}
+
+@Composable
+private fun ShrinkwrapModifierParams(doc: SceneEditorDocument, meshId: Long, mod: ObjectModifierItem) {
+    val others = doc.state.order.mapNotNull { doc.state.objectsById[it] }.filter { it.isMesh && it.id != meshId }
+    val options = listOf(0L) + others.map { it.id }
+    val names = others.associate { it.id to it.name }
+    val modeLabels = listOf(Ditto3dStrings.modShrinkwrapNearest(), Ditto3dStrings.modShrinkwrapProject())
+    TippedFieldRow(Ditto3dStrings.modParamTarget(), Ditto3dStrings.modParamTargetTip()) {
+        DittoDropdown(
+            selected = mod.shrinkwrapTargetId.takeIf { it in options } ?: 0L,
+            options = options,
+            label = { id -> if (id == 0L) Ditto3dStrings.modTargetNone() else (names[id] ?: "#$id") },
+            onSelect = { id -> doc.updateObjectModifier(meshId, mod.uid) { it.copy(shrinkwrapTargetId = id) } },
+            modifier = Modifier.weight(1f),
+        )
+    }
+    TippedFieldRow(Ditto3dStrings.modParamMode(), Ditto3dStrings.modParamModeTip()) {
+        DittoPillSegmented(
+            selected = mod.shrinkwrapMode.coerceIn(0, modeLabels.lastIndex),
+            options = MOD_SHRINKWRAP_MODES,
+            label = { modeLabels[it] },
+            onSelect = { m -> doc.updateObjectModifier(meshId, mod.uid) { it.copy(shrinkwrapMode = m) } },
+            modifier = Modifier.weight(1f),
+        )
+    }
+    TippedFieldRow(Ditto3dStrings.modParamOffset(), Ditto3dStrings.modParamOffsetTip()) {
+        DittoSliderField(
+            value = mod.shrinkwrapOffset,
+            range = -MAX_SHRINKWRAP_OFFSET..MAX_SHRINKWRAP_OFFSET,
+            onChange = { v -> doc.updateObjectModifier(meshId, mod.uid) { it.copy(shrinkwrapOffset = v) } },
+            decimals = 3,
+            modifier = Modifier.weight(1f),
+        )
     }
 }
 

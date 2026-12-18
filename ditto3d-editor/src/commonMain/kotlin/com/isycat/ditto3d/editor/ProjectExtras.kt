@@ -71,6 +71,11 @@ private fun applySavedParams(base: ObjectModifierItem, p: List<Float>): ObjectMo
             screwSteps = i(PARAM_IDX_2, base.screwSteps),
             axis = i(PARAM_IDX_3, base.axis),
         )
+        ObjectModifierKind.Shrinkwrap -> base.copy(
+            shrinkwrapTargetId = i(0, base.shrinkwrapTargetId.toInt()).toLong(),
+            shrinkwrapOffset = f(1, base.shrinkwrapOffset),
+            shrinkwrapMode = i(PARAM_IDX_2, base.shrinkwrapMode),
+        )
     }
 }
 

@@ -121,6 +121,7 @@ class NativeSceneActor :
     override val multires: SceneMultiresOperations = NativeMultiresOperations(this)
     override val shapeKeys: SceneShapeKeyOperations = NativeShapeKeyOperations(this)
     override val filters: SceneSculptFilterOperations = NativeSculptFilterOperations(this)
+    override val retopo: SceneRetopoOperations = NativeRetopoOperations(this)
 
     private val mutex = Mutex()
     private var scene: CPointer<DmScene>? = null

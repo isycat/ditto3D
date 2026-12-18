@@ -311,13 +311,25 @@ internal class Ditto3dInteractionController(internal val doc: Ditto3dDocument) {
             }
             return
         }
-        val editCtx = doc.state.editContext
-        val activeId = doc.state.activeObjectId
-        if (doc.state.toolMode == ModelToolMode.MeshEdit && activeId != null && isSubElementCtx(editCtx)) {
-            pickSubElement(this, SubPickRequest(activeId, editCtx, normX, normY, shift, ctrl))
+        if (doc.state.toolMode == ModelToolMode.MeshEdit) {
+            handleMeshEditClick(normX, normY, shift, ctrl)
             return
         }
         doc.pickObjectByRay(normX, normY, shift, ctrl)
+    }
+
+    private fun handleMeshEditClick(normX: Float, normY: Float, shift: Boolean, ctrl: Boolean) {
+        if (doc.retopoSession.active) {
+            Ditto3dRetopoTool.handleViewportClick(doc, normX, normY, shift)
+            return
+        }
+        val editCtx = doc.state.editContext
+        val activeId = doc.state.activeObjectId
+        if (activeId != null && isSubElementCtx(editCtx)) {
+            pickSubElement(this, SubPickRequest(activeId, editCtx, normX, normY, shift, ctrl))
+        } else {
+            doc.pickObjectByRay(normX, normY, shift, ctrl)
+        }
     }
 
     private fun beginBrushStroke(normX: Float, normY: Float, shift: Boolean, ctrl: Boolean, paintMode: Boolean) {

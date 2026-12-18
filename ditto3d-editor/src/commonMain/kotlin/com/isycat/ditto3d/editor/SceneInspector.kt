@@ -156,6 +156,7 @@ internal fun MeshEditInspectorSections(doc: SceneEditorDocument) {
     }
     if (active.isMesh) {
         ObjectModifiersSection(doc, active.id)
+        if (doc is Ditto3dDocument) ObjectRetopoSection(doc, active.id)
         ObjectShapeKeysSection(doc, active.id)
         ObjectDataTransferSection(doc, active.id)
     }

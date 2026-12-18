@@ -20,6 +20,7 @@ internal enum class ObjectModifierKind(val code: Int) {
     Triangulate(MOD_CODE_TRIANGULATE),
     EdgeSplit(MOD_CODE_EDGE_SPLIT),
     Screw(MOD_CODE_SCREW),
+    Shrinkwrap(MOD_CODE_SHRINKWRAP),
 }
 
 internal fun ObjectModifierKind.localizedLabel(): String = when (this) {
@@ -39,6 +40,7 @@ internal fun ObjectModifierKind.localizedLabel(): String = when (this) {
     ObjectModifierKind.Triangulate -> Ditto3dStrings.modKindTriangulate()
     ObjectModifierKind.EdgeSplit -> Ditto3dStrings.modKindEdgeSplit()
     ObjectModifierKind.Screw -> Ditto3dStrings.modKindScrew()
+    ObjectModifierKind.Shrinkwrap -> Ditto3dStrings.modKindShrinkwrap()
 }
 
 internal data class ObjectModifierItem(
@@ -77,6 +79,9 @@ internal data class ObjectModifierItem(
     val triangulateMethod: Int = DEFAULT_TRIANGULATE_METHOD,
     val screwOffset: Float = 0f,
     val screwSteps: Int = DEFAULT_SCREW_STEPS,
+    val shrinkwrapTargetId: Long = 0L,
+    val shrinkwrapOffset: Float = DEFAULT_SHRINKWRAP_OFFSET,
+    val shrinkwrapMode: Int = 0,
 ) {
     fun toKernelParams(): FloatArray = when (kind) {
         ObjectModifierKind.Subdivision -> floatArrayOf(subdivLevels.toFloat())
@@ -110,17 +115,30 @@ internal data class ObjectModifierItem(
         ObjectModifierKind.Triangulate -> floatArrayOf(triangulateMethod.toFloat())
         ObjectModifierKind.EdgeSplit -> floatArrayOf(angleDegrees)
         ObjectModifierKind.Screw -> floatArrayOf(arrayAngleDeg, screwOffset, screwSteps.toFloat(), axis.toFloat())
+        ObjectModifierKind.Shrinkwrap -> floatArrayOf(shrinkwrapTargetId.toFloat(), shrinkwrapOffset, shrinkwrapMode.toFloat())
     }
 }
 
 private fun boolFloat(v: Boolean): Float = if (v) 1f else 0f
 
-internal fun SceneEditorDocument.addObjectModifier(meshId: Long, kind: ObjectModifierKind) {
+internal fun SceneEditorDocument.addObjectModifier(meshId: Long, kind: ObjectModifierKind, targetMeshId: Long = 0L) {
     val defaultAxis = when (kind) {
         ObjectModifierKind.Array, ObjectModifierKind.SimpleDeform, ObjectModifierKind.Screw -> 1
         else -> 0
     }
-    val item = ObjectModifierItem(uid = nextModifierUid++, kind = kind, axis = defaultAxis)
+    val resolvedTarget = if (kind == ObjectModifierKind.Shrinkwrap) {
+        targetMeshId.takeIf { it != 0L && it != meshId }
+            ?: state.order.mapNotNull { state.objectsById[it] }.firstOrNull { it.isMesh && it.id != meshId }?.id
+            ?: 0L
+    } else {
+        0L
+    }
+    val item = ObjectModifierItem(
+        uid = nextModifierUid++,
+        kind = kind,
+        axis = defaultAxis,
+        shrinkwrapTargetId = resolvedTarget,
+    )
     val current = objectModifiers[meshId].orEmpty()
     objectModifiers[meshId] = current + item
     context.scope.launch {
@@ -222,6 +240,7 @@ private const val MOD_CODE_WELD = 17
 private const val MOD_CODE_TRIANGULATE = 18
 private const val MOD_CODE_EDGE_SPLIT = 19
 private const val MOD_CODE_SCREW = 20
+private const val MOD_CODE_SHRINKWRAP = 21
 
 internal const val DEFAULT_MOD_THICKNESS = 0.04f
 internal const val DEFAULT_WELD_THRESHOLD = 0.005f
@@ -241,3 +260,4 @@ internal const val DEFAULT_VOXEL_SMOOTH = 2
 internal const val DEFAULT_DEFORM_FACTOR = 0.75f
 internal const val DEFAULT_TRIANGULATE_METHOD = 2
 internal const val DEFAULT_SCREW_STEPS = 16
+internal const val DEFAULT_SHRINKWRAP_OFFSET = 0.002f

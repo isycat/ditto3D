@@ -61,6 +61,7 @@ class JvmSceneActor(private val libraryPath: Path = DittoMeshLibrary.locate()) :
     override val multires: SceneMultiresOperations = JvmMultiresOperations(this)
     override val shapeKeys: SceneShapeKeyOperations = JvmShapeKeyOperations(this)
     override val filters: SceneSculptFilterOperations = JvmSculptFilterOperations(this)
+    override val retopo: SceneRetopoOperations = JvmRetopoOperations(this)
 
     private val executor = Executors.newSingleThreadExecutor { runnable ->
         Thread(runnable, "ditto3d-kernel").apply { isDaemon = true }

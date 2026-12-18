@@ -56,6 +56,7 @@ class Ditto3dDocument(context: DocumentContext, initialFile: FilePath, isUntitle
     internal var pendingDeleteChannel: String? by mutableStateOf(null)
     internal var saveBrushDialogOpen: Boolean by mutableStateOf(false)
     internal var bakeMapsDialogOpen: Boolean by mutableStateOf(false)
+    internal var retopoSession: RetopoSessionState by mutableStateOf(RetopoSessionState())
     override fun commands(): List<MenuItem> = listOf(
         MenuItem(
             label = Ditto3dStrings.actionMenuAdd(),

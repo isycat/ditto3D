@@ -341,6 +341,47 @@ function execute(k, op, bytes) {
             return typeof k.dm_mesh_transfer_data === "function"
                 ? k.dm_mesh_transfer_data(scene, BigInt(bytes[0]), BigInt(bytes[1]), Number(bytes[2]), Number(bytes[3]))
                 : 0;
+        case "retopoCreateEmpty":
+            return typeof k.dm_scene_create_empty_mesh === "function"
+                ? Number(k.dm_scene_create_empty_mesh(scene))
+                : 0;
+        case "retopoSnapPoint":
+            if (typeof k.dm_retopo_snap_point !== "function") return [];
+            return withAllocation(k, 24, ptr => {
+                const ok = k.dm_retopo_snap_point(
+                    scene, BigInt(bytes[0]), Number(bytes[1]), Number(bytes[2]), Number(bytes[3]), Number(bytes[4]), ptr,
+                );
+                if (!ok) return [];
+                const view = new DataView(k.memory.buffer);
+                return [0, 4, 8, 12, 16, 20].map(off => String(view.getFloat32(ptr + off, true)));
+            });
+        case "retopoAddQuad":
+            if (typeof k.dm_retopo_add_quad !== "function") return 0;
+            return withAllocation(k, 64, ptr => {
+                const cornersPtr = ptr + 16;
+                const view = new DataView(k.memory.buffer);
+                for (let i = 0; i < 12; i++) view.setFloat32(cornersPtr + i * 4, Number(bytes[2 + i]), true);
+                k.dm_retopo_add_quad(
+                    ptr, scene, BigInt(bytes[0]), BigInt(bytes[1]), cornersPtr, Number(bytes[14]), Number(bytes[15]),
+                );
+                return new DataView(k.memory.buffer).getUint32(ptr + 8, true);
+            });
+        case "retopoExtrudeEdge":
+            if (typeof k.dm_retopo_extrude_edge !== "function") return 0;
+            return withAllocation(k, 16, ptr => {
+                k.dm_retopo_extrude_edge(
+                    ptr, scene, BigInt(bytes[0]), BigInt(bytes[1]),
+                    Number(bytes[2]), Number(bytes[3]), Number(bytes[4]), Number(bytes[5]), Number(bytes[6]),
+                );
+                return new DataView(k.memory.buffer).getUint32(ptr + 8, true);
+            });
+        case "retopoSnapRelax":
+            return typeof k.dm_retopo_snap_relax === "function"
+                ? k.dm_retopo_snap_relax(
+                    scene, BigInt(bytes[0]), BigInt(bytes[1]),
+                    Number(bytes[2]), Number(bytes[3]), Number(bytes[4]) >>> 0, Number(bytes[5]) ? 1 : 0,
+                )
+                : 0;
         case "shapeKeysList": {
             const id = BigInt(bytes[0]), count = k.dm_shapekey_count(scene, id), out = [];
             if (count <= 0) return out;
