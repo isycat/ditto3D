@@ -55,6 +55,7 @@ class WasmSceneActor :
     override val modeling: SceneModelingOperations = WasmModelingOperations(this)
     override val sculptToolkit: SceneSculptToolkitOperations = WasmSculptToolkitOperations(this)
     override val organic: SceneOrganicBlockOperations = WasmOrganicBlockOperations(this)
+    override val production: SceneProductionOperations = WasmProductionOperations(this)
 
     internal val worker = WorkerScene()
     override val platformName = "WebAssembly"

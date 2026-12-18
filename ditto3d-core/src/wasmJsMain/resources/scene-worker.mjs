@@ -625,6 +625,58 @@ function execute(k, op, bytes) {
                     ));
                 });
             }
+        case "productionAuditMesh":
+            if (typeof k.dm_mesh_audit_stats !== "function") return [];
+            return withAllocation(k, 48, ptr => {
+                const ok = k.dm_mesh_audit_stats(scene, BigInt(bytes[0]), ptr);
+                if (!ok) return [];
+                const v = new DataView(k.memory.buffer);
+                return [
+                    String(v.getUint32(ptr, true)),
+                    String(v.getUint32(ptr + 4, true)),
+                    String(v.getUint32(ptr + 8, true)),
+                    String(v.getUint32(ptr + 12, true)),
+                    String(v.getUint32(ptr + 16, true)),
+                    String(v.getUint32(ptr + 20, true)),
+                    String(v.getUint32(ptr + 24, true)),
+                    String(v.getUint32(ptr + 28, true)),
+                    String(v.getFloat32(ptr + 32, true)),
+                    String(v.getFloat32(ptr + 36, true)),
+                ];
+            });
+        case "productionRepairManifold":
+            return typeof k.dm_mesh_repair_manifold === "function"
+                ? k.dm_mesh_repair_manifold(scene, BigInt(bytes[0]), Number(bytes[1]))
+                : 0;
+        case "productionCadProvenance":
+            if (typeof k.dm_cad_provenance_of_face !== "function") return [];
+            return withAllocation(k, 16, ptr => {
+                k.dm_cad_provenance_of_face(ptr, scene, BigInt(bytes[0]), Number(bytes[1]) >>> 0);
+                const v = new DataView(k.memory.buffer);
+                return [String(v.getBigUint64(ptr, true)), String(v.getUint32(ptr + 8, true))];
+            });
+        case "productionCadSelect":
+            return typeof k.dm_cad_select_by_face === "function"
+                ? k.dm_cad_select_by_face(scene, BigInt(bytes[0]), BigInt(bytes[1]), Number(bytes[2]) >>> 0)
+                : 0;
+        case "productionWeightMirror":
+            return typeof k.dm_weight_mirror_group === "function"
+                ? k.dm_weight_mirror_group(
+                    scene, BigInt(bytes[0]), Number(bytes[1]) & 0xffff, Number(bytes[2]) & 0xffff, Number(bytes[3]) ? 1 : 0,
+                )
+                : 0;
+        case "productionWeightTransfer":
+            return typeof k.dm_weight_transfer === "function"
+                ? k.dm_weight_transfer(scene, BigInt(bytes[0]), BigInt(bytes[1]))
+                : 0;
+        case "productionWeightNormalize":
+            return typeof k.dm_weight_normalize_all === "function"
+                ? k.dm_weight_normalize_all(scene, BigInt(bytes[0]), Number(bytes[1]) | 0)
+                : 0;
+        case "productionWeightLimit":
+            return typeof k.dm_weight_limit_total === "function"
+                ? k.dm_weight_limit_total(scene, BigInt(bytes[0]), Number(bytes[1]) >>> 0)
+                : 0;
         case "shapeKeysList": {
             const id = BigInt(bytes[0]), count = k.dm_shapekey_count(scene, id), out = [];
             if (count <= 0) return out;

@@ -24,6 +24,7 @@ interface ScenePrimitives :
     val modeling: SceneModelingOperations get() = NoOpModelingOperations
     val sculptToolkit: SceneSculptToolkitOperations get() = NoOpSculptToolkitOperations
     val organic: SceneOrganicBlockOperations get() = NoOpOrganicBlockOperations
+    val production: SceneProductionOperations get() = NoOpProductionOperations
     suspend fun ingestCadTessellation(
         bodyId: Long,
         positions: FloatArray,

@@ -171,6 +171,7 @@ internal fun RigInspectorSections(doc: Ditto3dDocument) {
             }
         }
     }
+    RigGameAssetSection(doc)
 }
 
 @Composable

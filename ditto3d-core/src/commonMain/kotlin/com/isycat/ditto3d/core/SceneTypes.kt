@@ -259,6 +259,8 @@ data class ViewportPreferencesState(
     val lengthUnit: LengthUnit = LengthUnit.Centimeters,
     val showFps: Boolean = true,
     val bloom: Boolean = true,
+    val environmentPreset: EnvironmentLookdevPreset = EnvironmentLookdevPreset.StudioNeutral,
+    val iblExposure: Float = 1.0f,
     val topMenuPlacement: TopMenuPlacement = TopMenuPlacement.NextToModePill,
 ) {
     fun shadingFor(macro: MacroMode, tool: ModelToolMode): ShadingMode = when (macro) {

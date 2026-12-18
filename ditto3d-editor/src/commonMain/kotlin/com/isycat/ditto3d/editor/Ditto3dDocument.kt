@@ -60,6 +60,7 @@ class Ditto3dDocument(context: DocumentContext, initialFile: FilePath, isUntitle
     internal var modelingSession: ModelingToolSession by mutableStateOf(ModelingToolSession())
     internal var sculptToolkitSession: SculptToolkitSession by mutableStateOf(SculptToolkitSession())
     internal var organicObjectsById: Map<Long, OrganicObjectData> by mutableStateOf(emptyMap())
+    internal var productionState: ProductionPanelState by mutableStateOf(ProductionPanelState())
     override fun commands(): List<MenuItem> = listOf(
         MenuItem(
             label = Ditto3dStrings.actionMenuAdd(),

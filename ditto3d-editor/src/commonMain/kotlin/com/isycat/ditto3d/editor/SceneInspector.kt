@@ -161,6 +161,11 @@ internal fun MeshEditInspectorSections(doc: SceneEditorDocument) {
         if (doc is Ditto3dDocument) ObjectRetopoSection(doc, active.id)
         ObjectShapeKeysSection(doc, active.id)
         ObjectDataTransferSection(doc, active.id)
+        if (doc is Ditto3dDocument) {
+            ObjectPrintAuditSection(doc, active.id)
+            ObjectLookdevSection(doc)
+            ObjectCadBridgeSection(doc, active.id)
+        }
     }
 }
 

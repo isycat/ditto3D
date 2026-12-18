@@ -125,6 +125,7 @@ class NativeSceneActor :
     override val modeling: SceneModelingOperations = NativeModelingOperations(this)
     override val sculptToolkit: SceneSculptToolkitOperations = NativeSculptToolkitOperations(this)
     override val organic: SceneOrganicBlockOperations = NativeOrganicBlockOperations(this)
+    override val production: SceneProductionOperations = NativeProductionOperations(this)
 
     private val mutex = Mutex()
     private var scene: CPointer<DmScene>? = null

@@ -32,6 +32,7 @@ class DittoMeshNative(libraryPath: Path) : AutoCloseable {
     val modeling: DittoMeshModelingNative = DittoMeshModelingNative(linker, lookup)
     val sculptToolkit: DittoMeshSculptToolkitNative = DittoMeshSculptToolkitNative(linker, lookup)
     val curves: DittoMeshCurvesNative = DittoMeshCurvesNative(linker, lookup)
+    val production: DittoMeshProductionNative = DittoMeshProductionNative(linker, lookup)
     internal val selectBool: DittoMeshSelectBoolNative = DittoMeshSelectBoolNative(linker, lookup)
 
     private fun downcall(name: String, descriptor: FunctionDescriptor): MethodHandle = linker.downcallHandle(
