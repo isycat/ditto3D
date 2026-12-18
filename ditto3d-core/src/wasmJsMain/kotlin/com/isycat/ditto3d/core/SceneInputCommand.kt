@@ -6,7 +6,10 @@ import kotlinx.coroutines.await
 
 private fun packet(op: String, id: String, args: JsArray<JsNumber>): JsAny = js("({op, id: BigInt(id), args})")
 
-suspend fun WasmSceneActor.surfaceSnapshot(id: Long): JsAny = worker.command("surfaceSnapshot", id.toString().toJsString()).await()
+private fun snapshotRequest(id: String, version: Int, op: String): JsAny = js("({id: BigInt(id), version, op})")
+
+suspend fun WasmSceneActor.surfaceSnapshot(id: Long, version: Int = 0): JsAny =
+    worker.command("surfaceSnapshot", snapshotRequest(id.toString(), version, "")).await()
 
 suspend fun WasmSceneActor.inputCommand(op: String, id: Long, args: List<Number>): DoubleArray {
     val values = JsArray<JsNumber>()
@@ -32,5 +35,5 @@ external interface WorkerSceneEdit : JsAny {
     val selection: SelectionInfo
 }
 
-suspend fun WasmSceneActor.editSnapshot(id: Long, context: EditContext): WorkerSceneEdit =
-    worker.command("editSnapshot", packet(context.name, id.toString(), JsArray())).await()
+suspend fun WasmSceneActor.editSnapshot(id: Long, context: EditContext, version: Int = 0): WorkerSceneEdit =
+    worker.command("editSnapshot", snapshotRequest(id.toString(), version, context.name)).await()

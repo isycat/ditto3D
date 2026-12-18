@@ -96,14 +96,27 @@ class Surface {
         this.height = Math.max(1, h);
         this.invalidate();
     }
+    versions = new Map();
+    materialVersions = new Map();
+    meshVersion(id) {
+        return this.versions.get(BigInt(id)) ?? 0;
+    }
     add(mesh) {
-        this.worker.postMessage({ op: "add", mesh }, [mesh.vertices, mesh.indices, mesh.points, mesh.seams]);
+        const buffers = mesh.patches ? mesh.patches.map(p => p.bytes.buffer) : [mesh.vertices, mesh.indices];
+        this.worker.postMessage({ op: "add", mesh }, [...buffers, mesh.points, mesh.seams]);
+        this.versions.set(mesh.id, mesh.version);
         this.active = mesh.id;
         this.invalidate();
     }
     texture(slot, width, height, rgba) {
-        const bytes = rgba && new Uint8Array(rgba.buffer, rgba.byteOffset, rgba.byteLength);
-        this.worker.postMessage({ op: "texture", id: this.active, slot, width, height, bytes }, bytes ? [bytes.buffer] : []);
+        const versions = this.materialVersions.get(this.active) ?? [];
+        if (rgba?.version && versions[slot] === rgba.version) return;
+        const update = rgba?.upload ? rgba.upload(versions[slot]) :
+            {bytes: rgba && new Uint8Array(rgba.buffer, rgba.byteOffset, rgba.byteLength)};
+        this.worker.postMessage({ op: "texture", id: this.active, slot, width, height, ...update },
+            update.bytes ? [update.bytes.buffer] : []);
+        versions[slot] = rgba?.version;
+        this.materialVersions.set(this.active, versions);
         this.invalidate();
     }
     cursor(vertices) {
@@ -124,6 +137,8 @@ class Surface {
         this.invalidate();
     }
     remove(id) {
+        this.versions.delete(BigInt(id));
+        this.materialVersions.delete(BigInt(id));
         this.worker.postMessage({ op: "remove", id: BigInt(id) });
         this.invalidate();
     }

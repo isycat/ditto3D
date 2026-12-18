@@ -17,16 +17,21 @@ async function initialize(message) {
 }
 
 function upload(mesh) {
-    const next = {
-        surface: backend.geometry("mesh", mesh.vertices, mesh.indices),
-        points: backend.geometry("point", mesh.points),
-        seams: backend.geometry("line", mesh.seams)
-    };
     const previous = meshes.get(mesh.id);
-    if (previous) {
-        for (const key of ["surface", "seams", "points"]) backend.replace(previous[key], next[key]);
+    function geometry(key, shape, data, indices) {
+        const old = previous?.[key];
+        if (old && !data.byteLength && !old.count) return old;
+        const batch = backend.geometry(shape, data, indices);
+        if (old) backend.replace(old, batch);
+        return batch;
     }
-    meshes.set(mesh.id, next);
+    const surface = mesh.patches ? previous.surface : geometry("surface", "mesh", mesh.vertices, mesh.indices);
+    if (mesh.patches) backend.updateVertices(surface, mesh.patches);
+    meshes.set(mesh.id, {
+        surface,
+        points: geometry("points", "point", mesh.points),
+        seams: geometry("seams", "line", mesh.seams)
+    });
 }
 
 async function draw(frame, cursor) {
@@ -84,7 +89,7 @@ self.onmessage = async ({ data }) => {
             case "texture": {
                 const mesh = meshes.get(data.id);
                 if (mesh) {
-                    backend.texture(mesh.surface, data.slot, data.width, data.height, data.bytes);
+                    backend.texture(mesh.surface, data.slot, data.width, data.height, data.bytes, data.rects);
                     if (data.slot === 2 && data.bytes) hasEmissive = true;
                 }
                 break;

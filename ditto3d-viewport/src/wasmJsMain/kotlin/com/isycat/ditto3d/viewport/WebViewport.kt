@@ -39,6 +39,7 @@ private external interface SceneSurface : JsAny {
     fun remove(id: String)
     fun visible(id: String, visible: Boolean)
     fun add(mesh: JsAny)
+    fun meshVersion(id: String): Int
     fun cursor(vertices: JsArray<JsNumber>)
     fun overlays(symmetry: JsArray<JsNumber>, foreground: JsArray<JsNumber>)
     fun texture(slot: Int, width: Int, height: Int, rgba: JsAny?)
@@ -139,6 +140,7 @@ class WebViewport private constructor(private val surface: Surface) :
     fun setVisible(id: Long, visible: Boolean) = surface.visible(id.toString(), visible)
 
     fun add(mesh: JsAny) = surface.add(mesh)
+    fun meshVersion(id: Long) = surface.meshVersion(id.toString())
 
     fun showMaterialChannel(channel: PbrChannelSolo) {
         surface.singleMesh = true
@@ -158,7 +160,7 @@ class WebViewport private constructor(private val surface: Surface) :
             if (texture == null) {
                 surface.texture(slot, 0, 0, null)
             } else if (texture.pixelSource is PackedPaintPixels) {
-                surface.texture(slot, texture.width, texture.height, texture.pixelSource.copyForUpload())
+                surface.texture(slot, texture.width, texture.height, texture.pixelSource.rgba)
             } else {
                 val bytes = viewport.rgbaView(texture.pixels.size * Int.SIZE_BYTES)
                 texture.pixels.forEachIndexed { index, color ->
@@ -206,17 +208,11 @@ class WebViewport private constructor(private val surface: Surface) :
 /** The worker already packed RGBA. Only CPU consumers such as the UV editor need Kotlin ARGB pixels. */
 fun paintTexture(width: Int, height: Int, rgba: JsAny) = Texture2D(width, height, pixelSource = PackedPaintPixels(rgba))
 
-private class PackedPaintPixels(private val rgba: JsAny) : TexturePixelSource {
+private class PackedPaintPixels(val rgba: JsAny) : TexturePixelSource {
     override fun argbAt(index: Int): Int = argb(rgba, index)
-
-    // Posting the original buffer would detach it from the CPU preview and subsequent GPU sessions.
-    fun copyForUpload(): JsAny = copyBuffer(rgba)
 }
 
-@JsFun("(rgba) => rgba.slice()")
-private external fun copyBuffer(rgba: JsAny): JsAny
-
-@JsFun("(rgba, index) => (rgba[index] & 0xff00ff00) | ((rgba[index] & 0xff) << 16) | ((rgba[index] >>> 16) & 0xff)")
+@JsFun("(rgba, index) => rgba.argbAt(index)")
 private external fun argb(rgba: JsAny, index: Int): Int
 
 private external interface RgbaView : JsAny {

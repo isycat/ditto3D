@@ -15,15 +15,39 @@ const ready = (async () => {
 let scene, skeleton = 0;
 const rigs = new Map();
 
-function snapshot(k, id) {
-    return withAllocation(k, 80, ptr => {
+// Only send deltas against a snapshot actually accepted by this viewport. A discarded
+// async reply, a new surface or a topology change must re-establish both buffers.
+const surfaces = new Map();
+let nextVersion = 0;
+const maxRanges = 512;
+function snapshot(k, id, accepted = 0) {
+    return withAllocation(k, 80 + maxRanges * 8, ptr => {
         if (!k.dm_mesh_sync_surface_render_view(scene, id, ptr)) throw Error("Invalid mesh");
+        const ranges = k.dm_mesh_surface_consume_dirty_ranges(scene, id, ptr + 80, maxRanges);
         const memory = k.memory.buffer;
         const view = new DataView(memory, ptr, 80);
+        const previous = surfaces.get(id);
+        const version = ++nextVersion;
+        const topology = view.getBigUint64(64, true);
+        const vertices = view.getUint32(12, true);
+        const triangles = view.getUint32(16, true);
+        surfaces.set(id, {version, topology, vertices, triangles});
+        if (ranges >= 0 && previous?.version === accepted && previous.topology === topology &&
+            previous.vertices === vertices && previous.triangles === triangles) {
+            const spans = new Uint32Array(memory, ptr + 80, ranges * 2);
+            const source = view.getUint32(0, true);
+            const patches = [];
+            for (let i = 0; i < spans.length; i += 2) {
+                const offset = spans[i] * 48;
+                const bytes = new Uint8Array(memory, source + offset, spans[i + 1] * 48).slice();
+                patches.push({offset, bytes});
+            }
+            return {id, version, patches};
+        }
         const copy = (offset, size) => new Uint8Array(memory, view.getUint32(offset, true), size).slice()
         .buffer;
         return {
-            id,
+            id, version,
             vertices: copy(0, view.getUint32(12, true) * 48),
             indices: copy(4, view.getUint32(16, true) * 12)
         };
@@ -202,9 +226,9 @@ function execute(k, op, bytes) {
             return id.toString();
         }
         case "surfaceSnapshot":
-            return { ...snapshot(k, BigInt(bytes)), points: new ArrayBuffer(0), seams: new ArrayBuffer(0) };
+            return { ...snapshot(k, BigInt(bytes.id ?? bytes), bytes.version), points: new ArrayBuffer(0), seams: new ArrayBuffer(0) };
         case "editSnapshot":
-            return { ...snapshot(k, bytes.id), ...overlays(k, bytes.id, bytes.op) };
+            return { ...snapshot(k, bytes.id, bytes.version), ...overlays(k, bytes.id, bytes.op) };
         case "snapshot":
             return { ...snapshot(k, bytes), ...overlays(k, bytes) };
         case "summary":
@@ -238,6 +262,7 @@ function execute(k, op, bytes) {
         case "meshOperation":
             return meshOperation(k, bytes);
         case "remove":
+            surfaces.delete(bytes);
             releasePaintStack(k, bytes);
             return k.dm_scene_remove_mesh(scene, bytes);
         case "paintCommand":
@@ -456,6 +481,7 @@ const handleRequest = async ({
         const k = await ready;
         const mesh = op === "fitConstruction" ? await fitConstruction(k, bytes) : execute(k, op, bytes);
         const buffers = mesh?.pairs && mesh?.flags ? [mesh.pairs.buffer, mesh.flags.buffer] : mesh?.maps ? mesh.maps.filter(Boolean).map(map => map.buffer) : mesh instanceof Uint8Array ? [mesh.buffer] :
+            mesh?.patches ? [...mesh.patches.map(p => p.bytes.buffer), mesh.points, mesh.seams] :
             mesh?.vertices ? [mesh.vertices, mesh.indices, mesh.points, mesh.seams] : [];
         self.postMessage({
             request,

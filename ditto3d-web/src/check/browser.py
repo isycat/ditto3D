@@ -141,6 +141,11 @@ def check(page, url, work, mask_only=False, modifiers_only=False, nodes_only=Fal
     if openpbr_only:
         until(lambda: page.evaluate("document.readyState === 'complete'"), "Page did not load")
         check_openpbr_webgpu(page)
+        script = Path(__file__).with_name("streaming.mjs").read_text(encoding="utf-8")
+        reply = page.call("Runtime.evaluate", expression=script, awaitPromise=True, returnByValue=True)
+        if "exceptionDetails" in reply:
+            raise RuntimeError(reply["exceptionDetails"])
+        print("WebGPU sparse uploads", reply["result"]["value"])
         return
     until(lambda: page.evaluate("[...document.querySelectorAll('*')].some(e=>e.shadowRoot?.querySelector('canvas'))"),
           "Compose did not start")

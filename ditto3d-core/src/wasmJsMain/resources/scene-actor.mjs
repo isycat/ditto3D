@@ -1,4 +1,5 @@
 import { RequestWorker } from "./request-worker.mjs";
+import { applyPaintUpdate } from "./paint-snapshot.mjs";
 export class WorkerScene extends RequestWorker {
     constructor() { super(new URL("./scene-worker.mjs", import.meta.url)); }
     ingestCad(bodyId, positions, normals, indices, faces) {
@@ -26,14 +27,26 @@ export class WorkerScene extends RequestWorker {
     fitConstruction(id, context, kind) { return this.command("fitConstruction", {id: BigInt(id), context, kind}); }
     uvOverlay(id) { return this.command("uvOverlay", BigInt(id)); }
     meshOperation(op, id, parameters) { return this.command("meshOperation", { op, id: BigInt(id), parameters }); }
-    remove(id) { return this.command("remove", BigInt(id)); }
+    remove(id) {
+        this.paintMaps.delete(id);
+        return this.command("remove", BigInt(id));
+    }
     raycast(ray) {
         return this.command("raycast", ray);
     }
     readSceneFile(extension, contents) {
         return this.command("readSceneFile", {extension, contents}, [contents.buffer]);
     }
+    paintMaps = new Map();
     paintCommand(id, command, args, maps) {
+        if (command === "release") this.paintMaps.delete(id);
+        if (command === "snapshotRgba") {
+            return this.command("paintCommand", {mesh: BigInt(id), command: "streamRgba"}).then(update => {
+                update.maps = applyPaintUpdate(this.paintMaps.get(id), update);
+                this.paintMaps.set(id, update.maps);
+                return update;
+            });
+        }
         return this.command("paintCommand", {mesh: BigInt(id), command, args, maps}, maps?.filter(Boolean).map(array => array.buffer) ?? []);
     }
     setVertexColors(id, rgba) {

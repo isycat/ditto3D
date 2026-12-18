@@ -5,6 +5,19 @@ import {
 import {
     gpuBloom
 } from "./bloom-gpu.mjs";
+export function writeVertices(queue, buffer, patches) {
+    for (const {offset, bytes} of patches) queue.writeBuffer(buffer, offset, bytes);
+}
+
+export function writeRects(queue, texture, bytes, rects) {
+    let offset = 0;
+    for (const {x, y, width, height} of rects) {
+        queue.writeTexture({texture, origin: [x, y]}, bytes.subarray(offset, offset + width * height * 4),
+            {bytesPerRow: width * 4}, [width, height]);
+        offset += width * height * 4;
+    }
+}
+
 export async function createGpu(canvas) {
     const adapter = await navigator.gpu?.requestAdapter();
     if (!adapter) return null;
@@ -235,7 +248,10 @@ export async function createGpu(canvas) {
             }
             return batch;
         },
-        texture(batch, slot, width, height, rgba) {
+        updateVertices(batch, patches) {
+            writeVertices(device.queue, batch.vertices, patches);
+        },
+        texture(batch, slot, width, height, rgba, rects) {
             if (slot < 0 || slot >= MAP_SLOTS) return;
             if (!batch.maps) {
                 batch.maps = Array.from({length: MAP_SLOTS}, (_, i) => fallbackTexture(i));
@@ -249,9 +265,11 @@ export async function createGpu(canvas) {
             }
             const existing = batch.maps[slot];
             if (materialTextures.has(existing) && existing.width === width && existing.height === height) {
-                device.queue.writeTexture({texture: existing}, rgba, {bytesPerRow: width * 4}, [width, height]);
+                if (rects) writeRects(device.queue, existing, rgba, rects);
+                else device.queue.writeTexture({texture: existing}, rgba, {bytesPerRow: width * 4}, [width, height]);
                 return;
             }
+            if (rects) throw Error("Missing texture for partial update");
             const texture = device.createTexture({
                 size: [width, height],
                 format: "rgba8unorm",

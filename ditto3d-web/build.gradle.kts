@@ -75,7 +75,14 @@ val sceneWorkerTest = tasks.register<Exec>("sceneWorkerTest") {
     executable(workerD8.get())
     args(script, "--", binary.get().asFile)
 }
-tasks.named("wasmJsD8Test") { dependsOn(sceneWorkerTest) }
+val streamingTest = tasks.register<Exec>("streamingTest") {
+    dependsOn(kernel, "kotlinWasmD8Setup")
+    val script = project(":ditto3d-core").file("src/wasmJsTest/scripts/streaming.mjs")
+    val binary = kernelTarget.map { it.file("wasm32-unknown-unknown/release/dittomesh_wasm.wasm") }
+    executable(workerD8.get())
+    args(script, "--", binary.get().asFile)
+}
+tasks.named("wasmJsD8Test") { dependsOn(sceneWorkerTest, streamingTest) }
 
 fun registerSite(siteName: String, variant: String) = tasks.register<Sync>(siteName) {
     group = "build"

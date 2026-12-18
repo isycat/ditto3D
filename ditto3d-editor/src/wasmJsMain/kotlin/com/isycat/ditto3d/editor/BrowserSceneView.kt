@@ -77,7 +77,8 @@ internal class BrowserSceneView(private val doc: SceneEditorDocument, private va
         if (closed || id !in uploaded) return
         val state = doc.state
         val overlay = state.showSelection()
-        val snapshot = if (overlay) actor.editSnapshot(id, state.editContext) else actor.surfaceSnapshot(id)
+        val version = surface.meshVersion(id)
+        val snapshot = if (overlay) actor.editSnapshot(id, state.editContext, version) else actor.surfaceSnapshot(id, version)
         if (!closed && revision == requested) {
             surface.add(snapshot)
             surface.select(doc.state.activeObjectId)
@@ -123,10 +124,11 @@ internal class BrowserSceneView(private val doc: SceneEditorDocument, private va
             val obj = objects[id]?.takeIf { it.isMesh } ?: continue
             val edit = overlay && id in selected && state.isEffectivelyVisible(id)
             if (uploaded[id] !== obj || id == state.activeObjectId || edit) {
+                val version = surface.meshVersion(id)
                 val snapshot = if (edit) {
-                    actor.editSnapshot(id, state.editContext).also { selections.add(it.selection) }
+                    actor.editSnapshot(id, state.editContext, version).also { selections.add(it.selection) }
                 } else {
-                    actor.surfaceSnapshot(id)
+                    actor.surfaceSnapshot(id, version)
                 }
                 if (closed || revision != requested) return
                 surface.add(snapshot)

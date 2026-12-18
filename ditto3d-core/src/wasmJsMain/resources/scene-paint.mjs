@@ -10,6 +10,7 @@ export function paintStackPointer(mesh) {
 export function releasePaintStack(kernel, mesh) {
     const stack = stacks.get(mesh);
     if (!stack) return;
+    freeScratch(kernel, stack);
     kernel.dm_mat_stack_destroy(stack.ptr);
     stacks.delete(mesh);
 }
@@ -60,6 +61,69 @@ function readTextures(kernel, stack, rgba) {
             return rgba ? swapRedBlue(pixels) : pixels.slice();
         });
     });
+}
+
+// dm_wasm_alloc zeroes memory. Reuse the strided output planes across dabs so
+// even a one-tile edit never clears or copies a whole atlas.
+const maxRects = 256;
+function freeScratch(kernel, stack) {
+    if (stack.scratch) kernel.dm_wasm_free(stack.scratch, stack.capacity);
+    stack.scratch = 0;
+}
+
+function streamTextures(kernel, stack) {
+    const {width, height, ptr} = stack;
+    const pixels = width * height;
+    const stride = pixels * 4;
+    const slots = stack.hasCustomChannels ? 5 : 4;
+    const capacity = slots * stride + maxRects * 16 + 4;
+    if (stack.capacity !== capacity) freeScratch(kernel, stack);
+    if (!stack.scratch) {
+        stack.scratch = kernel.dm_wasm_alloc(capacity);
+        if (!stack.scratch) throw Error("Paint packing allocation failed");
+        stack.capacity = capacity;
+        stack.full = true;
+    }
+    const base = stack.scratch;
+    const out = base + slots * stride;
+    const channels = out + maxRects * 16;
+    const count = kernel.dm_mat_stack_pack_dirty_pbr_tiles_argb_flipped(
+        ptr, base, base + stride, base + 2 * stride, base + 3 * stride,
+        pixels, stack.full ? 1 : 0, out, maxRects, channels);
+    if (!count && stack.full) throw Error("Initial paint packing failed");
+    if (count && slots === 5) {
+        stack.lobes = !!kernel.dm_mat_stack_pack_openpbr_lobes_argb_flipped(
+            ptr, base + 4 * stride, base, pixels, out, count);
+    }
+    const memory = kernel.memory.buffer;
+    const mask = new Uint32Array(memory, channels, 1)[0];
+    const bounds = new Uint32Array(memory, out, count * 4);
+    const rects = [];
+    let length = 0;
+    for (let i = 0; i < bounds.length; i += 4) {
+        const rect = {x: bounds[i], y: bounds[i + 1], width: bounds[i + 2], height: bounds[i + 3]};
+        rects.push(rect);
+        length += rect.width * rect.height;
+    }
+    const maps = Array.from({length: stack.lobes ? 5 : 4}, (_, slot) => {
+        if (!count || (slot !== 4 && !(mask & (1 << slot)))) return null;
+        const source = new Int32Array(memory, base + slot * stride, pixels);
+        const data = new Int32Array(length);
+        let cursor = 0;
+        for (const rect of rects) {
+            for (let y = rect.y; y < rect.y + rect.height; y++) {
+                let index = y * width + rect.x;
+                const end = index + rect.width;
+                while (index < end) {
+                    const c = source[index++];
+                    data[cursor++] = (c & 0xff00ff00) | ((c & 255) << 16) | ((c >>> 16) & 255);
+                }
+            }
+        }
+        return data;
+    });
+    stack.full = false;
+    return {maps, rects, width, height, columns: stack.columns, rows: stack.rows, layers: layerInfo(kernel, ptr)};
 }
 
 function withMaterialMaps(kernel, size, defaults, maps, action) {
@@ -208,6 +272,7 @@ export function paintCommand(kernel, scene, {mesh, command, args, maps}) {
         case "reproject": {
             const [size, columns, rows] = args;
             const count = kernel.dm_mat_stack_reproject_strokes(ptr, scene, mesh, size, size, columns, rows);
+            freeScratch(kernel, stack);
             Object.assign(stack, {baked: false, columns, rows, width: size * columns, height: size * rows});
             return count;
         }
@@ -287,7 +352,9 @@ export function paintCommand(kernel, scene, {mesh, command, args, maps}) {
             kernel.dm_mat_stack_sync_uv_gutter(ptr, scene, mesh);
             return !!kernel.dm_mat_stack_bake_vertex_colors(ptr, scene, mesh, args[0]);
         case "layers": return layerInfo(kernel, ptr);
+        case "streamRgba": return streamTextures(kernel, stack);
         case "snapshot": case "snapshotRgba":
+            stack.full = true;
             return {layers: layerInfo(kernel, ptr), maps: readTextures(kernel, stack, command === "snapshotRgba"), width: stack.width, height: stack.height, columns: stack.columns, rows: stack.rows};
         default: throw Error("Unknown paint operation");
     }
