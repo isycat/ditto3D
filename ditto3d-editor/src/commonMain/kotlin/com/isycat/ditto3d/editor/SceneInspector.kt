@@ -155,6 +155,7 @@ internal fun MeshEditInspectorSections(doc: SceneEditorDocument) {
         if (colors.text.alpha < 0f) Spacer(Modifier.height(0.dp))
     }
     if (active.isMesh) {
+        if (doc is Ditto3dDocument) ObjectModelingToolsSection(doc, active.id)
         ObjectModifiersSection(doc, active.id)
         if (doc is Ditto3dDocument) ObjectRetopoSection(doc, active.id)
         ObjectShapeKeysSection(doc, active.id)

@@ -66,6 +66,9 @@ internal fun handleDitto3dKeyEvent(doc: Ditto3dDocument, ev: KeyEvent): Boolean 
     val alt = ev.isAltPressed
     return when {
         ev.key == Key.Escape -> handleEscapeStack(doc)
+        (ev.key == Key.Enter || ev.key == Key.NumPadEnter) && doc.modelingSession.isActive -> true.also {
+            Ditto3dModelingTool.commitActive(doc)
+        }
         ctrl && alt -> handleCtrlAltShortcut(doc, ev.key)
         !ctrl && !alt && handleNumericTransformKey(doc, ev.key) -> true
         ctrl -> handleCtrlShortcut(doc, ev.key, shift)
@@ -104,7 +107,7 @@ private fun handleCtrlMeshShortcut(doc: Ditto3dDocument, key: Key): Boolean {
     return when (key) {
         Key.X -> true.also { doc.actions.dissolveActive() }
         Key.B -> true.also { doc.actions.bevelActive() }
-        Key.R -> true.also { Ditto3dRound2Actions.runEditOp(doc, "loop-cut") }
+        Key.R -> true.also { Ditto3dModelingTool.activate(doc, InteractiveModelingTool.LoopCut) }
         Key.T -> true.also { Ditto3dBlenderDispatcher.runTopologyAction(doc, "triangulate") }
         Key.Two -> true.also { doc.actions.subdivideActive() }
         else -> false
@@ -139,6 +142,7 @@ private fun handleAltShortcut(doc: Ditto3dDocument, key: Key): Boolean = when (k
 }
 
 private fun handleShiftShortcut(doc: Ditto3dDocument, key: Key): Boolean = when (key) {
+    Key.Tab -> true.also { Ditto3dModelingTool.toggleSnap(doc) }
     Key.Z -> true.also { doc.view.toggleWireframeOverlay() }
     Key.N -> (doc.state.macroMode == MacroMode.Model && doc.state.toolMode == ModelToolMode.MeshEdit).also {
         if (it) Ditto3dBlenderDispatcher.runNormalAction(doc, "outside")
@@ -260,9 +264,11 @@ private fun handleModelPlainShortcut(doc: Ditto3dDocument, key: Key): Boolean {
 private fun meshEditPlainAction(doc: Ditto3dDocument, key: Key): (() -> Unit)? = when (key) {
     Key.Spacebar -> ({ cycleMeshGizmo(doc) })
     Key.Q -> ({ doc.view.setGizmoMode(GizmoMode.Select) })
-    Key.W, Key.G -> ({ doc.view.setGizmoMode(GizmoMode.Move) })
+    Key.W -> ({ doc.view.setGizmoMode(GizmoMode.Move) })
+    Key.G -> ({ handleMoveOrSlideKey(doc) })
     Key.R -> ({ doc.view.setGizmoMode(GizmoMode.Rotate) })
     Key.S -> ({ doc.view.setGizmoMode(GizmoMode.Scale) })
+    Key.K -> ({ Ditto3dModelingTool.activate(doc, InteractiveModelingTool.Knife) })
     Key.E -> doc.actions::extrudeActive
     Key.I -> doc.actions::insetActive
     Key.One -> ({ doc.view.setEditContext(EditContext.Object) })
@@ -279,6 +285,15 @@ private fun meshEditPlainAction(doc: Ditto3dDocument, key: Key): (() -> Unit)? =
 private fun cycleMeshGizmo(doc: Ditto3dDocument) {
     val cycle = listOf(GizmoMode.Select, GizmoMode.Move, GizmoMode.Rotate, GizmoMode.Scale)
     doc.view.setGizmoMode(cycle[(cycle.indexOf(doc.state.gizmoMode) + 1) % cycle.size])
+}
+
+private fun handleMoveOrSlideKey(doc: Ditto3dDocument) {
+    val inSubEdit = doc.state.editContext in setOf(EditContext.Vertex, EditContext.Edge, EditContext.Face)
+    if (doc.state.gizmoMode == GizmoMode.Move && inSubEdit) {
+        Ditto3dModelingTool.activate(doc, InteractiveModelingTool.Slide)
+    } else {
+        doc.view.setGizmoMode(GizmoMode.Move)
+    }
 }
 
 private fun toggleProportionalEdit(doc: Ditto3dDocument) {
@@ -359,6 +374,7 @@ private fun handleEscapeStack(doc: Ditto3dDocument): Boolean {
     val inSubEdit = doc.state.editContext in setOf(EditContext.Vertex, EditContext.Edge, EditContext.Face)
     return when {
         doc.interaction.cancelActiveDrag() -> true
+        doc.modelingSession.isActive -> true.also { Ditto3dModelingTool.close(doc) }
         doc.activeActionTool != null -> true.also { doc.cancelActionTool() }
         doc.measureSession.active -> true.also { Ditto3dMeasureTool.close(doc) }
         hasNumeric -> true.also {

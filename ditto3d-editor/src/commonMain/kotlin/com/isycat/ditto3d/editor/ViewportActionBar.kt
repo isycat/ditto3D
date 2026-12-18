@@ -30,6 +30,7 @@ import com.isycat.ditto3d.core.GizmoMode
 import com.isycat.ditto3d.core.ModelToolMode
 import com.isycat.ditto3d.core.PaintToolKind
 import com.isycat.ditto3d.core.SelectToolKind
+import com.isycat.ditto3d.core.SnapTargetKind
 import com.isycat.ditto3d.i18n.Ditto3dStrings
 import com.isycat.ditto3d.viewport.ActionBarPopupMenu
 import com.isycat.ditto3d.viewport.holdOrSecondaryOpens
@@ -241,6 +242,21 @@ private fun MeshEditActionButtons(doc: Ditto3dDocument) {
         Ditto3dStrings.toolMeasureFeature(),
         selected = doc.measureSession.active,
     ) { Ditto3dMeasureTool.toggle(doc) }
+    val snap = doc.state.snapSettings
+    HoldMenuBarButton(
+        icon = Ditto3dActionIcons.snapMagnet,
+        tooltip = "${Ditto3dStrings.snapToggleLabel()} (${snapTargetLabel(snap.target)}, Shift+Tab)",
+        selected = snap.enabled,
+        onClick = { Ditto3dModelingTool.toggleSnap(doc) },
+        items = {
+            SnapTargetKind.entries.map { target ->
+                MenuItem(
+                    label = snapTargetLabel(target),
+                    checked = snap.enabled && snap.target == target,
+                ) { Ditto3dModelingTool.setSnapTarget(doc, target) }
+            }
+        },
+    )
     AccessibilityBasicActionBarButtons(doc = doc, hasSelection = hasSelection, inSubEdit = inSubEdit)
 }
 

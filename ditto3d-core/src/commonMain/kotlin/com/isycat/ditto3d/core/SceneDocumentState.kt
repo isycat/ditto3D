@@ -18,6 +18,7 @@ data class SceneDocumentState(
     val selectTool: SelectToolKind = SelectToolKind.Box,
     val sceneSymmetry: SymmetrySettings = SymmetrySettings(),
     val proportionalEdit: ProportionalEditState = ProportionalEditState(),
+    val snapSettings: SnapSettings = SnapSettings(),
     val activeTool: ActiveToolState = ActiveToolState(),
     val camera: OrbitCamera = OrbitCamera(),
     val viewportPrefs: ViewportPreferencesState = ViewportPreferencesState(),

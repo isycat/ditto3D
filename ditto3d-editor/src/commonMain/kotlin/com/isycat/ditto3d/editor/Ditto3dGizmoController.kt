@@ -4,6 +4,7 @@ import androidx.compose.ui.geometry.Offset
 import com.isycat.ditto3d.core.EditContext
 import com.isycat.ditto3d.core.GizmoMode
 import com.isycat.ditto3d.core.Ray3
+import com.isycat.ditto3d.core.SnapTargetKind
 import com.isycat.ditto3d.core.Vec3
 import com.isycat.ditto3d.core.facing
 import com.isycat.ditto3d.i18n.Ditto3dStrings
@@ -150,9 +151,10 @@ internal class Ditto3dGizmoController(private val doc: Ditto3dDocument) {
     }
 
     private suspend fun applyStep(step: PendingGizmoStep) {
+        val mat = resolveSnappedMoveMatrix(doc, dragMode, part, pivot, step)
         val prop = doc.state.proportionalEdit
         val move = if (step.useProp) {
-            val delta = Vec3(step.mat[TX_INDEX], step.mat[TY_INDEX], step.mat[TZ_INDEX])
+            val delta = Vec3(mat[TX_INDEX], mat[TY_INDEX], mat[TZ_INDEX])
             val increment = delta - lastAppliedDelta
             lastAppliedDelta = delta
             ProportionalMoveSpec(
@@ -166,7 +168,7 @@ internal class Ditto3dGizmoController(private val doc: Ditto3dDocument) {
         } else {
             null
         }
-        doc.input.drag(step.id, step.mat, move, step.inSubEdit)
+        doc.input.drag(step.id, mat, move, step.inSubEdit)
     }
 
     fun finishDrag(commit: Boolean, cancelled: Boolean = false) {
@@ -246,18 +248,22 @@ internal class Ditto3dGizmoController(private val doc: Ditto3dDocument) {
     }
 
     private fun computeMove(ray: Ray3, snapLarge: Boolean, fine: Boolean): Pair<FloatArray, String> {
+        val snap = doc.state.snapSettings
+        val gridSnap = snap.enabled && snap.target == SnapTargetKind.Grid
+        val largeStep = if (gridSnap) snap.gridStep else MOVE_SNAP_LARGE
+        val useLarge = snapLarge || gridSnap
         val axisDir = ViewportHandles.axisDirection(part)
         val delta = if (axisDir != null) {
             val nowParam = ViewportHandles.closestParamOnAxis(ray.origin, ray.direction, pivot, axisDir) ?: startParam
-            axisDir * snapStep(nowParam - startParam, MOVE_SNAP_LARGE, MOVE_SNAP_FINE, snapLarge, fine)
+            axisDir * snapStep(nowParam - startParam, largeStep, MOVE_SNAP_FINE, useLarge, fine)
         } else {
             val planeNorm = ViewportHandles.planeNormal(part, doc.camera.facing())
             val hit = ViewportHandles.intersectPlane(ray.origin, ray.direction, pivot, planeNorm) ?: startPlaneHit
             val raw = hit - startPlaneHit
             Vec3(
-                snapStep(raw.x, MOVE_SNAP_LARGE, MOVE_SNAP_FINE, snapLarge, fine),
-                snapStep(raw.y, MOVE_SNAP_LARGE, MOVE_SNAP_FINE, snapLarge, fine),
-                snapStep(raw.z, MOVE_SNAP_LARGE, MOVE_SNAP_FINE, snapLarge, fine),
+                snapStep(raw.x, largeStep, MOVE_SNAP_FINE, useLarge, fine),
+                snapStep(raw.y, largeStep, MOVE_SNAP_FINE, useLarge, fine),
+                snapStep(raw.z, largeStep, MOVE_SNAP_FINE, useLarge, fine),
             )
         }
         val label = if (axisDir != null) {
@@ -367,6 +373,23 @@ private fun formatSignedDelta(v: Float): String = (if (v >= 0f) "+" else "") + f
 private const val TX_INDEX = 12
 private const val TY_INDEX = 13
 private const val TZ_INDEX = 14
+
+private suspend fun resolveSnappedMoveMatrix(
+    doc: Ditto3dDocument,
+    dragMode: GizmoMode,
+    part: GizmoPartId,
+    pivot: Vec3,
+    step: PendingGizmoStep,
+): FloatArray {
+    val snap = doc.state.snapSettings
+    if (dragMode != GizmoMode.Move || !snap.enabled || snap.target == SnapTargetKind.Grid) return step.mat
+    val rawDelta = Vec3(step.mat[TX_INDEX], step.mat[TY_INDEX], step.mat[TZ_INDEX])
+    val hit = doc.primitives.modeling.snapQuery(step.id, pivot + rawDelta, snap.target, snap.maxDistance) ?: return step.mat
+    val axisDir = ViewportHandles.axisDirection(part)
+    val snappedDelta = if (axisDir != null) axisDir * (hit.position - pivot).dot(axisDir) else hit.position - pivot
+    doc.liveGizmoOrigin = pivot + snappedDelta
+    return translationMat4(snappedDelta.x, snappedDelta.y, snappedDelta.z)
+}
 
 internal fun GizmoMode.toolLabel(): String = when (this) {
     GizmoMode.Select -> Ditto3dStrings.toolSelect()

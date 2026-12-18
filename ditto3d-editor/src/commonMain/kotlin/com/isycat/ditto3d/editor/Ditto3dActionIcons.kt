@@ -155,4 +155,11 @@ object Ditto3dActionIcons {
         "M9.2,6.0 L3.8,18.0 L9.2,18.0 Z",
         "M14.8,6.0 L20.2,18.0 L14.8,18.0 Z",
     )
+
+    // Horseshoe magnet for Grid / Vertex / Edge / Face geometry snapping.
+    val snapMagnet: ImageVector = Icons.line(
+        "M6.5,4.5 L6.5,12.5 C6.5,16.2 9.0,19.0 12.0,19.0 C15.0,19.0 17.5,16.2 17.5,12.5 L17.5,4.5",
+        "M4.8,8.5 L8.2,8.5",
+        "M15.8,8.5 L19.2,8.5",
+    )
 }

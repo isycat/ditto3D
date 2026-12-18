@@ -126,8 +126,21 @@ internal object Ditto3dBlenderMenus {
                 MenuItem(Labels.meshUnSubdivide(), enabled = en) { Ditto3dBlenderDispatcher.runTopologyAction(doc, "unsubdivide") },
                 MenuItem(Labels.meshBevelEdges(), shortcut = "Ctrl+B", enabled = sub) { doc.actions.bevelActive() },
                 MenuItem(Labels.meshSmoothBevelSegments(), enabled = sub) { Ditto3dRound2Actions.runEditOp(doc, "bevel-smooth") },
-                MenuItem(Labels.meshLoopCut(), shortcut = "Ctrl+R", enabled = sub) { Ditto3dRound2Actions.runEditOp(doc, "loop-cut") },
-                MenuItem(Labels.meshEdgeSlide(), enabled = sub) { Ditto3dRound2Actions.runEditOp(doc, "edge-slide") },
+                MenuItem(Labels.meshLoopCut(), shortcut = "Ctrl+R", enabled = en) {
+                    Ditto3dModelingTool.activate(doc, InteractiveModelingTool.LoopCut)
+                },
+                MenuItem(Labels.meshEdgeSlide(), shortcut = "GG", enabled = sub) {
+                    Ditto3dModelingTool.activate(doc, InteractiveModelingTool.Slide)
+                },
+                MenuItem(Labels.modelingToolKnife(), shortcut = "K", enabled = en) {
+                    Ditto3dModelingTool.activate(doc, InteractiveModelingTool.Knife)
+                },
+                MenuItem(Labels.modelingToolBisect(), enabled = en) {
+                    Ditto3dModelingTool.activate(doc, InteractiveModelingTool.Bisect)
+                },
+                MenuItem(Labels.modelingToolBridge(), enabled = en) {
+                    Ditto3dModelingTool.runBridgeLoops(doc)
+                },
                 MenuItem(Labels.meshOffsetEdgeLoop(), enabled = sub) { Ditto3dRound2Actions.runEditOp(doc, "offset-loop") },
                 MenuItem(Labels.meshEdgeSplit(), enabled = sub) { Ditto3dBlenderDispatcher.runTopologyAction(doc, "edge-split") },
                 MenuItem(Labels.meshDissolveEdges(), shortcut = "Ctrl+X", enabled = sub) { doc.actions.dissolveActive() },
@@ -154,7 +167,7 @@ internal object Ditto3dBlenderMenus {
                 MenuItem(Labels.meshMakeFace(), shortcut = "F", enabled = sub) {
                     Ditto3dBlenderDispatcher.runTopologyAction(doc, "make-face")
                 },
-                MenuItem(Labels.meshGridFill(), enabled = sub) { Ditto3dBlenderDispatcher.runTopologyAction(doc, "grid-fill") },
+                MenuItem(Labels.meshGridFill(), enabled = en) { Ditto3dModelingTool.runGridFill(doc) },
                 MenuItem.SEPARATOR,
                 MenuItem(Labels.meshTriangulateFaces(), shortcut = "Ctrl+T", enabled = en) {
                     Ditto3dBlenderDispatcher.runTopologyAction(doc, "triangulate")

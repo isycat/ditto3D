@@ -21,6 +21,7 @@ interface ScenePrimitives :
     val shapeKeys: SceneShapeKeyOperations get() = NoOpShapeKeyOperations
     val filters: SceneSculptFilterOperations get() = NoOpSculptFilterOperations
     val retopo: SceneRetopoOperations get() = NoOpRetopoOperations
+    val modeling: SceneModelingOperations get() = NoOpModelingOperations
     suspend fun ingestCadTessellation(
         bodyId: Long,
         positions: FloatArray,

@@ -382,6 +382,74 @@ function execute(k, op, bytes) {
                     Number(bytes[2]), Number(bytes[3]), Number(bytes[4]) >>> 0, Number(bytes[5]) ? 1 : 0,
                 )
                 : 0;
+        case "modelingLoopCutMulti":
+            if (typeof k.dm_edit_loop_cut_multi !== "function") return 0;
+            return withAllocation(k, 16, ptr => {
+                k.dm_edit_loop_cut_multi(ptr, scene, BigInt(bytes[0]), Number(bytes[1]) >>> 0, Number(bytes[2]) >>> 0, Number(bytes[3]));
+                return new DataView(k.memory.buffer).getUint32(ptr + 8, true);
+            });
+        case "modelingEdgeSlide":
+            return typeof k.dm_edit_edge_slide === "function"
+                ? k.dm_edit_edge_slide(scene, BigInt(bytes[0]), Number(bytes[1]), Number(bytes[2]) ? 1 : 0, Number(bytes[3]) ? 1 : 0)
+                : 0;
+        case "modelingVertexSlide":
+            return typeof k.dm_edit_vertex_slide === "function"
+                ? k.dm_edit_vertex_slide(
+                    scene, BigInt(bytes[0]), Number(bytes[1]),
+                    Number(bytes[2]), Number(bytes[3]), Number(bytes[4]), Number(bytes[5]) ? 1 : 0,
+                )
+                : 0;
+        case "modelingKnifeCut":
+            if (typeof k.dm_edit_knife_cut_polyline !== "function") return 0;
+            {
+                const count = Number(bytes[1]) >>> 0;
+                if (count < 2) return 0;
+                return withAllocation(k, 16 + count * 12, ptr => {
+                    const ptsPtr = ptr + 16;
+                    const view = new DataView(k.memory.buffer);
+                    for (let i = 0; i < count * 3; i++) view.setFloat32(ptsPtr + i * 4, Number(bytes[5 + i]), true);
+                    k.dm_edit_knife_cut_polyline(
+                        ptr, scene, BigInt(bytes[0]), ptsPtr, count,
+                        Number(bytes[2]), Number(bytes[3]), Number(bytes[4]),
+                    );
+                    return new DataView(k.memory.buffer).getUint32(ptr + 8, true);
+                });
+            }
+        case "modelingBisectPlane":
+            if (typeof k.dm_edit_bisect_plane !== "function") return 0;
+            return withAllocation(k, 16, ptr => {
+                k.dm_edit_bisect_plane(
+                    ptr, scene, BigInt(bytes[0]),
+                    Number(bytes[1]), Number(bytes[2]), Number(bytes[3]),
+                    Number(bytes[4]), Number(bytes[5]), Number(bytes[6]),
+                    Number(bytes[7]) ? 1 : 0, Number(bytes[8]) ? 1 : 0, Number(bytes[9]) ? 1 : 0,
+                );
+                return new DataView(k.memory.buffer).getUint32(ptr + 8, true);
+            });
+        case "modelingBridgeLoops":
+            if (typeof k.dm_edit_bridge_selected_loops !== "function") return 0;
+            return withAllocation(k, 16, ptr => {
+                k.dm_edit_bridge_selected_loops(ptr, scene, BigInt(bytes[0]), Number(bytes[1]) >>> 0);
+                return new DataView(k.memory.buffer).getUint32(ptr + 8, true);
+            });
+        case "modelingGridFill":
+            if (typeof k.dm_edit_grid_fill !== "function") return 0;
+            return withAllocation(k, 16, ptr => {
+                k.dm_edit_grid_fill(ptr, scene, BigInt(bytes[0]), Number(bytes[1]) >>> 0, Number(bytes[2]) | 0);
+                return new DataView(k.memory.buffer).getUint32(ptr + 8, true);
+            });
+        case "modelingSnapQuery":
+            if (typeof k.dm_snap_query !== "function") return [];
+            return withAllocation(k, 24, ptr => {
+                const kind = k.dm_snap_query(
+                    scene, BigInt(bytes[0]),
+                    Number(bytes[1]), Number(bytes[2]), Number(bytes[3]),
+                    Number(bytes[4]) >>> 0, Number(bytes[5]), ptr,
+                );
+                if (!kind) return [];
+                const view = new DataView(k.memory.buffer);
+                return [String(kind), ...[0, 4, 8, 12, 16, 20].map(off => String(view.getFloat32(ptr + off, true)))];
+            });
         case "shapeKeysList": {
             const id = BigInt(bytes[0]), count = k.dm_shapekey_count(scene, id), out = [];
             if (count <= 0) return out;

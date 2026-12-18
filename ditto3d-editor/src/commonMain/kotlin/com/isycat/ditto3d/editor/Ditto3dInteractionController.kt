@@ -319,6 +319,9 @@ internal class Ditto3dInteractionController(internal val doc: Ditto3dDocument) {
     }
 
     private fun handleMeshEditClick(normX: Float, normY: Float, shift: Boolean, ctrl: Boolean) {
+        if (doc.modelingSession.isActive && Ditto3dModelingTool.handleViewportClick(doc, normX, normY)) {
+            return
+        }
         if (doc.retopoSession.active) {
             Ditto3dRetopoTool.handleViewportClick(doc, normX, normY, shift)
             return
