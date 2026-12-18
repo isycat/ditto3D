@@ -580,6 +580,51 @@ function execute(k, op, bytes) {
                     Number(bytes[8]), Number(bytes[9]), Number(bytes[10]),
                 )
                 : 0;
+        case "organicBezierCurve":
+            if (typeof k.dm_curve_bezier_mesh !== "function") return 0;
+            {
+                const count = Number(bytes[1]) >>> 0;
+                if (count < 2) return 0;
+                return withAllocation(k, count * 20, ptr => {
+                    const view = new DataView(k.memory.buffer);
+                    for (let i = 0; i < count * 5; i++) view.setFloat32(ptr + i * 4, Number(bytes[8 + i]), true);
+                    return Number(k.dm_curve_bezier_mesh(
+                        scene, BigInt(bytes[0]), ptr, count,
+                        Number(bytes[2]) ? 1 : 0, Number(bytes[3]) >>> 0,
+                        Number(bytes[4]), Number(bytes[5]) >>> 0,
+                        Number(bytes[6]) >>> 0, Number(bytes[7]) ? 1 : 0,
+                    ));
+                });
+            }
+        case "organicNurbsSurface":
+            if (typeof k.dm_nurbs_surface_mesh !== "function") return 0;
+            {
+                const nu = Number(bytes[1]) >>> 0;
+                const nv = Number(bytes[2]) >>> 0;
+                if (nu < 2 || nv < 2) return 0;
+                return withAllocation(k, nu * nv * 16, ptr => {
+                    const view = new DataView(k.memory.buffer);
+                    for (let i = 0; i < nu * nv * 4; i++) view.setFloat32(ptr + i * 4, Number(bytes[7 + i]), true);
+                    return Number(k.dm_nurbs_surface_mesh(
+                        scene, BigInt(bytes[0]), nu, nv,
+                        Number(bytes[3]) >>> 0, Number(bytes[4]) >>> 0,
+                        ptr, Number(bytes[5]) >>> 0, Number(bytes[6]) >>> 0,
+                    ));
+                });
+            }
+        case "organicMetaballField":
+            if (typeof k.dm_metaball_field_mesh !== "function") return 0;
+            {
+                const count = Number(bytes[1]) >>> 0;
+                if (count === 0) return 0;
+                return withAllocation(k, count * 40, ptr => {
+                    const view = new DataView(k.memory.buffer);
+                    for (let i = 0; i < count * 10; i++) view.setFloat32(ptr + i * 4, Number(bytes[4 + i]), true);
+                    return Number(k.dm_metaball_field_mesh(
+                        scene, BigInt(bytes[0]), ptr, count, Number(bytes[2]), Number(bytes[3]),
+                    ));
+                });
+            }
         case "shapeKeysList": {
             const id = BigInt(bytes[0]), count = k.dm_shapekey_count(scene, id), out = [];
             if (count <= 0) return out;

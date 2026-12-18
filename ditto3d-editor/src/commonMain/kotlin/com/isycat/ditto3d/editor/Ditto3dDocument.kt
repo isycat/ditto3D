@@ -59,11 +59,16 @@ class Ditto3dDocument(context: DocumentContext, initialFile: FilePath, isUntitle
     internal var retopoSession: RetopoSessionState by mutableStateOf(RetopoSessionState())
     internal var modelingSession: ModelingToolSession by mutableStateOf(ModelingToolSession())
     internal var sculptToolkitSession: SculptToolkitSession by mutableStateOf(SculptToolkitSession())
+    internal var organicObjectsById: Map<Long, OrganicObjectData> by mutableStateOf(emptyMap())
     override fun commands(): List<MenuItem> = listOf(
         MenuItem(
             label = Ditto3dStrings.actionMenuAdd(),
             icon = Icons.Plus,
             children = (addPrimitivesSubmenu(this).children.orEmpty()) + listOf(
+                MenuItem.SEPARATOR,
+                MenuItem(Ditto3dStrings.organicAddBezier(), icon = Icons.Spline) { Ditto3dOrganicBlocking.addBezierCurve(this) },
+                MenuItem(Ditto3dStrings.organicAddNurbs(), icon = Icons.Spline) { Ditto3dOrganicBlocking.addNurbsSurface(this) },
+                MenuItem(Ditto3dStrings.organicAddMetaball(), icon = Icons.Orbit) { Ditto3dOrganicBlocking.addMetaballCluster(this) },
                 MenuItem.SEPARATOR,
                 MenuItem(Ditto3dStrings.actionImportMeshFile(), icon = Icons.Directory) { importMeshFile() },
             ),

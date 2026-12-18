@@ -254,7 +254,18 @@ private suspend fun dispatchToolkitBrushDab(doc: Ditto3dDocument, meshId: Long, 
         )
         SculptToolkitTool.StencilStamp -> doc.primitives.sculptToolkit.applyStampDab(
             meshId,
-            SculptStampDabSpec.Textured(s.stencilPreset, s.stencilMapping, pos, nrm, dir, prefs.radius, prefs.strength, angleRad, s.stampScale, ctrl),
+            SculptStampDabSpec.Textured(
+                s.stencilPreset,
+                s.stencilMapping,
+                pos,
+                nrm,
+                dir,
+                prefs.radius,
+                prefs.strength,
+                angleRad,
+                s.stampScale,
+                ctrl,
+            ),
         )
         SculptToolkitTool.MultiPlaneScrape -> doc.primitives.sculptToolkit.applyBrushDab(
             meshId,
