@@ -55,6 +55,8 @@ import kotlinx.cinterop.get
 import kotlinx.cinterop.memScoped
 import kotlinx.cinterop.ptr
 import kotlinx.cinterop.usePinned
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlin.math.cos
 import kotlin.math.sin
@@ -62,6 +64,7 @@ import kotlin.math.sin
 internal actual class SceneRuntime actual constructor(private val doc: Ditto3dDocument) {
     internal val actor = NativeSceneActor()
     internal val viewport = NativeViewportBridge()
+    private var idleFlushJob: Job? = null
     internal val rigsByObjectId: MutableMap<Long, CPointer<DmSkeleton>> = LinkedHashMap()
     internal val rig: CPointer<DmSkeleton>?
         get() = Ditto3dHierarchyOps.activeSkeletonId(doc)?.let { rigsByObjectId[it] } ?: rigsByObjectId.values.firstOrNull()
@@ -101,20 +104,22 @@ internal actual class SceneRuntime actual constructor(private val doc: Ditto3dDo
         return overlay to UvCanvasRenderer.render(UV_PREVIEW_PX, overlay, backdrop)
     }
 
-    actual fun requestFastRender() = scheduleRender(computeSubSelection = false)
+    actual fun requestFastRender() = scheduleRender(computeSubSelection = false, asyncReadback = true)
 
-    actual fun requestRender() = scheduleRender(computeSubSelection = true)
+    actual fun requestRender() = scheduleRender(computeSubSelection = true, asyncReadback = false)
 
     internal fun renderImmediately(
         sc: CPointer<DmScene>,
         snap: SceneDocumentState,
         texturesOverride: Map<Long, List<PbrTextureSet>>? = null,
     ) {
+        idleFlushJob?.cancel()
         val req = buildRenderRequest(snap, isSubEdit(snap), texturesOverride)
-        viewport.render(sc, req)
+        viewport.render(sc, req, asyncReadback = false)
     }
 
-    private fun scheduleRender(computeSubSelection: Boolean) {
+    private fun scheduleRender(computeSubSelection: Boolean, asyncReadback: Boolean) {
+        idleFlushJob?.cancel()
         val ticket = actor.nextRevision()
         val snap = doc.state
         val inSubEdit = isSubEdit(snap)
@@ -122,12 +127,18 @@ internal actual class SceneRuntime actual constructor(private val doc: Ditto3dDo
         doc.context.scope.launch {
             val subInfo = actor.runLatest(ticket) { sc ->
                 val info = if (computeSubSelection && inSubEdit) collectSubSelection(sc, snap) else SubSelectionCounts() to null
-                viewport.render(sc, req)
+                viewport.render(sc, req, asyncReadback = asyncReadback)
                 info
             } ?: return@launch
             if (computeSubSelection) {
                 doc.subSelectionCounts = subInfo.first
                 doc.subSelectionCentroid = subInfo.second
+            }
+        }
+        if (asyncReadback) {
+            idleFlushJob = doc.context.scope.launch {
+                delay(IDLE_FLUSH_DELAY_MS)
+                actor.runOnKernel { viewport.flushPending() }
             }
         }
     }
@@ -285,6 +296,8 @@ internal actual class SceneRuntime actual constructor(private val doc: Ditto3dDo
     }
 
     actual fun close() {
+        idleFlushJob?.cancel()
+        idleFlushJob = null
         viewport.close()
         doc.paint.closeAll()
         for (skel in rigsByObjectId.values) dm_skeleton_destroy(skel)
@@ -298,6 +311,7 @@ internal actual class SceneRuntime actual constructor(private val doc: Ditto3dDo
         const val UV_PREVIEW_PX = 512
         const val VEC3_STRIDE = 3
         const val XRAY_OPACITY = 0.55f
+        const val IDLE_FLUSH_DELAY_MS = 18L
         const val HEAT_DIFFUSION_STEPS = 8u
         const val HALF = 0.5f
 

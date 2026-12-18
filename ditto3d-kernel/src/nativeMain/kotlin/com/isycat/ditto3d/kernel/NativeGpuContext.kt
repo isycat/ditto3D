@@ -8,12 +8,19 @@ import com.isycat.ditto3d.kernel.cinterop.DmGpuFrameDesc
 import com.isycat.ditto3d.kernel.cinterop.DmGpuMaterialSlot
 import com.isycat.ditto3d.kernel.cinterop.DmGpuMeshDraw
 import com.isycat.ditto3d.kernel.cinterop.DmGpuOverlayDesc
+import com.isycat.ditto3d.kernel.cinterop.DmGpuOverlayGenerations
+import com.isycat.ditto3d.kernel.cinterop.DmGpuViewportStats
 import com.isycat.ditto3d.kernel.cinterop.dm_gpu_backend_name
 import com.isycat.ditto3d.kernel.cinterop.dm_gpu_create
 import com.isycat.ditto3d.kernel.cinterop.dm_gpu_destroy
+import com.isycat.ditto3d.kernel.cinterop.dm_gpu_flush_readback
+import com.isycat.ditto3d.kernel.cinterop.dm_gpu_get_stats
 import com.isycat.ditto3d.kernel.cinterop.dm_gpu_remove_mesh
 import com.isycat.ditto3d.kernel.cinterop.dm_gpu_remove_texture
 import com.isycat.ditto3d.kernel.cinterop.dm_gpu_render_frame
+import com.isycat.ditto3d.kernel.cinterop.dm_gpu_render_frame_pipelined
+import com.isycat.ditto3d.kernel.cinterop.dm_gpu_reset_stats
+import com.isycat.ditto3d.kernel.cinterop.dm_gpu_set_overlay_generations
 import com.isycat.ditto3d.kernel.cinterop.dm_gpu_sync_mesh
 import com.isycat.ditto3d.kernel.cinterop.dm_gpu_upload_texture_bgra
 import com.isycat.ditto3d.kernel.cinterop.dm_gpu_upload_texture_rect_bgra
@@ -118,10 +125,21 @@ class NativeGpuContext private constructor(private var handle: CPointer<DmGpuCon
         draws: List<GpuMeshDrawSpec>,
         overlays: GpuOverlayVerts,
         target: NativePixelTarget,
+        pipelined: Boolean = false,
     ): Int {
         val h = handle ?: return -1
         if (target.capacityBytes <= 0) return -1
         return memScoped {
+            val gens = alloc<DmGpuOverlayGenerations>().apply {
+                val g = overlays.generations
+                depth_lines_gen = g.depthLines.toULong()
+                overlay_lines_gen = g.overlayLines.toULong()
+                depth_points_gen = g.depthPoints.toULong()
+                overlay_points_gen = g.overlayPoints.toULong()
+                sym_planes_gen = g.symPlanes.toULong()
+                depth_tris_gen = g.depthTris.toULong()
+            }
+            dm_gpu_set_overlay_generations(h, gens.ptr)
             val frameDesc = alloc<DmGpuFrameDesc>()
             fillFrameDesc(frameDesc, spec)
             val drawArr = allocateMeshDraws(draws)
@@ -129,20 +147,52 @@ class NativeGpuContext private constructor(private var handle: CPointer<DmGpuCon
             val pins = mutableListOf<Pinned<FloatArray>>()
             try {
                 fillOverlayDesc(ovDesc, overlays, pins)
-                dm_gpu_render_frame(
-                    h,
-                    scene,
-                    frameDesc.ptr,
-                    drawArr,
-                    draws.size.toUInt(),
-                    ovDesc.ptr,
-                    target.pointer.reinterpret<UByteVar>(),
-                    target.capacityBytes.toUInt(),
-                )
+                val dstPtr = target.pointer.reinterpret<UByteVar>()
+                val cap = target.capacityBytes.toUInt()
+                if (pipelined) {
+                    dm_gpu_render_frame_pipelined(h, scene, frameDesc.ptr, drawArr, draws.size.toUInt(), ovDesc.ptr, dstPtr, cap)
+                } else {
+                    dm_gpu_render_frame(h, scene, frameDesc.ptr, drawArr, draws.size.toUInt(), ovDesc.ptr, dstPtr, cap)
+                }
             } finally {
                 pins.forEach { it.unpin() }
             }
         }
+    }
+
+    /** Drains any in-flight pipelined staging slot straight into [target], returning bytes written. */
+    fun flushReadbackToTarget(target: NativePixelTarget): Int {
+        val h = handle ?: return 0
+        if (target.capacityBytes <= 0) return 0
+        return dm_gpu_flush_readback(h, target.pointer.reinterpret<UByteVar>(), target.capacityBytes.toUInt())
+    }
+
+    fun stats(): GpuViewportStats {
+        val h = handle ?: return GpuViewportStats()
+        return memScoped {
+            val raw = alloc<DmGpuViewportStats>()
+            if (dm_gpu_get_stats(h, raw.ptr) == 0) {
+                GpuViewportStats()
+            } else {
+                GpuViewportStats(
+                    framesSubmitted = raw.frames_submitted.toLong(),
+                    framesReadBack = raw.frames_read_back.toLong(),
+                    blockingWaitCount = raw.blocking_wait_count.toLong(),
+                    vboBytesUploaded = raw.vbo_bytes_uploaded.toLong(),
+                    vboPartialUploads = raw.vbo_partial_uploads.toLong(),
+                    vboFullUploads = raw.vbo_full_uploads.toLong(),
+                    iboUploads = raw.ibo_uploads.toLong(),
+                    overlayHashBytes = raw.overlay_hash_bytes.toLong(),
+                    overlayUploadBytes = raw.overlay_upload_bytes.toLong(),
+                    overlayUploadCount = raw.overlay_upload_count.toLong(),
+                    meshBgCreates = raw.mesh_bg_creates.toLong(),
+                )
+            }
+        }
+    }
+
+    fun resetStats() {
+        handle?.let { dm_gpu_reset_stats(it) }
     }
 
     private fun isValidUpload(texKey: Long, width: Int, height: Int, pixelCount: Int): Boolean =

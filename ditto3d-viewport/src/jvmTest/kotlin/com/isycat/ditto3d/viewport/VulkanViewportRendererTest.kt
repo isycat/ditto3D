@@ -172,4 +172,74 @@ class VulkanViewportRendererTest {
             }
         }
     }
+
+    @Test
+    fun vulkanOrbitAndPipelinedDragAvoidOverlayRebuildsHashingAndFullVboUploads() {
+        val bridge = DirectViewportBridge()
+        DittoScene.open().use { scene ->
+            val sphereId = scene.primitives.createIcosphere(1.0f, subdivisions = 4)
+            scene.setMode(sphereId, MeshMode.Edit)
+            for (v in 0 until 4) scene.edit.setSelected(sphereId, SelectionDomain.Vertex, v, true)
+            val srv = scene.surface.syncSurfaceRenderView(sphereId)
+            val ov = scene.views.syncEditOverlay(sphereId)
+            val rv = scene.views.syncRenderView(sphereId)
+            val t2f = scene.surface.triToFace(sphereId)
+            val mesh = RenderMeshInput(sphereId, srv, ov, rv, t2f.triToFace, t2f.count, selected = true)
+
+            val gpu = VulkanViewportRenderer(scene)
+            try {
+                fun makeReq(yaw: Float) = ViewportRenderRequest(
+                    width = 160,
+                    height = 120,
+                    camera = OrbitCamera(yawRad = yaw, pitchRad = 0.35f, distance = 3.2f),
+                    meshes = listOf(mesh),
+                    shading = ShadingMode.StudioPbr,
+                    showGrid = true,
+                    showWireframeOverlay = true,
+                    editContext = EditContext.Vertex,
+                    inSubEdit = true,
+                )
+                assertTrue(gpu.renderToBridge(makeReq(0.2f), bridge, asyncReadback = false))
+                val initialVboBytes = gpu.stats().vboBytesUploaded
+                assertTrue(initialVboBytes >= 2500L * 48L, "Expected full initial VBO upload, got $initialVboBytes")
+
+                // 1. 8 pipelined orbit frames: 0 overlay rebuilds, 0 overlay CPU hash bytes, 0 VBO/IBO uploads!
+                gpu.resetStats()
+                for (i in 1..8) {
+                    assertTrue(gpu.renderToBridge(makeReq(0.2f + i * 0.1f), bridge, asyncReadback = true))
+                }
+                gpu.flushPendingToBridge(bridge)
+                val orbitStats = gpu.stats()
+                assertEquals(0L, gpu.overlayRebuildCount, "Orbit must trigger 0 overlay rebuilds")
+                assertEquals(0L, orbitStats.overlayHashBytes, "Cached overlay generation must hash 0 bytes")
+                assertEquals(0L, orbitStats.overlayUploadBytes, "Cached overlay must upload 0 bytes")
+                assertEquals(0L, orbitStats.vboBytesUploaded, "Orbit must upload 0 VBO bytes")
+                assertEquals(0L, orbitStats.iboUploads, "Orbit must perform 0 IBO uploads")
+                assertEquals(0L, orbitStats.meshBgCreates, "Orbit must create 0 new bind groups")
+                assertTrue(orbitStats.framesReadBack >= 1L, "Pipelined orbit + flush must read back frames")
+
+                // 2. Edit-mode drag of 4 verts: strictly partial VBO upload (< 20% of full) and 0 IBO uploads!
+                gpu.resetStats()
+                scene.edit.beginTransformDrag(sphereId)
+                val mat = floatArrayOf(1f, 0f, 0f, 0f, 0f, 1f, 0f, 0f, 0f, 0f, 1f, 0f, 0.05f, 0.08f, 0f, 1f)
+                scene.edit.updateTransformDrag(sphereId, mat)
+                val srv2 = scene.surface.syncSurfaceRenderView(sphereId)
+                val rv2 = scene.views.syncRenderView(sphereId)
+                val dragReq = makeReq(1.0f).copy(
+                    meshes = listOf(mesh.copy(surfaceView = srv2, overlayRenderView = rv2)),
+                )
+                assertTrue(gpu.renderToBridge(dragReq, bridge, asyncReadback = false))
+                val dragStats = gpu.stats()
+                assertEquals(1L, dragStats.vboPartialUploads, "Edit drag must use partial VBO upload")
+                assertEquals(0L, dragStats.vboFullUploads, "Edit drag must not trigger full VBO upload")
+                assertEquals(0L, dragStats.iboUploads, "Edit drag must not re-upload IBO")
+                assertTrue(
+                    dragStats.vboBytesUploaded in 1L until (initialVboBytes / 5L),
+                    "Expected partial VBO bytes < 20% of $initialVboBytes, got ${dragStats.vboBytesUploaded}",
+                )
+            } finally {
+                gpu.close(bridge)
+            }
+        }
+    }
 }

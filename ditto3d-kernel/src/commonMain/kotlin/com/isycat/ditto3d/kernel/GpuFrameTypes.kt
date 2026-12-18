@@ -45,6 +45,29 @@ class GpuFrameSpec(
     val flags: GpuRenderFlags,
 )
 
+data class GpuOverlayGenerations(
+    val depthLines: Long = 0L,
+    val overlayLines: Long = 0L,
+    val depthPoints: Long = 0L,
+    val overlayPoints: Long = 0L,
+    val symPlanes: Long = 0L,
+    val depthTris: Long = 0L,
+)
+
+data class GpuViewportStats(
+    val framesSubmitted: Long = 0L,
+    val framesReadBack: Long = 0L,
+    val blockingWaitCount: Long = 0L,
+    val vboBytesUploaded: Long = 0L,
+    val vboPartialUploads: Long = 0L,
+    val vboFullUploads: Long = 0L,
+    val iboUploads: Long = 0L,
+    val overlayHashBytes: Long = 0L,
+    val overlayUploadBytes: Long = 0L,
+    val overlayUploadCount: Long = 0L,
+    val meshBgCreates: Long = 0L,
+)
+
 class GpuOverlayVerts(
     val depthLineVerts: FloatArray = FloatArray(0),
     val overlayLineVerts: FloatArray = FloatArray(0),
@@ -52,4 +75,5 @@ class GpuOverlayVerts(
     val overlayPointVerts: FloatArray = FloatArray(0),
     val symPlaneVerts: FloatArray = FloatArray(0),
     val depthTriVerts: FloatArray = FloatArray(0),
+    val generations: GpuOverlayGenerations = GpuOverlayGenerations(),
 )

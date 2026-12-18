@@ -275,27 +275,23 @@ class GpuViewportThread(
         flushTask = null
         try {
             var usedVulkan = false
+            var usedAsync = false
             while (!closed.get()) {
                 val provider = pending.getAndSet(null) ?: break
                 val useAsync = pendingAsync.getAndSet(true)
                 val req = provider()
                 val vk = resolveVulkan()
-                if (vk != null && vk.renderToBridge(req, bridge, syncLock = syncLock)) {
+                if (vk != null && vk.renderToBridge(req, bridge, syncLock = syncLock, asyncReadback = useAsync)) {
                     usedVulkan = true
+                    usedAsync = useAsync
                 } else {
+                    usedVulkan = false
+                    usedAsync = useAsync
                     fallbackRenderer.renderToBridge(req, bridge, syncLock = syncLock, asyncPbo = useAsync)
                 }
             }
-            if (!usedVulkan && !closed.get() && pending.get() == null) {
-                flushTask = executor.schedule(
-                    {
-                        if (!closed.get() && pending.get() == null) {
-                            fallbackRenderer.flushPendingToBridge(bridge)
-                        }
-                    },
-                    IDLE_PBO_FLUSH_MS,
-                    TimeUnit.MILLISECONDS,
-                )
+            if (usedAsync || !usedVulkan) {
+                scheduleIdleFlush(flushVulkan = usedVulkan)
             }
         } finally {
             scheduled.set(false)
@@ -303,6 +299,19 @@ class GpuViewportThread(
                 executor.execute { drain() }
             }
         }
+    }
+
+    private fun scheduleIdleFlush(flushVulkan: Boolean) {
+        if (closed.get() || pending.get() != null) return
+        flushTask = executor.schedule(
+            {
+                if (!closed.get() && pending.get() == null) {
+                    if (flushVulkan) vulkan?.flushPendingToBridge(bridge) else fallbackRenderer.flushPendingToBridge(bridge)
+                }
+            },
+            IDLE_PBO_FLUSH_MS,
+            TimeUnit.MILLISECONDS,
+        )
     }
 
     override fun close() {

@@ -78,6 +78,41 @@ class DittoMeshGpuNative(private val linker: Linker, private val lookup: SymbolL
             ValueLayout.JAVA_INT,
         ),
     )
+    val dmGpuSetOverlayGenerations: MethodHandle? = optionalDowncall(
+        "dm_gpu_set_overlay_generations",
+        FunctionDescriptor.ofVoid(ValueLayout.ADDRESS, ValueLayout.ADDRESS),
+    )
+    val dmGpuRenderFramePipelined: MethodHandle? = optionalDowncall(
+        "dm_gpu_render_frame_pipelined",
+        FunctionDescriptor.of(
+            ValueLayout.JAVA_INT,
+            ValueLayout.ADDRESS,
+            ValueLayout.ADDRESS,
+            ValueLayout.ADDRESS,
+            ValueLayout.ADDRESS,
+            ValueLayout.JAVA_INT,
+            ValueLayout.ADDRESS,
+            ValueLayout.ADDRESS,
+            ValueLayout.JAVA_INT,
+        ),
+    )
+    val dmGpuFlushReadback: MethodHandle? = optionalDowncall(
+        "dm_gpu_flush_readback",
+        FunctionDescriptor.of(
+            ValueLayout.JAVA_INT,
+            ValueLayout.ADDRESS,
+            ValueLayout.ADDRESS,
+            ValueLayout.JAVA_INT,
+        ),
+    )
+    val dmGpuGetStats: MethodHandle? = optionalDowncall(
+        "dm_gpu_get_stats",
+        FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.ADDRESS),
+    )
+    val dmGpuResetStats: MethodHandle? = optionalDowncall(
+        "dm_gpu_reset_stats",
+        FunctionDescriptor.ofVoid(ValueLayout.ADDRESS),
+    )
 
     val isAvailable: Boolean get() = dmGpuCreate != null && dmGpuRenderFrame != null
 
@@ -163,6 +198,29 @@ class DittoMeshGpuNative(private val linker: Linker, private val lookup: SymbolL
             ValueLayout.JAVA_INT.withName("overlay_point_vert_count"),
             ValueLayout.JAVA_INT.withName("sym_plane_vert_count"),
             ValueLayout.JAVA_INT.withName("depth_tri_vert_count"),
+        )
+
+        val OVERLAY_GEN_LAYOUT: StructLayout = MemoryLayout.structLayout(
+            ValueLayout.JAVA_LONG.withName("depth_lines_gen"),
+            ValueLayout.JAVA_LONG.withName("overlay_lines_gen"),
+            ValueLayout.JAVA_LONG.withName("depth_points_gen"),
+            ValueLayout.JAVA_LONG.withName("overlay_points_gen"),
+            ValueLayout.JAVA_LONG.withName("sym_planes_gen"),
+            ValueLayout.JAVA_LONG.withName("depth_tris_gen"),
+        )
+
+        val VIEWPORT_STATS_LAYOUT: StructLayout = MemoryLayout.structLayout(
+            ValueLayout.JAVA_LONG.withName("frames_submitted"),
+            ValueLayout.JAVA_LONG.withName("frames_read_back"),
+            ValueLayout.JAVA_LONG.withName("blocking_wait_count"),
+            ValueLayout.JAVA_LONG.withName("vbo_bytes_uploaded"),
+            ValueLayout.JAVA_LONG.withName("vbo_partial_uploads"),
+            ValueLayout.JAVA_LONG.withName("vbo_full_uploads"),
+            ValueLayout.JAVA_LONG.withName("ibo_uploads"),
+            ValueLayout.JAVA_LONG.withName("overlay_hash_bytes"),
+            ValueLayout.JAVA_LONG.withName("overlay_upload_bytes"),
+            ValueLayout.JAVA_LONG.withName("overlay_upload_count"),
+            ValueLayout.JAVA_LONG.withName("mesh_bg_creates"),
         )
     }
 }

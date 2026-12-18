@@ -17,8 +17,8 @@ class DittoSceneGpu internal constructor(private val scene: DittoScene) {
  * Hardware Vulkan (Windows/Linux) + Metal (macOS) offscreen 3D viewport backed by `dittomesh-gpu`
  * (`wgpu`), sharing zero-copy `DmScene` geometry directly inside Rust with zero LWJGL/OpenGL.
  */
-class DittoSceneGpuViewport internal constructor(private val scene: DittoScene, private var gpuPtr: MemorySegment) : AutoCloseable {
-    private val gpu = scene.native.gpu
+class DittoSceneGpuViewport internal constructor(private val scene: DittoScene, internal var gpuPtr: MemorySegment) : AutoCloseable {
+    internal val gpu = scene.native.gpu
     private var readbackArena: Arena? = null
     private var readbackSeg: MemorySegment = MemorySegment.NULL
     private var readbackCap: Int = 0
@@ -119,10 +119,11 @@ class DittoSceneGpuViewport internal constructor(private val scene: DittoScene, 
         overlays: GpuOverlayVerts,
         dstAddress: Long,
         dstCap: Int,
+        pipelined: Boolean = false,
     ): Int {
         if (dstAddress == 0L || dstCap <= 0) return -1
         val dstSeg = MemorySegment.ofAddress(dstAddress).reinterpret(dstCap.toLong())
-        return renderFrameToSegment(spec, draws, overlays, dstSeg, dstCap)
+        return renderFrameToSegment(spec, draws, overlays, dstSeg, dstCap, pipelined)
     }
 
     private fun renderFrameToSegment(
@@ -131,12 +132,25 @@ class DittoSceneGpuViewport internal constructor(private val scene: DittoScene, 
         overlays: GpuOverlayVerts,
         dstSeg: MemorySegment,
         dstCap: Int,
+        pipelined: Boolean = false,
     ): Int {
-        val fn = gpu.dmGpuRenderFrame ?: return -1
+        val fn = (if (pipelined) gpu.dmGpuRenderFramePipelined else null) ?: gpu.dmGpuRenderFrame ?: return -1
         if (gpuPtr == MemorySegment.NULL) return -1
         val needed = spec.width.coerceAtLeast(1) * spec.height.coerceAtLeast(1) * BYTES_PER_PIXEL
         if (dstCap < needed) return -1
         return Arena.ofConfined().use { arena ->
+            val setGens = gpu.dmGpuSetOverlayGenerations
+            if (setGens != null) {
+                val genSeg = arena.allocate(DittoMeshGpuNative.OVERLAY_GEN_LAYOUT)
+                val g = overlays.generations
+                genSeg.set(ValueLayout.JAVA_LONG, GEN_OFF_DEPTH_LINES, g.depthLines)
+                genSeg.set(ValueLayout.JAVA_LONG, GEN_OFF_OVERLAY_LINES, g.overlayLines)
+                genSeg.set(ValueLayout.JAVA_LONG, GEN_OFF_DEPTH_POINTS, g.depthPoints)
+                genSeg.set(ValueLayout.JAVA_LONG, GEN_OFF_OVERLAY_POINTS, g.overlayPoints)
+                genSeg.set(ValueLayout.JAVA_LONG, GEN_OFF_SYM_PLANES, g.symPlanes)
+                genSeg.set(ValueLayout.JAVA_LONG, GEN_OFF_DEPTH_TRIS, g.depthTris)
+                setGens.invokeExact(gpuPtr, genSeg)
+            }
             val frameSeg = arena.allocate(DittoMeshGpuNative.FRAME_DESC_LAYOUT)
             writeFrameDesc(frameSeg, spec)
             val drawSeg = writeMeshDraws(arena, draws)
@@ -323,5 +337,66 @@ class DittoSceneGpuViewport internal constructor(private val scene: DittoScene, 
         const val OV_OFF_OVERLAY_POINT_CNT = 60L
         const val OV_OFF_SYM_PLANE_CNT = 64L
         const val OV_OFF_DEPTH_TRI_CNT = 68L
+
+        const val GEN_OFF_DEPTH_LINES = 0L
+        const val GEN_OFF_OVERLAY_LINES = 8L
+        const val GEN_OFF_DEPTH_POINTS = 16L
+        const val GEN_OFF_OVERLAY_POINTS = 24L
+        const val GEN_OFF_SYM_PLANES = 32L
+        const val GEN_OFF_DEPTH_TRIS = 40L
     }
 }
+
+private const val STAT_OFF_FRAMES_SUBMITTED = 0L
+private const val STAT_OFF_FRAMES_READ_BACK = 8L
+private const val STAT_OFF_BLOCKING_WAITS = 16L
+private const val STAT_OFF_VBO_BYTES = 24L
+private const val STAT_OFF_VBO_PARTIAL = 32L
+private const val STAT_OFF_VBO_FULL = 40L
+private const val STAT_OFF_IBO_UPLOADS = 48L
+private const val STAT_OFF_OV_HASH_BYTES = 56L
+private const val STAT_OFF_OV_UPLOAD_BYTES = 64L
+private const val STAT_OFF_OV_UPLOAD_COUNT = 72L
+private const val STAT_OFF_MESH_BG_CREATES = 80L
+
+/** Drains any in-flight pipelined staging slot straight into [dstAddress], returning bytes written. */
+fun DittoSceneGpuViewport.flushReadbackToAddress(dstAddress: Long, dstCap: Int): Int {
+    val fn = gpu.dmGpuFlushReadback ?: return 0
+    if (gpuPtr == MemorySegment.NULL || dstAddress == 0L || dstCap <= 0) return 0
+    val dstSeg = MemorySegment.ofAddress(dstAddress).reinterpret(dstCap.toLong())
+    return fn.invokeExact(gpuPtr, dstSeg, dstCap) as Int
+}
+
+fun DittoSceneGpuViewport.stats(reset: Boolean = false): GpuViewportStats {
+    val fn = gpu.dmGpuGetStats
+    val res = if (fn == null || gpuPtr == MemorySegment.NULL) {
+        GpuViewportStats()
+    } else {
+        Arena.ofConfined().use { arena ->
+            val seg = arena.allocate(DittoMeshGpuNative.VIEWPORT_STATS_LAYOUT)
+            val ok = (fn.invokeExact(gpuPtr, seg) as Int) != 0
+            if (!ok) GpuViewportStats() else decodeGpuViewportStats(seg)
+        }
+    }
+    if (reset && gpuPtr != MemorySegment.NULL) {
+        val resetFn = gpu.dmGpuResetStats
+        if (resetFn != null) {
+            resetFn.invokeExact(gpuPtr)
+        }
+    }
+    return res
+}
+
+private fun decodeGpuViewportStats(seg: MemorySegment): GpuViewportStats = GpuViewportStats(
+    framesSubmitted = seg.get(ValueLayout.JAVA_LONG, STAT_OFF_FRAMES_SUBMITTED),
+    framesReadBack = seg.get(ValueLayout.JAVA_LONG, STAT_OFF_FRAMES_READ_BACK),
+    blockingWaitCount = seg.get(ValueLayout.JAVA_LONG, STAT_OFF_BLOCKING_WAITS),
+    vboBytesUploaded = seg.get(ValueLayout.JAVA_LONG, STAT_OFF_VBO_BYTES),
+    vboPartialUploads = seg.get(ValueLayout.JAVA_LONG, STAT_OFF_VBO_PARTIAL),
+    vboFullUploads = seg.get(ValueLayout.JAVA_LONG, STAT_OFF_VBO_FULL),
+    iboUploads = seg.get(ValueLayout.JAVA_LONG, STAT_OFF_IBO_UPLOADS),
+    overlayHashBytes = seg.get(ValueLayout.JAVA_LONG, STAT_OFF_OV_HASH_BYTES),
+    overlayUploadBytes = seg.get(ValueLayout.JAVA_LONG, STAT_OFF_OV_UPLOAD_BYTES),
+    overlayUploadCount = seg.get(ValueLayout.JAVA_LONG, STAT_OFF_OV_UPLOAD_COUNT),
+    meshBgCreates = seg.get(ValueLayout.JAVA_LONG, STAT_OFF_MESH_BG_CREATES),
+)

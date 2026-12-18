@@ -6,6 +6,7 @@ import cnames.structs.DmScene
 import com.isycat.ditto3d.core.EditContext
 import com.isycat.ditto3d.core.ShadingMode
 import com.isycat.ditto3d.core.Vec3
+import com.isycat.ditto3d.kernel.GpuOverlayGenerations
 import com.isycat.ditto3d.kernel.GpuOverlayVerts
 import com.isycat.ditto3d.kernel.cinterop.DmEditOverlayView
 import com.isycat.ditto3d.kernel.cinterop.DmMoonshineVertex48
@@ -27,6 +28,7 @@ internal class NativeOverlayCache {
     var depthTris: FloatArray = FloatArray(0)
     var depthPts: FloatArray = FloatArray(0)
     var selPts: FloatArray = FloatArray(0)
+    var rebuildCount: Long = 0L
 
     fun invalidate() {
         key = Long.MIN_VALUE
@@ -79,6 +81,7 @@ internal object NativeOverlayBatch {
     private const val FLAG_SOLID = 2L
     private const val FLAG_SUBEDIT = 4L
 
+    private val emptyFloats = FloatArray(0)
     private val quadCorners = floatArrayOf(-1f, -1f, 1f, -1f, 1f, 1f, -1f, -1f, 1f, 1f, -1f, 1f)
 
     private class WirePalette(val sel: Rgba, val idle: Rgba, val picked: Rgba, val seam: Rgba, val cut: Rgba)
@@ -98,48 +101,68 @@ internal object NativeOverlayBatch {
         val needStatic = drawWire || scOv.inSubEdit
 
         val staticKey = if (needStatic) computeStaticKey(scene, req, drawWire, onSolid) else 0L
-        val depthLines: FloatArray
-        val depthTris: FloatArray
-        val depthPts: FloatArray
-        val selPts: FloatArray
-
-        if (!needStatic) {
-            depthLines = FloatArray(0)
-            depthTris = FloatArray(0)
-            depthPts = FloatArray(0)
-            selPts = FloatArray(0)
-        } else if (cache != null && cache.key == staticKey) {
-            depthLines = cache.depthLines
-            depthTris = cache.depthTris
-            depthPts = cache.depthPts
-            selPts = cache.selPts
+        val batches = if (!needStatic) {
+            StaticBatches(emptyFloats, emptyFloats, emptyFloats, emptyFloats)
         } else {
-            val built = rebuildStaticBatches(scene, req, drawWire, onSolid)
-            depthLines = built.depthLines
-            depthTris = built.depthTris
-            depthPts = built.depthPts
-            selPts = built.selPts
+            resolveStaticBatches(scene, req, cache, staticKey, drawWire)
+        }
+        val symPlanes = scOv.symmetryOverlay?.let(GpuSymmetryPlaneBatch::buildTriangles) ?: emptyFloats
+        val overlayLines = buildDynamicOverlayLines(req)
+        val gen = when {
+            !needStatic -> 0L
+            staticKey == 0L -> 1L
+            else -> staticKey
+        }
+        val gens = GpuOverlayGenerations(
+            depthLines = if (batches.depthLines.isNotEmpty()) gen else 0L,
+            depthPoints = if (batches.depthPts.isNotEmpty()) gen else 0L,
+            overlayPoints = if (batches.selPts.isNotEmpty()) gen else 0L,
+            depthTris = if (batches.depthTris.isNotEmpty()) gen else 0L,
+        )
+        return GpuOverlayVerts(
+            depthLineVerts = batches.depthLines,
+            overlayLineVerts = overlayLines,
+            depthPointVerts = batches.depthPts,
+            overlayPointVerts = batches.selPts,
+            symPlaneVerts = symPlanes,
+            depthTriVerts = batches.depthTris,
+            generations = gens,
+        )
+    }
+
+    private fun resolveStaticBatches(
+        scene: CPointer<DmScene>,
+        req: NativeViewportRenderRequest,
+        cache: NativeOverlayCache?,
+        staticKey: Long,
+        drawWire: Boolean,
+    ): StaticBatches {
+        if (cache != null && cache.key == staticKey) {
+            return StaticBatches(cache.depthLines, cache.depthTris, cache.depthPts, cache.selPts)
+        }
+        val onSolid = req.style.shading != ShadingMode.Wireframe
+        return rebuildStaticBatches(scene, req, drawWire, onSolid).also { built ->
             cache?.apply {
                 key = staticKey
-                this.depthLines = depthLines
-                this.depthTris = depthTris
-                this.depthPts = depthPts
-                this.selPts = selPts
+                depthLines = built.depthLines
+                depthTris = built.depthTris
+                depthPts = built.depthPts
+                selPts = built.selPts
+                rebuildCount++
             }
         }
+    }
 
-        val symPlanes = GpuSymmetryPlaneBatch.buildTriangles(scOv.symmetryOverlay)
-        val fgCursor = brushCursorVertices(scOv.sculptCursor)
-        val fgExtras = GpuSceneExtrasOverlayBatch.build(scOv.constructionOverlays, scOv.boneSegments, req.measureOverlay)
-        val overlayLines = concat(fgCursor, fgExtras)
-        return GpuOverlayVerts(
-            depthLineVerts = depthLines,
-            overlayLineVerts = overlayLines,
-            depthPointVerts = depthPts,
-            overlayPointVerts = selPts,
-            symPlaneVerts = symPlanes,
-            depthTriVerts = depthTris,
-        )
+    private fun buildDynamicOverlayLines(req: NativeViewportRenderRequest): FloatArray {
+        val scOv = req.sceneOverlays
+        val fgCursor = scOv.sculptCursor?.let(::brushCursorVertices) ?: emptyFloats
+        val hasExtras = scOv.constructionOverlays.isNotEmpty() || scOv.boneSegments.isNotEmpty() || req.measureOverlay != null
+        val fgExtras = if (hasExtras) {
+            GpuSceneExtrasOverlayBatch.build(scOv.constructionOverlays, scOv.boneSegments, req.measureOverlay)
+        } else {
+            emptyFloats
+        }
+        return concat(fgCursor, fgExtras)
     }
 
     private class StaticBatches(val depthLines: FloatArray, val depthTris: FloatArray, val depthPts: FloatArray, val selPts: FloatArray)

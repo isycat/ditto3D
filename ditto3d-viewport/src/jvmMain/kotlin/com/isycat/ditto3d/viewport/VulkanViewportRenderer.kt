@@ -14,10 +14,14 @@ import com.isycat.ditto3d.kernel.GpuFrameSpec
 import com.isycat.ditto3d.kernel.GpuGridFrame
 import com.isycat.ditto3d.kernel.GpuMaterialSlotSpec
 import com.isycat.ditto3d.kernel.GpuMeshDrawSpec
+import com.isycat.ditto3d.kernel.GpuOverlayGenerations
 import com.isycat.ditto3d.kernel.GpuOverlayVerts
 import com.isycat.ditto3d.kernel.GpuPaletteFrame
 import com.isycat.ditto3d.kernel.GpuRenderFlags
 import com.isycat.ditto3d.kernel.GpuTextureRect
+import com.isycat.ditto3d.kernel.GpuViewportStats
+import com.isycat.ditto3d.kernel.flushReadbackToAddress
+import com.isycat.ditto3d.kernel.stats
 import org.jetbrains.skia.Bitmap
 import org.jetbrains.skia.ColorAlphaType
 import org.jetbrains.skia.ColorType
@@ -48,17 +52,26 @@ class VulkanViewportRenderer(private val scene: DittoScene) : AutoCloseable {
     private var smoothedGpuMs: Double = 0.0
 
     private var cachedDepthLinesKey: Long = Long.MIN_VALUE
-    private var cachedDepthLines: FloatArray = FloatArray(0)
+    private var cachedDepthLines: FloatArray = EMPTY_FLOATS
     private var cachedDepthTrisKey: Long = Long.MIN_VALUE
-    private var cachedDepthTris: FloatArray = FloatArray(0)
+    private var cachedDepthTris: FloatArray = EMPTY_FLOATS
     private var cachedDepthPointsKey: Long = Long.MIN_VALUE
-    private var cachedDepthPoints: FloatArray = FloatArray(0)
+    private var cachedDepthPoints: FloatArray = EMPTY_FLOATS
     private var cachedOverlayPointsKey: Long = Long.MIN_VALUE
-    private var cachedOverlayPoints: FloatArray = FloatArray(0)
+    private var cachedOverlayPoints: FloatArray = EMPTY_FLOATS
+    var overlayRebuildCount: Long = 0L
+        private set
 
     val backendName: String get() = ensureGpu()?.backendName ?: "Unavailable"
 
     val isAvailable: Boolean get() = ensureGpu() != null
+
+    fun stats(): GpuViewportStats = ensureGpu()?.stats() ?: GpuViewportStats()
+
+    fun resetStats() {
+        ensureGpu()?.stats(reset = true)
+        overlayRebuildCount = 0L
+    }
 
     private fun ensureGpu(): DittoSceneGpuViewport? {
         if (!initialized) {
@@ -90,22 +103,24 @@ class VulkanViewportRenderer(private val scene: DittoScene) : AutoCloseable {
      * Renders straight into [bridge]'s zero-allocation 3-slot Skia [Bitmap] ring via Vulkan/Metal,
      * publishing honest GPU frame timing and adapter name to the viewport HUD.
      */
-    fun renderToBridge(req: ViewportRenderRequest, bridge: DirectViewportBridge, syncLock: ReentrantLock? = null): Boolean {
+    fun renderToBridge(
+        req: ViewportRenderRequest,
+        bridge: DirectViewportBridge,
+        syncLock: ReentrantLock? = null,
+        asyncReadback: Boolean = false,
+    ): Boolean {
         val ctx = ensureGpu() ?: return false
         val w = req.width.coerceAtLeast(1)
         val h = req.height.coerceAtLeast(1)
         ensureRing(w, h, bridge)
-        val drawing = bridge.drawingSlot.get()
-        val published = bridge.publishedSlot.get()
-        val slotIdx = (0 until RING_SIZE).firstOrNull { it != drawing && it != published } ?: 0
-        val slot = ring[slotIdx] ?: return false
+        val slot = pickFreeSlot(bridge) ?: return false
 
         val spec = buildFrameSpec(req, w, h)
         val startNs = System.nanoTime()
         val written = renderLocked(ctx, req, syncLock, explicitOverlays = null) { draws, ov ->
-            ctx.renderFrameToAddress(spec, draws, ov, slot.pixelAddr, slot.byteLen)
+            ctx.renderFrameToAddress(spec, draws, ov, slot.pixelAddr, slot.byteLen, pipelined = asyncReadback)
         }
-        if (written < slot.byteLen) return false
+        if (written < slot.byteLen) return asyncReadback && written == 0
 
         val elapsedMs = (System.nanoTime() - startNs) / NANOS_PER_MS
         smoothedGpuMs = if (smoothedGpuMs <= 0.0) elapsedMs else smoothedGpuMs * EMA_KEEP + elapsedMs * EMA_NEW
@@ -114,6 +129,25 @@ class VulkanViewportRenderer(private val scene: DittoScene) : AutoCloseable {
         slot.bitmap.notifyPixelsChanged()
         bridge.publishFrame(slot.composeBitmap, slot.index)
         return true
+    }
+
+    /** Flushes any in-flight pipelined staging slot into [bridge]'s next free Skia ring slot. */
+    fun flushPendingToBridge(bridge: DirectViewportBridge): Boolean {
+        val ctx = gpu ?: return false
+        if (ringWidth <= 0 || ringHeight <= 0) return false
+        val slot = pickFreeSlot(bridge) ?: return false
+        val written = ctx.flushReadbackToAddress(slot.pixelAddr, slot.byteLen)
+        if (written < slot.byteLen) return false
+        slot.bitmap.notifyPixelsChanged()
+        bridge.publishFrame(slot.composeBitmap, slot.index)
+        return true
+    }
+
+    private fun pickFreeSlot(bridge: DirectViewportBridge): RingSlot? {
+        val drawing = bridge.drawingSlot.get()
+        val published = bridge.publishedSlot.get()
+        val slotIdx = (0 until RING_SIZE).firstOrNull { it != drawing && it != published } ?: 0
+        return ring[slotIdx]
     }
 
     private fun renderLocked(
@@ -192,10 +226,21 @@ class VulkanViewportRenderer(private val scene: DittoScene) : AutoCloseable {
         val depthTris = resolveSelectedFaces(req)
         val depthPoints = resolveIdlePoints(req)
         val overlayPoints = resolveSelectedPoints(req)
-        val symPlanes = GpuSymmetryPlaneBatch.buildTriangles(req.symmetryOverlay)
-        val fgCursor = brushCursorVertices(req.sculptCursor)
-        val fgExtras = GpuSceneExtrasOverlayBatch.build(req.constructionOverlays, req.boneSegments, req.measureOverlay)
+        val symPlanes = if (req.symmetryOverlay != null) GpuSymmetryPlaneBatch.buildTriangles(req.symmetryOverlay) else EMPTY_FLOATS
+        val fgCursor = if (req.sculptCursor != null) brushCursorVertices(req.sculptCursor) else EMPTY_FLOATS
+        val hasExtras = req.constructionOverlays.isNotEmpty() || req.boneSegments.isNotEmpty() || req.measureOverlay != null
+        val fgExtras = if (hasExtras) {
+            GpuSceneExtrasOverlayBatch.build(req.constructionOverlays, req.boneSegments, req.measureOverlay)
+        } else {
+            EMPTY_FLOATS
+        }
         val overlayLines = concatFloats(fgCursor, fgExtras)
+        val gens = GpuOverlayGenerations(
+            depthLines = if (depthLines.isNotEmpty()) nonZeroGen(cachedDepthLinesKey) else 0L,
+            depthPoints = if (depthPoints.isNotEmpty()) nonZeroGen(cachedDepthPointsKey) else 0L,
+            overlayPoints = if (overlayPoints.isNotEmpty()) nonZeroGen(cachedOverlayPointsKey) else 0L,
+            depthTris = if (depthTris.isNotEmpty()) nonZeroGen(cachedDepthTrisKey) else 0L,
+        )
         return GpuOverlayVerts(
             depthLineVerts = depthLines,
             overlayLineVerts = overlayLines,
@@ -203,45 +248,52 @@ class VulkanViewportRenderer(private val scene: DittoScene) : AutoCloseable {
             overlayPointVerts = overlayPoints,
             symPlaneVerts = symPlanes,
             depthTriVerts = depthTris,
+            generations = gens,
         )
     }
 
+    private fun nonZeroGen(key: Long): Long = if (key == 0L) 1L else key
+
     private fun resolveDepthLines(req: ViewportRenderRequest, drawWire: Boolean, onSolid: Boolean): FloatArray {
-        if (!drawWire && !req.inSubEdit) return FloatArray(0)
+        if (!drawWire && !req.inSubEdit) return EMPTY_FLOATS
         val key = overlayKey(req.meshes, (if (drawWire) 1L else 0L) * 4L + (if (onSolid) 2L else 0L) + if (req.inSubEdit) 1L else 0L)
         if (key == cachedDepthLinesKey) return cachedDepthLines
-        val wire = if (drawWire) GpuOverlayBatch.buildWireframeLines(req.meshes, onSolidMesh = onSolid) else FloatArray(0)
-        val seams = if (req.inSubEdit) GpuOverlayBatch.buildUvSeamEdges(req.meshes) else FloatArray(0)
-        val selEdges = if (req.inSubEdit) GpuOverlayBatch.buildSelectedEdges(req.meshes) else FloatArray(0)
+        val wire = if (drawWire) GpuOverlayBatch.buildWireframeLines(req.meshes, onSolidMesh = onSolid) else EMPTY_FLOATS
+        val seams = if (req.inSubEdit) GpuOverlayBatch.buildUvSeamEdges(req.meshes) else EMPTY_FLOATS
+        val selEdges = if (req.inSubEdit) GpuOverlayBatch.buildSelectedEdges(req.meshes) else EMPTY_FLOATS
         cachedDepthLines = concatFloats(concatFloats(wire, seams), selEdges)
         cachedDepthLinesKey = key
+        overlayRebuildCount++
         return cachedDepthLines
     }
 
     private fun resolveSelectedFaces(req: ViewportRenderRequest): FloatArray {
-        if (!req.inSubEdit) return FloatArray(0)
+        if (!req.inSubEdit) return EMPTY_FLOATS
         val key = overlayKey(req.meshes, KEY_TAG_FACES)
         if (key == cachedDepthTrisKey) return cachedDepthTris
         cachedDepthTris = GpuOverlayBatch.buildSelectedFaces(req.meshes)
         cachedDepthTrisKey = key
+        overlayRebuildCount++
         return cachedDepthTris
     }
 
     private fun resolveIdlePoints(req: ViewportRenderRequest): FloatArray {
-        if (!req.inSubEdit || req.editContext != EditContext.Vertex) return FloatArray(0)
+        if (!req.inSubEdit || req.editContext != EditContext.Vertex) return EMPTY_FLOATS
         val key = overlayKey(req.meshes, KEY_TAG_IDLE_PTS)
         if (key == cachedDepthPointsKey) return cachedDepthPoints
         cachedDepthPoints = GpuOverlayBatch.buildIdleVertexPoints(req.meshes, req.editContext)
         cachedDepthPointsKey = key
+        overlayRebuildCount++
         return cachedDepthPoints
     }
 
     private fun resolveSelectedPoints(req: ViewportRenderRequest): FloatArray {
-        if (!req.inSubEdit) return FloatArray(0)
+        if (!req.inSubEdit) return EMPTY_FLOATS
         val key = overlayKey(req.meshes, KEY_TAG_SEL_PTS)
         if (key == cachedOverlayPointsKey) return cachedOverlayPoints
         cachedOverlayPoints = GpuOverlayBatch.buildSelectedVertexPoints(req.meshes)
         cachedOverlayPointsKey = key
+        overlayRebuildCount++
         return cachedOverlayPoints
     }
 
@@ -366,6 +418,7 @@ class VulkanViewportRenderer(private val scene: DittoScene) : AutoCloseable {
     override fun close() = close(bridge = null)
 
     private companion object {
+        val EMPTY_FLOATS = FloatArray(0)
         const val BYTES_PER_PIXEL = 4
         const val RING_SIZE = 3
         const val RECT_H_IDX = 3

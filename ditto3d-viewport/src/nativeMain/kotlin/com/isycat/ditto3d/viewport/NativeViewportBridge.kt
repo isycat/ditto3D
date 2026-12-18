@@ -32,6 +32,7 @@ import com.isycat.ditto3d.kernel.GpuOverlayVerts
 import com.isycat.ditto3d.kernel.GpuPaletteFrame
 import com.isycat.ditto3d.kernel.GpuRenderFlags
 import com.isycat.ditto3d.kernel.GpuTextureRect
+import com.isycat.ditto3d.kernel.GpuViewportStats
 import com.isycat.ditto3d.kernel.NativeGpuContext
 import com.isycat.ditto3d.kernel.NativePixelTarget
 import kotlinx.cinterop.COpaque
@@ -121,6 +122,14 @@ class NativeViewportBridge :
     override val hudText: String get() = hudState.value
     val hasFrame: Boolean get() = currentBitmap != null
     val backendName: String get() = ensureGpu()?.backendName ?: "Unavailable"
+    val overlayRebuildCount: Long get() = overlayCache.rebuildCount
+
+    fun stats(): GpuViewportStats = ensureGpu()?.stats() ?: GpuViewportStats()
+
+    fun resetStats() {
+        ensureGpu()?.resetStats()
+        overlayCache.rebuildCount = 0L
+    }
 
     private fun ensureGpu(): NativeGpuContext? {
         if (!gpuInitialized) {
@@ -137,7 +146,7 @@ class NativeViewportBridge :
         cursorTick.longValue = cursorTick.longValue + 1L
     }
 
-    fun render(scene: CPointer<DmScene>, request: NativeViewportRenderRequest): ImageBitmap? {
+    fun render(scene: CPointer<DmScene>, request: NativeViewportRenderRequest, asyncReadback: Boolean = false): ImageBitmap? {
         val ctx = ensureGpu() ?: return null
         val w = request.width.coerceAtLeast(1)
         val h = request.height.coerceAtLeast(1)
@@ -172,14 +181,29 @@ class NativeViewportBridge :
         val spec = buildFrameSpec(request, w, h)
         val overlays = request.explicitOverlays ?: NativeOverlayBatch.build(scene, request, overlayCache)
         val renderStart = TimeSource.Monotonic.markNow()
-        val written = ctx.renderFrameToTarget(scene, spec, draws, overlays, slot.target)
-        if (written < neededBytes) return null
+        val written = ctx.renderFrameToTarget(scene, spec, draws, overlays, slot.target, pipelined = asyncReadback)
+        if (written < 0) return null
+        if (written < neededBytes) return if (asyncReadback && written == 0) currentBitmap else null
         val gpuMs = renderStart.elapsedNow().toDouble(DurationUnit.MILLISECONDS)
+        return publishSlot(slot, ctx.backendName, gpuMs)
+    }
 
+    /** Drains any in-flight pipelined staging slot into the next free Skia ring slot. */
+    fun flushPending(): ImageBitmap? {
+        val ctx = gpu ?: return null
+        val slot = ring[ringCursor] ?: return null
+        val neededBytes = ringWidth * ringHeight * BYTES_PER_PIXEL
+        if (neededBytes <= 0) return null
+        val written = ctx.flushReadbackToTarget(slot.target)
+        if (written < neededBytes) return null
+        return publishSlot(slot, ctx.backendName, gpuMs = null)
+    }
+
+    private fun publishSlot(slot: RingSlot, backend: String, gpuMs: Double?): ImageBitmap {
         ringCursor = (ringCursor + 1) % RING_SIZE
         slot.bitmap.notifyPixelsChanged()
         currentBitmap = slot.composeBitmap
-        val nextHud = recordFrameTiming(ctx.backendName, gpuMs)
+        val nextHud = if (gpuMs != null) recordFrameTiming(backend, gpuMs) else null
         Snapshot.withMutableSnapshot {
             if (nextHud != null) hudState.value = nextHud
             frameTick.longValue = frameTick.longValue + 1L
