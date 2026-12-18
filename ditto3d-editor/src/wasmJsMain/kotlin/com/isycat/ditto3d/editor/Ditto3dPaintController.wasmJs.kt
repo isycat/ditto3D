@@ -184,6 +184,52 @@ internal actual class Ditto3dPaintController actual constructor(doc: Ditto3dDocu
                 d.falloff.code,
                 maps = pointMaps(spec.points),
             )
+            PaintToolKind.Clone -> {
+                val src = brush.cloneSource ?: spec.points.first()
+                actor.paintCommand(
+                    id,
+                    "clone",
+                    layer,
+                    src.x,
+                    src.y,
+                    src.z,
+                    d.radius,
+                    d.strength,
+                    d.falloff.code,
+                    sym.axisMask,
+                    maps = pointMaps(spec.points),
+                )
+            }
+            PaintToolKind.Stencil -> {
+                val (right, up) = stencilCameraAxes(eye)
+                val angleRad = (brush.stencilAngleDeg * kotlin.math.PI / DEG_HALF_TURN).toFloat()
+                actor.paintCommand(
+                    id,
+                    "stencil",
+                    layer,
+                    right.x,
+                    right.y,
+                    right.z,
+                    up.x,
+                    up.y,
+                    up.z,
+                    brush.stencilScale,
+                    angleRad,
+                    brush.stencilPattern.code,
+                    d.channelMask,
+                    d.r,
+                    d.g,
+                    d.b,
+                    d.metallic,
+                    d.roughness,
+                    d.height,
+                    d.radius,
+                    d.strength,
+                    d.falloff.code,
+                    sym.axisMask,
+                    maps = pointMaps(spec.points),
+                )
+            }
             PaintToolKind.Brush, PaintToolKind.Eraser -> {
                 if (brush.tool == PaintToolKind.Brush && brush.emissionMode == BrushEmissionMode.Particle) {
                     for (pt in spec.points) {
@@ -218,14 +264,17 @@ internal actual class Ditto3dPaintController actual constructor(doc: Ditto3dDocu
     private fun layerItems(layers: JsArray<StackLayer>): List<MaterialLayerItem> = List(layers.length) { index ->
         val layer = checkNotNull(layers[index])
         MaterialLayerItem(
-            layer.id,
-            layer.name,
-            if (layer.kind == KIND_PAINT) "Paint" else "Fill",
-            layer.visible,
-            layer.opacity,
-            layer.blend,
-            layer.channels,
-            layer.mask,
+            id = layer.id,
+            name = layer.name,
+            kind = ScenePaintLayers.kindLabel(layer.kind),
+            visible = layer.visible,
+            opacity = layer.opacity,
+            blendMode = layer.blend,
+            channelMask = layer.channels,
+            hasMask = layer.mask,
+            depth = layer.depth,
+            parentGroupId = layer.parentId,
+            anchorName = layer.anchorName.takeIf { it.isNotEmpty() },
         )
     }
 
@@ -261,7 +310,36 @@ internal actual class Ditto3dPaintController actual constructor(doc: Ditto3dDocu
         val actor = doc.actor
         when (edit) {
             is LayerEdit.Create -> return createLayer(meshId, edit)
-            is LayerEdit.ChannelOverride -> actor.paintCommand(meshId, "override", edit.layerId, edit.channelId, if (edit.enabled) 1 else 0)
+            is LayerEdit.ChannelOverride -> actor.paintCommand(
+                meshId,
+                "override",
+                edit.layerId,
+                edit.channelId,
+                if (edit.enabled) 1 else 0,
+                edit.blendMode,
+                edit.opacity,
+            )
+            is LayerEdit.MoveToGroup -> actor.paintCommand(meshId, "moveToGroup", edit.layerId, edit.groupId)
+            is LayerEdit.AnchorMaskRef -> actor.paintCommand(
+                meshId,
+                "anchorRef",
+                edit.layerId,
+                edit.channelCode,
+                0f,
+                1f,
+                if (edit.invert) 1 else 0,
+                0,
+                1f,
+                maps = textArgument(edit.anchorName),
+            )
+            is LayerEdit.ColorFormat -> actor.paintCommand(
+                meshId,
+                "colorFormat",
+                edit.colorDepth,
+                edit.colorSpace,
+                if (edit.hdrUnclamped) 1 else 0,
+            )
+            is LayerEdit.ResizeUdim -> actor.paintCommand(meshId, "reproject", edit.tileResolution, edit.cols, edit.rows)
             is LayerEdit.SeamBlend -> actor.paintCommand(meshId, "seamBlend", edit.pixels)
             is LayerEdit.ConfigureFill -> configureFill(meshId, edit)
             is LayerEdit.ActiveFaceGroup -> actor.paintCommand(meshId, "activeFaceGroup", if (edit.id == null) 0 else 1, edit.id ?: 0)
@@ -305,6 +383,12 @@ internal actual class Ditto3dPaintController actual constructor(doc: Ditto3dDocu
         val actor = doc.actor
         return when (edit) {
             LayerEdit.Paint -> asInt(actor.paintCommand(meshId, "paint"))
+            is LayerEdit.AddGroup -> asInt(
+                actor.paintCommand(meshId, "addGroup", if (edit.passThrough) 1 else 0, maps = textArgument(edit.name)),
+            ).takeIf { it > 0 }
+            is LayerEdit.ImportMaterialX -> asInt(
+                actor.paintCommand(meshId, "importMtlx", maps = textArgument(edit.xml)),
+            ).takeIf { it > 0 }
             is LayerEdit.Fill -> addFill(meshId, edit.config)
             is LayerEdit.Smart -> applySmart(meshId, edit.preset) { changeStack(meshId, it) }
             is LayerEdit.Duplicate -> asInt(actor.paintCommand(meshId, "duplicate", edit.layerId)).takeIf { it > 0 }
@@ -445,6 +529,7 @@ private const val GRAVITY = -0.35f
 private const val EMISSIVE_SLOT = 3
 private const val OPENPBR_SLOT = 4
 private const val XYZ_COMPONENTS = 3
+private const val DEG_HALF_TURN = 180.0
 
 private external interface StackSnapshot : JsAny {
     val layers: JsArray<StackLayer>
@@ -464,6 +549,9 @@ private external interface StackLayer : JsAny {
     val blend: Int
     val channels: Int
     val mask: Boolean
+    val depth: Int
+    val parentId: Int
+    val anchorName: String
 }
 
 @JsFun("(maps) => maps.slice(0, 3).map(map => map && map.slice())")

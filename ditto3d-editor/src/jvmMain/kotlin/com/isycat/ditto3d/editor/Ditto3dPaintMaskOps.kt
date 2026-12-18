@@ -5,16 +5,21 @@ import com.isycat.ditto3d.core.BrushEmissionMode
 import com.isycat.ditto3d.core.PaintToolKind
 import com.isycat.ditto3d.core.SymmetrySettings
 import com.isycat.ditto3d.core.Vec3
+import com.isycat.ditto3d.core.facing
 import com.isycat.ditto3d.i18n.Ditto3dStrings
+import com.isycat.ditto3d.kernel.CloneDab3dParams
 import com.isycat.ditto3d.kernel.DittoSceneMaterialStack
 import com.isycat.ditto3d.kernel.MaskDab3dParams
 import com.isycat.ditto3d.kernel.MaterialDab3dParams
 import com.isycat.ditto3d.kernel.PaintDab3dParams
 import com.isycat.ditto3d.kernel.ParticleDab3dParams
 import com.isycat.ditto3d.kernel.SmudgeDabParams
+import com.isycat.ditto3d.kernel.StencilDab3dParams
 import com.isycat.ditto3d.kernel.exportChannelPng
+import com.isycat.ditto3d.kernel.paint3dClone
 import com.isycat.ditto3d.kernel.paint3dMaterialRibbon
 import com.isycat.ditto3d.kernel.paint3dSmudge
+import com.isycat.ditto3d.kernel.paint3dStencil
 import com.isycat.ditto3d.kernel.paintMask3dRibbon
 import com.isycat.ditto3d.kernel.paintParticleBrush
 import com.isycat.ditto3d.kernel.polygonFill3d
@@ -28,6 +33,7 @@ import java.nio.file.Files
 import java.nio.file.Path
 
 private const val MIN_PICK_ROUGHNESS = 0.02f
+private const val DEG_HALF_TURN = 180.0
 internal fun Ditto3dPaintController.pickSurfaceMaterialSync(stack: DittoSceneMaterialStack, meshId: Long, hitPos: Vec3) {
     val brush = doc.state.paintBrush
     stack.samplePbrAtWorld(meshId, hitPos.x, hitPos.y, hitPos.z)?.let { picked ->
@@ -153,6 +159,8 @@ internal fun Ditto3dPaintController.dispatchPaintToolSync(stack: DittoSceneMater
                 falloff = spec.dab.falloff,
             ),
         )
+        PaintToolKind.Clone -> paintCloneSync(stack, spec)
+        PaintToolKind.Stencil -> paintStencilSync(stack, spec)
         PaintToolKind.PolygonFill -> stack.polygonFill3d(
             spec.meshId,
             spec.triIndex,
@@ -161,6 +169,47 @@ internal fun Ditto3dPaintController.dispatchPaintToolSync(stack: DittoSceneMater
         )
         else -> Unit
     }
+}
+
+private fun Ditto3dPaintController.paintCloneSync(stack: DittoSceneMaterialStack, spec: PaintDispatchSpec) {
+    val src = doc.state.paintBrush.cloneSource ?: spec.prevPos
+    stack.paint3dClone(
+        spec.meshId,
+        CloneDab3dParams(
+            layerId = spec.dab.layerId,
+            srcX = src.x,
+            srcY = src.y,
+            srcZ = src.z,
+            dstX = spec.hitPos.x,
+            dstY = spec.hitPos.y,
+            dstZ = spec.hitPos.z,
+            radius = spec.dab.radius,
+            strength = spec.dab.strength,
+            falloff = spec.dab.falloff,
+            symmetryMask = spec.sym.axisMask,
+        ),
+    )
+}
+
+private fun Ditto3dPaintController.paintStencilSync(stack: DittoSceneMaterialStack, spec: PaintDispatchSpec) {
+    val brush = doc.state.paintBrush
+    val (right, up) = stencilCameraAxes(doc.camera.facing())
+    val angleRad = (brush.stencilAngleDeg * kotlin.math.PI / DEG_HALF_TURN).toFloat()
+    stack.paint3dStencil(
+        spec.meshId,
+        StencilDab3dParams(
+            dab = spec.dab,
+            rightX = right.x,
+            rightY = right.y,
+            rightZ = right.z,
+            upX = up.x,
+            upY = up.y,
+            upZ = up.z,
+            stencilScale = brush.stencilScale,
+            stencilAngleRad = angleRad,
+            patternCode = brush.stencilPattern.code,
+        ),
+    )
 }
 
 private fun Ditto3dPaintController.paintParticleSync(stack: DittoSceneMaterialStack, spec: PaintDispatchSpec) {

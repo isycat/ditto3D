@@ -5,7 +5,9 @@ package com.isycat.ditto3d.editor
 import cnames.structs.DmScene
 import com.isycat.ditto3d.core.FillProjectionKind
 import com.isycat.ditto3d.kernel.cinterop.dm_mat_stack_add_fill_layer
+import com.isycat.ditto3d.kernel.cinterop.dm_mat_stack_add_group_layer
 import com.isycat.ditto3d.kernel.cinterop.dm_mat_stack_add_layer_filter
+import com.isycat.ditto3d.kernel.cinterop.dm_mat_stack_add_mask_anchor_ref
 import com.isycat.ditto3d.kernel.cinterop.dm_mat_stack_add_mask_ao
 import com.isycat.ditto3d.kernel.cinterop.dm_mat_stack_add_mask_curvature
 import com.isycat.ditto3d.kernel.cinterop.dm_mat_stack_add_mask_face_group
@@ -19,6 +21,8 @@ import com.isycat.ditto3d.kernel.cinterop.dm_mat_stack_bake_mesh_maps
 import com.isycat.ditto3d.kernel.cinterop.dm_mat_stack_clear_layer_filters
 import com.isycat.ditto3d.kernel.cinterop.dm_mat_stack_clear_mask
 import com.isycat.ditto3d.kernel.cinterop.dm_mat_stack_duplicate_layer
+import com.isycat.ditto3d.kernel.cinterop.dm_mat_stack_group_move_layer
+import com.isycat.ditto3d.kernel.cinterop.dm_mat_stack_import_mtlx
 import com.isycat.ditto3d.kernel.cinterop.dm_mat_stack_invert_mask
 import com.isycat.ditto3d.kernel.cinterop.dm_mat_stack_move_layer
 import com.isycat.ditto3d.kernel.cinterop.dm_mat_stack_paint_2d_udim
@@ -26,10 +30,12 @@ import com.isycat.ditto3d.kernel.cinterop.dm_mat_stack_redo
 import com.isycat.ditto3d.kernel.cinterop.dm_mat_stack_register_custom_channel
 import com.isycat.ditto3d.kernel.cinterop.dm_mat_stack_remove_layer
 import com.isycat.ditto3d.kernel.cinterop.dm_mat_stack_rename_layer
+import com.isycat.ditto3d.kernel.cinterop.dm_mat_stack_reproject_strokes
 import com.isycat.ditto3d.kernel.cinterop.dm_mat_stack_set_active_face_group
 import com.isycat.ditto3d.kernel.cinterop.dm_mat_stack_set_anchor
 import com.isycat.ditto3d.kernel.cinterop.dm_mat_stack_set_brush_emissive
 import com.isycat.ditto3d.kernel.cinterop.dm_mat_stack_set_channel_override
+import com.isycat.ditto3d.kernel.cinterop.dm_mat_stack_set_color_format
 import com.isycat.ditto3d.kernel.cinterop.dm_mat_stack_set_fill_custom_channel
 import com.isycat.ditto3d.kernel.cinterop.dm_mat_stack_set_fill_pbr_maps
 import com.isycat.ditto3d.kernel.cinterop.dm_mat_stack_set_fill_values
@@ -56,8 +62,23 @@ internal fun Ditto3dPaintController.editNativeStack(
     val ptr = stack.ptr
     when (edit) {
         is LayerEdit.Create -> return createLayer(sc, meshId, stack, edit)
-        is LayerEdit.ChannelOverride ->
-            dm_mat_stack_set_channel_override(ptr, edit.layerId.toUInt(), edit.channelId.toUInt(), if (edit.enabled) 1u else 0u, 0u, 1f)
+        is LayerEdit.ChannelOverride -> dm_mat_stack_set_channel_override(
+            ptr,
+            edit.layerId.toUInt(),
+            edit.channelId.toUInt(),
+            if (edit.enabled) 1u else 0u,
+            edit.blendMode.toUInt(),
+            edit.opacity,
+        )
+        is LayerEdit.MoveToGroup -> dm_mat_stack_group_move_layer(ptr, edit.layerId.toUInt(), edit.groupId.toUInt())
+        is LayerEdit.AnchorMaskRef -> applyAnchorMaskRef(stack, edit)
+        is LayerEdit.ColorFormat -> dm_mat_stack_set_color_format(
+            ptr,
+            edit.colorDepth.toUInt(),
+            edit.colorSpace.toUInt(),
+            if (edit.hdrUnclamped) 1u else 0u,
+        )
+        is LayerEdit.ResizeUdim -> applyResizeUdim(sc, meshId, stack, edit)
         is LayerEdit.SeamBlend -> dm_mat_stack_set_seam_blend(ptr, edit.pixels.toUInt())
         is LayerEdit.ConfigureFill -> configureFill(sc, meshId, stack, edit)
         is LayerEdit.ActiveFaceGroup -> dm_mat_stack_set_active_face_group(ptr, if (edit.id != null) 1u else 0u, edit.id ?: 0)
@@ -95,6 +116,39 @@ internal fun Ditto3dPaintController.editNativeStack(
     return null
 }
 
+private fun applyAnchorMaskRef(stack: NativeMaterialStackHandle, edit: LayerEdit.AnchorMaskRef) {
+    val bytes = edit.anchorName.encodeToByteArray()
+    if (bytes.isEmpty()) return
+    bytes.usePinned { pin ->
+        dm_mat_stack_add_mask_anchor_ref(
+            stack.ptr, edit.layerId.toUInt(), pin.addressOf(0).reinterpret(), bytes.size.convert(),
+            edit.channelCode.toUInt(), 0f, 1f, if (edit.invert) 1u else 0u, 0u, 1f,
+        )
+    }
+}
+
+private fun Ditto3dPaintController.applyResizeUdim(
+    sc: CPointer<DmScene>,
+    meshId: Long,
+    stack: NativeMaterialStackHandle,
+    edit: LayerEdit.ResizeUdim,
+) {
+    dm_mat_stack_reproject_strokes(
+        stack.ptr,
+        sc,
+        meshId.toULong(),
+        edit.tileResolution.toUInt(),
+        edit.tileResolution.toUInt(),
+        edit.cols.toUInt(),
+        edit.rows.toUInt(),
+    )
+    stack.udimCols = edit.cols
+    stack.udimRows = edit.rows
+    stack.refreshDimensions()
+    bakedMeshes.remove(meshId)
+    reusableTextures.remove(meshId)
+}
+
 private fun Ditto3dPaintController.applyBake(sc: CPointer<DmScene>, meshId: Long, stack: NativeMaterialStackHandle, edit: LayerEdit.Bake) {
     if (edit.force) bakedMeshes.remove(meshId)
     if (edit.force || meshId !in bakedMeshes) {
@@ -120,6 +174,32 @@ private fun Ditto3dPaintController.createLayer(
     edit: LayerEdit.Create,
 ): Int? = when (edit) {
     LayerEdit.Paint -> dm_mat_stack_add_paint_layer(stack.ptr).toInt()
+    is LayerEdit.AddGroup -> {
+        val bytes = edit.name.encodeToByteArray()
+        val id = if (bytes.isEmpty()) {
+            dm_mat_stack_add_group_layer(stack.ptr, null, 0u.convert(), if (edit.passThrough) 1u else 0u).toInt()
+        } else {
+            bytes.usePinned { pin ->
+                dm_mat_stack_add_group_layer(
+                    stack.ptr,
+                    pin.addressOf(0).reinterpret(),
+                    bytes.size.convert(),
+                    if (edit.passThrough) 1u else 0u,
+                ).toInt()
+            }
+        }
+        id.takeIf { it > 0 }
+    }
+    is LayerEdit.ImportMaterialX -> {
+        val bytes = edit.xml.encodeToByteArray()
+        if (bytes.isEmpty()) {
+            null
+        } else {
+            bytes.usePinned { pin ->
+                dm_mat_stack_import_mtlx(stack.ptr, pin.addressOf(0).reinterpret(), bytes.size.convert()).toInt()
+            }.takeIf { it > 0 }
+        }
+    }
     is LayerEdit.Fill -> with(edit.config) {
         val id = dm_mat_stack_add_fill_layer(stack.ptr, baseR, baseG, baseB, 1f, metallic, roughness, 0f).toInt()
         materialPresetName?.let { setFillMaps(stack, id, resolveMaterialMaps(it)) }

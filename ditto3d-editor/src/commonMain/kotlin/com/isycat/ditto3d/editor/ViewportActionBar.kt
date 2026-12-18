@@ -303,6 +303,12 @@ private fun PaintActionButtons(doc: Ditto3dDocument) {
     BarIcon(Icons.Smooth, Ditto3dStrings.paintToolSmudge(), selected = tool == PaintToolKind.Smudge) {
         doc.paint.updateBrush { it.copy(tool = PaintToolKind.Smudge) }
     }
+    BarIcon(Icons.Duplicate, Ditto3dStrings.paintToolClone(), selected = tool == PaintToolKind.Clone) {
+        doc.paint.updateBrush { it.copy(tool = PaintToolKind.Clone) }
+    }
+    BarIcon(Icons.Grid, Ditto3dStrings.paintToolStencil(), selected = tool == PaintToolKind.Stencil) {
+        doc.paint.updateBrush { it.copy(tool = PaintToolKind.Stencil) }
+    }
     BarIcon(Ditto3dActionIcons.polyFill, Ditto3dStrings.paintToolPolyFill(), selected = tool == PaintToolKind.PolygonFill) {
         doc.paint.updateBrush { it.copy(tool = PaintToolKind.PolygonFill) }
     }

@@ -17,9 +17,12 @@ internal sealed interface LayerEdit {
     sealed interface Create : LayerEdit
     data class Fill(val config: FillLayerConfig) : Create
     data object Paint : Create
+    data class AddGroup(val name: String, val passThrough: Boolean = true) : Create
+    data class ImportMaterialX(val xml: String) : Create
     data class Props(val layer: MaterialLayerItem) : LayerEdit
     data class Remove(val layerId: Int) : LayerEdit
     data class Move(val from: Int, val to: Int) : LayerEdit
+    data class MoveToGroup(val layerId: Int, val groupId: Int) : LayerEdit
     data class Duplicate(val layerId: Int) : Create
     data class FillMask(val layerId: Int, val white: Boolean) : LayerEdit
     data class InvertMask(val layerId: Int) : LayerEdit
@@ -45,7 +48,16 @@ internal sealed interface LayerEdit {
     data class Effect(val layerId: Int, val mask: PaintMask) : LayerEdit
     data class Filter(val layerId: Int, val kind: Int, val a: Float = 0f, val b: Float = 0f, val c: Float = 0f) : LayerEdit
     data class Name(val layerId: Int, val text: String, val anchor: Boolean) : LayerEdit
-    data class ChannelOverride(val layerId: Int, val channelId: Int, val enabled: Boolean) : LayerEdit
+    data class ChannelOverride(
+        val layerId: Int,
+        val channelId: Int,
+        val enabled: Boolean,
+        val blendMode: Int = 0,
+        val opacity: Float = 1f,
+    ) : LayerEdit
+    data class AnchorMaskRef(val layerId: Int, val anchorName: String, val channelCode: Int, val invert: Boolean = false) : LayerEdit
+    data class ColorFormat(val colorDepth: Int, val colorSpace: Int, val hdrUnclamped: Boolean) : LayerEdit
+    data class ResizeUdim(val tileResolution: Int, val cols: Int, val rows: Int) : LayerEdit
     data class CustomChannel(val name: String) : LayerEdit
     data class Bake(
         val force: Boolean = true,

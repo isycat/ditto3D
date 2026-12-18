@@ -17,7 +17,8 @@ export function releasePaintStack(kernel, mesh) {
 
 function layerInfo(kernel, stack) {
     const count = kernel.dm_mat_stack_layer_count(stack);
-    return withAllocation(kernel, 24, ptr => Array.from({length: count}, (_, index) => {
+    const hasHierarchy = typeof kernel.dm_mat_stack_layer_hierarchy === "function";
+    return withAllocation(kernel, 32, ptr => Array.from({length: count}, (_, index) => {
         const info = (name, cap) => kernel.dm_mat_stack_layer_info(
             stack, index, ptr, ptr + 4, ptr + 8, ptr + 12, ptr + 16, ptr + 20, name, cap);
         const n = info(0, 0);
@@ -25,11 +26,26 @@ function layerInfo(kernel, stack) {
             const length = info(out, n + 1);
             return new TextDecoder().decode(new Uint8Array(kernel.memory.buffer, out, length));
         }) : "";
+        let depth = 0, parentId = 0, anchorName = "";
+        if (hasHierarchy) {
+            const hCall = (out, cap) => kernel.dm_mat_stack_layer_hierarchy(stack, index, ptr + 24, ptr + 28, out, cap);
+            const an = hCall(0, 0);
+            if (an) {
+                anchorName = withAllocation(kernel, an + 1, out => {
+                    const length = hCall(out, an + 1);
+                    return new TextDecoder().decode(new Uint8Array(kernel.memory.buffer, out, length));
+                });
+            }
+            const hv = new DataView(kernel.memory.buffer, ptr);
+            depth = hv.getUint32(24, true);
+            parentId = hv.getUint32(28, true);
+        }
         const view = new DataView(kernel.memory.buffer, ptr);
         const id = view.getUint32(0, true);
         return {
             id, name, kind: view.getUint32(4, true), visible: !!view.getUint32(8, true), opacity: view.getFloat32(12, true),
             blend: view.getUint32(16, true), channels: view.getUint32(20, true), mask: !!kernel.dm_mat_stack_has_mask(stack, id),
+            depth, parentId, anchorName,
         };
     }));
 }
@@ -194,7 +210,35 @@ export function paintCommand(kernel, scene, {mesh, command, args, maps}) {
                     kernel.dm_bytes_free(data, length);
                 }
             });
-        case "override": return kernel.dm_mat_stack_set_channel_override(ptr, ...args, 0, 1);
+        case "override": {
+            const [layerId, channelId, enabled, blend = 0, opacity = 1] = args;
+            return kernel.dm_mat_stack_set_channel_override(ptr, layerId, channelId, enabled, blend, opacity);
+        }
+        case "colorFormat": return kernel.dm_mat_stack_set_color_format(ptr, ...args);
+        case "addGroup": {
+            const [bytes] = maps;
+            const passThrough = args[0] ?? 1;
+            return withAllocation(kernel, Math.max(1, bytes.length), name => {
+                if (bytes.length) new Uint8Array(kernel.memory.buffer, name, bytes.length).set(bytes);
+                return kernel.dm_mat_stack_add_group_layer(ptr, name, bytes.length, passThrough);
+            });
+        }
+        case "moveToGroup": return kernel.dm_mat_stack_group_move_layer(ptr, ...args);
+        case "anchorRef": {
+            const [bytes] = maps;
+            const [layerId, channelCode, lo, hi, invert, blend, opacity] = args;
+            return withAllocation(kernel, Math.max(1, bytes.length), name => {
+                if (bytes.length) new Uint8Array(kernel.memory.buffer, name, bytes.length).set(bytes);
+                return kernel.dm_mat_stack_add_mask_anchor_ref(ptr, layerId, name, bytes.length, channelCode, lo, hi, invert, blend, opacity);
+            });
+        }
+        case "importMtlx": {
+            const [bytes] = maps;
+            return withAllocation(kernel, Math.max(1, bytes.length), xml => {
+                if (bytes.length) new Uint8Array(kernel.memory.buffer, xml, bytes.length).set(bytes);
+                return kernel.dm_mat_stack_import_mtlx(ptr, xml, bytes.length);
+            });
+        }
         case "grid": return {columns: stack.columns, rows: stack.rows};
         case "exportChannel": case "exportExr": case "exportPacked": case "exportTile": case "exportMtlx":
             return exportMap(kernel, ptr, command, args, maps);
@@ -230,6 +274,32 @@ export function paintCommand(kernel, scene, {mesh, command, args, maps}) {
                 const prev = Math.max(0, i - 3);
                 hits += kernel.dm_mat_stack_paint_3d_smudge(ptr, scene, mesh, layer,
                     ...points.subarray(prev, prev + 3), ...points.subarray(i, i + 3), ...brush);
+            }
+            return hits;
+        }
+        case "clone": {
+            const [layer, sx, sy, sz, radius, strength, falloff, symMask] = args;
+            const [points] = maps;
+            const ox = points.length >= 3 ? sx - points[0] : 0;
+            const oy = points.length >= 3 ? sy - points[1] : 0;
+            const oz = points.length >= 3 ? sz - points[2] : 0;
+            let hits = 0;
+            for (let i = 0; i < points.length; i += 3) {
+                const dx = points[i], dy = points[i + 1], dz = points[i + 2];
+                hits += kernel.dm_mat_stack_paint_3d_clone(
+                    ptr, scene, mesh, layer, dx + ox, dy + oy, dz + oz, dx, dy, dz, radius, strength, falloff, symMask);
+            }
+            return hits;
+        }
+        case "stencil": {
+            const [layer, rx, ry, rz, ux, uy, uz, scale, angle, pattern, chMask, r, g, b, mt, rg, ht, radius, strength, falloff, symMask] = args;
+            const [points] = maps;
+            let hits = 0;
+            for (let i = 0; i < points.length; i += 3) {
+                hits += kernel.dm_mat_stack_paint_3d_stencil(
+                    ptr, scene, mesh, layer, points[i], points[i + 1], points[i + 2],
+                    rx, ry, rz, ux, uy, uz, scale, angle, pattern, 0, 0, 0,
+                    chMask, r, g, b, mt, rg, ht, radius, strength, falloff, symMask);
             }
             return hits;
         }

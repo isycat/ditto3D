@@ -91,6 +91,9 @@ data class MaterialLayerItem(
     val blendMode: Int = 0,
     val channelMask: Int = 0x7F,
     val hasMask: Boolean = false,
+    val depth: Int = 0,
+    val parentGroupId: Int = 0,
+    val anchorName: String? = null,
 )
 
 data class SculptLayerItem(val index: Int, val name: String, val strength: Float = 1f, val muted: Boolean = false)

@@ -110,6 +110,17 @@ internal abstract class ScenePaintLayers(internal val doc: Ditto3dDocument) :
         const val SMART_ANGLE_RAD = 0.95f
         const val SMART_MARGIN = 0.02f
         const val KIND_PAINT = 1
+        const val KIND_GRAPH = 2
+        const val KIND_ADJUST = 3
+        const val KIND_GROUP = 4
+
+        fun kindLabel(kindCode: Int): String = when (kindCode) {
+            KIND_PAINT -> "Paint"
+            KIND_GRAPH -> "Graph"
+            KIND_ADJUST -> "Adjust"
+            KIND_GROUP -> "Group"
+            else -> "Fill"
+        }
         const val MIN_TILE_RES = 256
         const val MAX_TILE_RES = 4096
         const val LARGE_UDIM_THRESHOLD = 4

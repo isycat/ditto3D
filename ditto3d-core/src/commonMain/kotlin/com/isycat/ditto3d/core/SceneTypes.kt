@@ -367,9 +367,51 @@ enum class PaintToolKind {
     Brush,
     Eraser,
     Smudge,
+    Clone,
+    Stencil,
     PolygonFill,
     MaskPaint,
     Eyedropper,
+}
+
+enum class PaintStencilPattern(val label: String) {
+    Checker("Checker"),
+    Vents("Slotted Vents"),
+    HexGrid("Hex Grid"),
+    Rivets("Rivets"),
+    Stripes("Hazard Stripes"),
+    ;
+
+    val code: Int get() = ordinal
+}
+
+enum class AnchorMaskChannel(val label: String) {
+    Mask("Mask"),
+    BaseColor("Base Color"),
+    Height("Height"),
+    Roughness("Roughness"),
+    Metallic("Metallic"),
+    ;
+
+    val code: Int get() = ordinal
+}
+
+enum class PaintColorDepth(val label: String) {
+    Bit8("8-bit"),
+    Bit16("16-bit"),
+    Float32("32-bit HDR"),
+    ;
+
+    val code: Int get() = ordinal
+}
+
+enum class PaintColorSpace(val label: String) {
+    Srgb("sRGB"),
+    Linear("Linear"),
+    AcesCg("ACEScg"),
+    ;
+
+    val code: Int get() = ordinal
 }
 
 /** All 24 Substance Painter / Photoshop blend modes mapped 1:1 to `dittomesh` `LayerBlendMode` ordinals `0..23`. */
@@ -544,6 +586,15 @@ data class PaintBrushState(
     val activeFaceGroupId: Int? = null,
     val textureResolution: Int = defaultPaintResolution,
     val displacementStrength: Float = 0.08f,
+    val cloneSource: Vec3? = null,
+    val stencilPattern: PaintStencilPattern = PaintStencilPattern.Checker,
+    val stencilScale: Float = 0.5f,
+    val stencilAngleDeg: Float = 0f,
+    val colorDepth: PaintColorDepth = PaintColorDepth.Bit8,
+    val colorSpace: PaintColorSpace = PaintColorSpace.Srgb,
+    val hdrUnclamped: Boolean = false,
+    val udimCols: Int = 1,
+    val udimRows: Int = 1,
 ) {
     val channelMask: Int
         get() = (if (paintBaseColor) 1 else 0) or

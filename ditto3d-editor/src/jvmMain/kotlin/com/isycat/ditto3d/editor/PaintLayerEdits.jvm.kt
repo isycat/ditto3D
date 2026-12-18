@@ -1,14 +1,18 @@
 package com.isycat.ditto3d.editor
 
 import com.isycat.ditto3d.core.FillProjectionKind
+import com.isycat.ditto3d.kernel.AnchorMaskRefParams
 import com.isycat.ditto3d.kernel.BakeHighPolyParams
 import com.isycat.ditto3d.kernel.DittoSceneMaterialStack
 import com.isycat.ditto3d.kernel.FillValuesParams
 import com.isycat.ditto3d.kernel.LayerUvTransformParams
 import com.isycat.ditto3d.kernel.Paint2dUdimDabParams
+import com.isycat.ditto3d.kernel.ReprojectStrokesParams
+import com.isycat.ditto3d.kernel.addAnchorMaskRef
 import com.isycat.ditto3d.kernel.addAoMask
 import com.isycat.ditto3d.kernel.addCurvatureMask
 import com.isycat.ditto3d.kernel.addFaceGroupMask
+import com.isycat.ditto3d.kernel.addGroupLayer
 import com.isycat.ditto3d.kernel.addLayerFilter
 import com.isycat.ditto3d.kernel.addMaskFill
 import com.isycat.ditto3d.kernel.addNoiseMask
@@ -18,17 +22,21 @@ import com.isycat.ditto3d.kernel.bakeFromHighPoly
 import com.isycat.ditto3d.kernel.clearLayerFilters
 import com.isycat.ditto3d.kernel.clearMask
 import com.isycat.ditto3d.kernel.duplicateLayer
+import com.isycat.ditto3d.kernel.importMaterialX
 import com.isycat.ditto3d.kernel.invertMask
 import com.isycat.ditto3d.kernel.moveLayer
+import com.isycat.ditto3d.kernel.moveLayerIntoGroup
 import com.isycat.ditto3d.kernel.paint2dUdimDab
 import com.isycat.ditto3d.kernel.redoPaint
 import com.isycat.ditto3d.kernel.registerCustomChannel
 import com.isycat.ditto3d.kernel.removeLayer
 import com.isycat.ditto3d.kernel.renameLayer
+import com.isycat.ditto3d.kernel.reprojectStrokes
 import com.isycat.ditto3d.kernel.setActiveFaceGroup
 import com.isycat.ditto3d.kernel.setAnchorName
 import com.isycat.ditto3d.kernel.setBrushEmissive
 import com.isycat.ditto3d.kernel.setChannelOverride
+import com.isycat.ditto3d.kernel.setColorFormat
 import com.isycat.ditto3d.kernel.setFillCustomChannel
 import com.isycat.ditto3d.kernel.setFillPbrMaps
 import com.isycat.ditto3d.kernel.setFillValues
@@ -40,7 +48,12 @@ import com.isycat.ditto3d.kernel.undoPaint
 internal fun Ditto3dPaintController.editNativeStack(meshId: Long, stack: DittoSceneMaterialStack, edit: LayerEdit): Int? {
     when (edit) {
         is LayerEdit.Create -> return createLayer(meshId, stack, edit)
-        is LayerEdit.ChannelOverride -> stack.setChannelOverride(edit.layerId, edit.channelId, edit.enabled)
+        is LayerEdit.ChannelOverride -> stack.setChannelOverride(edit.layerId, edit.channelId, edit.enabled, edit.blendMode, edit.opacity)
+        is LayerEdit.MoveToGroup -> stack.moveLayerIntoGroup(edit.layerId, edit.groupId)
+        is LayerEdit.AnchorMaskRef ->
+            stack.addAnchorMaskRef(AnchorMaskRefParams(edit.layerId, edit.anchorName, edit.channelCode, invert = edit.invert))
+        is LayerEdit.ColorFormat -> stack.setColorFormat(edit.colorDepth, edit.colorSpace, edit.hdrUnclamped)
+        is LayerEdit.ResizeUdim -> applyResizeUdim(meshId, stack, edit)
         is LayerEdit.SeamBlend -> stack.setSeamBlendPx(edit.pixels)
         is LayerEdit.ConfigureFill -> configureFill(meshId, stack, edit)
         is LayerEdit.ActiveFaceGroup -> stack.setActiveFaceGroup(edit.id)
@@ -50,31 +63,12 @@ internal fun Ditto3dPaintController.editNativeStack(meshId: Long, stack: DittoSc
         }
         is LayerEdit.Dabs2d -> paintDabs(stack, edit)
         is LayerEdit.Effect -> applyMask(meshId, stack, edit)
-        is LayerEdit.Bake -> {
-            if (edit.force) bakedMeshes.remove(meshId)
-            if (edit.force || meshId !in bakedMeshes) {
-                stack.bakeFromHighPoly(
-                    BakeHighPolyParams(
-                        lowMeshId = meshId,
-                        highMeshId = edit.highPolyMeshId,
-                        cageExtrusion = edit.cageExtrusion,
-                        aoRays = edit.aoRays,
-                        seamDilationPx = edit.seamDilationPx,
-                        mapMask = edit.mapMask,
-                        flipGreen = edit.flipGreen,
-                    ),
-                )
-                bakedMeshes += meshId
-            }
+        is LayerEdit.Bake -> applyBake(meshId, stack, edit)
+        is LayerEdit.Filter -> if (edit.kind < 0) {
+            stack.clearLayerFilters(edit.layerId)
+        } else {
+            stack.addLayerFilter(edit.layerId, edit.kind, edit.a, edit.b, edit.c)
         }
-        is LayerEdit.Filter ->
-            if (edit.kind <
-                0
-            ) {
-                stack.clearLayerFilters(edit.layerId)
-            } else {
-                stack.addLayerFilter(edit.layerId, edit.kind, edit.a, edit.b, edit.c)
-            }
         is LayerEdit.Name -> if (edit.anchor) stack.setAnchorName(edit.layerId, edit.text) else stack.renameLayer(edit.layerId, edit.text)
         is LayerEdit.CustomChannel -> stack.registerCustomChannel(edit.name)
         is LayerEdit.Props -> with(edit.layer) { stack.setLayerProps(id, visible, opacity, blendMode, channelMask) }
@@ -89,8 +83,35 @@ internal fun Ditto3dPaintController.editNativeStack(meshId: Long, stack: DittoSc
     return null
 }
 
+private fun Ditto3dPaintController.applyBake(meshId: Long, stack: DittoSceneMaterialStack, edit: LayerEdit.Bake) {
+    if (edit.force) bakedMeshes.remove(meshId)
+    if (edit.force || meshId !in bakedMeshes) {
+        stack.bakeFromHighPoly(
+            BakeHighPolyParams(
+                lowMeshId = meshId,
+                highMeshId = edit.highPolyMeshId,
+                cageExtrusion = edit.cageExtrusion,
+                aoRays = edit.aoRays,
+                seamDilationPx = edit.seamDilationPx,
+                mapMask = edit.mapMask,
+                flipGreen = edit.flipGreen,
+            ),
+        )
+        bakedMeshes += meshId
+    }
+}
+
+private fun Ditto3dPaintController.applyResizeUdim(meshId: Long, stack: DittoSceneMaterialStack, edit: LayerEdit.ResizeUdim) {
+    stack.reprojectStrokes(ReprojectStrokesParams(meshId, edit.tileResolution, edit.tileResolution, edit.cols, edit.rows))
+    bakedMeshes.remove(meshId)
+    reusableTextures.remove(meshId)
+    packBuffers.remove(meshId)
+}
+
 private fun Ditto3dPaintController.createLayer(meshId: Long, stack: DittoSceneMaterialStack, edit: LayerEdit.Create): Int? = when (edit) {
     LayerEdit.Paint -> stack.addPaintLayer()
+    is LayerEdit.AddGroup -> stack.addGroupLayer(edit.name, edit.passThrough).takeIf { it > 0 }
+    is LayerEdit.ImportMaterialX -> stack.importMaterialX(edit.xml).takeIf { it > 0 }
     is LayerEdit.Fill -> with(edit.config) {
         val id = stack.addFillLayer(baseR, baseG, baseB, metallic, roughness)
         materialPresetName?.let { stack.setFillPbrMaps(id, resolveNativeMaterialMaps(it)) }

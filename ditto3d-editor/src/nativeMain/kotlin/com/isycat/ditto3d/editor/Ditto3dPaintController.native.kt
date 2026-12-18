@@ -27,6 +27,7 @@ import com.isycat.ditto3d.kernel.cinterop.dm_mat_stack_end_paint_stroke
 import com.isycat.ditto3d.kernel.cinterop.dm_mat_stack_evaluate_dirty
 import com.isycat.ditto3d.kernel.cinterop.dm_mat_stack_has_mask
 import com.isycat.ditto3d.kernel.cinterop.dm_mat_stack_layer_count
+import com.isycat.ditto3d.kernel.cinterop.dm_mat_stack_layer_hierarchy
 import com.isycat.ditto3d.kernel.cinterop.dm_mat_stack_layer_info
 import com.isycat.ditto3d.kernel.cinterop.dm_mat_stack_pack_dirty_pbr_tiles_argb_flipped
 import com.isycat.ditto3d.kernel.cinterop.dm_mat_stack_pack_openpbr_lobes_argb_flipped
@@ -388,15 +389,31 @@ internal actual class Ditto3dPaintController actual constructor(doc: Ditto3dDocu
                     ).toInt()
                 }.coerceIn(0, NAME_BUF_CAP)
                 val layerId = outId.value.toInt()
+                val outDepth = alloc<UIntVar>()
+                val outParent = alloc<UIntVar>()
+                val anchorBuf = ByteArray(NAME_BUF_CAP)
+                val anchorLen = anchorBuf.usePinned { aPin ->
+                    dm_mat_stack_layer_hierarchy(
+                        stack.ptr,
+                        idx.toUInt(),
+                        outDepth.ptr,
+                        outParent.ptr,
+                        aPin.addressOf(0).reinterpret(),
+                        NAME_BUF_CAP.toUInt(),
+                    ).toInt()
+                }.coerceIn(0, NAME_BUF_CAP)
                 MaterialLayerItem(
                     id = layerId,
                     name = nameBuf.decodeToString(0, nameLen),
-                    kind = if (outKind.value.toInt() == KIND_PAINT) "Paint" else "Fill",
+                    kind = ScenePaintLayers.kindLabel(outKind.value.toInt()),
                     visible = outVis.value != 0u,
                     opacity = outOp.value,
                     blendMode = outBlend.value.toInt(),
                     channelMask = outCh.value.toInt(),
                     hasMask = dm_mat_stack_has_mask(stack.ptr, outId.value) != 0,
+                    depth = outDepth.value.toInt(),
+                    parentGroupId = outParent.value.toInt(),
+                    anchorName = if (anchorLen > 0) anchorBuf.decodeToString(0, anchorLen) else null,
                 )
             }
         }
@@ -520,6 +537,10 @@ internal actual class Ditto3dPaintController actual constructor(doc: Ditto3dDocu
                 dispatchMaskRibbon(sc, stack, spec)
             brush.tool == PaintToolKind.Smudge ->
                 dispatchSmudgeRibbon(sc, stack, spec)
+            brush.tool == PaintToolKind.Clone ->
+                dispatchCloneRibbon(sc, stack, spec)
+            brush.tool == PaintToolKind.Stencil ->
+                dispatchStencilRibbon(sc, stack, spec)
             brush.tool == PaintToolKind.PolygonFill -> {
                 val d = spec.baseDab
                 dm_mat_stack_polygon_fill_3d(

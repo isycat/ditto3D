@@ -143,6 +143,7 @@ private fun TextureSetAndSeamlessSection(doc: Ditto3dDocument) {
                 modifier = Modifier.weight(1f),
             )
         }
+        PaintColorAndUdimRows(doc)
         TippedFieldRow(
             Ditto3dStrings.paintSeamBlend(),
             Ditto3dStrings.paintSeamTip(),
@@ -493,7 +494,7 @@ private fun PaintLayerRow(
                         }
                     },
                 )
-                .padding(horizontal = 6.dp),
+                .padding(start = (6 + layer.depth * 14).dp, end = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
@@ -505,11 +506,18 @@ private fun PaintLayerRow(
                 iconSize = 12.dp,
                 onClick = { doc.paint.toggleLayerVisible(layer.id) },
             )
-            PaintLayerSwatch(doc, layer)
+            if (layer.kind == "Group") {
+                Icon(Icons.Directory, size = 14.dp, tint = colors.accent)
+            } else {
+                PaintLayerSwatch(doc, layer)
+            }
             if (layer.hasMask) {
                 PaintLayerMaskThumbnail(doc, layer, selected)
             }
             Label(layer.name, color = if (layer.visible) colors.text else colors.textMuted, modifier = Modifier.weight(1f))
+            if (!layer.anchorName.isNullOrBlank()) {
+                Icon(Icons.Link, size = 11.dp, tint = colors.accent)
+            }
             Label(layer.kind, style = LocalType.current.small, color = colors.textMuted)
         }
         if (contextMenuOpen) {
@@ -537,6 +545,8 @@ private fun PaintLayersToolbar(doc: Ditto3dDocument, selectedLayer: MaterialLaye
     ) {
         IconButton(Icons.Plus, Ditto3dStrings.paintAddFill(), size = 24.dp) { doc.paint.addFillLayer() }
         IconButton(Icons.Paint, Ditto3dStrings.paintAddPaint(), size = 24.dp) { doc.paint.addPaintLayer() }
+        IconButton(Icons.Directory, Ditto3dStrings.paintAddGroup(), size = 24.dp) { doc.paint.addGroupLayer() }
+        IconButton(Icons.File, Ditto3dStrings.paintImportMtlx(), size = 24.dp) { doc.paint.pickAndImportMaterialX() }
         Box {
             IconButton(Icons.Layers, Ditto3dStrings.paintSmartMaterials(), size = 24.dp, selected = smartMatMenuOpen) {
                 smartMatMenuOpen = true
@@ -609,6 +619,7 @@ private fun paintMaskMenuItems(doc: Ditto3dDocument, layerId: Int): List<MenuIte
     MenuItem(Ditto3dStrings.paintWorldMask()) { doc.paint.addWorldNormalMask(layerId) },
     MenuItem(Ditto3dStrings.paintPositionMask()) { doc.paint.addPositionMask(layerId) },
     MenuItem(Ditto3dStrings.paintMaskNoise()) { doc.paint.addNoiseMask(layerId) },
+) + paintAnchorMaskMenuItems(doc, layerId) + listOf(
     MenuItem.SEPARATOR,
     MenuItem(Ditto3dStrings.paintMaskInvert()) { doc.paint.invertLayerMask(layerId) },
     MenuItem(Ditto3dStrings.paintMaskClear()) { doc.paint.clearLayerMask(layerId) },
@@ -660,6 +671,7 @@ private fun paintLayerContextMenuItems(
     )
     add(MenuItem(Ditto3dStrings.paintLayerDuplicate()) { doc.paint.duplicateActiveLayer(layer.id) })
     add(MenuItem(Ditto3dStrings.paintAddAnchor()) { doc.paint.tagAnchorPoint(layer.id, layer.name) })
+    addAll(paintGroupContextItems(doc, layer))
     add(MenuItem(label = Ditto3dStrings.paintToolMask(), children = paintMaskMenuItems(doc, layer.id)))
     add(MenuItem(label = Ditto3dStrings.paintLayerFilters(), children = paintFilterMenuItems(doc, layer.id)))
     if (canMoveUp || canMoveDown) add(MenuItem.SEPARATOR)
@@ -694,6 +706,7 @@ private fun PaintBrushSection(doc: Ditto3dDocument) {
 
     InspectorSection(title = Ditto3dStrings.paintBrush(), icon = Icons.Paint) {
         BrushPresetShelfFieldRow(doc)
+        PaintCloneAndStencilRows(doc)
         if (brush.tool == PaintToolKind.PolygonFill) {
             TippedFieldRow(
                 Ditto3dStrings.paintFillScope(),
@@ -937,6 +950,11 @@ private const val BIT_ROUGHNESS = 1 shl 2
 private const val BIT_HEIGHT = 1 shl 3
 private const val BIT_EMISSIVE = 1 shl 6
 private const val BIT_OPACITY = 1 shl 7
+private const val CH_CODE_BASE = 0
+private const val CH_CODE_METALLIC = 1
+private const val CH_CODE_ROUGHNESS = 2
+private const val CH_CODE_HEIGHT = 3
+private const val CH_CODE_EMISSIVE = 6
 
 @Composable
 private fun LayerChannelToggleRow(doc: Ditto3dDocument, layer: MaterialLayerItem) {
@@ -945,9 +963,10 @@ private fun LayerChannelToggleRow(doc: Ditto3dDocument, layer: MaterialLayerItem
     fun toggle(bit: Int) {
         doc.paint.toggleLayerChannel(layer.id, bit)
     }
-    fun builtInMenu(channelId: String, solo: PbrChannelSolo?): () -> List<MenuItem> = {
+    fun builtInMenu(channelId: String, channelCode: Int?, solo: PbrChannelSolo?): () -> List<MenuItem> = {
         buildList {
             add(MenuItem(Ditto3dStrings.paintChannelSettings()) { doc.openChannelSettings(channelId) })
+            if (channelCode != null) addAll(paintChannelBlendMenuItems(doc, layer.id, channelCode))
             if (solo != null) {
                 add(MenuItem(Ditto3dStrings.paintSolo(), checked = doc.channelSolo == solo) { doc.view.setChannelSolo(solo) })
             }
@@ -975,42 +994,42 @@ private fun LayerChannelToggleRow(doc: Ditto3dDocument, layer: MaterialLayerItem
             (mask and BIT_BASE) != 0,
             colors.accent,
             onToggle = { toggle(BIT_BASE) },
-            contextMenuItems = builtInMenu(CHANNEL_ID_BASE_COLOR, PbrChannelSolo.BaseColor),
+            contextMenuItems = builtInMenu(CHANNEL_ID_BASE_COLOR, CH_CODE_BASE, PbrChannelSolo.BaseColor),
         ),
         ChannelChipItem(
             Ditto3dStrings.channelRoughness(),
             (mask and BIT_ROUGHNESS) != 0,
             colors.axisY,
             onToggle = { toggle(BIT_ROUGHNESS) },
-            contextMenuItems = builtInMenu(CHANNEL_ID_ROUGHNESS, PbrChannelSolo.Roughness),
+            contextMenuItems = builtInMenu(CHANNEL_ID_ROUGHNESS, CH_CODE_ROUGHNESS, PbrChannelSolo.Roughness),
         ),
         ChannelChipItem(
             Ditto3dStrings.channelMetallic(),
             (mask and BIT_METALLIC) != 0,
             colors.axisZ,
             onToggle = { toggle(BIT_METALLIC) },
-            contextMenuItems = builtInMenu(CHANNEL_ID_METALLIC, PbrChannelSolo.Metallic),
+            contextMenuItems = builtInMenu(CHANNEL_ID_METALLIC, CH_CODE_METALLIC, PbrChannelSolo.Metallic),
         ),
         ChannelChipItem(
             Ditto3dStrings.channelHeight(),
             (mask and BIT_HEIGHT) != 0,
             colors.warning,
             onToggle = { toggle(BIT_HEIGHT) },
-            contextMenuItems = builtInMenu(CHANNEL_ID_HEIGHT, PbrChannelSolo.Normal),
+            contextMenuItems = builtInMenu(CHANNEL_ID_HEIGHT, CH_CODE_HEIGHT, PbrChannelSolo.Normal),
         ),
         ChannelChipItem(
             Ditto3dStrings.channelEmissive(),
             (mask and BIT_EMISSIVE) != 0,
             colors.axisX,
             onToggle = { toggle(BIT_EMISSIVE) },
-            contextMenuItems = builtInMenu(CHANNEL_ID_EMISSIVE, PbrChannelSolo.Emissive),
+            contextMenuItems = builtInMenu(CHANNEL_ID_EMISSIVE, CH_CODE_EMISSIVE, PbrChannelSolo.Emissive),
         ),
         ChannelChipItem(
             Ditto3dStrings.paintOpacity(),
             (mask and BIT_OPACITY) != 0,
             colors.textSecondary,
             onToggle = { toggle(BIT_OPACITY) },
-            contextMenuItems = builtInMenu(CHANNEL_ID_OPACITY, null),
+            contextMenuItems = builtInMenu(CHANNEL_ID_OPACITY, null, null),
         ),
     ) + customItems
     Column(Modifier.fillMaxWidth().padding(vertical = 2.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {

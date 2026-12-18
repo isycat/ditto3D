@@ -13,6 +13,7 @@ import com.isycat.ditto3d.core.SymmetrySettings
 import com.isycat.ditto3d.core.Vec3
 import com.isycat.ditto3d.core.facing
 import com.isycat.ditto3d.core.projectToPixel
+import com.isycat.ditto3d.i18n.Ditto3dStrings
 import com.isycat.ditto3d.kernel.BoxSelectQuery
 import com.isycat.ditto3d.kernel.BrushDabParams
 import com.isycat.ditto3d.kernel.BrushKind
@@ -630,8 +631,14 @@ private data class InitialSculptDabSpec(
 )
 
 private suspend fun applyInitialPaintDab(doc: Ditto3dDocument, targetId: Long, hitPos: Vec3, strokeNormal: Vec3, triIndex: Int) {
-    val isPick = doc.state.paintBrush.tool == PaintToolKind.Eyedropper
-    val isMask = doc.state.paintBrush.tool == PaintToolKind.MaskPaint
+    val tool = doc.state.paintBrush.tool
+    if (tool == PaintToolKind.Clone && doc.state.paintBrush.cloneSource == null) {
+        doc.paint.updateBrush { it.copy(cloneSource = hitPos) }
+        doc.announce(Ditto3dStrings.paintClonePicked())
+        return
+    }
+    val isPick = tool == PaintToolKind.Eyedropper
+    val isMask = tool == PaintToolKind.MaskPaint
     doc.sculptCursor = SculptCursorState(
         hitPos,
         strokeNormal,
@@ -705,7 +712,15 @@ private const val MAX_PAINT_RIBBON_STEPS = 128
 private const val PICK_NDC_DIST = 0.08f
 
 private fun buildPaintRibbonPoints(tool: PaintToolKind, prevDab: Vec3, hitPos: Vec3, dist: Float, minDist: Float): List<Vec3> {
-    val ribbonSteps = if (tool in setOf(PaintToolKind.Brush, PaintToolKind.Eraser, PaintToolKind.MaskPaint, PaintToolKind.Smudge)) {
+    val ribbonTools = setOf(
+        PaintToolKind.Brush,
+        PaintToolKind.Eraser,
+        PaintToolKind.MaskPaint,
+        PaintToolKind.Smudge,
+        PaintToolKind.Clone,
+        PaintToolKind.Stencil,
+    )
+    val ribbonSteps = if (tool in ribbonTools) {
         (dist / minDist).toInt().coerceIn(1, MAX_PAINT_RIBBON_STEPS)
     } else {
         1
