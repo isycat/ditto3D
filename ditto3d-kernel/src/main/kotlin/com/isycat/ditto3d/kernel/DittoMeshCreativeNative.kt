@@ -266,6 +266,25 @@ class DittoMeshCreativeNative internal constructor(private val linker: Linker, p
             ValueLayout.JAVA_INT,
         ),
     )
+    val dmMatStackBakeFromHighpoly: MethodHandle = downcall(
+        "dm_mat_stack_bake_from_highpoly",
+        FunctionDescriptor.of(
+            ValueLayout.JAVA_INT,
+            ValueLayout.ADDRESS,
+            ValueLayout.ADDRESS,
+            ValueLayout.JAVA_LONG,
+            ValueLayout.JAVA_LONG,
+            ValueLayout.JAVA_FLOAT,
+            ValueLayout.JAVA_INT,
+            ValueLayout.JAVA_INT,
+            ValueLayout.JAVA_INT,
+            ValueLayout.JAVA_INT,
+        ),
+    )
+    val dmMatStackHasBakedMap: MethodHandle = downcall(
+        "dm_mat_stack_has_baked_map",
+        FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.JAVA_INT),
+    )
     val dmMatStackEvaluateDirty: MethodHandle = downcall(
         "dm_mat_stack_evaluate_dirty",
         FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS),

@@ -94,10 +94,13 @@ internal fun Ditto3dModalDialogsOverlay(doc: Ditto3dDocument) {
     if (doc.saveBrushDialogOpen) {
         SaveBrushPresetDialog(doc)
     }
+    if (doc.bakeMapsDialogOpen) {
+        BakeMeshMapsDialog(doc)
+    }
 }
 
 @Composable
-private fun ModalBackdrop(onDismiss: () -> Unit, content: @Composable () -> Unit) {
+internal fun ModalBackdrop(onDismiss: () -> Unit, content: @Composable () -> Unit) {
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -505,7 +508,7 @@ private fun SaveBrushPresetDialog(doc: Ditto3dDocument) {
 }
 
 @Composable
-private fun DialogActionButton(label: String, primary: Boolean, danger: Boolean = false, enabled: Boolean = true, onClick: () -> Unit) {
+internal fun DialogActionButton(label: String, primary: Boolean, danger: Boolean = false, enabled: Boolean = true, onClick: () -> Unit) {
     val colors = LocalColors.current
     val type = LocalType.current
     val hover = rememberHover()

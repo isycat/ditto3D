@@ -267,7 +267,17 @@ internal actual class Ditto3dPaintController actual constructor(doc: Ditto3dDocu
             is LayerEdit.ActiveFaceGroup -> actor.paintCommand(meshId, "activeFaceGroup", if (edit.id == null) 0 else 1, edit.id ?: 0)
             is LayerEdit.FaceGroupMask -> actor.paintCommand(meshId, "faceGroupMask", edit.layerId, edit.group, edit.featherPx)
             is LayerEdit.Dabs2d -> paintDabs(meshId, edit)
-            is LayerEdit.Bake -> actor.paintCommand(meshId, "ensureBaked", if (edit.force) 1 else 0)
+            is LayerEdit.Bake -> actor.paintCommand(
+                meshId,
+                "bakeFromHighPoly",
+                if (edit.force) 1 else 0,
+                edit.highPolyMeshId.toDouble(),
+                edit.cageExtrusion,
+                edit.aoRays,
+                edit.seamDilationPx,
+                edit.mapMask,
+                if (edit.flipGreen) 1 else 0,
+            )
             is LayerEdit.Effect -> applyMask(meshId, edit)
             is LayerEdit.Filter -> actor.paintCommand(meshId, "filter", edit.layerId, edit.kind, edit.a, edit.b, edit.c)
             is LayerEdit.Name -> actor.paintCommand(

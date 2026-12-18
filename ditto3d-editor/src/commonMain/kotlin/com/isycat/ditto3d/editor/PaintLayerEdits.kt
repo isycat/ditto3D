@@ -6,6 +6,8 @@ import com.isycat.ditto3d.core.PaintBrushState
 import com.isycat.ditto3d.core.PaintToolKind
 import com.isycat.ditto3d.core.SmartMaterialPreset
 import com.isycat.ditto3d.i18n.Ditto3dStrings
+import com.isycat.ditto3d.kernel.BakeHighPolyParams
+import com.isycat.ditto3d.kernel.BakeMapFlags
 import com.isycat.ditto3d.kernel.FalloffCurve
 import com.isycat.ditto3d.viewport.PbrTextureSet
 import kotlinx.coroutines.launch
@@ -45,7 +47,15 @@ internal sealed interface LayerEdit {
     data class Name(val layerId: Int, val text: String, val anchor: Boolean) : LayerEdit
     data class ChannelOverride(val layerId: Int, val channelId: Int, val enabled: Boolean) : LayerEdit
     data class CustomChannel(val name: String) : LayerEdit
-    data class Bake(val force: Boolean = true) : LayerEdit
+    data class Bake(
+        val force: Boolean = true,
+        val highPolyMeshId: Long = 0L,
+        val cageExtrusion: Float = BakeHighPolyParams.DEFAULT_CAGE_EXTRUSION,
+        val aoRays: Int = BakeHighPolyParams.DEFAULT_AO_RAYS,
+        val seamDilationPx: Int = BakeHighPolyParams.DEFAULT_SEAM_DILATION_PX,
+        val mapMask: Int = BakeMapFlags.ALL,
+        val flipGreen: Boolean = false,
+    ) : LayerEdit
     data class Smart(val preset: SmartMaterialPreset) : Create
     data object Undo : LayerEdit
     data object Redo : LayerEdit

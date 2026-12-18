@@ -14,6 +14,7 @@ import com.isycat.ditto3d.kernel.cinterop.dm_mat_stack_add_mask_noise
 import com.isycat.ditto3d.kernel.cinterop.dm_mat_stack_add_mask_position
 import com.isycat.ditto3d.kernel.cinterop.dm_mat_stack_add_mask_world_normal
 import com.isycat.ditto3d.kernel.cinterop.dm_mat_stack_add_paint_layer
+import com.isycat.ditto3d.kernel.cinterop.dm_mat_stack_bake_from_highpoly
 import com.isycat.ditto3d.kernel.cinterop.dm_mat_stack_bake_mesh_maps
 import com.isycat.ditto3d.kernel.cinterop.dm_mat_stack_clear_layer_filters
 import com.isycat.ditto3d.kernel.cinterop.dm_mat_stack_clear_mask
@@ -72,10 +73,7 @@ internal fun Ditto3dPaintController.editNativeStack(
         }
         is LayerEdit.Dabs2d -> paintDabs(stack, edit)
         is LayerEdit.Effect -> applyMask(sc, meshId, stack, edit)
-        is LayerEdit.Bake -> {
-            if (edit.force) bakedMeshes.remove(meshId)
-            ensureBakedSync(sc, stack, meshId)
-        }
+        is LayerEdit.Bake -> applyBake(sc, meshId, stack, edit)
         is LayerEdit.Filter -> if (edit.kind < 0) {
             dm_mat_stack_clear_layer_filters(ptr, edit.layerId.toUInt())
         } else {
@@ -95,6 +93,24 @@ internal fun Ditto3dPaintController.editNativeStack(
         LayerEdit.Redo -> dm_mat_stack_redo(ptr)
     }
     return null
+}
+
+private fun Ditto3dPaintController.applyBake(sc: CPointer<DmScene>, meshId: Long, stack: NativeMaterialStackHandle, edit: LayerEdit.Bake) {
+    if (edit.force) bakedMeshes.remove(meshId)
+    if (edit.force || meshId !in bakedMeshes) {
+        dm_mat_stack_bake_from_highpoly(
+            stack.ptr,
+            sc,
+            meshId.toULong(),
+            edit.highPolyMeshId.toULong(),
+            edit.cageExtrusion,
+            edit.aoRays.toUInt(),
+            edit.seamDilationPx.toUInt(),
+            edit.mapMask.toUInt(),
+            if (edit.flipGreen) 1u else 0u,
+        )
+        bakedMeshes.add(meshId)
+    }
 }
 
 private fun Ditto3dPaintController.createLayer(

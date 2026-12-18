@@ -410,7 +410,7 @@ private fun sculptContextMenu(doc: Ditto3dDocument): List<MenuItem> {
 private fun paintContextMenu(doc: Ditto3dDocument): List<MenuItem> {
     val basic = Ditto3dPreferencesPages.accessibilityPrefs.contextMenu
     return buildList {
-        add(MenuItem(Ditto3dStrings.materialBakeMaps()) { doc.studio.bakeMaterialMaps() })
+        add(MenuItem(Ditto3dStrings.materialBakeMaps()) { doc.bakeMapsDialogOpen = true })
         add(MenuItem(Ditto3dStrings.paintEditMaterial()) { doc.paint.openActiveMaterialInEditor() })
         if (basic.isEnabled(BasicQuickAction.ResetView)) {
             add(MenuItem.SEPARATOR)

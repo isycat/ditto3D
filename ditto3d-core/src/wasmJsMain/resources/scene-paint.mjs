@@ -283,6 +283,27 @@ export function paintCommand(kernel, scene, {mesh, command, args, maps}) {
         case "ensureBaked":
             if (!stack.baked || args[0]) stack.baked = !!kernel.dm_mat_stack_bake_mesh_maps(ptr, scene, mesh, 16, 4);
             return stack.baked;
+        case "bakeFromHighPoly": {
+            const [force, highId, cage, aoRays, dilation, mapMask, flipGreen] = args;
+            if (!stack.baked || force) {
+                if (typeof kernel.dm_mat_stack_bake_from_highpoly === "function") {
+                    stack.baked = kernel.dm_mat_stack_bake_from_highpoly(
+                        ptr,
+                        scene,
+                        mesh,
+                        BigInt(Math.max(0, Math.trunc(highId || 0))),
+                        cage,
+                        aoRays,
+                        dilation,
+                        mapMask,
+                        flipGreen,
+                    ) > 0;
+                } else {
+                    stack.baked = !!kernel.dm_mat_stack_bake_mesh_maps(ptr, scene, mesh, aoRays || 16, dilation || 4);
+                }
+            }
+            return stack.baked;
+        }
         case "activeFaceGroup": return kernel.dm_mat_stack_set_active_face_group(ptr, ...args);
         case "faceGroupMask":
             kernel.dm_mat_stack_bake_mesh_maps(ptr, scene, mesh, 16, 4);

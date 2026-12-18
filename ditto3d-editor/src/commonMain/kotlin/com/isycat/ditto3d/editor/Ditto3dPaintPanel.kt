@@ -583,7 +583,7 @@ private fun PaintLayersToolbar(doc: Ditto3dDocument, selectedLayer: MaterialLaye
         IconButton(Icons.Duplicate, Ditto3dStrings.paintLayerDuplicate(), size = 24.dp, enabled = selectedLayer != null) {
             selectedLayer?.let { doc.paint.duplicateActiveLayer(it.id) }
         }
-        IconButton(Icons.Tools, Ditto3dStrings.materialBakeMaps(), size = 24.dp) { doc.studio.bakeMaterialMaps() }
+        IconButton(Icons.Tools, Ditto3dStrings.materialBakeMaps(), size = 24.dp) { doc.bakeMapsDialogOpen = true }
         Box {
             IconButton(Icons.Link, Ditto3dStrings.paintExportMaps(), size = 24.dp, selected = exportMenuOpen) {
                 exportMenuOpen = true

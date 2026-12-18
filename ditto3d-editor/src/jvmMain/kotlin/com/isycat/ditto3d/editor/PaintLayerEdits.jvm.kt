@@ -1,6 +1,7 @@
 package com.isycat.ditto3d.editor
 
 import com.isycat.ditto3d.core.FillProjectionKind
+import com.isycat.ditto3d.kernel.BakeHighPolyParams
 import com.isycat.ditto3d.kernel.DittoSceneMaterialStack
 import com.isycat.ditto3d.kernel.FillValuesParams
 import com.isycat.ditto3d.kernel.LayerUvTransformParams
@@ -13,6 +14,7 @@ import com.isycat.ditto3d.kernel.addMaskFill
 import com.isycat.ditto3d.kernel.addNoiseMask
 import com.isycat.ditto3d.kernel.addPositionMask
 import com.isycat.ditto3d.kernel.addWorldNormalMask
+import com.isycat.ditto3d.kernel.bakeFromHighPoly
 import com.isycat.ditto3d.kernel.clearLayerFilters
 import com.isycat.ditto3d.kernel.clearMask
 import com.isycat.ditto3d.kernel.duplicateLayer
@@ -50,7 +52,20 @@ internal fun Ditto3dPaintController.editNativeStack(meshId: Long, stack: DittoSc
         is LayerEdit.Effect -> applyMask(meshId, stack, edit)
         is LayerEdit.Bake -> {
             if (edit.force) bakedMeshes.remove(meshId)
-            ensureBakedSync(stack, meshId)
+            if (edit.force || meshId !in bakedMeshes) {
+                stack.bakeFromHighPoly(
+                    BakeHighPolyParams(
+                        lowMeshId = meshId,
+                        highMeshId = edit.highPolyMeshId,
+                        cageExtrusion = edit.cageExtrusion,
+                        aoRays = edit.aoRays,
+                        seamDilationPx = edit.seamDilationPx,
+                        mapMask = edit.mapMask,
+                        flipGreen = edit.flipGreen,
+                    ),
+                )
+                bakedMeshes += meshId
+            }
         }
         is LayerEdit.Filter ->
             if (edit.kind <

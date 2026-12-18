@@ -7,6 +7,8 @@ import com.isycat.ditto3d.core.MacroMode
 import com.isycat.ditto3d.core.PaintBrushState
 import com.isycat.ditto3d.core.Vec3
 import com.isycat.ditto3d.i18n.Ditto3dStrings
+import com.isycat.ditto3d.kernel.BakeHighPolyParams
+import com.isycat.ditto3d.kernel.BakeMapFlags
 import com.isycat.ditto3d.viewport.PbrTextureSet
 import com.isycat.dittomat.DittoMatData
 import kotlinx.coroutines.launch
@@ -171,10 +173,37 @@ internal fun ScenePaintLayers.applyCrackFreeDisplacement() {
     }
 }
 
-internal fun Ditto3dStudioActions.bakeMaterialMaps() {
+internal data class BakeMapsRequest(
+    val highPolyMeshId: Long = 0L,
+    val resolution: Int? = null,
+    val cageExtrusion: Float = BakeHighPolyParams.DEFAULT_CAGE_EXTRUSION,
+    val aoRays: Int = BakeHighPolyParams.DEFAULT_AO_RAYS,
+    val seamDilationPx: Int = BakeHighPolyParams.DEFAULT_SEAM_DILATION_PX,
+    val mapMask: Int = BakeMapFlags.ALL,
+    val flipGreen: Boolean = false,
+)
+
+internal fun Ditto3dStudioActions.bakeMaterialMaps(req: BakeMapsRequest = BakeMapsRequest()) {
     val meshId = doc.state.activeObjectId ?: return
     doc.context.scope.launch {
-        val result = doc.paint.executeEdit(meshId, LayerEdit.Bake(), saveUndo = false)
+        val targetRes = req.resolution?.coerceIn(ScenePaintLayers.MIN_TILE_RES, ScenePaintLayers.MAX_TILE_RES)
+        if (targetRes != null && targetRes != doc.state.paintBrush.textureResolution) {
+            doc.state = doc.state.copy(paintBrush = doc.state.paintBrush.copy(textureResolution = targetRes))
+            doc.paint.resizeStack(meshId, targetRes)
+        }
+        val result = doc.paint.executeEdit(
+            meshId,
+            LayerEdit.Bake(
+                force = true,
+                highPolyMeshId = req.highPolyMeshId,
+                cageExtrusion = req.cageExtrusion,
+                aoRays = req.aoRays,
+                seamDilationPx = req.seamDilationPx,
+                mapMask = req.mapMask,
+                flipGreen = req.flipGreen,
+            ),
+            saveUndo = false,
+        )
         doc.paint.attachTexture(meshId, result.textures)
         doc.announce(Ditto3dStrings.paintBaked())
     }
