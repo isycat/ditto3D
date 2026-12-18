@@ -123,6 +123,7 @@ class NativeSceneActor :
     override val filters: SceneSculptFilterOperations = NativeSculptFilterOperations(this)
     override val retopo: SceneRetopoOperations = NativeRetopoOperations(this)
     override val modeling: SceneModelingOperations = NativeModelingOperations(this)
+    override val sculptToolkit: SceneSculptToolkitOperations = NativeSculptToolkitOperations(this)
 
     private val mutex = Mutex()
     private var scene: CPointer<DmScene>? = null

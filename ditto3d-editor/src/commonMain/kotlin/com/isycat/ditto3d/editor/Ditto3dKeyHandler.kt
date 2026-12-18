@@ -69,6 +69,10 @@ internal fun handleDitto3dKeyEvent(doc: Ditto3dDocument, ev: KeyEvent): Boolean 
         (ev.key == Key.Enter || ev.key == Key.NumPadEnter) && doc.modelingSession.isActive -> true.also {
             Ditto3dModelingTool.commitActive(doc)
         }
+        (ev.key == Key.Enter || ev.key == Key.NumPadEnter) &&
+            doc.sculptToolkitSession.tool == SculptToolkitTool.LassoTrim -> true.also {
+            Ditto3dSculptToolkit.commitLassoTrim(doc)
+        }
         ctrl && alt -> handleCtrlAltShortcut(doc, ev.key)
         !ctrl && !alt && handleNumericTransformKey(doc, ev.key) -> true
         ctrl -> handleCtrlShortcut(doc, ev.key, shift)
@@ -375,6 +379,7 @@ private fun handleEscapeStack(doc: Ditto3dDocument): Boolean {
     return when {
         doc.interaction.cancelActiveDrag() -> true
         doc.modelingSession.isActive -> true.also { Ditto3dModelingTool.close(doc) }
+        doc.sculptToolkitSession.isActive -> true.also { Ditto3dSculptToolkit.close(doc) }
         doc.activeActionTool != null -> true.also { doc.cancelActionTool() }
         doc.measureSession.active -> true.also { Ditto3dMeasureTool.close(doc) }
         hasNumeric -> true.also {

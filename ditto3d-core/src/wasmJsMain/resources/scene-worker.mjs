@@ -450,6 +450,136 @@ function execute(k, op, bytes) {
                 const view = new DataView(k.memory.buffer);
                 return [String(kind), ...[0, 4, 8, 12, 16, 20].map(off => String(view.getFloat32(ptr + off, true)))];
             });
+        case "sculptLineTrim":
+            if (typeof k.dm_sculpt_line_trim !== "function") return 0;
+            return withAllocation(k, 16, ptr => {
+                k.dm_sculpt_line_trim(
+                    ptr, scene, BigInt(bytes[0]),
+                    Number(bytes[1]), Number(bytes[2]), Number(bytes[3]),
+                    Number(bytes[4]), Number(bytes[5]), Number(bytes[6]),
+                    Number(bytes[7]) ? 1 : 0,
+                );
+                return new DataView(k.memory.buffer).getUint32(ptr + 12, true);
+            });
+        case "sculptBoxTrim":
+            if (typeof k.dm_sculpt_box_trim !== "function") return 0;
+            return withAllocation(k, 16, ptr => {
+                k.dm_sculpt_box_trim(
+                    ptr, scene, BigInt(bytes[0]),
+                    Number(bytes[1]), Number(bytes[2]), Number(bytes[3]),
+                    Number(bytes[4]), Number(bytes[5]), Number(bytes[6]),
+                );
+                return new DataView(k.memory.buffer).getUint32(ptr + 12, true);
+            });
+        case "sculptLassoTrim":
+            if (typeof k.dm_sculpt_lasso_trim !== "function") return 0;
+            {
+                const count = Number(bytes[1]) >>> 0;
+                if (count < 3) return 0;
+                return withAllocation(k, 16 + count * 8, ptr => {
+                    const polyPtr = ptr + 16;
+                    const view = new DataView(k.memory.buffer);
+                    for (let i = 0; i < count * 2; i++) view.setFloat32(polyPtr + i * 4, Number(bytes[9 + i]), true);
+                    k.dm_sculpt_lasso_trim(
+                        ptr, scene, BigInt(bytes[0]), polyPtr, count,
+                        Number(bytes[2]), Number(bytes[3]), Number(bytes[4]),
+                        Number(bytes[5]), Number(bytes[6]), Number(bytes[7]),
+                        Number(bytes[8]) ? 1 : 0,
+                    );
+                    return new DataView(k.memory.buffer).getUint32(ptr + 12, true);
+                });
+            }
+        case "sculptLineProject":
+            return typeof k.dm_sculpt_line_project === "function"
+                ? k.dm_sculpt_line_project(
+                    scene, BigInt(bytes[0]),
+                    Number(bytes[1]), Number(bytes[2]), Number(bytes[3]),
+                    Number(bytes[4]), Number(bytes[5]), Number(bytes[6]),
+                )
+                : 0;
+        case "sculptMaskExtract":
+            return typeof k.dm_sculpt_mask_extract === "function"
+                ? Number(k.dm_sculpt_mask_extract(scene, BigInt(bytes[0]), Number(bytes[1]), Number(bytes[2])))
+                : 0;
+        case "sculptMaskSlice":
+            if (typeof k.dm_sculpt_mask_slice !== "function") return 0;
+            return withAllocation(k, 16, ptr => {
+                k.dm_sculpt_mask_slice(ptr, scene, BigInt(bytes[0]), Number(bytes[1]));
+                return new DataView(k.memory.buffer).getUint32(ptr + 12, true);
+            });
+        case "sculptComputePivot":
+            if (typeof k.dm_sculpt_compute_pivot !== "function") return [];
+            return withAllocation(k, 12, ptr => {
+                const ok = k.dm_sculpt_compute_pivot(
+                    scene, BigInt(bytes[0]), Number(bytes[1]) >>> 0, 0xffffffff,
+                    Number(bytes[2]), Number(bytes[3]), Number(bytes[4]), ptr,
+                );
+                if (!ok) return [];
+                const view = new DataView(k.memory.buffer);
+                return [0, 4, 8].map(off => String(view.getFloat32(ptr + off, true)));
+            });
+        case "sculptTransform":
+            return typeof k.dm_sculpt_transform === "function"
+                ? k.dm_sculpt_transform(
+                    scene, BigInt(bytes[0]),
+                    Number(bytes[1]), Number(bytes[2]), Number(bytes[3]),
+                    Number(bytes[4]), Number(bytes[5]), Number(bytes[6]),
+                    Number(bytes[7]), Number(bytes[8]), Number(bytes[9]), Number(bytes[10]),
+                    Number(bytes[11]), Number(bytes[12]), Number(bytes[13]),
+                )
+                : 0;
+        case "sculptDabVdm":
+            return typeof k.dm_sculpt_dab_vdm_preset === "function"
+                ? k.dm_sculpt_dab_vdm_preset(
+                    scene, BigInt(bytes[0]), Number(bytes[1]) >>> 0,
+                    Number(bytes[2]), Number(bytes[3]), Number(bytes[4]),
+                    Number(bytes[5]), Number(bytes[6]), Number(bytes[7]),
+                    Number(bytes[8]), Number(bytes[9]), Number(bytes[10]),
+                    Number(bytes[11]), Number(bytes[12]), Number(bytes[13]),
+                    Number(bytes[14]) ? 1 : 0,
+                )
+                : 0;
+        case "sculptDabTextured":
+            return typeof k.dm_sculpt_dab_textured_preset === "function"
+                ? k.dm_sculpt_dab_textured_preset(
+                    scene, BigInt(bytes[0]), Number(bytes[1]) >>> 0, Number(bytes[2]) >>> 0,
+                    Number(bytes[3]), Number(bytes[4]), Number(bytes[5]),
+                    Number(bytes[6]), Number(bytes[7]), Number(bytes[8]),
+                    Number(bytes[9]), Number(bytes[10]), Number(bytes[11]),
+                    Number(bytes[12]), Number(bytes[13]), Number(bytes[14]), Number(bytes[15]),
+                    Number(bytes[16]) ? 1 : 0,
+                )
+                : 0;
+        case "sculptMultiPlaneScrape":
+            return typeof k.dm_sculpt_multi_plane_scrape === "function"
+                ? k.dm_sculpt_multi_plane_scrape(
+                    scene, BigInt(bytes[0]),
+                    Number(bytes[1]), Number(bytes[2]), Number(bytes[3]),
+                    Number(bytes[4]), Number(bytes[5]), Number(bytes[6]),
+                    Number(bytes[7]), Number(bytes[8]), Number(bytes[9]),
+                    Number(bytes[10]), Number(bytes[11]), Number(bytes[12]),
+                    Number(bytes[13]) ? 1 : 0,
+                )
+                : 0;
+        case "sculptBoundaryDeform":
+            return typeof k.dm_sculpt_boundary_deform === "function"
+                ? k.dm_sculpt_boundary_deform(
+                    scene, BigInt(bytes[0]),
+                    Number(bytes[1]), Number(bytes[2]), Number(bytes[3]),
+                    Number(bytes[4]), Number(bytes[5]), Number(bytes[6]),
+                    Number(bytes[7]), Number(bytes[8]), Number(bytes[9]),
+                    Number(bytes[10]), Number(bytes[11]), Number(bytes[12]) >>> 0,
+                )
+                : 0;
+        case "sculptSceneProject":
+            return typeof k.dm_sculpt_scene_project === "function"
+                ? k.dm_sculpt_scene_project(
+                    scene, BigInt(bytes[0]), BigInt(bytes[1]),
+                    Number(bytes[2]), Number(bytes[3]), Number(bytes[4]),
+                    Number(bytes[5]), Number(bytes[6]), Number(bytes[7]),
+                    Number(bytes[8]), Number(bytes[9]), Number(bytes[10]),
+                )
+                : 0;
         case "shapeKeysList": {
             const id = BigInt(bytes[0]), count = k.dm_shapekey_count(scene, id), out = [];
             if (count <= 0) return out;

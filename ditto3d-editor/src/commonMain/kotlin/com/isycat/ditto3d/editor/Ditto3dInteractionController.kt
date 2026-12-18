@@ -229,7 +229,9 @@ internal class Ditto3dInteractionController(internal val doc: Ditto3dDocument) {
         }
         if (doc.state.macroMode != MacroMode.Model) return
         when (doc.state.toolMode) {
-            ModelToolMode.Sculpt -> beginBrushStroke(normX, normY, shift, ctrl, paintMode = false)
+            ModelToolMode.Sculpt -> if (!Ditto3dSculptToolkit.handleBrushDab(doc, normX, normY, ctrl)) {
+                beginBrushStroke(normX, normY, shift, ctrl, paintMode = false)
+            }
             ModelToolMode.Paint -> beginBrushStroke(normX, normY, shift, ctrl, paintMode = true)
             ModelToolMode.MeshEdit -> if (doc.state.gizmoMode != GizmoMode.Select) gizmo.beginDrag(normX, normY)
         }
@@ -242,7 +244,9 @@ internal class Ditto3dInteractionController(internal val doc: Ditto3dDocument) {
         }
         if (doc.state.macroMode != MacroMode.Model) return
         when (doc.state.toolMode) {
-            ModelToolMode.Sculpt -> queueBrushDrag(event, paintMode = false)
+            ModelToolMode.Sculpt -> if (!Ditto3dSculptToolkit.handleBrushDab(doc, event.normX, event.normY, event.ctrl)) {
+                queueBrushDrag(event, paintMode = false)
+            }
             ModelToolMode.Paint -> queueBrushDrag(event, paintMode = true)
             ModelToolMode.MeshEdit -> if (gizmo.isActive) gizmo.continueDrag(event)
         }
@@ -306,6 +310,9 @@ internal class Ditto3dInteractionController(internal val doc: Ditto3dDocument) {
         }
         if (doc.state.macroMode != MacroMode.Model) return
         if (doc.state.toolMode == ModelToolMode.Paint || doc.state.toolMode == ModelToolMode.Sculpt) {
+            if (doc.state.toolMode == ModelToolMode.Sculpt && Ditto3dSculptToolkit.handleViewportClick(doc, normX, normY)) {
+                return
+            }
             if (editableBrushMeshIds(doc).isEmpty()) {
                 doc.pickObjectByRay(normX, normY, shift = false, ctrl = false)
             }

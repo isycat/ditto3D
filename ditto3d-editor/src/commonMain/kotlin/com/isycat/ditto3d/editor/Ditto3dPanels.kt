@@ -203,6 +203,7 @@ private fun SculptBrushSection(doc: Ditto3dDocument) {
             )
         }
     }
+    SculptToolkitSection(doc)
     SculptMaskSection(doc)
     SculptAutoMaskSection(doc)
     SculptMultiresSection(doc)

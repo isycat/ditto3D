@@ -1,0 +1,173 @@
+package com.isycat.ditto3d.kernel
+
+data class SculptVdmArgs(
+    val presetId: Int,
+    val cx: Float,
+    val cy: Float,
+    val cz: Float,
+    val nx: Float,
+    val ny: Float,
+    val nz: Float,
+    val dx: Float,
+    val dy: Float,
+    val dz: Float,
+    val radius: Float,
+    val strength: Float,
+    val angle: Float,
+    val invert: Boolean,
+)
+
+data class SculptTexturedArgs(
+    val presetId: Int,
+    val mappingMode: Int,
+    val cx: Float,
+    val cy: Float,
+    val cz: Float,
+    val nx: Float,
+    val ny: Float,
+    val nz: Float,
+    val dx: Float,
+    val dy: Float,
+    val dz: Float,
+    val radius: Float,
+    val strength: Float,
+    val angle: Float,
+    val scale: Float,
+    val invert: Boolean,
+)
+
+data class SculptMultiScrapeArgs(
+    val cx: Float,
+    val cy: Float,
+    val cz: Float,
+    val nx: Float,
+    val ny: Float,
+    val nz: Float,
+    val dx: Float,
+    val dy: Float,
+    val dz: Float,
+    val radius: Float,
+    val strength: Float,
+    val planeAngleRad: Float,
+    val invert: Boolean,
+)
+
+data class SculptBoundaryArgs(
+    val cx: Float,
+    val cy: Float,
+    val cz: Float,
+    val nx: Float,
+    val ny: Float,
+    val nz: Float,
+    val dx: Float,
+    val dy: Float,
+    val dz: Float,
+    val radius: Float,
+    val strength: Float,
+    val mode: Int,
+)
+
+data class SculptSceneProjectArgs(
+    val targetId: Long,
+    val cx: Float,
+    val cy: Float,
+    val cz: Float,
+    val dx: Float,
+    val dy: Float,
+    val dz: Float,
+    val radius: Float,
+    val strength: Float,
+    val maxDist: Float,
+)
+
+fun DittoScene.sculptDabVdmPreset(meshId: Long, a: SculptVdmArgs): Int = native.sculptToolkit.dmSculptDabVdmPreset.invokeExact(
+    scenePtr,
+    meshId,
+    a.presetId,
+    a.cx,
+    a.cy,
+    a.cz,
+    a.nx,
+    a.ny,
+    a.nz,
+    a.dx,
+    a.dy,
+    a.dz,
+    a.radius,
+    a.strength,
+    a.angle,
+    if (a.invert) 1 else 0,
+) as Int
+
+fun DittoScene.sculptDabTexturedPreset(meshId: Long, a: SculptTexturedArgs): Int =
+    native.sculptToolkit.dmSculptDabTexturedPreset.invokeExact(
+        scenePtr,
+        meshId,
+        a.presetId,
+        a.mappingMode,
+        a.cx,
+        a.cy,
+        a.cz,
+        a.nx,
+        a.ny,
+        a.nz,
+        a.dx,
+        a.dy,
+        a.dz,
+        a.radius,
+        a.strength,
+        a.angle,
+        a.scale,
+        if (a.invert) 1 else 0,
+    ) as Int
+
+fun DittoScene.sculptMultiPlaneScrape(meshId: Long, a: SculptMultiScrapeArgs): Int =
+    native.sculptToolkit.dmSculptMultiPlaneScrape.invokeExact(
+        scenePtr,
+        meshId,
+        a.cx,
+        a.cy,
+        a.cz,
+        a.nx,
+        a.ny,
+        a.nz,
+        a.dx,
+        a.dy,
+        a.dz,
+        a.radius,
+        a.strength,
+        a.planeAngleRad,
+        if (a.invert) 1 else 0,
+    ) as Int
+
+fun DittoScene.sculptBoundaryDeform(meshId: Long, a: SculptBoundaryArgs): Int = native.sculptToolkit.dmSculptBoundaryDeform.invokeExact(
+    scenePtr,
+    meshId,
+    a.cx,
+    a.cy,
+    a.cz,
+    a.nx,
+    a.ny,
+    a.nz,
+    a.dx,
+    a.dy,
+    a.dz,
+    a.radius,
+    a.strength,
+    a.mode,
+) as Int
+
+fun DittoScene.sculptSceneProject(meshId: Long, a: SculptSceneProjectArgs): Int = native.sculptToolkit.dmSculptSceneProject.invokeExact(
+    scenePtr,
+    meshId,
+    a.targetId,
+    a.cx,
+    a.cy,
+    a.cz,
+    a.dx,
+    a.dy,
+    a.dz,
+    a.radius,
+    a.strength,
+    a.maxDist,
+) as Int

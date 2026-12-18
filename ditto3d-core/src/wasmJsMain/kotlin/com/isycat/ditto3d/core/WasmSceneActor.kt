@@ -53,6 +53,7 @@ class WasmSceneActor :
     override val filters: SceneSculptFilterOperations = WasmSculptFilterOperations(this)
     override val retopo: SceneRetopoOperations = WasmRetopoOperations(this)
     override val modeling: SceneModelingOperations = WasmModelingOperations(this)
+    override val sculptToolkit: SceneSculptToolkitOperations = WasmSculptToolkitOperations(this)
 
     internal val worker = WorkerScene()
     override val platformName = "WebAssembly"
