@@ -28,6 +28,10 @@ import kotlin.math.sqrt
  */
 object DittoMatEvaluator {
     fun evaluate(material: DittoMatData, size: Int = DEFAULT_PREVIEW_SIZE, soloCustomChannel: String? = null): PbrTextureSet {
+        val graph = material.graph
+        if (material.useGraph && graph != null && soloCustomChannel == null) {
+            return DittoMatGraphEvaluator.evaluate(graph, size)
+        }
         val req = buildKernelRequest(material, size, soloCustomChannel)
         val native = evaluateNativeDittoMat(req)
         return if (native != null) {

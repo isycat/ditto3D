@@ -114,6 +114,8 @@ data class DittoMatData(
         CustomChannelDef("Sheen", 0f),
     ),
     val alignment: MatAlignment = MatAlignment.ModelAligned,
+    val useGraph: Boolean = false,
+    val graph: DittoMatGraphData? = null,
     val version: Int = CURRENT_VERSION,
 ) {
     fun toJson(): String = JSON.encodeToString(this)

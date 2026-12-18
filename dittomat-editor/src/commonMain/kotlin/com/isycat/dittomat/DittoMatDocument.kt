@@ -55,6 +55,9 @@ class DittoMatDocument(
     var selectedLayerId: String? by mutableStateOf(initialData.layers.firstOrNull()?.id)
         internal set
 
+    var selectedGraphNodeId: Int? by mutableStateOf(initialData.graph?.nodes?.firstOrNull()?.id)
+        internal set
+
     var previewShape: MatPreviewShape by mutableStateOf(MatPreviewShape.Sphere)
         internal set
 

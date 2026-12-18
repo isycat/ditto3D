@@ -37,6 +37,7 @@ import com.isycat.ditto3d.viewport.Ditto3dViewport
 import com.isycat.ditto3d.viewport.DittoDropdown
 import com.isycat.ditto3d.viewport.DittoFloatingPanel
 import com.isycat.ditto3d.viewport.DittoFloatingTopPill
+import com.isycat.ditto3d.viewport.DittoPillSegmented
 import com.isycat.ditto3d.viewport.DittoSliderField
 import com.isycat.ditto3d.viewport.FLOATING_PANEL_GAP
 import com.isycat.ditto3d.viewport.FloatingPanelSide
@@ -66,6 +67,9 @@ import toolkit.ui.rememberHover
 private val LAYER_PANEL_WIDTH = 272.dp
 private val INSPECTOR_PANEL_WIDTH = 324.dp
 private val MAT_HEADS_UP_TOP = 54.dp
+private const val GRAPH_PREVIEW_WEIGHT = 0.45f
+private const val GRAPH_CANVAS_WEIGHT = 0.55f
+private val GRAPH_MODE_OPTIONS = listOf(false, true)
 
 @Composable
 internal fun DittoMatWorkspace(doc: DittoMatDocument, modifier: Modifier = Modifier) {
@@ -75,58 +79,74 @@ internal fun DittoMatWorkspace(doc: DittoMatDocument, modifier: Modifier = Modif
     var rightWidth by remember { mutableStateOf(INSPECTOR_PANEL_WIDTH) }
     var rightCollapsed by remember { mutableStateOf(false) }
 
-    val leftInset = if (leftCollapsed) FLOATING_PANEL_GAP else leftWidth + FLOATING_PANEL_GAP * 2
+    val useGraph = doc.data.useGraph
+    val leftInset = if (leftCollapsed || useGraph) FLOATING_PANEL_GAP else leftWidth + FLOATING_PANEL_GAP * 2
     val rightInset = if (rightCollapsed) FLOATING_PANEL_GAP else rightWidth + FLOATING_PANEL_GAP * 2
-    val stats = "${doc.data.layers.size} layers · " +
-        "${doc.data.customChannels.size} custom · " +
-        "${DittoMatEvaluator.DEFAULT_PREVIEW_SIZE} px"
+    val stats = if (useGraph) {
+        "${doc.activeGraph().nodes.size} nodes · ${DittoMatEvaluator.DEFAULT_PREVIEW_SIZE} px"
+    } else {
+        "${doc.data.layers.size} layers · " +
+            "${doc.data.customChannels.size} custom · " +
+            "${DittoMatEvaluator.DEFAULT_PREVIEW_SIZE} px"
+    }
 
     val cameraProvider = remember(doc) { { doc.camera } }
     Box(modifier.fillMaxSize().background(colors.window)) {
-        Ditto3dViewport(
-            frameBitmap = null,
-            directViewport = doc.directViewport,
-            cameraProvider = cameraProvider,
-            headsUpText = doc.statusText,
-            viewportStats = stats,
-            hudInsets = ViewportHudInsets(
-                headsUpTop = MAT_HEADS_UP_TOP,
-                topEnd = rightInset,
-                bottomStart = leftInset,
-                bottomEnd = rightInset,
-            ),
-            interactions = ViewportInteractions(
-                onViewportResize = doc::onPreviewResize,
-                onOrbit = { dy, dp -> doc.updateCamera { it.orbit(dy, dp) } },
-                onPan = { dx, dy -> doc.updateCamera { it.pan(dx, dy) } },
-                onZoom = { f -> doc.updateCamera { it.zoom(f) } },
-                onSpaceMouseFly = { motion, seconds, pivot, flight ->
-                    doc.updateCamera { it.flown(motion, seconds, pivot, flight) }
-                },
-                onLookFrom = { v -> doc.updateCamera { it.lookFrom(v.x.toFloat(), v.y.toFloat(), v.z.toFloat()) } },
-                onSpinQuarter = { q -> doc.updateCamera { it.spinQuarter(q) } },
-            ),
-            modifier = Modifier.fillMaxSize(),
-        )
+        Column(Modifier.fillMaxSize()) {
+            Ditto3dViewport(
+                frameBitmap = null,
+                directViewport = doc.directViewport,
+                cameraProvider = cameraProvider,
+                headsUpText = doc.statusText,
+                viewportStats = stats,
+                hudInsets = ViewportHudInsets(
+                    headsUpTop = MAT_HEADS_UP_TOP,
+                    topEnd = rightInset,
+                    bottomStart = leftInset,
+                    bottomEnd = rightInset,
+                ),
+                interactions = ViewportInteractions(
+                    onViewportResize = doc::onPreviewResize,
+                    onOrbit = { dy, dp -> doc.updateCamera { it.orbit(dy, dp) } },
+                    onPan = { dx, dy -> doc.updateCamera { it.pan(dx, dy) } },
+                    onZoom = { f -> doc.updateCamera { it.zoom(f) } },
+                    onSpaceMouseFly = { motion, seconds, pivot, flight ->
+                        doc.updateCamera { it.flown(motion, seconds, pivot, flight) }
+                    },
+                    onLookFrom = { v -> doc.updateCamera { it.lookFrom(v.x.toFloat(), v.y.toFloat(), v.z.toFloat()) } },
+                    onSpinQuarter = { q -> doc.updateCamera { it.spinQuarter(q) } },
+                ),
+                modifier = if (useGraph) Modifier.weight(GRAPH_PREVIEW_WEIGHT).fillMaxWidth() else Modifier.fillMaxSize(),
+            )
+            if (useGraph) {
+                Separator()
+                DittoMatGraphPanel(
+                    doc = doc,
+                    modifier = Modifier.weight(GRAPH_CANVAS_WEIGHT).fillMaxWidth().padding(end = rightInset),
+                )
+            }
+        }
 
         DittoMatTopPill(
             doc = doc,
             modifier = Modifier.align(Alignment.TopCenter).padding(top = FLOATING_PANEL_GAP),
         )
 
-        DittoFloatingPanel(
-            title = DittoMatStrings.matLayersTitle(),
-            side = FloatingPanelSide.Left,
-            width = leftWidth,
-            collapsed = leftCollapsed,
-            onToggleCollapsed = { leftCollapsed = !leftCollapsed },
-            onResizeWidth = { leftWidth = it },
-            modifier = Modifier
-                .align(Alignment.TopStart)
-                .padding(FLOATING_PANEL_GAP)
-                .then(if (leftCollapsed) Modifier else Modifier.fillMaxHeight()),
-        ) {
-            MaterialLayerBody(doc, Modifier.weight(1f).fillMaxWidth())
+        if (!useGraph) {
+            DittoFloatingPanel(
+                title = DittoMatStrings.matLayersTitle(),
+                side = FloatingPanelSide.Left,
+                width = leftWidth,
+                collapsed = leftCollapsed,
+                onToggleCollapsed = { leftCollapsed = !leftCollapsed },
+                onResizeWidth = { leftWidth = it },
+                modifier = Modifier
+                    .align(Alignment.TopStart)
+                    .padding(FLOATING_PANEL_GAP)
+                    .then(if (leftCollapsed) Modifier else Modifier.fillMaxHeight()),
+            ) {
+                MaterialLayerBody(doc, Modifier.weight(1f).fillMaxWidth())
+            }
         }
 
         DittoFloatingPanel(
@@ -141,7 +161,11 @@ internal fun DittoMatWorkspace(doc: DittoMatDocument, modifier: Modifier = Modif
                 .padding(FLOATING_PANEL_GAP)
                 .then(if (rightCollapsed) Modifier else Modifier.fillMaxHeight()),
         ) {
-            MaterialPropertiesBody(doc, Modifier.weight(1f).fillMaxWidth())
+            if (useGraph) {
+                MaterialGraphInspectorBody(doc, Modifier.weight(1f).fillMaxWidth())
+            } else {
+                MaterialPropertiesBody(doc, Modifier.weight(1f).fillMaxWidth())
+            }
         }
     }
 }
@@ -163,6 +187,13 @@ private fun DittoMatTopPill(doc: DittoMatDocument, modifier: Modifier = Modifier
         Icon(Icons.Layers, size = 14.dp, tint = colors.accent)
         Spacer(Modifier.width(6.dp))
         Label(doc.data.name, style = LocalType.current.heading, color = colors.text)
+        Spacer(Modifier.width(6.dp))
+        DittoPillSegmented(
+            selected = doc.data.useGraph,
+            options = GRAPH_MODE_OPTIONS,
+            label = { if (it) DittoMatStrings.matModeGraph() else DittoMatStrings.matModeLayers() },
+            onSelect = doc::setUseGraph,
+        )
         Spacer(Modifier.width(6.dp))
         Separator(Modifier.height(16.dp), vertical = true)
         Spacer(Modifier.width(4.dp))
