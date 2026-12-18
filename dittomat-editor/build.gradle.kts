@@ -30,6 +30,7 @@ kotlin {
 
     sourceSets {
         commonMain.dependencies {
+            api(project(":ditto3d-kernel"))
             api(project(":ditto3d-core"))
             api(project(":ditto3d-viewport"))
             api(libs.editor.module.api)
@@ -44,7 +45,6 @@ kotlin {
             implementation(libs.toolkit.files)
         }
         jvmMain.dependencies {
-            api(project(":ditto3d-kernel"))
             implementation(libs.toolkit.ui)
         }
         commonTest.dependencies { implementation(kotlin("test")) }
