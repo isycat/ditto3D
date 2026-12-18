@@ -131,13 +131,17 @@ class Page:
         return self.evaluate("!!document.querySelector('canvas[style*=fixed]')")
 
 
-def check(page, url, work, mask_only=False, modifiers_only=False, nodes_only=False, three_mf=False):
+def check(page, url, work, mask_only=False, modifiers_only=False, nodes_only=False, three_mf=False, openpbr_only=False):
     for domain in ("Page", "DOM", "Runtime", "Network"):
         page.call(domain + ".enable")
     page.call("Page.setInterceptFileChooserDialog", enabled=True)
     # A fixed CSS viewport keeps these clicks on the actual Compose controls across desktop scale factors.
     page.call("Emulation.setDeviceMetricsOverride", width=1330, height=678, deviceScaleFactor=1, mobile=False)
     page.call("Page.navigate", url=url)
+    if openpbr_only:
+        until(lambda: page.evaluate("document.readyState === 'complete'"), "Page did not load")
+        check_openpbr_webgpu(page)
+        return
     until(lambda: page.evaluate("[...document.querySelectorAll('*')].some(e=>e.shadowRoot?.querySelector('canvas'))"),
           "Compose did not start")
     time.sleep(1)
@@ -383,6 +387,180 @@ def check_paint(page, work, export_3mf=False):
     until(page.painted_uv_visible, "UV preview did not show the texture, paint stroke and UV cuts")
 
 
+def check_openpbr_webgpu(page):
+    """Exercise viewport-gpu.mjs and mesh.frag.wgsl directly on a sphere with Coat, Fuzz, Subsurface and fallback."""
+    script = """(async () => {
+        const { createGpu } = await import('./viewport-gpu.mjs');
+        const size = 160;
+        const canvas = document.createElement('canvas');
+        canvas.width = size;
+        canvas.height = size;
+        document.body.innerHTML = '';
+        document.body.appendChild(canvas);
+        const gpu = await createGpu(canvas);
+        if (!gpu) throw Error('WebGPU unavailable');
+
+        function packOct(x, y, z) {
+            const inv = 1 / (Math.abs(x) + Math.abs(y) + Math.abs(z) + 1e-8);
+            let ox = x * inv, oz = z * inv;
+            if (y < 0) {
+                const sx = ox >= 0 ? 1 : -1, sz = oz >= 0 ? 1 : -1;
+                const nx = (1 - Math.abs(oz)) * sx, nz = (1 - Math.abs(ox)) * sz;
+                ox = nx; oz = nz;
+            }
+            return [Math.round(Math.max(-1, Math.min(1, ox)) * 32767), Math.round(Math.max(-1, Math.min(1, oz)) * 32767)];
+        }
+        function makeSphere(rings, segs, radius) {
+            const verts = new ArrayBuffer((rings + 1) * (segs + 1) * 48);
+            const dv = new DataView(verts);
+            let off = 0;
+            for (let r = 0; r <= rings; r++) {
+                const v = r / rings, phi = v * Math.PI;
+                for (let s = 0; s <= segs; s++) {
+                    const u = s / segs, theta = u * Math.PI * 2;
+                    const nx = Math.sin(phi) * Math.cos(theta);
+                    const ny = Math.cos(phi);
+                    const nz = Math.sin(phi) * Math.sin(theta);
+                    dv.setFloat32(off + 0, nx * radius, true);
+                    dv.setFloat32(off + 4, ny * radius, true);
+                    dv.setFloat32(off + 8, nz * radius, true);
+                    const [ox, oz] = packOct(nx, ny, nz);
+                    dv.setInt16(off + 12, ox, true);
+                    dv.setInt16(off + 14, oz, true);
+                    dv.setUint8(off + 20, 180); dv.setUint8(off + 21, 180); dv.setUint8(off + 22, 180); dv.setUint8(off + 23, 255);
+                    dv.setFloat32(off + 24, u, true);
+                    dv.setFloat32(off + 28, v, true);
+                    off += 48;
+                }
+            }
+            const idx = [];
+            const stride = segs + 1;
+            for (let r = 0; r < rings; r++) {
+                for (let s = 0; s < segs; s++) {
+                    const a = r * stride + s, b = a + 1, c = a + stride, d = c + 1;
+                    idx.push(a, b, c, b, d, c);
+                }
+            }
+            return { verts, indices: new Uint32Array(idx).buffer };
+        }
+        function mul4(a, b) {
+            const out = new Float32Array(16);
+            for (let c = 0; c < 4; c++)
+                for (let r = 0; r < 4; r++)
+                    out[c * 4 + r] = a[r] * b[c * 4] + a[4 + r] * b[c * 4 + 1] + a[8 + r] * b[c * 4 + 2] + a[12 + r] * b[c * 4 + 3];
+            return out;
+        }
+        function lookAtProj(eye) {
+            const fLen = Math.hypot(eye[0], eye[1], eye[2]);
+            const f = [-eye[0] / fLen, -eye[1] / fLen, -eye[2] / fLen];
+            const rx = -f[2], ry = 0, rz = f[0], rLen = Math.hypot(rx, ry, rz);
+            const r = [rx / rLen, 0, rz / rLen];
+            const u = [r[1] * f[2] - r[2] * f[1], r[2] * f[0] - r[0] * f[2], r[0] * f[1] - r[1] * f[0]];
+            const view = new Float32Array([
+                r[0], u[0], -f[0], 0,
+                r[1], u[1], -f[1], 0,
+                r[2], u[2], -f[2], 0,
+                -(r[0]*eye[0]+r[1]*eye[1]+r[2]*eye[2]),
+                -(u[0]*eye[0]+u[1]*eye[1]+u[2]*eye[2]),
+                f[0]*eye[0]+f[1]*eye[1]+f[2]*eye[2], 1,
+            ]);
+            const fov = 45 * Math.PI / 180, t = 1 / Math.tan(fov / 2), near = 0.1, far = 100;
+            const proj = new Float32Array([
+                t, 0, 0, 0,
+                0, t, 0, 0,
+                0, 0, (far + near) / (near - far), -1,
+                0, 0, (2 * far * near) / (near - far), 0,
+            ]);
+            return { matrix: mul4(proj, view), dir: [-f[0], -f[1], -f[2]] };
+        }
+        const eye = [0.0, 0.75, 2.75];
+        const { matrix, dir } = lookAtProj(eye);
+        const frame = {
+            background: [0.0, 0.0, 0.0, 1.0],
+            matrix, direction: dir, eye, orthographic: false,
+            opacity: 1, solo: 0, shading: 0, width: size, height: size,
+        };
+        const { verts, indices } = makeSphere(32, 48, 1.15);
+        const batch = gpu.geometry('mesh', verts, indices);
+        const solid = (r, g, b, a) => {
+            const arr = new Uint8Array(4 * 4 * 4);
+            for (let i = 0; i < 16; i++) { arr[i*4]=r; arr[i*4+1]=g; arr[i*4+2]=b; arr[i*4+3]=a; }
+            return arr;
+        };
+        const read2d = new OffscreenCanvas(size, size).getContext('2d', { willReadFrequently: true });
+        async function renderCase(baseRgba, aormRgba, openPbrRgba) {
+            gpu.texture(batch, 0, 4, 4, baseRgba);
+            gpu.texture(batch, 1, 4, 4, aormRgba);
+            gpu.texture(batch, 2, 0, 0, null);
+            gpu.texture(batch, 3, 0, 0, null);
+            gpu.texture(batch, 4, openPbrRgba ? 4 : 0, openPbrRgba ? 4 : 0, openPbrRgba);
+            gpu.begin(frame);
+            gpu.draw(batch, frame, true);
+            gpu.draw(batch, frame, false);
+            gpu.end(frame, null);
+            await gpu.submitted();
+            read2d.clearRect(0, 0, size, size);
+            read2d.drawImage(canvas, 0, 0);
+            const data = read2d.getImageData(0, 0, size, size).data;
+            let maxLum = 0, sumLum = 0, rimLum = 0, rimN = 0, shadowRed = 0, shadowN = 0, litN = 0;
+            const cx = size / 2, cy = size / 2;
+            for (let y = 0; y < size; y++) {
+                for (let x = 0; x < size; x++) {
+                    const i = (y * size + x) * 4;
+                    const r = data[i], g = data[i + 1], b = data[i + 2];
+                    if (r === 0 && g === 0 && b === 0) continue;
+                    const lum = (r + g + b) / 3;
+                    litN++;
+                    sumLum += lum;
+                    if (lum > maxLum) maxLum = lum;
+                    const dist = Math.hypot(x - cx, y - cy);
+                    if (dist >= 52 && dist <= 63) { rimLum += lum; rimN++; }
+                    if (x < cx - 18 && y > cy + 10) { shadowRed += r; shadowN++; }
+                }
+            }
+            return {
+                litN,
+                maxLum,
+                meanLum: sumLum / Math.max(1, litN),
+                rimLum: rimLum / Math.max(1, rimN),
+                shadowRed: shadowRed / Math.max(1, shadowN),
+                rawHash: Array.from(data.subarray(0, 4096)).reduce((h, v) => ((h * 31) + v) >>> 0, 0),
+            };
+        }
+
+        const darkMatte = solid(36, 44, 62, 255);
+        const matteAorm = solid(255, 245, 0, 255);
+        const ordinary = await renderCase(darkMatte, matteAorm, null);
+        const coated = await renderCase(darkMatte, matteAorm, solid(255, 16, 0, 0));
+        const fuzzed = await renderCase(darkMatte, matteAorm, solid(0, 26, 255, 0));
+        const restored = await renderCase(darkMatte, matteAorm, null);
+
+        const warmBase = solid(160, 74, 54, 255);
+        const warmPlain = await renderCase(warmBase, matteAorm, null);
+        const warmSss = await renderCase(warmBase, matteAorm, solid(0, 26, 0, 255));
+
+        gpu.release(batch);
+        gpu.dispose();
+        return { ordinary, coated, fuzzed, restored, warmPlain, warmSss };
+    })()"""
+    reply = page.call("Runtime.evaluate", expression=script, awaitPromise=True, returnByValue=True)
+    if "exceptionDetails" in reply:
+        raise RuntimeError(reply["exceptionDetails"])
+    res = reply["result"]["value"]
+    ordinary, coated, fuzzed, restored = res["ordinary"], res["coated"], res["fuzzed"], res["restored"]
+    warm_plain, warm_sss = res["warmPlain"], res["warmSss"]
+    assert ordinary["litN"] > 5000, f"Sphere did not render: {ordinary}"
+    assert coated["maxLum"] > ordinary["maxLum"] + 40, f"Coat highlight missing: ordinary={ordinary} coated={coated}"
+    assert fuzzed["rimLum"] > ordinary["rimLum"] + 15, f"Fuzz grazing sheen missing: ordinary={ordinary} fuzzed={fuzzed}"
+    assert restored == ordinary, f"Clearing OpenPBR slot did not restore exact ordinary fallback: {ordinary} vs {restored}"
+    assert warm_sss["shadowRed"] > warm_plain["shadowRed"] + 5, f"Subsurface wrap glow missing: plain={warm_plain} sss={warm_sss}"
+    print(
+        f"WebGPU OpenPBR verified: ordinary maxLum={ordinary['maxLum']:.1f}, coat maxLum={coated['maxLum']:.1f}, "
+        f"fuzz rim={fuzzed['rimLum']:.1f} (vs {ordinary['rimLum']:.1f}), "
+        f"sss shadowR={warm_sss['shadowRed']:.1f} (vs {warm_plain['shadowRed']:.1f}), fallback exact match",
+    )
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--browser", required=True, type=Path)
@@ -391,6 +569,7 @@ def main():
     modes.add_argument("--nodes", action="store_true", help="Check live Geometry Nodes presets and parameters")
     modes.add_argument("--modifiers", action="store_true", help="Check live Subdivision on a cube")
     modes.add_argument("--sculpt-mask", action="store_true", help="Check Sculpt Mask on the startup sphere")
+    modes.add_argument("--openpbr", action="store_true", help="Check WebGPU OpenPBR coat, fuzz, subsurface and fallback")
     parser.add_argument("url")
     args = parser.parse_args()
     with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as temp:
@@ -410,10 +589,12 @@ def main():
             socket = websocket.create_connection(tab["webSocketDebuggerUrl"], suppress_origin=True, timeout=30)
             try:
                 check(Page(socket), args.url, work, mask_only=args.sculpt_mask, modifiers_only=args.modifiers,
-                      nodes_only=args.nodes, three_mf=args.three_mf)
+                      nodes_only=args.nodes, three_mf=args.three_mf, openpbr_only=args.openpbr)
             finally:
                 socket.close()
-    if args.three_mf:
+    if args.openpbr:
+        print("WebGPU OpenPBR coat, fuzz, subsurface and ordinary fallback passed")
+    elif args.three_mf:
         print("Painted 3MF download, filament palette and triangle colors passed")
     elif args.nodes:
         print("Geometry Nodes, Noise Asteroid, live parameter changes and Helix Pipe passed")

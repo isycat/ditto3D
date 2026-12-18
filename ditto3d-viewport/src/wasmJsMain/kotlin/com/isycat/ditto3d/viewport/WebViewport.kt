@@ -147,7 +147,14 @@ class WebViewport private constructor(private val surface: Surface) :
     }
 
     fun setMaterialTextures(textures: PbrTextureSet?) {
-        listOf(textures?.baseColor, textures?.aorm, textures?.emissive, textures?.normal).forEachIndexed { slot, texture ->
+        val slots = listOf(
+            textures?.baseColor,
+            textures?.aorm,
+            textures?.emissive,
+            textures?.normal,
+            textures?.openPbr,
+        )
+        slots.forEachIndexed { slot, texture ->
             if (texture == null) {
                 surface.texture(slot, 0, 0, null)
             } else if (texture.pixelSource is PackedPaintPixels) {

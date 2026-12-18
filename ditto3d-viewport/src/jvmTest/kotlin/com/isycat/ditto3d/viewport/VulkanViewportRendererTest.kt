@@ -99,4 +99,77 @@ class VulkanViewportRendererTest {
             }
         }
     }
+
+    @Test
+    fun vulkanOpenPbrCoatFuzzSubsurfaceAndFallbackRenderDistinctResponses() {
+        fun solidTex(argb: Int): Texture2D = Texture2D(4, 4, IntArray(16) { argb })
+        fun argb(a: Int, r: Int, g: Int, b: Int): Int = (a shl 24) or (r shl 16) or (g shl 8) or b
+        fun metrics(frame: androidx.compose.ui.graphics.ImageBitmap): Triple<Double, Double, Double> {
+            val w = frame.width
+            val h = frame.height
+            val pixels = IntArray(w * h)
+            frame.readPixels(pixels)
+            val cx = w / 2.0
+            val cy = h / 2.0
+            var maxLum = 0.0
+            var rimSum = 0.0
+            var rimN = 0
+            var shadowR = 0.0
+            var shadowN = 0
+            for (y in 0 until h) {
+                for (x in 0 until w) {
+                    val px = pixels[y * w + x]
+                    val r = (px ushr 16) and 0xFF
+                    val g = (px ushr 8) and 0xFF
+                    val b = px and 0xFF
+                    val lum = (r + g + b) / 3.0
+                    if (lum > maxLum) maxLum = lum
+                    val dist = kotlin.math.hypot(x - cx, y - cy)
+                    if (dist in 52.0..63.0) {
+                        rimSum += lum
+                        rimN++
+                    }
+                    if (x < cx - 18 && y > cy + 10) {
+                        shadowR += r
+                        shadowN++
+                    }
+                }
+            }
+            return Triple(maxLum, rimSum / maxOf(1, rimN), shadowR / maxOf(1, shadowN))
+        }
+
+        DittoScene.open().use { scene ->
+            val sphereId = scene.primitives.createIcosphere(1.15f, subdivisions = 4)
+            scene.uv.smartProject(sphereId, angleLimitRad = 0.65f, margin = 0.02f)
+            val surface = scene.surface.syncSurfaceRenderView(sphereId)
+            val camera = OrbitCamera(yawRad = 0f, pitchRad = 0.27f, distance = 2.85f)
+            val darkMatte = solidTex(argb(255, 36, 44, 62))
+            val matteAorm = solidTex(argb(255, 255, 245, 0))
+            val warmBase = solidTex(argb(255, 160, 74, 54))
+            VulkanViewportRenderer(scene).use { gpu ->
+                fun render(pbr: PbrTextureSet) = metrics(
+                    assertNotNull(
+                        gpu.renderToImageBitmap(
+                            ViewportRenderRequest(
+                                width = 160,
+                                height = 160,
+                                camera = camera,
+                                meshes = listOf(RenderMeshInput(sphereId, surface, materialTextures = listOf(pbr))),
+                                shading = ShadingMode.StudioPbr,
+                                showGrid = false,
+                            ),
+                        ),
+                    ),
+                )
+                val ordinary = render(PbrTextureSet(baseColor = darkMatte, aorm = matteAorm))
+                val coated = render(PbrTextureSet(baseColor = darkMatte, aorm = matteAorm, openPbr = solidTex(argb(0, 255, 16, 0))))
+                val fuzzed = render(PbrTextureSet(baseColor = darkMatte, aorm = matteAorm, openPbr = solidTex(argb(0, 0, 26, 255))))
+                val warmPlain = render(PbrTextureSet(baseColor = warmBase, aorm = matteAorm))
+                val warmSss = render(PbrTextureSet(baseColor = warmBase, aorm = matteAorm, openPbr = solidTex(argb(255, 0, 26, 0))))
+                assertTrue(coated.first > ordinary.first + 40.0, "Coat highlight missing: ordinary=$ordinary coated=$coated")
+                assertTrue(fuzzed.second > ordinary.second + 10.0, "Fuzz rim missing: ordinary=$ordinary fuzzed=$fuzzed")
+                assertTrue(warmSss.third > warmPlain.third + 5.0, "Subsurface wrap missing: plain=$warmPlain sss=$warmSss")
+            }
+        }
+    }
 }

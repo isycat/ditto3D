@@ -77,7 +77,29 @@ try {
     const again = call("archive");
     if (again.length !== archived.length || !again.every((byte, i) => byte === archived[i]))
         throw Error("Reopened paint archive changed");
-    print("Paint layers, undo/redo, mapped material fill, 2D and 3D strokes, sampling, PBR exports, packing and UV reprojection passed.");
+    // OpenPBR secondary-lobe channels pack into slot 4 (A=sss, R=coat, G=coat_r, B=fuzz) and Opacity into base alpha.
+    const utf8 = text => Uint8Array.from(text, ch => ch.charCodeAt(0));
+    const fillLayer = call("snapshot").layers[0].id;
+    for (const [name, value] of [["Coat", 0.8], ["Coat Roughness", 0.2], ["Sheen", 0.6], ["Subsurface", 0.4], ["Opacity", 0.5]]) {
+        paintCommand(k, scene, {mesh, command: "channel", args: [], maps: [utf8(name)]});
+        paintCommand(k, scene, {mesh, command: "fillCustom", args: [fillLayer, value, value, value, 1], maps: [utf8(name)]});
+    }
+    const openPbrArgb = call("snapshot").maps;
+    if (openPbrArgb.length !== 5) throw Error("Expected 5 maps when OpenPBR channels are active");
+    const lobePx = openPbrArgb[4][0];
+    const [sss, coat, coatR, fuzz] = [(lobePx >>> 24) & 255, (lobePx >>> 16) & 255, (lobePx >>> 8) & 255, lobePx & 255];
+    if (Math.abs(sss - 102) > 1 || Math.abs(coat - 204) > 1 || Math.abs(coatR - 51) > 1 || Math.abs(fuzz - 153) > 1)
+        throw Error("Unexpected ARGB OpenPBR lobes: " + [coat, coatR, fuzz, sss]);
+    const baseAlpha = (openPbrArgb[0][0] >>> 24) & 255;
+    if (Math.abs(baseAlpha - 127) > 1) throw Error("Unexpected Opacity alpha in base color: " + baseAlpha);
+    const openPbrRgba = call("snapshotRgba").maps;
+    if (openPbrRgba.length !== 5) throw Error("Expected 5 RGBA maps when OpenPBR channels are active");
+    const rgbaBytes = new Uint8Array(openPbrRgba[4].buffer, 0, 4);
+    if (rgbaBytes[0] !== coat || rgbaBytes[1] !== coatR || rgbaBytes[2] !== fuzz || rgbaBytes[3] !== sss)
+        throw Error("Unexpected RGBA OpenPBR byte order: " + Array.from(rgbaBytes));
+    const baseRgbaBytes = new Uint8Array(openPbrRgba[0].buffer, 0, 4);
+    if (baseRgbaBytes[3] !== baseAlpha) throw Error("Unexpected RGBA base alpha: " + baseRgbaBytes[3]);
+    print("Paint layers, undo/redo, mapped material fill, 2D and 3D strokes, sampling, PBR exports, packing, OpenPBR lobes and UV reprojection passed.");
 } finally {
     releasePaintStack(k, mesh);
     k.dm_scene_destroy(scene);

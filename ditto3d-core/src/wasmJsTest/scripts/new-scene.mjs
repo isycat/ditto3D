@@ -81,7 +81,9 @@ const threeMf = async (target, maxColors) => {
 const bare = await threeMf(mesh, 4);
 check(bare.includes('x="10') && !bare.includes('paint_color="'), "Unpainted 3MF scale or colors");
 await paint("create", 32, await paint("prepare", .95, .02), 0);
-await paint("fill", 1, 0, 0, 1, 0, .4, 0);
+const fillId = await paint("fill", 1, 0, 0, 1, 0, .4, 0);
+const ordinaryMaps = (await paint("snapshotRgba")).maps;
+check(ordinaryMaps.length === 4, "Ordinary material should emit 4 PBR maps without OpenPBR allocation");
 const layer = await paint("paint");
 await send("paintCommand", {mesh, command: "dabs2d",
     args: [layer, 0, 0, 0, 0, 1, 0, 1, 0, 0, .4, .5, .28, 1, 0, 0, 0, 1],
@@ -89,6 +91,32 @@ await send("paintCommand", {mesh, command: "dabs2d",
 const painted = await threeMf(mesh, 4);
 check(painted.includes('paint_color="8"') && painted.includes("<m:colorgroup"), "Paint missing in 3MF");
 check(!(await threeMf(mesh, 1)).includes('paint_color="'), "3MF color limit ignored");
+const utf8 = text => Uint8Array.from(text, ch => ch.charCodeAt(0));
+for (const [name, value] of [["Coat", 0.8], ["Coat Roughness", 0.2], ["Sheen", 0.6], ["Subsurface", 0.4]]) {
+    await send("paintCommand", {mesh, command: "channel", args: [], maps: [utf8(name)]});
+    await send("paintCommand", {mesh, command: "fillCustom", args: [fillId, value, value, value, 1], maps: [utf8(name)]});
+}
+const openPbrMaps = (await paint("snapshotRgba")).maps;
+check(openPbrMaps.length === 5, "OpenPBR material should emit 5 RGBA maps");
+const openPbrBytes = new Uint8Array(openPbrMaps[4].buffer, 0, 4);
+check(
+    Math.abs(openPbrBytes[0] - 204) <= 1 && Math.abs(openPbrBytes[1] - 51) <= 1 &&
+    Math.abs(openPbrBytes[2] - 153) <= 1 && Math.abs(openPbrBytes[3] - 102) <= 1,
+    "OpenPBR RGBA packing mismatch: " + Array.from(openPbrBytes),
+);
 await paint("release");
 check(await threeMf(mesh, 4) === bare, "3MF reused a released paint stack");
-print("Painted 3MF worker export, scaling, filament limit and unpainted fallback passed.");
+print("Painted 3MF worker export, scaling, filament limit, OpenPBR lobe packing and unpainted fallback passed.");
+
+const grid = size => send("primitive", {symbol: "grid", parameters: [2, 2, size, size]});
+const sourceGrid = await grid(4);
+const targetGrid = await grid(6);
+check(await send("sculptSetAutoMask", [sourceGrid, "1"]) === 1, "Set auto-mask");
+check(await send("sculptGetAutoMask", [sourceGrid]) === 1, "Read auto-mask");
+check(await send("sculptSetAutoMask", [sourceGrid, "0"]) === 1, "Clear auto-mask");
+check(await send("sculptClothFilter", [sourceGrid, "1", "0.25", "3"]) > 0, "Cloth filter");
+check(await send("sculptColorFilter", [sourceGrid, "0", "0.2", "0.6", "0.9", "1", "1"]) > 0, "Color fill");
+const targetCount = (await send("summary", BigInt(targetGrid))).vertexCount;
+const matched = await send("meshTransferData", [sourceGrid, targetGrid, "63", "0"]);
+check(targetCount > 0 && matched === targetCount, "Cross-topology transfer " + matched + "/" + targetCount);
+print("Auto-masking, cloth and color filters, and cross-topology transfer passed.");

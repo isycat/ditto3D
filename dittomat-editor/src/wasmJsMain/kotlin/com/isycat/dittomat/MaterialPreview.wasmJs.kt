@@ -37,7 +37,13 @@ private class BrowserMaterialPreview : MaterialPreview {
         fun texture(index: Int) = channels[index]?.let { pixels ->
             Texture2D(size, size, IntArray(size * size) { pixel(pixels, it) })
         }
-        return PbrTextureSet(texture(0), texture(1), texture(2), texture(3))
+        return PbrTextureSet(
+            baseColor = texture(0),
+            aorm = texture(1),
+            emissive = texture(2),
+            normal = texture(3),
+            openPbr = texture(OPENPBR_CHANNEL_INDEX),
+        )
     }
 
     override suspend fun render(meshId: Long, textures: PbrTextureSet, view: MaterialView) {
@@ -69,5 +75,7 @@ private class BrowserMaterialPreview : MaterialPreview {
         scene.close()
     }
 }
+
+private const val OPENPBR_CHANNEL_INDEX = 4
 
 private fun pixel(array: JsAny, index: Int): Int = js("array[index]")

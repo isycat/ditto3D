@@ -232,12 +232,18 @@ internal actual class Ditto3dPaintController actual constructor(doc: Ditto3dDocu
     private suspend fun snapshot(meshId: Long): Pair<List<MaterialLayerItem>, PbrTextureSet> {
         val snapshot = asSnapshot(doc.actor.paintCommand(meshId, "snapshotRgba"))
         fun texture(slot: Int): Texture2D = paintTexture(snapshot.width, snapshot.height, checkNotNull(snapshot.maps[slot]))
+        val openPbr = if (snapshot.maps.length > OPENPBR_SLOT) {
+            snapshot.maps[OPENPBR_SLOT]?.let { paintTexture(snapshot.width, snapshot.height, it) }
+        } else {
+            null
+        }
         return layerItems(snapshot.layers) to
             PbrTextureSet(
                 baseColor = texture(0),
                 aorm = texture(1),
                 normal = texture(2),
                 emissive = texture(EMISSIVE_SLOT),
+                openPbr = openPbr,
                 udimCols = snapshot.columns,
                 udimRows = snapshot.rows,
             )
@@ -419,11 +425,12 @@ private const val PARTICLES = 12
 private const val PARTICLE_STEPS = 14
 private const val GRAVITY = -0.35f
 private const val EMISSIVE_SLOT = 3
+private const val OPENPBR_SLOT = 4
 private const val XYZ_COMPONENTS = 3
 
 private external interface StackSnapshot : JsAny {
     val layers: JsArray<StackLayer>
-    val maps: JsArray<JsAny>
+    val maps: JsArray<JsAny?>
     val width: Int
     val height: Int
     val columns: Int

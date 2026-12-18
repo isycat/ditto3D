@@ -33,19 +33,31 @@ function layerInfo(kernel, stack) {
     }));
 }
 
+function swapRedBlue(pixels) {
+    // The browser's little-endian ARGB words have BGRA bytes. Swap red and blue in the worker.
+    return pixels.map(color => (color & 0xff00ff00) | ((color & 0xff) << 16) | ((color >>> 16) & 0xff));
+}
+
 function readTextures(kernel, stack, rgba) {
     const count = stack.width * stack.height;
     const stride = 4 * count;
-    return withAllocation(kernel, stride * 4 + 16, base => {
+    const checkOpenPbr = !!stack.hasCustomChannels && typeof kernel.dm_mat_stack_pack_openpbr_lobes_argb_flipped === "function";
+    const slots = checkOpenPbr ? 5 : 4;
+    return withAllocation(kernel, stride * slots + 16, base => {
         const maps = [base, base + stride, base + 2 * stride, base + 3 * stride];
+        const rectPtr = base + slots * stride;
         kernel.dm_mat_stack_evaluate_dirty(stack.ptr);
-        const packed = kernel.dm_mat_stack_pack_dirty_pbr(stack.ptr, ...maps, count, 1, base + 4 * stride);
+        const packed = kernel.dm_mat_stack_pack_dirty_pbr(stack.ptr, ...maps, count, 1, rectPtr);
         if (!packed) throw Error("Could not read the paint stack");
+        if (checkOpenPbr) {
+            const openPbrPtr = base + 4 * stride;
+            if (kernel.dm_mat_stack_pack_openpbr_lobes_argb_flipped(stack.ptr, openPbrPtr, maps[0], count, rectPtr, 1)) {
+                maps.push(openPbrPtr);
+            }
+        }
         return maps.map(ptr => {
             const pixels = new Int32Array(kernel.memory.buffer, ptr, count);
-            if (!rgba) return pixels.slice();
-            // The browser's little-endian ARGB words have BGRA bytes. Swap red and blue in the worker.
-            return pixels.map(color => (color & 0xff00ff00) | ((color & 0xff) << 16) | ((color >>> 16) & 0xff));
+            return rgba ? swapRedBlue(pixels) : pixels.slice();
         });
     });
 }
@@ -88,7 +100,8 @@ export function paintCommand(kernel, scene, {mesh, command, args, maps}) {
             const header = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
             stacks.set(mesh, {
                 ptr, width: header.getUint32(8, true), height: header.getUint32(12, true),
-                columns: header.getUint32(16, true), rows: header.getUint32(20, true)
+                columns: header.getUint32(16, true), rows: header.getUint32(20, true),
+                hasCustomChannels: true,
             });
             return true;
         });
@@ -98,7 +111,7 @@ export function paintCommand(kernel, scene, {mesh, command, args, maps}) {
         if (stacks.has(mesh)) throw Error("Paint stack already exists");
         const ptr = kernel.dm_mat_stack_create_udim(size, size, columns, 1);
         if (!ptr) throw Error("Could not allocate the paint stack");
-        stacks.set(mesh, {ptr, columns, rows: 1, width: size * columns, height: size});
+        stacks.set(mesh, {ptr, columns, rows: 1, width: size * columns, height: size, hasCustomChannels: false});
         kernel.dm_mat_stack_set_seam_blend(ptr, seamBlend);
         return true;
     }
@@ -227,13 +240,27 @@ export function paintCommand(kernel, scene, {mesh, command, args, maps}) {
         case "normal": return kernel.dm_mat_stack_add_mask_world_normal(ptr, ...args);
         case "position": return kernel.dm_mat_stack_add_mask_position(ptr, ...args);
         case "filter": return args[1] < 0 ? kernel.dm_mat_stack_clear_layer_filters(ptr, args[0]) : kernel.dm_mat_stack_add_layer_filter(ptr, ...args);
+        case "fillCustom": {
+            const [bytes] = maps;
+            const [layer, r, g, b, a] = args;
+            return withAllocation(kernel, bytes.length + 1, name => {
+                const utf8 = new Uint8Array(kernel.memory.buffer, name, bytes.length + 1);
+                utf8.set(bytes);
+                utf8[bytes.length] = 0;
+                stack.hasCustomChannels = true;
+                return kernel.dm_mat_stack_set_fill_custom_channel(ptr, layer, name, r, g, b, a);
+            });
+        }
         case "channel": case "anchor": case "name": {
             const [bytes] = maps;
             return withAllocation(kernel, bytes.length + 1, name => {
                 const utf8 = new Uint8Array(kernel.memory.buffer, name, bytes.length + 1);
                 utf8.set(bytes);
                 utf8[bytes.length] = 0;
-                if (command === "channel") return kernel.dm_mat_stack_register_custom_channel(ptr, name, 0, 0, 0, 1, 0, 0, 0);
+                if (command === "channel") {
+                    stack.hasCustomChannels = true;
+                    return kernel.dm_mat_stack_register_custom_channel(ptr, name, ...(args.length ? args : [0, 0, 0, 1, 0, 0, 0]));
+                }
                 const change = command === "anchor" ? kernel.dm_mat_stack_set_anchor : kernel.dm_mat_stack_rename_layer;
                 return change(ptr, args[0], name, bytes.length);
             });

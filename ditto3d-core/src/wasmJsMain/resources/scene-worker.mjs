@@ -455,7 +455,7 @@ const handleRequest = async ({
     try {
         const k = await ready;
         const mesh = op === "fitConstruction" ? await fitConstruction(k, bytes) : execute(k, op, bytes);
-        const buffers = mesh?.pairs && mesh?.flags ? [mesh.pairs.buffer, mesh.flags.buffer] : mesh?.maps ? mesh.maps.map(map => map.buffer) : mesh instanceof Uint8Array ? [mesh.buffer] :
+        const buffers = mesh?.pairs && mesh?.flags ? [mesh.pairs.buffer, mesh.flags.buffer] : mesh?.maps ? mesh.maps.filter(Boolean).map(map => map.buffer) : mesh instanceof Uint8Array ? [mesh.buffer] :
             mesh?.vertices ? [mesh.vertices, mesh.indices, mesh.points, mesh.seams] : [];
         self.postMessage({
             request,

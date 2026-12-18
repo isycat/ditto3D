@@ -54,7 +54,9 @@ for name, raw in sources:
         block = "layout(std140,set=0,binding=%d) uniform Params { %s; };" % (0 if stage == "vert" else 1, "; ".join(fields))
         gpu = gpu.replace("#version 450", "#version 450\n" + block)
     for i, tex in enumerate(re.findall(r"uniform sampler2D (\w+);", gpu)):
-        gpu = gpu.replace(f"uniform sampler2D {tex};", f"layout(set=0,binding={2+i}) uniform texture2D {tex}Image;")
+        # Binding 6 stays reserved for the shared sampler so bloom and 5-map mesh shaders stay compatible.
+        binding = 2 + i + (1 if i >= 4 else 0)
+        gpu = gpu.replace(f"uniform sampler2D {tex};", f"layout(set=0,binding={binding}) uniform texture2D {tex}Image;")
         gpu = re.sub(rf"(texture(?:Grad)?\(){tex},", rf"\1sampler2D({tex}Image, texSampler),", gpu)
     if "texSampler" in gpu:
         gpu = gpu.replace("#version 450", "#version 450\nlayout(set=0,binding=6) uniform sampler texSampler;")

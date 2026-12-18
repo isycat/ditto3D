@@ -9,7 +9,7 @@ import com.isycat.dittomat.DittoMatEvaluator
 fun evaluateMaterial(material: String, channel: String?, size: Int): JsArray<JsAny?> {
     val textures = DittoMatEvaluator.evaluate(DittoMatData.fromJson(material), size = size, soloCustomChannel = channel)
     val channels = JsArray<JsAny?>()
-    listOf(textures.baseColor, textures.aorm, textures.emissive, textures.normal).forEachIndexed { slot, texture ->
+    listOf(textures.baseColor, textures.aorm, textures.emissive, textures.normal, textures.openPbr).forEachIndexed { slot, texture ->
         channels[slot] = texture?.let {
             val pixels = it.pixels
             newArray(pixels.size).also { array -> pixels.forEachIndexed { i, color -> setPixel(array, i, color) } }

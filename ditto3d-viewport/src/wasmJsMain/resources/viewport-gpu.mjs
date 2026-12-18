@@ -35,6 +35,20 @@ export async function createGpu(canvas) {
     }, new Uint8Array([255, 255, 255, 255]), {
         bytesPerRow: 4
     }, [1, 1]);
+    const transparentBlack = device.createTexture({
+        size: [1, 1],
+        format: "rgba8unorm",
+        usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST
+    });
+    device.queue.writeTexture({
+        texture: transparentBlack
+    }, new Uint8Array([0, 0, 0, 0]), {
+        bytesPerRow: 4
+    }, [1, 1]);
+    const OPENPBR_SLOT = 4;
+    const MAP_SLOTS = 5;
+    const fallbackTexture = slot => slot === OPENPBR_SLOT ? transparentBlack : white;
+    const textureBinding = slot => slot < 4 ? 2 + slot : 3 + slot;
     const sampler = device.createSampler({
         addressModeU: "repeat", addressModeV: "repeat",
         magFilter: "linear",
@@ -129,9 +143,9 @@ export async function createGpu(canvas) {
                     }
                 });
                 if (name === "mesh") {
-                    for (let binding = 2; binding <= 5; binding++) entries.push({
-                        binding,
-                        resource: white.createView()
+                    for (let slot = 0; slot < MAP_SLOTS; slot++) entries.push({
+                        binding: textureBinding(slot),
+                        resource: fallbackTexture(slot).createView()
                     });
                     entries.push({
                         binding: 6,
@@ -173,7 +187,7 @@ export async function createGpu(canvas) {
                     }
                 },
                 ...batch.maps.map((texture, i) => ({
-                    binding: 2 + i,
+                    binding: textureBinding(i),
                     resource: texture.createView()
                 })), {
                     binding: 6,
@@ -222,13 +236,14 @@ export async function createGpu(canvas) {
             return batch;
         },
         texture(batch, slot, width, height, rgba) {
+            if (slot < 0 || slot >= MAP_SLOTS) return;
             if (!batch.maps) {
-                batch.maps = Array(4).fill(white);
+                batch.maps = Array.from({length: MAP_SLOTS}, (_, i) => fallbackTexture(i));
                 batch.params = buffer(80, GPUBufferUsage.UNIFORM);
             }
             if (!rgba) {
                 if (materialTextures.delete(batch.maps[slot])) batch.maps[slot].destroy();
-                batch.maps[slot] = white;
+                batch.maps[slot] = fallbackTexture(slot);
                 bindMaterial(batch);
                 return;
             }
@@ -317,7 +332,7 @@ export async function createGpu(canvas) {
                 modes[8] = Number(frame.orthographic);
                 modes[9] = frame.shading;
                 modes[10] = frame.solo;
-                batch.maps.forEach((tex, i) => modes[11 + i] = Number(tex !== white));
+                batch.maps.forEach((tex, i) => modes[11 + i] = Number(materialTextures.has(tex)));
                 device.queue.writeBuffer(batch.params, 0, params);
             }
             pass.setPipeline(pipelines[key]);
@@ -344,6 +359,7 @@ export async function createGpu(canvas) {
             for (const texture of materialTextures) texture.destroy();
             for (const b of resources) b.destroy();
             white.destroy();
+            transparentBlack.destroy();
             depthTexture?.destroy();
             context.unconfigure();
             device.destroy();
