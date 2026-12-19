@@ -34,4 +34,6 @@ jobs:
       - name: Compile and run headless tests
         env:
           ISYCAT_REPO_MASTER_TOKEN: ${{ secrets.ISYCAT_REPO_MASTER_TOKEN }}
-        run: ./gradlew test jvmTest --parallel
+        run: |
+          chmod +x gradlew
+          ./gradlew test jvmTest --parallel

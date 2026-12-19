@@ -9,7 +9,8 @@ plugins {
 }
 
 val nativeLibName = System.mapLibraryName("dittomesh")
-val siblingDittomeshDir = rootProject.projectDir.resolve("../dittomesh")
+val siblingDittomeshDir = rootProject.projectDir.resolve("../dittoMESH-kernel").takeIf { it.isDirectory }
+    ?: rootProject.projectDir.resolve("../dittomesh")
 val siblingNativeDir = siblingDittomeshDir.resolve("target/release")
 val siblingNativeLib = siblingNativeDir.resolve(nativeLibName)
 val siblingIncludeDir = siblingDittomeshDir.resolve("include")
