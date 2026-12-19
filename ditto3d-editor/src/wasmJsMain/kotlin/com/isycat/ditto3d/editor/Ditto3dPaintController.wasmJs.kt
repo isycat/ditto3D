@@ -5,6 +5,7 @@ package com.isycat.ditto3d.editor
 import com.isycat.ditto3d.core.BrushEmissionMode
 import com.isycat.ditto3d.core.FillLayerConfig
 import com.isycat.ditto3d.core.FillProjectionKind
+import com.isycat.ditto3d.core.PaintBrushState
 import com.isycat.ditto3d.core.PaintToolKind
 import com.isycat.ditto3d.core.Vec3
 import com.isycat.ditto3d.core.facing
@@ -184,75 +185,58 @@ internal actual class Ditto3dPaintController actual constructor(doc: Ditto3dDocu
                 d.falloff.code,
                 maps = pointMaps(spec.points),
             )
-            PaintToolKind.Clone -> {
-                val src = brush.cloneSource ?: spec.points.first()
-                actor.paintCommand(
-                    id,
-                    "clone",
-                    layer,
-                    src.x,
-                    src.y,
-                    src.z,
-                    d.radius,
-                    d.strength,
-                    d.falloff.code,
-                    sym.axisMask,
-                    maps = pointMaps(spec.points),
-                )
-            }
-            PaintToolKind.Stencil -> {
-                val (right, up) = stencilCameraAxes(eye)
-                val angleRad = (brush.stencilAngleDeg * kotlin.math.PI / DEG_HALF_TURN).toFloat()
-                actor.paintCommand(
-                    id,
-                    "stencil",
-                    layer,
-                    right.x,
-                    right.y,
-                    right.z,
-                    up.x,
-                    up.y,
-                    up.z,
-                    brush.stencilScale,
-                    angleRad,
-                    brush.stencilPattern.code,
-                    d.channelMask,
-                    d.r,
-                    d.g,
-                    d.b,
-                    d.metallic,
-                    d.roughness,
-                    d.height,
-                    d.radius,
-                    d.strength,
-                    d.falloff.code,
-                    sym.axisMask,
-                    maps = pointMaps(spec.points),
-                )
-            }
-            PaintToolKind.Brush, PaintToolKind.Eraser -> {
-                if (brush.tool == PaintToolKind.Brush && brush.emissionMode == BrushEmissionMode.Particle) {
-                    for (pt in spec.points) {
-                        actor.paintCommand(
-                            id, "particle", layer, pt.x, pt.y, pt.z, brush.particleKind.code, PARTICLES, PARTICLE_STEPS, 0, GRAVITY, 0,
-                            d.r, d.g, d.b, 1, d.metallic, d.roughness, brush.height, d.radius, d.strength, pt.particleSeed(),
-                        )
-                    }
-                } else {
-                    val maps = materialMaps(brush.materialPresetName)
-                    val points = applyBrushScatter(spec.points, d.radius, brush.scatter)
-                    with(applyBrushJitter(d, brush.sizeJitter, brush.flowJitter)) {
-                        actor.paintCommand(
-                            id, "ribbon", layer, channelMask, r, g, b, a, metallic, roughness, height, radius,
-                            strength, falloff.code, symmetryMask, sym.origin.x, sym.origin.y, sym.origin.z,
-                            sym.effectiveRadialCount, sym.radialAxis, if (eraser) 1 else 0, brush.materialTiling,
-                            if (maps == null) 0 else MAT_MAP_SIZE, DEFAULT_GREY_ARGB, DEFAULT_AORM_ARGB, OPAQUE_ALPHA,
-                            maps = pointMaps(points, maps),
-                        )
-                    }
-                }
-            }
+            PaintToolKind.Clone -> dispatchClone(spec, brush)
+            PaintToolKind.Stencil -> dispatchStencil(spec, brush, eye)
+            PaintToolKind.Brush, PaintToolKind.Eraser -> dispatchBrushOrEraser(spec, brush)
             PaintToolKind.Eyedropper -> pickMaterial(id, spec.points.last())
+        }
+    }
+
+    private suspend fun dispatchClone(spec: PaintRibbonSpec, brush: PaintBrushState) {
+        val d = spec.baseDab
+        val src = brush.cloneSource ?: spec.points.first()
+        doc.actor.paintCommand(
+            spec.meshId, "clone", d.layerId, src.x, src.y, src.z,
+            d.radius, d.strength, d.falloff.code, spec.sym.axisMask, maps = pointMaps(spec.points),
+        )
+    }
+
+    private suspend fun dispatchStencil(spec: PaintRibbonSpec, brush: PaintBrushState, eye: Vec3) {
+        val d = spec.baseDab
+        val (right, up) = stencilCameraAxes(eye)
+        val angleRad = (brush.stencilAngleDeg * kotlin.math.PI / DEG_HALF_TURN).toFloat()
+        doc.actor.paintCommand(
+            spec.meshId, "stencil", d.layerId, right.x, right.y, right.z, up.x, up.y, up.z,
+            brush.stencilScale, angleRad, brush.stencilPattern.code, d.channelMask, d.r, d.g, d.b,
+            d.metallic, d.roughness, d.height, d.radius, d.strength, d.falloff.code, spec.sym.axisMask,
+            maps = pointMaps(spec.points),
+        )
+    }
+
+    private suspend fun dispatchBrushOrEraser(spec: PaintRibbonSpec, brush: PaintBrushState) {
+        val d = spec.baseDab
+        val id = spec.meshId
+        val layer = d.layerId
+        val sym = spec.sym
+        if (brush.tool == PaintToolKind.Brush && brush.emissionMode == BrushEmissionMode.Particle) {
+            for (pt in spec.points) {
+                doc.actor.paintCommand(
+                    id, "particle", layer, pt.x, pt.y, pt.z, brush.particleKind.code, PARTICLES, PARTICLE_STEPS, 0, GRAVITY, 0,
+                    d.r, d.g, d.b, 1, d.metallic, d.roughness, brush.height, d.radius, d.strength, pt.particleSeed(),
+                )
+            }
+            return
+        }
+        val maps = materialMaps(brush.materialPresetName)
+        val points = applyBrushScatter(spec.points, d.radius, brush.scatter)
+        with(applyBrushJitter(d, brush.sizeJitter, brush.flowJitter)) {
+            doc.actor.paintCommand(
+                id, "ribbon", layer, channelMask, r, g, b, a, metallic, roughness, height, radius,
+                strength, falloff.code, symmetryMask, sym.origin.x, sym.origin.y, sym.origin.z,
+                sym.effectiveRadialCount, sym.radialAxis, if (eraser) 1 else 0, brush.materialTiling,
+                if (maps == null) 0 else MAT_MAP_SIZE, DEFAULT_GREY_ARGB, DEFAULT_AORM_ARGB, OPAQUE_ALPHA,
+                maps = pointMaps(points, maps),
+            )
         }
     }
 
@@ -321,15 +305,7 @@ internal actual class Ditto3dPaintController actual constructor(doc: Ditto3dDocu
             )
             is LayerEdit.MoveToGroup -> actor.paintCommand(meshId, "moveToGroup", edit.layerId, edit.groupId)
             is LayerEdit.AnchorMaskRef -> actor.paintCommand(
-                meshId,
-                "anchorRef",
-                edit.layerId,
-                edit.channelCode,
-                0f,
-                1f,
-                if (edit.invert) 1 else 0,
-                0,
-                1f,
+                meshId, "anchorRef", edit.layerId, edit.channelCode, 0f, 1f, if (edit.invert) 1 else 0, 0, 1f,
                 maps = textArgument(edit.anchorName),
             )
             is LayerEdit.ColorFormat -> actor.paintCommand(
@@ -345,17 +321,7 @@ internal actual class Ditto3dPaintController actual constructor(doc: Ditto3dDocu
             is LayerEdit.ActiveFaceGroup -> actor.paintCommand(meshId, "activeFaceGroup", if (edit.id == null) 0 else 1, edit.id ?: 0)
             is LayerEdit.FaceGroupMask -> actor.paintCommand(meshId, "faceGroupMask", edit.layerId, edit.group, edit.featherPx)
             is LayerEdit.Dabs2d -> paintDabs(meshId, edit)
-            is LayerEdit.Bake -> actor.paintCommand(
-                meshId,
-                "bakeFromHighPoly",
-                if (edit.force) 1 else 0,
-                edit.highPolyMeshId.toDouble(),
-                edit.cageExtrusion,
-                edit.aoRays,
-                edit.seamDilationPx,
-                edit.mapMask,
-                if (edit.flipGreen) 1 else 0,
-            )
+            is LayerEdit.Bake -> bakeHighPoly(meshId, edit)
             is LayerEdit.Effect -> applyMask(meshId, edit)
             is LayerEdit.Filter -> actor.paintCommand(meshId, "filter", edit.layerId, edit.kind, edit.a, edit.b, edit.c)
             is LayerEdit.Name -> actor.paintCommand(
@@ -377,6 +343,13 @@ internal actual class Ditto3dPaintController actual constructor(doc: Ditto3dDocu
             LayerEdit.Redo -> actor.paintCommand(meshId, "redo")
         }
         return null
+    }
+
+    private suspend fun bakeHighPoly(meshId: Long, edit: LayerEdit.Bake) {
+        doc.actor.paintCommand(
+            meshId, "bakeFromHighPoly", if (edit.force) 1 else 0, edit.highPolyMeshId.toDouble(),
+            edit.cageExtrusion, edit.aoRays, edit.seamDilationPx, edit.mapMask, if (edit.flipGreen) 1 else 0,
+        )
     }
 
     private suspend fun createLayer(meshId: Long, edit: LayerEdit.Create): Int? {

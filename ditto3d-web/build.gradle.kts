@@ -42,7 +42,7 @@ tasks.named<Detekt>("detekt") {
 }
 
 dependencies {
-    pageLibraries("org.jetbrains.skiko:skiko-js-wasm-runtime:${libs.versions.skiko.get()}")
+    pageLibraries("org.jetbrains.skiko:skiko-wasm-js:${libs.versions.skiko.get()}:skiko-runtime")
     pageLibraries("org.webjars.npm:js-joda__core:3.2.0")
     pageLibraries("org.webjars.npm:fflate:0.8.2")
 }

@@ -1,4 +1,4 @@
-@file:OptIn(kotlinx.cinterop.ExperimentalForeignApi::class)
+@file:OptIn(androidx.compose.ui.InternalComposeUiApi::class, kotlinx.cinterop.ExperimentalForeignApi::class)
 
 package com.isycat.ditto3d.viewport
 
@@ -14,6 +14,7 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.asComposeImageBitmap
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.platform.registerSkikoComposeImplementation
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import cnames.structs.DmScene
@@ -112,12 +113,17 @@ class NativeViewportBridge :
     private val hudState = mutableStateOf("")
     private val resources = GpuResourceTracker()
     private var brushCursor: SculptCursorState? = null
-    private val ringPath = Path()
+    private val ringPath: Path by lazy { Path() }
     private var smoothedGpuMs: Double = 0.0
     private var fpsWindowStart = TimeSource.Monotonic.markNow()
     private var fpsFrameCount: Int = 0
     private var measuredFps: Int = 0
     private var hudInitialized: Boolean = false
+
+    init {
+        // Compose 1.13 requires Skia graphics registration before Path/ImageBitmap creation outside a window.
+        registerSkikoComposeImplementation()
+    }
 
     override val hudText: String get() = hudState.value
     val hasFrame: Boolean get() = currentBitmap != null

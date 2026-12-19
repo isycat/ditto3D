@@ -129,9 +129,10 @@ subprojects {
         }
         targets.matching { it.konanTarget == KonanTarget.LINUX_X64 }.configureEach {
             binaries.all {
+                linkTaskProvider.configure { enabled = System.getProperty("os.name") == "Linux" }
                 @OptIn(KotlinNativeCacheApi::class)
                 disableNativeCache(
-                    DisableCacheInKotlinVersion.`2_3_20`,
+                    DisableCacheInKotlinVersion.`2_4_21`,
                     "skiko's linuxX64 klib embeds Skia's static archives, which its compiler cache does not link",
                 )
             }
