@@ -23,6 +23,7 @@ import com.isycat.ditto3d.viewport.ViewportRenderer
 import com.isycat.ditto3d.viewport.discoverMaterialSlots
 import com.isycat.dittomat.DittoMatData
 import com.isycat.dittomat.DittoMatDocument
+import com.isycat.dittomat.DittoMatEvaluator
 import com.isycat.dittomat.DittoMatHostHooks
 import com.isycat.editormodule.Command
 import com.isycat.editormodule.Log
@@ -39,6 +40,9 @@ import kotlinx.coroutines.swing.Swing
 import org.jetbrains.skia.EncodedImageFormat
 import toolkit.files.FilePath
 import toolkit.files.filePath
+import toolkit.shell.FileOpener
+import toolkit.shell.FileType
+import toolkit.shell.ThumbnailCache
 import toolkit.ui.EditorTheme
 import toolkit.ui.LocalAppIcon
 import toolkit.ui.drawnIcon
@@ -47,6 +51,12 @@ import java.nio.file.Files
 import java.nio.file.Path
 import java.util.ServiceLoader
 import javax.swing.SwingUtilities
+
+data class ThumbnailRequest(val input: Path, val output: Path, val size: Int = DEFAULT_THUMB_SIZE) {
+    companion object {
+        const val DEFAULT_THUMB_SIZE: Int = 256
+    }
+}
 
 data class HeadlessCliOptions(
     val smoke: Boolean = false,
@@ -61,6 +71,7 @@ data class HeadlessCliOptions(
     val openFile: Path? = null,
     val captureFile: Path? = null,
     val uiCaptureFile: Path? = null,
+    val thumbnail: ThumbnailRequest? = null,
     val width: Int = DEFAULT_CAPTURE_W,
     val height: Int = DEFAULT_CAPTURE_H,
     val forwardArgs: Array<String> = emptyArray(),
@@ -93,6 +104,7 @@ private class OptionsBuilder {
     private var openFile: Path? = null
     private var captureFile: Path? = null
     private var uiCaptureFile: Path? = null
+    private var thumbnail: ThumbnailRequest? = null
     private var width = HeadlessCliOptions.DEFAULT_CAPTURE_W
     private var height = HeadlessCliOptions.DEFAULT_CAPTURE_H
     private val forward = mutableListOf<String>()
@@ -142,10 +154,19 @@ private class OptionsBuilder {
             }
             "--capture" -> 2.also { captureFile = Path.of(requireArg(args, index + 1, "--capture requires an output PNG path")) }
             "--ui-capture" -> 2.also { uiCaptureFile = Path.of(requireArg(args, index + 1, "--ui-capture requires an output PNG path")) }
+            "--thumbnail" -> consumeThumbnailOption(args, index)
             "--width" -> 2.also { width = requireArg(args, index + 1, "--width requires an integer").toInt() }
             "--height" -> 2.also { height = requireArg(args, index + 1, "--height requires an integer").toInt() }
             else -> 1.also { consumePositional(arg) }
         }
+    }
+
+    private fun consumeThumbnailOption(args: Array<String>, index: Int): Int {
+        val input = Path.of(requireArg(args, index + 1, "--thumbnail requires <input> <output.png> [size]"))
+        val output = Path.of(requireArg(args, index + 2, "--thumbnail requires <input> <output.png> [size]"))
+        val parsedSize = args.getOrNull(index + THUMBNAIL_SIZE_ARG_OFFSET)?.toIntOrNull()
+        thumbnail = ThumbnailRequest(input, output, parsedSize ?: ThumbnailRequest.DEFAULT_THUMB_SIZE)
+        return if (parsedSize != null) THUMBNAIL_ARGS_WITH_SIZE else THUMBNAIL_ARGS_WITHOUT_SIZE
     }
 
     private fun applyKeyValue(key: String, value: String): Boolean = when (key) {
@@ -190,12 +211,19 @@ private class OptionsBuilder {
         openFile = openFile,
         captureFile = captureFile,
         uiCaptureFile = uiCaptureFile,
+        thumbnail = thumbnail,
         width = width,
         height = height,
         forwardArgs = forward.toTypedArray(),
     )
 
     private fun requireArg(args: Array<String>, index: Int, message: String): String = requireNotNull(args.getOrNull(index)) { message }
+
+    private companion object {
+        const val THUMBNAIL_SIZE_ARG_OFFSET = 3
+        const val THUMBNAIL_ARGS_WITHOUT_SIZE = 3
+        const val THUMBNAIL_ARGS_WITH_SIZE = 4
+    }
 }
 
 data class CaptureReport(
@@ -219,6 +247,56 @@ object HeadlessCli {
     private const val MAX_LOAD_WAIT_MS = 15_000L
     private const val SETTLE_FRAMES = 8
     private const val NANOS_PER_MS = 1_000_000.0
+    private const val MIN_THUMB_SIZE = 64
+    private const val MAX_THUMB_SIZE = 512
+    private const val SHADER_BALL_DISTANCE = 3.0f
+    private const val SHADER_BALL_SUBDIVISIONS = 3
+
+    fun runThumbnail(request: ThumbnailRequest): File {
+        val file = request.input.toAbsolutePath().normalize()
+        require(Files.isRegularFile(file)) { "Input file does not exist: $file" }
+        val px = request.size.coerceIn(MIN_THUMB_SIZE, MAX_THUMB_SIZE)
+        val ext = file.fileName.toString().substringAfterLast('.', "").lowercase()
+        val outFile = request.output.toAbsolutePath().normalize().toFile()
+        DittoScene.open().use { scene ->
+            val (meshId, textures, camera) = if (ext == "dittomat") {
+                val data = DittoMatData.fromJson(Files.readString(file))
+                val mat = DittoMatEvaluator.evaluate(data, size = px)
+                val sphereId = scene.primitives.createIcosphere(1f, SHADER_BALL_SUBDIVISIONS)
+                Triple(sphereId, listOf(mat), OrbitCamera(distance = SHADER_BALL_DISTANCE))
+            } else {
+                val bytes = Files.readAllBytes(file)
+                val imported = scene.interchange.importBytes(ext, bytes)
+                check(imported > 0L) { "Kernel returned invalid mesh id for $file (${scene.surface.lastError()})" }
+                val matNames = scene.surface.materialNames(imported)
+                val slotTextures = PbrTextureSet.discoverMaterialSlots(file, matNames)
+                val srv = scene.surface.syncSurfaceRenderView(imported)
+                val bounds = if (srv.vertexCount > 0) {
+                    BoundingBox(
+                        Vec3(srv.boundsMin[0], srv.boundsMin[1], srv.boundsMin[2]),
+                        Vec3(srv.boundsMax[0], srv.boundsMax[1], srv.boundsMax[2]),
+                    )
+                } else {
+                    BoundingBox.UNIT
+                }
+                Triple(imported, slotTextures, OrbitCamera().frameBounds(bounds))
+            }
+            val srv = scene.surface.syncSurfaceRenderView(meshId)
+            val renderer = ViewportRenderer()
+            renderer.render(
+                targetWidth = px,
+                targetHeight = px,
+                camera = camera,
+                meshes = listOf(RenderMeshInput(meshId, srv, selected = false, materialTextures = textures)),
+                shading = ShadingMode.StudioPbr,
+                showGrid = false,
+                showWireframeOverlay = false,
+            )
+            renderer.writePng(outFile)
+            runCatching { ThumbnailCache.put(file, outFile.readBytes()) }
+            return outFile
+        }
+    }
 
     fun runSmoke(): String {
         val extensions = ditto3dEditors(ServiceLoader.load(EditorExtension::class.java))

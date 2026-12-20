@@ -20,6 +20,7 @@ import toolkit.files.Product
 import toolkit.shell.Outside
 import kotlin.native.setUnhandledExceptionHook
 import kotlin.native.terminateWithUnhandledException
+import kotlin.system.exitProcess
 
 private val IMPORT_MESH_PATTERNS = listOf("*.glb", "*.gltf", "*.usd", "*.usda", "*.fbx", "*.obj", "*.3mf", "*.stl", "*.ditto3d")
 private val IMAGE_PATTERNS = listOf("*.png", "*.webp", "*.tga", "*.jpg", "*.jpeg", "*.bmp")
@@ -28,7 +29,11 @@ private val IMAGE_PATTERNS = listOf("*.png", "*.webp", "*.tga", "*.jpg", "*.jpeg
 fun main(args: Array<String>) {
     installNativeCrashLogHook()
     Product.start(Ditto3dNativeBrand.ID, Ditto3dNativeBrand.COMPANY)
+    NativeThumbnailer.handleIfRequested(args)?.let { exitProcess(it) }
     Outside.forPerson = true
+    if ("--off-screen" !in args && "--smoke" !in args) {
+        ensureNativeFileAssociations()
+    }
     Ditto3dHostHooks.onPickImportFile = {
         SystemDialogs.openFile(
             title = Ditto3dStrings.actionImportMeshFile(),
@@ -68,6 +73,7 @@ fun main(args: Array<String>) {
         args = args,
         modules = listOf(Ditto3dExtension(), DittoMatExtension()),
         icon = BesideWindowIcon.loadOrFallback(),
+        titleBarIcon = BesideWindowIcon.loadTitleBarOrFallback(),
         settings = nativeDitto3dSettings(program, Preferences.shared()),
     )
 }

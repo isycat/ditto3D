@@ -217,6 +217,31 @@ val packageApp by tasks.registering(Exec::class) {
         ) {
             listOf("--off-screen", "--timed")
         }
+        Packaging.declareDocumentTypes(
+            image = image.asFile,
+            types = listOf(
+                Packaging.MacDocumentType(
+                    extension = "ditto3d",
+                    description = "ditto3D scene",
+                    mimeType = "application/x-ditto3d",
+                    identifier = "com.isycat.ditto3d.scene",
+                    owns = true,
+                    thumbnail = true,
+                ),
+                Packaging.MacDocumentType(
+                    extension = "dittomat",
+                    description = "ditto3D material",
+                    mimeType = "application/x-dittomat",
+                    identifier = "com.isycat.ditto3d.material",
+                    owns = true,
+                    thumbnail = true,
+                ),
+            ),
+            docIconIcns = icons.get().file("ditto3d-doc.icns").asFile,
+            bundleId = "com.isycat.ditto3d",
+            appName = "ditto3D",
+            thumbnailerSource = Packaging.extractMacThumbnailerSource(tool.files, temporaryDir),
+        )
         Packaging.resign(image.asFile)
     }
     linuxFront(output.map { it.dir("ditto3D") }, "ditto3D")
@@ -235,13 +260,17 @@ val singleExe = singleFileTask(
 tasks.register("deployExe") {
     group = "distribution"
     description = "Deploys the built standalone ditto3D executable to -PdeployDir (default ../ditto3D-dist)."
-    dependsOn("singleExe")
+    dependsOn("singleExe", appIcons)
     val pkgDir = layout.buildDirectory.dir("package")
+    val iconsDir = layout.buildDirectory.dir("icons")
     val outDirProp = providers.gradleProperty("deployDir").orElse("../ditto3D-dist")
     doLast {
         val dstDir = rootProject.file(outDirProp.get()).apply { mkdirs() }
         val srcDir = pkgDir.get().asFile
-        srcDir.listFiles()?.filter { it.isFile }?.forEach { src ->
+        val docIcons = listOf("ditto3d-doc.ico", "ditto3d-doc.png")
+            .map { iconsDir.get().file(it).asFile }
+            .filter { it.isFile }
+        (srcDir.listFiles()?.filter { it.isFile }.orEmpty() + docIcons).forEach { src ->
             val dst = dstDir.resolve(src.name)
             val old = dstDir.resolve("${src.name}.old")
             if (old.exists()) old.delete()

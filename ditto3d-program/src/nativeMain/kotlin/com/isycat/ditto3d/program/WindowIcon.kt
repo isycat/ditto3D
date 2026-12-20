@@ -42,13 +42,17 @@ internal class BesideWindowIcon private constructor(private val picture: Image) 
 
     companion object {
         private const val ICON_FILE = "ditto3d.png"
+        private const val TITLE_BAR_MARK_FILE = "ditto3d-mark.png"
 
-        fun loadOrFallback(): Painter = programDirectory()
-            ?.resolve(ICON_FILE)
+        fun loadOrFallback(): Painter = loadBeside(ICON_FILE) ?: WindowIcon
+
+        fun loadTitleBarOrFallback(): Painter = loadBeside(TITLE_BAR_MARK_FILE) ?: loadOrFallback()
+
+        private fun loadBeside(fileName: String): Painter? = programDirectory()
+            ?.resolve(fileName)
             ?.let { file -> runCatching { runBlocking { systemFiles.read(file) } }.getOrNull() }
             ?.let { bytes -> runCatching { Image.makeFromEncoded(bytes) }.getOrNull() }
             ?.let(::BesideWindowIcon)
-            ?: WindowIcon
     }
 }
 

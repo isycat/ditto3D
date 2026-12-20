@@ -22,6 +22,10 @@ import toolkit.files.Preferences
 import toolkit.files.Product
 import toolkit.files.filePath
 import toolkit.shell.AppUserModel
+import toolkit.shell.FileAssociations
+import toolkit.shell.FileOpener
+import toolkit.shell.FileType
+import toolkit.shell.Launcher
 import toolkit.shell.LauncherSplash
 import toolkit.shell.Outside
 import toolkit.shell.OwnProcesses
@@ -60,7 +64,32 @@ private const val PROGRAM_NAME = "ditto3D"
 private const val OPENING_TIMINGS = "ditto3d-opening-times.txt"
 private const val SPLASH_LOGO_SIZE = 256
 private const val MILLIS_PER_SECOND = 1000.0
-private val QUIET_SPLASH_FLAGS = listOf("--smoke", "--capture", "--ui-capture", "--write-splash")
+private val QUIET_SPLASH_FLAGS = listOf("--smoke", "--capture", "--ui-capture", "--write-splash", "--thumbnail")
+
+internal object Ditto3dAppFiles : FileOpener {
+    override val id: String = "ditto3d"
+    override val name: String = "ditto3D"
+    override val takesDefault: Boolean = true
+    override val categories: List<String> = listOf("Graphics", "3DGraphics")
+    override val fileTypes: List<FileType> = listOf(
+        FileType(
+            extension = "ditto3d",
+            description = "ditto3D scene",
+            mimeType = "application/x-ditto3d",
+            identifier = "com.isycat.ditto3d.scene",
+            declares = true,
+            thumbnail = true,
+        ),
+        FileType(
+            extension = "dittomat",
+            description = "ditto3D material",
+            mimeType = "application/x-dittomat",
+            identifier = "com.isycat.ditto3d.material",
+            declares = true,
+            thumbnail = true,
+        ),
+    )
+}
 
 fun main(args: Array<String>) {
     Product.start(Ditto3dBrand.PRODUCT_ID, Ditto3dBrand.COMPANY)
@@ -80,6 +109,10 @@ fun main(args: Array<String>) {
 private fun dispatchHeadlessCommand(cli: HeadlessCliOptions): Boolean {
     if (cli.writeSplashDir != null) {
         writeSplashAssets(cli.writeSplashDir)
+        return true
+    }
+    if (cli.thumbnail != null) {
+        HeadlessCli.runThumbnail(cli.thumbnail)
         return true
     }
     if (cli.smoke) {
@@ -164,7 +197,8 @@ private fun launchDesktopApp(cli: HeadlessCliOptions) {
             }
         }
         val icon = drawnIcon(Ditto3dBrand::logo)
-        CompositionLocalProvider(LocalAppIcon provides icon, LocalMotion provides motion) {
+        val titleBarIcon = drawnIcon(Ditto3dBrand::markOnly)
+        CompositionLocalProvider(LocalAppIcon provides titleBarIcon, LocalMotion provides motion) {
             HostWindows(
                 state = state,
                 program = program,
@@ -196,6 +230,13 @@ private suspend fun finishStartupAfterFirstFrame(card: OpeningCard, cli: Headles
         return
     }
     motion?.let { HidMotion.start(it.input) }
+    if (!cli.offScreen && !cli.timed) {
+        Launcher.path?.let { launcher ->
+            CompletableFuture.runAsync {
+                runCatching { FileAssociations.ensure(Ditto3dAppFiles, Path.of(launcher), Product.home()) }
+            }
+        }
+    }
     cli.quitAfterSeconds?.let { quitSeconds ->
         delay((quitSeconds * MILLIS_PER_SECOND).toLong().coerceAtLeast(1L))
         exit()

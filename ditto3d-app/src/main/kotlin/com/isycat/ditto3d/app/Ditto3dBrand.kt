@@ -2,6 +2,7 @@ package com.isycat.ditto3d.app
 
 import androidx.compose.ui.graphics.Color
 import toolkit.shell.AppIcons
+import toolkit.shell.DocumentIcons
 import toolkit.ui.OpeningCard
 import java.awt.RenderingHints
 import java.awt.image.BufferedImage
@@ -75,6 +76,8 @@ object Ditto3dBrand {
 object Ditto3dIcons {
     private val ICO_SIZES = listOf(16, 24, 32, 48, 64, 128, 256)
     private const val PNG_SIZE = 512
+    private const val MARK_PNG_SIZE = 256
+    private const val DOC_MARK_SIZE = 1024
 
     @JvmStatic
     fun main(args: Array<String>) {
@@ -83,5 +86,7 @@ object Ditto3dIcons {
         Files.write(dir.resolve("${Ditto3dBrand.ICON_NAME}.ico"), AppIcons.ico(ICO_SIZES.map(Ditto3dBrand::logo)))
         Files.write(dir.resolve("${Ditto3dBrand.ICON_NAME}.icns"), checkNotNull(AppIcons.icns(Ditto3dBrand::logo)))
         ImageIO.write(Ditto3dBrand.logo(PNG_SIZE), "png", dir.resolve("${Ditto3dBrand.ICON_NAME}.png").toFile())
+        ImageIO.write(Ditto3dBrand.markOnly(MARK_PNG_SIZE), "png", dir.resolve("${Ditto3dBrand.ICON_NAME}-mark.png").toFile())
+        DocumentIcons.writeAll(Ditto3dBrand.markOnly(DOC_MARK_SIZE), dir, Ditto3dBrand.ICON_NAME)
     }
 }

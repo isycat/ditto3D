@@ -95,10 +95,10 @@ kotlin {
             implementation(libs.compose.foundation)
             implementation(libs.toolkit.widgets)
             implementation(libs.toolkit.files)
+            implementation(libs.toolkit.shell)
         }
         nativeMain.dependencies {
             implementation(libs.editor.module.frame)
-            implementation(libs.toolkit.shell)
         }
     }
 }
@@ -108,8 +108,14 @@ val symbolsFont: Configuration by configurations.creating {
     isTransitive = false
 }
 
+val thumbnailerNatives: Configuration by configurations.creating {
+    isCanBeConsumed = false
+    isTransitive = false
+}
+
 dependencies {
     symbolsFont("com.isycat:toolkit-widgets-jvm:${libs.versions.isycat.host.get()}")
+    thumbnailerNatives("com.isycat:toolkit-single-native:${libs.versions.isycat.host.get()}")
 }
 
 interface BesideOperations {
@@ -121,16 +127,25 @@ interface BesideOperations {
 }
 
 kotlin.targets.withType<KotlinNativeTarget>().configureEach {
+    val konan = konanTarget
     binaries.withType<Executable>().configureEach {
         val executable = this
         linkTaskProvider.configure {
             dependsOn(":ditto3d-app:appIcons")
             val directory = executable.outputDirectory
             val font = symbolsFont.elements.map { jars -> jars.map { it.asFile } }
+            val thumbJars = thumbnailerNatives.elements.map { jars -> jars.map { it.asFile } }
             val iconPng = project(":ditto3d-app").layout.buildDirectory.file("icons/ditto3d.png")
+            val markPng = project(":ditto3d-app").layout.buildDirectory.file("icons/ditto3d-mark.png")
+            val docIconIco = project(":ditto3d-app").layout.buildDirectory.file("icons/ditto3d-doc.ico")
+            val docIconPng = project(":ditto3d-app").layout.buildDirectory.file("icons/ditto3d-doc.png")
             val operations = objects.newInstance<BesideOperations>()
             inputs.files(symbolsFont)
+            inputs.files(thumbnailerNatives)
             inputs.file(iconPng)
+            inputs.file(markPng)
+            inputs.file(docIconIco)
+            inputs.file(docIconPng)
             doLast {
                 operations.files.copy {
                     font.get().forEach {
@@ -139,7 +154,29 @@ kotlin.targets.withType<KotlinNativeTarget>().configureEach {
                         }
                     }
                     from(iconPng)
+                    from(markPng)
+                    from(docIconPng)
+                    if (konan == KonanTarget.MINGW_X64) {
+                        from(docIconIco)
+                    }
                     into(directory)
+                }
+                val thumbRes = when (konan) {
+                    KonanTarget.MINGW_X64 -> "toolkit/single/native/windows-x86_64/toolkit-thumbnailer.dll"
+                    KonanTarget.LINUX_X64 -> "toolkit/single/native/linux-x86_64/toolkit-thumbnailer"
+                    else -> null
+                }
+                if (thumbRes != null) {
+                    operations.files.copy {
+                        thumbJars.get().forEach {
+                            from(operations.archives.zipTree(it)) {
+                                include(thumbRes)
+                                eachFile { path = name }
+                                includeEmptyDirs = false
+                            }
+                        }
+                        into(directory)
+                    }
                 }
             }
         }
