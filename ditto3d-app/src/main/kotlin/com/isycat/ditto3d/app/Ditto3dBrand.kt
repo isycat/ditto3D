@@ -18,6 +18,7 @@ object Ditto3dBrand {
     const val COMPANY: String = "isycat"
     const val ICON_NAME: String = "ditto3d"
     private const val ICON_RESOURCE: String = "/com/isycat/ditto3d/app/ditto3d.png"
+    private const val MARK_RESOURCE: String = "/com/isycat/ditto3d/app/ditto3d-mark.png"
 
     val ACCENT_COMPOSE: Color = Color(0xFFBCB1F1)
     val ACCENT_AWT: AwtColor = AwtColor(0xBC, 0xB1, 0xF1)
@@ -27,18 +28,26 @@ object Ditto3dBrand {
     val openingLook: OpeningCard.Look = OpeningCard.mark(ACCENT_AWT, wordmark)
 
     private val sourceIcon: BufferedImage by lazy {
-        val stream = checkNotNull(Ditto3dBrand::class.java.getResourceAsStream(ICON_RESOURCE)) {
-            "Missing ditto3D app icon resource: $ICON_RESOURCE"
+        loadResource(ICON_RESOURCE)
+    }
+
+    private val sourceMark: BufferedImage by lazy {
+        loadResource(MARK_RESOURCE)
+    }
+
+    private fun loadResource(path: String): BufferedImage {
+        val stream = checkNotNull(Ditto3dBrand::class.java.getResourceAsStream(path)) {
+            "Missing ditto3D app icon resource: $path"
         }
-        stream.use { checkNotNull(ImageIO.read(it)) { "Unable to decode $ICON_RESOURCE" } }
+        return stream.use { checkNotNull(ImageIO.read(it)) { "Unable to decode $path" } }
     }
 
     fun logo(size: Int): BufferedImage = scaled(sourceIcon, size)
 
     /**
-     * App icon for surfaces such as `OpeningCard` splash screens.
+     * Borderless transparent mark for surfaces such as `OpeningCard` splash screens.
      */
-    fun markOnly(size: Int): BufferedImage = scaled(sourceIcon, size)
+    fun markOnly(size: Int): BufferedImage = scaled(sourceMark, size)
 
     private fun scaled(image: BufferedImage, size: Int): BufferedImage {
         val halved = generateSequence(drawn(image, image.width, RenderingHints.VALUE_INTERPOLATION_BILINEAR)) { current ->

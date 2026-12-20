@@ -282,7 +282,7 @@ abstract class SceneEditorDocument internal constructor(
     override val untitled: Boolean get() = isUntitled
     override val title: String
         get() = titleOverride ?: if (isUntitled) Ditto3dStrings.untitledScene() else filePath.nameWithoutExtension
-    override val icon: ImageVector get() = Ditto3dActionIcons.brandMark
+    override val icon: ImageVector get() = Ditto3dActionIcons.organicMesh
     private var undoRevision by mutableIntStateOf(0)
     internal var recoveredUnsaved by mutableStateOf(false)
     override val undo: UndoStack = UndoStack().apply { onChange = { undoRevision++ } }

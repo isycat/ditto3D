@@ -39,7 +39,7 @@ fun main() {
             }
         }
         CompositionLocalProvider(
-            LocalAppIcon provides rememberVectorPainter(Ditto3dActionIcons.brandMark),
+            LocalAppIcon provides rememberVectorPainter(Ditto3dActionIcons.organicMesh),
             LocalInterfaceSize provides documents.settings.interfaceSize.toFloat(),
         ) {
             EditorTheme { Ditto3dTheme { BrowserScreen(documents, app.program) } }

@@ -13,7 +13,7 @@ class Ditto3dDocumentType : FileDocumentType {
 
     override val name: String get() = Ditto3dStrings.documentTypeName()
 
-    override val icon: ImageVector get() = Ditto3dActionIcons.brandMark
+    override val icon: ImageVector get() = Ditto3dActionIcons.organicMesh
 
     override val extensions: List<String> = listOf("ditto3d")
 

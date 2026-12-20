@@ -8,7 +8,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
-import com.isycat.ditto3d.editor.Ditto3dActionIcons
 import com.isycat.ditto3d.i18n.Ditto3dStrings
 import com.isycat.ditto3d.viewport.Ditto3dTheme
 import com.isycat.ditto3d.viewport.HintedScrollColumn
@@ -26,7 +25,6 @@ fun buildDitto3dProgram(): EditorProgram = EditorProgram(
     id = "ditto3d",
     newMakesDocument = true,
     name = Ditto3dStrings.appName(),
-    icon = Ditto3dActionIcons.brandMark,
     accent = Ditto3dTheme.colors.accent,
     pages = { state ->
         listOf(

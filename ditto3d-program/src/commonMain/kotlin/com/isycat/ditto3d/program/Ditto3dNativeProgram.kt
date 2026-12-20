@@ -10,7 +10,6 @@ import androidx.compose.runtime.SideEffect
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import com.isycat.ditto3d.app.Ditto3dStartPage
-import com.isycat.ditto3d.editor.Ditto3dActionIcons
 import com.isycat.ditto3d.editor.Ditto3dDocumentType
 import com.isycat.ditto3d.editor.Ditto3dHostHooks
 import com.isycat.ditto3d.i18n.Ditto3dStrings
@@ -35,7 +34,6 @@ fun nativeDitto3dProgram(kernelAbiVersion: Int): EditorProgram {
     return EditorProgram(
         id = Ditto3dNativeBrand.ID,
         name = Ditto3dStrings.appName(),
-        icon = Ditto3dActionIcons.brandMark,
         newMakesDocument = true,
         accent = Ditto3dTheme.colors.accent,
         colors = Ditto3dTheme.colors,

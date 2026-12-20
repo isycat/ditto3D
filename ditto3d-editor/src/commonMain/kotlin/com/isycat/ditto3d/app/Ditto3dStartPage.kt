@@ -49,6 +49,7 @@ import toolkit.ui.Button
 import toolkit.ui.Icon
 import toolkit.ui.Icons
 import toolkit.ui.Label
+import toolkit.ui.LocalAppIcon
 import toolkit.ui.LocalColors
 import toolkit.ui.LocalType
 import toolkit.ui.rememberHover
@@ -86,14 +87,23 @@ private fun Ditto3dStartPageContent(documents: HostDocuments) {
             contentModifier = Modifier.padding(horizontal = 28.dp, vertical = 32.dp),
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                val tile = RoundedCornerShape(9.dp)
-                Image(
-                    painter = rememberVectorPainter(Ditto3dActionIcons.brandMark),
-                    contentDescription = Ditto3dStrings.appName(),
-                    colorFilter = ColorFilter.tint(colors.accent),
-                    modifier = Modifier.size(42.dp).padding(1.dp).background(Color(0xFF1D1C28), tile)
-                        .border(1.dp, Color(0xFF363545), tile).padding(5.dp),
-                )
+                val appIcon = LocalAppIcon.current
+                if (appIcon != null) {
+                    Image(
+                        painter = appIcon,
+                        contentDescription = Ditto3dStrings.appName(),
+                        modifier = Modifier.size(42.dp),
+                    )
+                } else {
+                    val tile = RoundedCornerShape(9.dp)
+                    Image(
+                        painter = rememberVectorPainter(Ditto3dActionIcons.organicMesh),
+                        contentDescription = Ditto3dStrings.appName(),
+                        colorFilter = ColorFilter.tint(colors.accent),
+                        modifier = Modifier.size(42.dp).padding(1.dp).background(Color(0xFF1D1C28), tile)
+                            .border(1.dp, Color(0xFF363545), tile).padding(5.dp),
+                    )
+                }
                 Spacer(Modifier.width(14.dp))
                 Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     Label(Ditto3dStrings.appName(), style = type.title, color = colors.text)
@@ -144,7 +154,7 @@ private fun Ditto3dStartPageContent(documents: HostDocuments) {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     for (path in documents.recent.take(MAX_RECENT_ITEMS)) {
                         StartChoiceCard(
-                            icon = if (path.extension.equals("dittomat", ignoreCase = true)) Icons.Layers else Ditto3dActionIcons.brandMark,
+                            icon = if (path.extension.equals("dittomat", ignoreCase = true)) Icons.Layers else Ditto3dActionIcons.organicMesh,
                             title = path.name,
                             detail = recentFileLocation(path),
                             shortcut = null,
