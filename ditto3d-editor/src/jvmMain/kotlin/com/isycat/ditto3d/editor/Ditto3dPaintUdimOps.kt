@@ -15,6 +15,7 @@ import com.isycat.ditto3d.kernel.displaceMeshFromHeight
 import com.isycat.ditto3d.kernel.packCustomChannel
 import com.isycat.ditto3d.kernel.packDirtyPbrTiles
 import com.isycat.ditto3d.kernel.packOpenPbrLobes
+import com.isycat.ditto3d.kernel.pushUndoSnapshot
 import com.isycat.ditto3d.kernel.reprojectStrokes
 import com.isycat.ditto3d.kernel.setSeamBlendPx
 import com.isycat.ditto3d.kernel.strokeCount
@@ -25,13 +26,14 @@ import com.isycat.ditto3d.viewport.nativeTexture2D
 import kotlinx.coroutines.launch
 import java.lang.foreign.ValueLayout
 
-internal fun Ditto3dPaintController.syncAfterUvChangeSync(scene: DittoScene, meshId: Long): PbrTextureSet? {
+internal fun Ditto3dPaintController.syncAfterUvChangeSync(scene: DittoScene, meshId: Long, saveUndo: Boolean = true): PbrTextureSet? {
     val stack = stacks[meshId] ?: return null
     val shape = paintTileShape(scene.detectUdimGrid(meshId).first)
     val cols = shape.columns
     val rows = 1
     val tileRes = shape.tileSize
     bakedMeshes.remove(meshId)
+    if (saveUndo) stack.pushUndoSnapshot()
     stack.reprojectStrokes(ReprojectStrokesParams(meshId, tileRes, tileRes, cols, rows))
     reusableTextures.remove(meshId)
     packBuffers.remove(meshId)

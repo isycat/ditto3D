@@ -1,8 +1,11 @@
 package com.isycat.ditto3d.editor
 
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -13,7 +16,9 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.unit.dp
 import com.isycat.ditto3d.i18n.Ditto3dStrings
@@ -23,10 +28,13 @@ import com.isycat.ditto3d.viewport.HintedScrollColumn
 import com.isycat.ditto3d.viewport.TippedFieldRow
 import com.isycat.ditto3d.viewport.trackFocusedInput
 import toolkit.ui.EmptyMessage
+import toolkit.ui.Icon
 import toolkit.ui.Icons
+import toolkit.ui.Label
 import toolkit.ui.LabelColumn
 import toolkit.ui.LocalColors
 import toolkit.ui.LocalLabelColumn
+import toolkit.ui.LocalType
 import toolkit.ui.Section
 import toolkit.ui.TextInput
 
@@ -47,14 +55,65 @@ object InspectorPanel {
 }
 
 @Composable
-internal fun InspectorSection(title: String, icon: ImageVector, defaultCollapsed: Boolean = false, content: @Composable () -> Unit) {
+internal fun InspectorSection(
+    title: String,
+    icon: ImageVector,
+    defaultCollapsed: Boolean = false,
+    headerActions: (@Composable RowScope.() -> Unit)? = null,
+    content: @Composable () -> Unit,
+) {
     var collapsed by remember { mutableStateOf(defaultCollapsed) }
-    Section(title = title, icon = icon, collapsed = collapsed, onToggle = { collapsed = !collapsed }) {
-        Column(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 4.dp),
-            verticalArrangement = Arrangement.spacedBy(4.dp),
+    Box(Modifier.fillMaxWidth()) {
+        Section(title = title, icon = icon, collapsed = collapsed, onToggle = { collapsed = !collapsed }) {
+            Column(
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 4.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                content()
+            }
+        }
+        if (headerActions != null) {
+            Row(
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .height(SECTION_HEADER_ACTION_HEIGHT)
+                    .padding(end = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(2.dp),
+                content = headerActions,
+            )
+        }
+    }
+}
+
+private val SECTION_HEADER_ACTION_HEIGHT = 26.dp
+
+/** Collapsible group nested inside a section, for settings that belong to the section's subject. */
+@Composable
+internal fun InspectorSubsection(title: String, defaultCollapsed: Boolean = true, content: @Composable () -> Unit) {
+    var collapsed by remember { mutableStateOf(defaultCollapsed) }
+    val colors = LocalColors.current
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(SECTION_HEADER_ACTION_HEIGHT)
+                .clickable { collapsed = !collapsed },
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
-            content()
+            Icon(
+                Icons.ChevronDown,
+                size = 10.dp,
+                tint = colors.textMuted,
+                modifier = Modifier.rotate(if (collapsed) -90f else 0f),
+            )
+            Label(title, style = LocalType.current.small, color = colors.textSecondary)
+        }
+        if (!collapsed) {
+            Column(Modifier.fillMaxWidth().padding(start = 12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                content()
+            }
         }
     }
 }

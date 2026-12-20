@@ -48,8 +48,6 @@ private val NUMERIC_KEY_CHARS: Map<Key, Char> = mapOf(
 )
 
 private const val BRUSH_RADIUS_STEP = 1.15f
-private const val MIN_SCULPT_RADIUS = 0.002f
-private const val MAX_SCULPT_RADIUS = 3.0f
 private const val MIN_PAINT_RADIUS = 0.002f
 private const val MAX_PAINT_RADIUS = 2.5f
 private const val MIN_BRUSH_SELECT_PX = 8f
@@ -95,13 +93,13 @@ private fun handleCtrlShortcut(doc: Ditto3dDocument, key: Key, shift: Boolean): 
     handleCtrlShiftShortcut(doc, key)
 } else {
     when (key) {
-        Key.C -> true.also { doc.actions.copyActive() }
-        Key.V -> true.also { doc.actions.pasteClipboard() }
+        Key.C -> true.also { if (doc.state.macroMode != MacroMode.Uv) doc.actions.copyActive() }
+        Key.V -> true.also { if (doc.state.macroMode != MacroMode.Uv) doc.actions.pasteClipboard() }
         Key.A -> true.also { doc.actions.selectAllInContext() }
         Key.I -> true.also {
             if (doc.state.toolMode == ModelToolMode.Sculpt) doc.actions.sculptMaskOp("invert") else doc.actions.invertSelection()
         }
-        Key.G -> true.also { Ditto3dHierarchyOps.groupSelected(doc) }
+        Key.G -> true.also { if (doc.state.macroMode != MacroMode.Uv) Ditto3dHierarchyOps.groupSelected(doc) }
         else -> handleCtrlMeshShortcut(doc, key)
     }
 }
@@ -217,6 +215,39 @@ private fun handleEditConnectKey(doc: Ditto3dDocument, key: Key): Boolean {
 
 private fun handleUvShortcut(doc: Ditto3dDocument, key: Key): Boolean {
     if (doc.state.macroMode != MacroMode.Uv) return false
+    val actionHandled = when (key) {
+        Key.Delete, Key.Backspace, Key.W -> {
+            doc.runUvAction("clear-seam")
+            true
+        }
+        Key.C -> {
+            doc.runUvAction("mark-seam")
+            true
+        }
+        Key.U -> {
+            doc.runUvUnwrap()
+            true
+        }
+        Key.P -> {
+            doc.runUvAction("pack")
+            true
+        }
+        Key.One -> {
+            doc.view.setEditContext(EditContext.Vertex)
+            true
+        }
+        Key.Two -> {
+            doc.view.setEditContext(EditContext.Edge)
+            true
+        }
+        Key.Three -> {
+            doc.view.setEditContext(EditContext.Face)
+            true
+        }
+        Key.Tab -> true
+        else -> false
+    }
+    if (actionHandled) return true
     val uvTool = when (key) {
         Key.Spacebar -> {
             val cycle = listOf(UvToolKind.Select, UvToolKind.Move, UvToolKind.Rotate, UvToolKind.Scale)
@@ -228,9 +259,9 @@ private fun handleUvShortcut(doc: Ditto3dDocument, key: Key): Boolean {
         Key.S -> UvToolKind.Scale
         Key.Q -> UvToolKind.Select
         else -> null
-    } ?: return false
-    doc.studio.updateUvPrefs { it.copy(activeTool = uvTool) }
-    return true
+    }
+    if (uvTool != null) doc.studio.updateUvPrefs { it.copy(activeTool = uvTool) }
+    return uvTool != null
 }
 
 private fun handleBrushRadiusShortcut(doc: Ditto3dDocument, key: Key): Boolean {
@@ -238,7 +269,8 @@ private fun handleBrushRadiusShortcut(doc: Ditto3dDocument, key: Key): Boolean {
     val factor = if (key == Key.RightBracket) BRUSH_RADIUS_STEP else 1f / BRUSH_RADIUS_STEP
     return when (doc.state.toolMode) {
         ModelToolMode.Sculpt -> true.also {
-            doc.updateBrushPrefs { it.copy(radius = (it.radius * factor).coerceIn(MIN_SCULPT_RADIUS, MAX_SCULPT_RADIUS)) }
+            val maxRadius = maxSculptRadiusFor(doc)
+            doc.updateBrushPrefs { it.copy(radius = (it.radius * factor).coerceIn(MIN_SCULPT_RADIUS, maxRadius)) }
         }
         ModelToolMode.Paint -> true.also {
             doc.paint.updateBrush { it.copy(radius = (it.radius * factor).coerceIn(MIN_PAINT_RADIUS, MAX_PAINT_RADIUS)) }

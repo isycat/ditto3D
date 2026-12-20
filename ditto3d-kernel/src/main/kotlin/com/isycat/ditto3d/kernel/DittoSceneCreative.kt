@@ -213,8 +213,8 @@ class DittoSceneMaterialStack internal constructor(
         ) as MemorySegment
     }
 
-    fun addFillLayer(r: Float, g: Float, b: Float, metallic: Float = 0f, roughness: Float = 0.45f): Int =
-        scene.native.creative.dmMatStackAddFillLayer.invokeExact(stackPtr, r, g, b, 1f, metallic, roughness, 0f) as Int
+    fun addFillLayer(r: Float, g: Float, b: Float, metallic: Float = 0f, roughness: Float = 0.45f, height: Float = 0.5f): Int =
+        scene.native.creative.dmMatStackAddFillLayer.invokeExact(stackPtr, r, g, b, 1f, metallic, roughness, height) as Int
 
     fun addPaintLayer(): Int = scene.native.creative.dmMatStackAddPaintLayer.invokeExact(stackPtr) as Int
 

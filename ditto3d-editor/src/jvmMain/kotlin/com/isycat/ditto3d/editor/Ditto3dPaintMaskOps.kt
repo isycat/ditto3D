@@ -194,7 +194,8 @@ private fun Ditto3dPaintController.paintCloneSync(stack: DittoSceneMaterialStack
 private fun Ditto3dPaintController.paintStencilSync(stack: DittoSceneMaterialStack, spec: PaintDispatchSpec) {
     val brush = doc.state.paintBrush
     val (right, up) = stencilCameraAxes(doc.camera.facing())
-    val angleRad = (brush.stencilAngleDeg * kotlin.math.PI / DEG_HALF_TURN).toFloat()
+    val angleRad = (brush.angleDeg * kotlin.math.PI / DEG_HALF_TURN).toFloat()
+    val alpha = customAlpha
     stack.paint3dStencil(
         spec.meshId,
         StencilDab3dParams(
@@ -207,7 +208,10 @@ private fun Ditto3dPaintController.paintStencilSync(stack: DittoSceneMaterialSta
             upZ = up.z,
             stencilScale = brush.stencilScale,
             stencilAngleRad = angleRad,
-            patternCode = brush.stencilPattern.code,
+            patternCode = 0,
+            stencilWidth = if (alpha?.rgba != null) alpha.width else 0,
+            stencilHeight = if (alpha?.rgba != null) alpha.height else 0,
+            stencilRgba = alpha?.rgba,
         ),
     )
 }

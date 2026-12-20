@@ -130,6 +130,7 @@ fun <T> DittoDropdown(
     modifier: Modifier = Modifier,
     label: (T) -> String = { it.toString() },
     preferAbove: Boolean = false,
+    separatorBefore: (T) -> Boolean = { false },
 ) {
     val colors = LocalColors.current
     val type = LocalType.current
@@ -167,12 +168,13 @@ fun <T> DittoDropdown(
             Icon(Icons.ChevronDown, size = 12.dp, tint = colors.textMuted)
         }
         if (open) {
-            val menuItems = options.map { option ->
-                MenuItem(
+            val menuItems = options.flatMapIndexed { idx, option ->
+                val item = MenuItem(
                     label = label(option),
                     checked = option == selected,
                     action = { onSelect(option) },
                 )
+                if (idx > 0 && separatorBefore(option)) listOf(MenuItem.SEPARATOR, item) else listOf(item)
             }
             ActionBarPopupMenu(
                 items = menuItems,

@@ -11,7 +11,8 @@ plugins {
 
 val useLocalDittomesh = providers.gradleProperty("dittomeshLocal").map { it.toBoolean() }.getOrElse(false)
 val nativeLibName = System.mapLibraryName("dittomesh")
-val siblingDittomeshDir = rootProject.projectDir.resolve("../dittoMESH-kernel").takeIf { it.isDirectory }
+val siblingDittomeshDir = providers.gradleProperty("dittomeshDir").orNull?.let(::File)?.takeIf { it.isDirectory }
+    ?: rootProject.projectDir.resolve("../dittoMESH-kernel").takeIf { it.isDirectory }
     ?: rootProject.projectDir.resolve("../dittomesh")
 val siblingNativeDir = siblingDittomeshDir.resolve("target/release")
 val siblingNativeLib = siblingNativeDir.resolve(nativeLibName)

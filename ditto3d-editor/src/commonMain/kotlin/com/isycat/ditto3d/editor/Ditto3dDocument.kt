@@ -55,6 +55,7 @@ class Ditto3dDocument(context: DocumentContext, initialFile: FilePath, isUntitle
     internal var addChannelDialogOpen: Boolean by mutableStateOf(false)
     internal var pendingDeleteChannel: String? by mutableStateOf(null)
     internal var saveBrushDialogOpen: Boolean by mutableStateOf(false)
+    internal var saveMaterialDialogOpen: Boolean by mutableStateOf(false)
     internal var bakeMapsDialogOpen: Boolean by mutableStateOf(false)
     internal var retopoSession: RetopoSessionState by mutableStateOf(RetopoSessionState())
     internal var modelingSession: ModelingToolSession by mutableStateOf(ModelingToolSession())
@@ -112,15 +113,15 @@ class Ditto3dDocument(context: DocumentContext, initialFile: FilePath, isUntitle
     ) + sculptTopMenus() + documentUtilityMenuItems(this)
 
     private fun sculptTopMenus(): List<MenuItem> = if (state.macroMode == MacroMode.Model && state.toolMode == ModelToolMode.Sculpt) {
-        listOf(Ditto3dModeMenus.sculptMaskMenu(this))
+        Ditto3dModeMenus.sculptMenus(this)
     } else {
         emptyList()
     }
 
     override fun perform(command: Command): Boolean = when (command) {
-        Command.COPY -> true.also { actions.copyActive() }
-        Command.PASTE -> true.also { actions.pasteClipboard() }
-        Command.DUPLICATE -> true.also { actions.duplicateActive() }
+        Command.COPY -> true.also { if (state.macroMode != MacroMode.Uv) actions.copyActive() }
+        Command.PASTE -> true.also { if (state.macroMode != MacroMode.Uv) actions.pasteClipboard() }
+        Command.DUPLICATE -> true.also { if (state.macroMode != MacroMode.Uv) actions.duplicateActive() }
         Command.DELETE -> true.also { actions.deleteInContext() }
         Command.FRAME -> true.also { view.frameSelection() }
         Command.SELECT_ALL -> true.also { actions.selectAllInContext() }
@@ -129,7 +130,9 @@ class Ditto3dDocument(context: DocumentContext, initialFile: FilePath, isUntitle
 
     override val keyActions: List<KeyAction>
         get() = buildList {
-            add(KeyAction(Ditto3dKeys.toggleEditSculpt) { studio.toggleEditSculptMode() })
+            if (state.macroMode != MacroMode.Uv) {
+                add(KeyAction(Ditto3dKeys.toggleEditSculpt) { studio.toggleEditSculptMode() })
+            }
             if (state.macroMode == MacroMode.Model && state.toolMode == ModelToolMode.MeshEdit) {
                 add(KeyAction(Ditto3dKeys.toolMove) { view.setGizmoMode(GizmoMode.Move) })
                 add(KeyAction(Ditto3dKeys.toolRotate) { view.setGizmoMode(GizmoMode.Rotate) })

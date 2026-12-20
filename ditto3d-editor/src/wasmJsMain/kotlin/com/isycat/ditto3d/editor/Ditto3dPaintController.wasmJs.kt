@@ -76,10 +76,11 @@ internal actual class Ditto3dPaintController actual constructor(doc: Ditto3dDocu
         }
     }
 
-    override suspend fun reprojectAfterUvChange(meshId: Long): PbrTextureSet? = changes.withLock {
+    override suspend fun reprojectAfterUvChange(meshId: Long, saveUndo: Boolean): PbrTextureSet? = changes.withLock {
         if (meshId !in ready) return@withLock null
         val actor = doc.actor
         val shape = paintTileShape(asInt(actor.paintCommand(meshId, "columns")))
+        if (saveUndo) actor.paintCommand(meshId, "saveUndo")
         actor.paintCommand(meshId, "reproject", shape.tileSize, shape.columns, 1)
         snapshot(meshId).second
     }

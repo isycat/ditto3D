@@ -3,6 +3,7 @@ package com.isycat.ditto3d.editor
 import com.isycat.ditto3d.core.MacroMode
 import com.isycat.ditto3d.core.ModelToolMode
 import com.isycat.ditto3d.core.UvUnwrapMethod
+import toolkit.ui.Icons
 import toolkit.ui.MenuItem
 import com.isycat.ditto3d.i18n.Ditto3dStrings as Labels
 
@@ -42,45 +43,134 @@ internal object Ditto3dModeMenus {
         )
     }
 
-    fun sculptMenus(doc: Ditto3dDocument): List<MenuItem> = listOf(sculptMaskMenu(doc))
+    /** Sculpt-mode Multiresolution actions shared by Action Bar, Top Bar, and Sculpt right-click menu. */
+    fun sculptMultiresMenuItems(doc: Ditto3dDocument): List<MenuItem> {
+        val activeMesh = doc.state.activeObject()?.takeIf { it.isMesh && !it.locked }
+        val meshId = activeMesh?.id
+        val en = meshId != null
+        val info = doc.activeMultiresInfo
+        return buildList {
+            add(
+                MenuItem(label = Labels.multiresBtnSubdivide(), icon = Ditto3dActionIcons.subdivide, enabled = en) {
+                    if (meshId != null) doc.subdivideMultires(meshId)
+                },
+            )
+            add(
+                MenuItem(label = Labels.multiresBtnRebuild(), icon = Icons.Layers, enabled = en) {
+                    if (meshId != null) doc.rebuildMultires(meshId)
+                },
+            )
+            if (meshId != null && info.maxLevel > 0) {
+                add(MenuItem.SEPARATOR)
+                add(
+                    MenuItem(label = Labels.multiresLevelUp(), enabled = info.activeLevel < info.maxLevel) {
+                        doc.switchMultiresLevel(meshId, info.activeLevel + 1)
+                    },
+                )
+                add(
+                    MenuItem(label = Labels.multiresLevelDown(), enabled = info.activeLevel > 0) {
+                        doc.switchMultiresLevel(meshId, info.activeLevel - 1)
+                    },
+                )
+                add(MenuItem.SEPARATOR)
+                for (lvl in 0..info.maxLevel) {
+                    val lvlLabel = if (lvl == 0) Labels.multiresLevelBase() else Labels.multiresLevelItem(level = lvl)
+                    add(
+                        MenuItem(label = lvlLabel, checked = info.activeLevel == lvl, enabled = true) {
+                            doc.switchMultiresLevel(meshId, lvl)
+                        },
+                    )
+                }
+                add(MenuItem.SEPARATOR)
+                add(
+                    MenuItem(label = Labels.multiresBtnConformBase(), enabled = true) {
+                        doc.conformMultiresBase(meshId)
+                    },
+                )
+                add(
+                    MenuItem(label = Labels.multiresBtnApplyBase(), enabled = true) {
+                        doc.applyMultiresBase(meshId)
+                    },
+                )
+            }
+        }
+    }
 
-    fun uvMenu(doc: Ditto3dDocument): MenuItem {
+    fun sculptMultiresMenu(doc: Ditto3dDocument): MenuItem = MenuItem(
+        label = Labels.multiresSection(),
+        icon = Icons.Layers,
+        enabled = canEditMesh(doc),
+        children = sculptMultiresMenuItems(doc),
+    )
+
+    fun sculptMenus(doc: Ditto3dDocument): List<MenuItem> = listOf(
+        sculptMaskMenu(doc),
+        sculptMultiresMenu(doc),
+    )
+
+    fun uvMenuItems(doc: Ditto3dDocument): List<MenuItem> {
         val en = canEditMesh(doc)
-        return MenuItem(
-            label = Labels.macroUv(),
-            enabled = en,
-            children = listOf(
-                MenuItem(
-                    label = Labels.uvUnwrap(),
-                    enabled = en,
-                    children = listOf(
-                        MenuItem(Labels.uvUnwrapPelt(), enabled = en) { doc.runUvUnwrap(UvUnwrapMethod.Pelt) },
-                        MenuItem(Labels.uvUnwrapSlim(), enabled = en) { doc.runUvUnwrap(UvUnwrapMethod.MinimumStretch) },
-                        MenuItem(Labels.uvUnwrapLscm(), enabled = en) { doc.runUvUnwrap(UvUnwrapMethod.AngleBased) },
-                        MenuItem(Labels.uvSmartProject(), enabled = en) { doc.runUvUnwrap(UvUnwrapMethod.SmartProject) },
-                        MenuItem(Labels.uvFollowQuads(), enabled = en) { doc.runUvUnwrap(UvUnwrapMethod.FollowActiveQuads) },
-                        MenuItem.SEPARATOR,
-                        MenuItem(Labels.uvProjectBox(), enabled = en) { doc.runUvUnwrap(UvUnwrapMethod.Cube) },
-                        MenuItem(Labels.uvProjectCyl(), enabled = en) { doc.runUvUnwrap(UvUnwrapMethod.Cylinder) },
-                        MenuItem(Labels.uvProjectSph(), enabled = en) { doc.runUvUnwrap(UvUnwrapMethod.Sphere) },
-                        MenuItem.SEPARATOR,
-                        MenuItem(Labels.meshLightmapPack(), enabled = en) { Ditto3dMeshDispatcher.runUvMenuAction(doc, "lightmap") },
-                        MenuItem(Labels.uvReset(), enabled = en) { doc.studio.runUvAction("reset") },
-                    ),
+        val activeMethod = doc.state.uvPrefs.unwrapMethod
+        return listOf(
+            MenuItem(Labels.uvMarkSeam(), shortcut = "C", enabled = en) { doc.studio.runUvAction("mark-seam") },
+            MenuItem(Labels.uvClearSeam(), shortcut = "Del", enabled = en) { doc.studio.runUvAction("clear-seam") },
+            MenuItem(Labels.uvAutoSeams(), enabled = en) { doc.studio.runUvAction("seams") },
+            MenuItem(Labels.meshSeamsFromIslands(), enabled = en) { Ditto3dMeshDispatcher.runUvMenuAction(doc, "seams-islands") },
+            MenuItem.SEPARATOR,
+            MenuItem("${Labels.uvUnwrap()} (${uvUnwrapMethodLabel(activeMethod)})", shortcut = "U", enabled = en) {
+                doc.runUvUnwrap()
+            },
+            MenuItem(
+                label = Labels.uvUnwrapMethod(),
+                enabled = en,
+                children = listOf(
+                    MenuItem(Labels.uvUnwrapPelt(), checked = activeMethod == UvUnwrapMethod.Pelt, enabled = en) {
+                        doc.runUvUnwrap(UvUnwrapMethod.Pelt)
+                    },
+                    MenuItem(Labels.uvUnwrapSlim(), checked = activeMethod == UvUnwrapMethod.MinimumStretch, enabled = en) {
+                        doc.runUvUnwrap(UvUnwrapMethod.MinimumStretch)
+                    },
+                    MenuItem(Labels.uvUnwrapLscm(), checked = activeMethod == UvUnwrapMethod.AngleBased, enabled = en) {
+                        doc.runUvUnwrap(UvUnwrapMethod.AngleBased)
+                    },
+                    MenuItem(Labels.uvSmartProject(), checked = activeMethod == UvUnwrapMethod.SmartProject, enabled = en) {
+                        doc.runUvUnwrap(UvUnwrapMethod.SmartProject)
+                    },
+                    MenuItem(Labels.uvFollowQuads(), checked = activeMethod == UvUnwrapMethod.FollowActiveQuads, enabled = en) {
+                        doc.runUvUnwrap(UvUnwrapMethod.FollowActiveQuads)
+                    },
+                    MenuItem.SEPARATOR,
+                    MenuItem(Labels.uvProjectBox(), checked = activeMethod == UvUnwrapMethod.Cube, enabled = en) {
+                        doc.runUvUnwrap(UvUnwrapMethod.Cube)
+                    },
+                    MenuItem(Labels.uvProjectCyl(), checked = activeMethod == UvUnwrapMethod.Cylinder, enabled = en) {
+                        doc.runUvUnwrap(UvUnwrapMethod.Cylinder)
+                    },
+                    MenuItem(Labels.uvProjectSph(), checked = activeMethod == UvUnwrapMethod.Sphere, enabled = en) {
+                        doc.runUvUnwrap(UvUnwrapMethod.Sphere)
+                    },
+                    MenuItem.SEPARATOR,
+                    MenuItem(Labels.meshLightmapPack(), enabled = en) { Ditto3dMeshDispatcher.runUvMenuAction(doc, "lightmap") },
+                    MenuItem(Labels.uvReset(), enabled = en) { doc.studio.runUvAction("reset") },
                 ),
-                MenuItem.SEPARATOR,
-                MenuItem(Labels.uvAutoSeams(), enabled = en) { doc.studio.runUvAction("seams") },
-                MenuItem(Labels.meshSeamsFromIslands(), enabled = en) { Ditto3dMeshDispatcher.runUvMenuAction(doc, "seams-islands") },
-                MenuItem.SEPARATOR,
-                MenuItem(Labels.meshPackUdimTiles(), enabled = en) { doc.studio.runUvAction("pack") },
-                MenuItem(Labels.meshAverageIslandsScale(), enabled = en) { Ditto3dMeshDispatcher.runUvMenuAction(doc, "avg-scale") },
-                MenuItem(Labels.uvRelax(), enabled = en) { Ditto3dMeshDispatcher.runUvMenuAction(doc, "relax") },
-                MenuItem(Labels.uvMirrorU(), enabled = en) { Ditto3dRound3Actions.mirrorSelectedUvs(doc, axis = 0) },
-                MenuItem(Labels.uvMirrorV(), enabled = en) { Ditto3dRound3Actions.mirrorSelectedUvs(doc, axis = 1) },
-                MenuItem(Labels.meshRandomizeIslands(), enabled = en) { Ditto3dMeshDispatcher.runUvMenuAction(doc, "randomize") },
             ),
+            MenuItem.SEPARATOR,
+            MenuItem(Labels.meshPackUdimTiles(), shortcut = "P", enabled = en) { doc.studio.runUvAction("pack") },
+            MenuItem(Labels.uvOrient(), enabled = en) { doc.studio.runUvAction("orient") },
+            MenuItem(Labels.meshAverageIslandsScale(), enabled = en) { Ditto3dMeshDispatcher.runUvMenuAction(doc, "avg-scale") },
+            MenuItem(Labels.uvRelax(), enabled = en) { Ditto3dMeshDispatcher.runUvMenuAction(doc, "relax") },
+            MenuItem.SEPARATOR,
+            MenuItem(Labels.uvMirrorU(), enabled = en) { Ditto3dRound3Actions.mirrorSelectedUvs(doc, axis = 0) },
+            MenuItem(Labels.uvMirrorV(), enabled = en) { Ditto3dRound3Actions.mirrorSelectedUvs(doc, axis = 1) },
+            MenuItem(Labels.meshRandomizeIslands(), enabled = en) { Ditto3dMeshDispatcher.runUvMenuAction(doc, "randomize") },
         )
     }
+
+    fun uvMenu(doc: Ditto3dDocument): MenuItem = MenuItem(
+        label = Labels.macroUv(),
+        enabled = canEditMesh(doc),
+        children = uvMenuItems(doc),
+    )
 
     fun rigMenus(doc: Ditto3dDocument): List<MenuItem> {
         val hasBones = doc.skeletonBones.isNotEmpty()
@@ -114,7 +204,7 @@ internal object Ditto3dModeMenus {
     }
 
     fun contextMenuExtras(doc: Ditto3dDocument): List<MenuItem> = when (doc.state.macroMode) {
-        MacroMode.Uv -> listOf(uvMenu(doc))
+        MacroMode.Uv -> uvMenuItems(doc)
         MacroMode.Rig -> rigMenus(doc)
         MacroMode.Nodes -> emptyList()
         MacroMode.Model -> when (doc.state.toolMode) {

@@ -107,6 +107,7 @@ internal class Ditto3dInteractionController(internal val doc: Ditto3dDocument) {
     private var lastDabPos: Vec3 = Vec3.ZERO
 
     private var lastDyntopoPos: Vec3 = Vec3.ZERO
+    private var sculptDabIndex: Long = 0L
     private var smoothedNormX: Float = 0f
     private var smoothedNormY: Float = 0f
     private var hasSmoothedNorm: Boolean = false
@@ -298,9 +299,7 @@ internal class Ditto3dInteractionController(internal val doc: Ditto3dDocument) {
             return
         }
         if (doc.state.macroMode == MacroMode.Uv) {
-            val activeId = doc.state.activeObjectId ?: return
-            val uvCtx = doc.state.editContext.takeIf(::isSubElementCtx) ?: EditContext.Face
-            pickSubElement(this, SubPickRequest(activeId, uvCtx, normX, normY, shift, ctrl))
+            handleUvPrimaryClick(normX, normY, shift, ctrl)
             return
         }
         if (doc.state.macroMode == MacroMode.Rig) {
@@ -326,6 +325,21 @@ internal class Ditto3dInteractionController(internal val doc: Ditto3dDocument) {
         doc.pickObjectByRay(normX, normY, shift, ctrl)
     }
 
+    private fun handleUvPrimaryClick(normX: Float, normY: Float, shift: Boolean, ctrl: Boolean) {
+        val activeId = doc.state.activeObjectId ?: return
+        val seamAction = when (doc.state.uvPrefs.activeTool) {
+            com.isycat.ditto3d.core.UvToolKind.CutSeam -> true
+            com.isycat.ditto3d.core.UvToolKind.WeldSeam -> false
+            else -> null
+        }
+        val uvCtx = if (seamAction != null) {
+            EditContext.Edge
+        } else {
+            doc.state.editContext.takeIf(::isSubElementCtx) ?: EditContext.Edge
+        }
+        pickSubElement(this, SubPickRequest(activeId, uvCtx, normX, normY, shift, ctrl, uvSeamAction = seamAction))
+    }
+
     private fun handleMeshEditClick(normX: Float, normY: Float, shift: Boolean, ctrl: Boolean) {
         if (doc.modelingSession.isActive && Ditto3dModelingTool.handleViewportClick(doc, normX, normY)) {
             return
@@ -344,6 +358,7 @@ internal class Ditto3dInteractionController(internal val doc: Ditto3dDocument) {
     }
 
     private fun beginBrushStroke(normX: Float, normY: Float, shift: Boolean, ctrl: Boolean, paintMode: Boolean) {
+        if (sculptMeshId != null) finishBrushStroke()
         val allowedIds = editableBrushMeshIds(doc)
         if (allowedIds.isEmpty()) {
             strokeClaimed = false
@@ -379,11 +394,13 @@ internal class Ditto3dInteractionController(internal val doc: Ditto3dDocument) {
                 strokeStartPos = hitPos
                 lastDabPos = hitPos
                 lastDyntopoPos = hitPos
+                sculptDabIndex = 0L
                 if (paintMode) {
                     applyInitialPaintDab(doc, targetId, hitPos, strokeNormal, hit.hit.triIndex)
                     return@launch
                 }
-                applyInitialSculptDab(doc, InitialSculptDabSpec(targetId, brush, prefs, ctrl, hitPos, strokeNormal))
+                val initialDabIndex = sculptDabIndex++
+                applyInitialSculptDab(doc, InitialSculptDabSpec(targetId, brush, prefs, ctrl, hitPos, strokeNormal, initialDabIndex))
             } finally {
                 if (strokeGen == gen) finishInFlightStrokeStep()
             }
@@ -549,20 +566,26 @@ internal class Ditto3dInteractionController(internal val doc: Ditto3dDocument) {
         val (targetPos, nextNorm) = resolveSculptTarget(spec.activeId, spec.ray, b.grabTarget, strokeNormal)
             ?: return
         if ((targetPos - prevDab).length() < b.minStep) return
-        val dabPt = DabPoint(targetPos.x, targetPos.y, targetPos.z, nextNorm.x, nextNorm.y, nextNorm.z)
-        val allowDyntopo = spec.prefs.dyntopoEnabled && allowsDynamicDetail(b.params.kind)
+        val dabIdx = sculptDabIndex++
+        val dyn = applySculptBrushDynamics(
+            SculptDabInput(targetPos, nextNorm, b.effectiveRadius, b.params.strength, dabIdx),
+            spec.prefs,
+        )
+        val dabPt = DabPoint(dyn.pos.x, dyn.pos.y, dyn.pos.z, nextNorm.x, nextNorm.y, nextNorm.z)
+        val dabParams = b.params.copy(radius = dyn.radius, strength = dyn.strength)
+        val allowDyntopo = spec.prefs.dyntopoEnabled && allowsDynamicDetail(dabParams.kind)
         val dynStep = max(b.effectiveRadius * DYNTOPO_STEP_RATIO, spec.prefs.dyntopoDetailSize)
         val refine = allowDyntopo && (targetPos - prevDyn).length() >= dynStep
         val nextDyn = if (refine) targetPos else prevDyn
-        val detail = if (refine) DyntopoRefineSpec(dabPt, b.effectiveRadius, spec.prefs.dyntopoDetailSize, b.sym) else null
-        val rake = if (b.grabLike || b.params.kind == BrushKind.Mask) {
+        val detail = if (refine) DyntopoRefineSpec(dabPt, dyn.radius, spec.prefs.dyntopoDetailSize, b.sym) else null
+        val rake = if (b.grabLike || dabParams.kind == BrushKind.Mask) {
             null
         } else {
             topologyRake(spec.prefs.topologyRake, RakeStrokeSpec(prevDab, targetPos, b.effectiveRadius))
         }
         doc.input.sculpt(
             spec.activeId,
-            SculptStep(dabPt, b.params, b.sym.origin, null, spec.prefs.strokeSpacing, detail?.refinements().orEmpty(), rake),
+            SculptStep(dabPt, dabParams, b.sym.origin, null, spec.prefs.strokeSpacing, detail?.refinements().orEmpty(), rake),
         )
         lastDabPos = targetPos
         lastDyntopoPos = nextDyn
@@ -628,6 +651,7 @@ private data class InitialSculptDabSpec(
     val ctrl: Boolean,
     val hitPos: Vec3,
     val strokeNormal: Vec3,
+    val dabIndex: Long = 0L,
 )
 
 private suspend fun applyInitialPaintDab(doc: Ditto3dDocument, targetId: Long, hitPos: Vec3, strokeNormal: Vec3, triIndex: Int) {
@@ -647,7 +671,7 @@ private suspend fun applyInitialPaintDab(doc: Ditto3dDocument, targetId: Long, h
         innerRatio = doc.state.paintBrush.falloffHardness,
     )
     if (!isPick) doc.paint.beginPaintStroke(targetId)
-    val tex = doc.paint.paintRibbon(targetId, listOf(hitPos), triIndex, recordUndo = !isPick)
+    val tex = doc.paint.paintRibbon(targetId, listOf(hitPos), triIndex, recordUndo = false)
     val updatedLayers = if (isMask) doc.paint.readLayers(targetId) else null
     doc.paint.attachTexture(targetId, tex)
     if (updatedLayers != null && doc.state.activeObjectId == targetId) {
@@ -662,7 +686,11 @@ private suspend fun applyInitialSculptDab(doc: Ditto3dDocument, spec: InitialScu
         doc.updateBrushPrefs { it.copy(maskEnabled = true) }
     }
     val sym = spec.prefs.effectiveSymmetry(doc.state.sceneSymmetry)
-    val params = buildSculptParams(spec.brush, spec.prefs, spec.ctrl, sym = sym)
+    val dyn = applySculptBrushDynamics(
+        SculptDabInput(spec.hitPos, spec.strokeNormal, spec.prefs.radius, spec.prefs.strength, spec.dabIndex),
+        spec.prefs,
+    )
+    val params = buildSculptParams(spec.brush, spec.prefs, spec.ctrl, radius = dyn.radius, strength = dyn.strength, sym = sym)
     doc.sculptCursor = SculptCursorState(
         spec.hitPos,
         spec.strokeNormal,
@@ -671,9 +699,9 @@ private suspend fun applyInitialSculptDab(doc: Ditto3dDocument, spec: InitialScu
         inverted = spec.ctrl,
         innerRatio = spec.prefs.falloffHardness,
     )
-    val point = DabPoint(spec.hitPos.x, spec.hitPos.y, spec.hitPos.z, spec.strokeNormal.x, spec.strokeNormal.y, spec.strokeNormal.z)
+    val point = DabPoint(dyn.pos.x, dyn.pos.y, dyn.pos.z, spec.strokeNormal.x, spec.strokeNormal.y, spec.strokeNormal.z)
     val refine = spec.prefs.dyntopoEnabled && allowsDynamicDetail(spec.brush)
-    val detail = if (refine) DyntopoRefineSpec(point, spec.prefs.radius, spec.prefs.dyntopoDetailSize, sym) else null
+    val detail = if (refine) DyntopoRefineSpec(point, dyn.radius, spec.prefs.dyntopoDetailSize, sym) else null
     doc.input.sculpt(
         spec.targetId,
         SculptStep(point, params, sym.origin, spec.prefs.falloffHardness, spec.prefs.strokeSpacing, detail?.refinements().orEmpty(), null),
@@ -873,6 +901,7 @@ private data class SubPickRequest(
     val normY: Float,
     val shift: Boolean,
     val ctrl: Boolean,
+    val uvSeamAction: Boolean? = null,
 )
 
 private fun pickSubElement(controller: Ditto3dInteractionController, req: SubPickRequest) {
@@ -894,12 +923,22 @@ private fun pickSubElement(controller: Ditto3dInteractionController, req: SubPic
             doc.input.pickElementNdc(req.meshId, ElementPick(vp, ndcX, ndcY, PICK_NDC_DIST, edge = domain == SelectionDomain.Edge))
         }
         applySubPick(controller, SubPickSpec(req.meshId, domain, req.shift, req.ctrl), idx)
+        if (idx >= 0 && req.uvSeamAction != null) {
+            doc.primitives.uv.markSelectedSeams(req.meshId, seam = req.uvSeamAction)
+            val syncedPaint = if (!req.uvSeamAction) doc.syncPaintAfterUvChange(req.meshId) else false
+            val label = if (req.uvSeamAction) {
+                com.isycat.ditto3d.i18n.Ditto3dStrings.uvMarkSeam()
+            } else {
+                com.isycat.ditto3d.i18n.Ditto3dStrings.uvClearSeam()
+            }
+            doc.recordGeometryEdit(req.meshId, label, coupledPaint = syncedPaint)
+            doc.announce(label)
+        }
         if (doc.state.macroMode == MacroMode.Uv) doc.studio.refreshUvPreview()
         doc.requestRender()
     }
 }
 
-private const val MIN_BRUSH_STRENGTH = 0.05f
 private const val MIN_LASSO_FLOATS = 6
 private const val MIN_POLY_VERTS = 3
 
@@ -925,7 +964,7 @@ private fun performBoxSelect(doc: Ditto3dDocument, rect: BoxSelectRect) {
     val maxNy = max(rect.startY, rect.endY)
     val op = selectionOpOf(rect.shift, rect.ctrl)
     val editCtx = if (doc.state.macroMode == MacroMode.Uv) {
-        doc.state.editContext.takeIf(::isSubElementCtx) ?: EditContext.Face
+        doc.state.editContext.takeIf(::isSubElementCtx) ?: EditContext.Edge
     } else {
         doc.state.editContext
     }

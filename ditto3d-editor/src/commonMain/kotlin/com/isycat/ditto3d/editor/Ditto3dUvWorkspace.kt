@@ -7,9 +7,11 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.Dp
+import com.isycat.ditto3d.core.BasicQuickAction
 import com.isycat.ditto3d.core.EditContext
 import com.isycat.ditto3d.core.UvBackdropMode
 import com.isycat.ditto3d.core.UvPreferencesState
@@ -44,6 +46,23 @@ internal fun UvWorkspaceContent(doc: Ditto3dDocument, leftClearance: Dp, hudInse
     val texSet = activeId?.let { doc.texturesByMesh[it]?.firstOrNull() }
     val backdropTex = texSet?.baseColor
 
+    val interactions = remember(doc) {
+        UvCanvasInteractions(
+            onClickSelect = { u, v, add -> doc.selectUvIslandAt(u, v, add) },
+            onBoxSelect = { minU, minV, maxU, maxV, add ->
+                doc.selectUvBox(minU, minV, maxU, maxV, add)
+            },
+            onTransformStep = { du, dv, rot, su, sv, recordUndo ->
+                doc.transformSelectedUvs(UvTransformStep(du, dv, rot, su, sv, recordUndo))
+            },
+            onTransformFinish = { doc.finishUvTransform() },
+            onUvSculptDab = { kind, u, v, du, dv ->
+                doc.runUvSculptDab(UvSculptDabSpec(kind, u, v, du, dv))
+            },
+        )
+    }
+    val contextMenuProvider = remember(doc) { { uvCanvasContextMenu(doc) } }
+
     Box(Modifier.fillMaxSize()) {
         Row(Modifier.fillMaxSize()) {
             Box(
@@ -61,20 +80,8 @@ internal fun UvWorkspaceContent(doc: Ditto3dDocument, leftClearance: Dp, hudInse
                     backdropMode = uvPrefs.backdrop,
                     activeTool = uvPrefs.activeTool,
                     udimTiles = uvPrefs.udimTiles,
-                    interactions = UvCanvasInteractions(
-                        onClickSelect = { u, v, add -> doc.selectUvIslandAt(u, v, add) },
-                        onBoxSelect = { minU, minV, maxU, maxV, add ->
-                            doc.selectUvBox(minU, minV, maxU, maxV, add)
-                        },
-                        onTransformStep = { du, dv, rot, su, sv, recordUndo ->
-                            doc.transformSelectedUvs(UvTransformStep(du, dv, rot, su, sv, recordUndo))
-                        },
-                        onTransformFinish = { doc.finishUvTransform() },
-                        onUvSculptDab = { kind, u, v, du, dv ->
-                            doc.runUvSculptDab(UvSculptDabSpec(kind, u, v, du, dv))
-                        },
-                    ),
-                    contextMenuItems = { uvCanvasContextMenu(doc) },
+                    interactions = interactions,
+                    contextMenuItems = contextMenuProvider,
                     leftClearance = leftClearance,
                     modifier = Modifier.fillMaxSize(),
                 )
@@ -131,15 +138,18 @@ private fun uvUnwrapMenuItems(doc: Ditto3dDocument): List<MenuItem> {
 private fun uvCanvasContextMenu(doc: Ditto3dDocument): List<MenuItem> = listOf(
     MenuItem(Ditto3dStrings.actionSelectAll(), shortcut = "Ctrl+A") { doc.actions.selectAllInContext() },
     MenuItem.SEPARATOR,
-    MenuItem(Ditto3dStrings.uvMarkSeam()) { doc.runUvAction("mark-seam") },
-    MenuItem(Ditto3dStrings.uvClearSeam()) { doc.runUvAction("clear-seam") },
+    MenuItem(Ditto3dStrings.uvMarkSeam(), shortcut = "C") { doc.runUvAction("mark-seam") },
+    MenuItem(Ditto3dStrings.uvClearSeam(), shortcut = "Del") { doc.runUvAction("clear-seam") },
     MenuItem(Ditto3dStrings.uvAutoSeams()) { doc.runUvAction("seams") },
     MenuItem.SEPARATOR,
-    MenuItem(label = Ditto3dStrings.uvUnwrap(), children = uvUnwrapMenuItems(doc)),
+    MenuItem("${Ditto3dStrings.uvUnwrap()} (${uvUnwrapMethodLabel(doc.state.uvPrefs.unwrapMethod)})", shortcut = "U") {
+        doc.runUvUnwrap()
+    },
+    MenuItem(label = Ditto3dStrings.uvUnwrapMethod(), children = uvUnwrapMenuItems(doc)),
     MenuItem.SEPARATOR,
     MenuItem(Ditto3dStrings.uvOrient()) { doc.runUvAction("orient") },
     MenuItem(Ditto3dStrings.uvEqualize()) { doc.runUvAction("avg-scale") },
-    MenuItem(Ditto3dStrings.uvPackUdim()) { doc.runUvAction("pack") },
+    MenuItem(Ditto3dStrings.uvPackUdim(), shortcut = "P") { doc.runUvAction("pack") },
     MenuItem(Ditto3dStrings.uvRelax()) { doc.runUvAction("relax") },
 )
 
@@ -184,7 +194,7 @@ private fun UvFloatingActionBar(doc: Ditto3dDocument, modifier: Modifier = Modif
         BarDivider()
         val uvDomain = doc.state.editContext.takeIf {
             it in setOf(EditContext.Vertex, EditContext.Edge, EditContext.Face)
-        } ?: EditContext.Face
+        } ?: EditContext.Edge
         BarIcon(Ditto3dActionIcons.domainVertex, Ditto3dStrings.editDomainVertex(), selected = uvDomain == EditContext.Vertex) {
             doc.view.setEditContext(EditContext.Vertex)
         }
@@ -195,11 +205,41 @@ private fun UvFloatingActionBar(doc: Ditto3dDocument, modifier: Modifier = Modif
             doc.view.setEditContext(EditContext.Face)
         }
         BarDivider()
-        BarIcon(Ditto3dActionIcons.domainEdge, Ditto3dStrings.uvMarkSeam(), enabled = hasActive) {
-            doc.runUvAction("mark-seam")
-        }
-        BarIcon(Ditto3dActionIcons.dissolve, Ditto3dStrings.uvClearSeam(), enabled = hasActive) {
-            doc.runUvAction("clear-seam")
+        val seamToolActive = prefs.activeTool == UvToolKind.CutSeam || prefs.activeTool == UvToolKind.WeldSeam
+        HoldMenuBarButton(
+            icon = if (prefs.activeTool == UvToolKind.WeldSeam) Ditto3dActionIcons.weldSeam else Ditto3dActionIcons.cutSeam,
+            tooltip = if (prefs.activeTool == UvToolKind.WeldSeam) {
+                Ditto3dStrings.uvToolWeldSeam()
+            } else {
+                Ditto3dStrings.uvToolCutSeam()
+            },
+            selected = seamToolActive,
+            enabled = hasActive,
+            onClick = {
+                doc.view.setEditContext(EditContext.Edge)
+                val next = if (seamToolActive) UvToolKind.Select else UvToolKind.CutSeam
+                doc.updateUvPrefs { it.copy(activeTool = next) }
+            },
+            items = {
+                listOf(
+                    MenuItem(Ditto3dStrings.uvToolCutSeam(), checked = prefs.activeTool == UvToolKind.CutSeam) {
+                        doc.view.setEditContext(EditContext.Edge)
+                        doc.updateUvPrefs { it.copy(activeTool = UvToolKind.CutSeam) }
+                    },
+                    MenuItem(Ditto3dStrings.uvToolWeldSeam(), checked = prefs.activeTool == UvToolKind.WeldSeam) {
+                        doc.view.setEditContext(EditContext.Edge)
+                        doc.updateUvPrefs { it.copy(activeTool = UvToolKind.WeldSeam) }
+                    },
+                    MenuItem.SEPARATOR,
+                    MenuItem(Ditto3dStrings.uvMarkSeam(), shortcut = "C") { doc.runUvAction("mark-seam") },
+                    MenuItem(Ditto3dStrings.uvClearSeam(), shortcut = "Del") { doc.runUvAction("clear-seam") },
+                )
+            },
+        )
+        if (Ditto3dPreferencesPages.accessibilityPrefs.actionBar.isEnabled(BasicQuickAction.Delete)) {
+            BarIcon(Ditto3dActionIcons.weldSeam, "${Ditto3dStrings.uvClearSeam()} (Del)", enabled = hasActive) {
+                doc.runUvAction("clear-seam")
+            }
         }
         BarIcon(Icons.Spline, Ditto3dStrings.uvAutoSeams(), enabled = hasActive) {
             doc.runUvAction("seams")

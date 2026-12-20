@@ -145,13 +145,17 @@ internal object GpuViewportShaders {
 
         vec3 perturbNormal(vec3 N, vec3 pos, vec2 duv1, vec2 duv2, vec3 mapN) {
             vec3 dp1 = dFdx(pos);
-            vec3 dp2 = dFdy(pos);
+            // clip.y is flipped in MESH_VERT so dFdy points down; negate dp2 and duv2 to match right-handed screen space.
+            vec3 dp2 = -dFdy(pos);
+            vec2 duv2Up = -duv2;
             vec3 dp2perp = cross(dp2, N);
             vec3 dp1perp = cross(N, dp1);
-            vec3 T = dp2perp * duv1.x + dp1perp * duv2.x;
-            vec3 B = dp2perp * duv1.y + dp1perp * duv2.y;
+            vec3 T = dp2perp * duv1.x + dp1perp * duv2Up.x;
+            vec3 B = dp2perp * duv1.y + dp1perp * duv2Up.y;
             float invmax = inversesqrt(max(dot(T, T), dot(B, B)) + 1e-8);
-            mat3 TBN = mat3(T * invmax, B * invmax, N);
+            float signP = dot(N, cross(dp1, dp2)) < 0.0 ? -1.0 : 1.0;
+            float scale = signP * invmax;
+            mat3 TBN = mat3(T * scale, B * scale, N);
             return normalize(TBN * mapN);
         }
 

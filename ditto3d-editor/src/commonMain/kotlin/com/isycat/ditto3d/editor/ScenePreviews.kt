@@ -1,15 +1,17 @@
 package com.isycat.ditto3d.editor
 
 import com.isycat.ditto3d.core.MacroMode
-import com.isycat.editormodule.extension.EditorDocument
+import com.isycat.ditto3d.core.Texture2dViewMode
 import kotlinx.coroutines.launch
-import toolkit.ui.model.Edit
 
 internal fun SceneEditorDocument.refreshUvPreview() {
     val id = state.activeObjectId ?: return
+    val uvVisible = state.macroMode == MacroMode.Uv || texture2dViewMode != Texture2dViewMode.Hidden
+    if (!uvVisible) return
     val prefs = state.uvPrefs
     val autoUnwrap = state.macroMode == MacroMode.Uv
-    context.scope.launch {
+    uvPreviewJob?.cancel()
+    uvPreviewJob = context.scope.launch {
         var preview = readUvPreview(id)
         if (autoUnwrap && preview.first.edgeCount == 0) {
             val angle = (prefs.angleLimitDeg * kotlin.math.PI / 180.0).toFloat()
@@ -18,7 +20,7 @@ internal fun SceneEditorDocument.refreshUvPreview() {
         }
         if (state.activeObjectId == id) {
             uvOverlaySnapshot = preview.first
-            uvBitmap = preview.second
+            if (preview.second != null) uvBitmap = preview.second
         }
     }
 }

@@ -162,4 +162,53 @@ object Ditto3dActionIcons {
         "M4.8,8.5 L8.2,8.5",
         "M15.8,8.5 L19.2,8.5",
     )
+
+    // Scissors icon for cutting UV seams on 3D edges.
+    val cutSeam: ImageVector = Icons.line(
+        "M6.5,7.2 m-2.3,0 a2.3,2.3 0 1,0 4.6,0 a2.3,2.3 0 1,0 -4.6,0",
+        "M6.5,16.8 m-2.3,0 a2.3,2.3 0 1,0 4.6,0 a2.3,2.3 0 1,0 -4.6,0",
+        "M8.4,8.6 L19.5,16.8",
+        "M8.4,15.4 L19.5,7.2",
+    )
+
+    // Stitch/zipper icon for welding UV seams shut.
+    val weldSeam: ImageVector = Icons.line(
+        "M6.5,4.2 L6.5,19.8",
+        "M17.5,4.2 L17.5,19.8",
+        "M6.5,7.5 L17.5,7.5",
+        "M6.5,12.0 L17.5,12.0",
+        "M6.5,16.5 L17.5,16.5",
+    )
+
+    // Floppy-disk save icon for saving brush & material presets.
+    val save: ImageVector = Icons.line(
+        "M5.0,4.5 L16.2,4.5 L19.5,7.8 L19.5,19.5 L5.0,19.5 Z",
+        "M8.2,4.5 L8.2,9.2 L15.2,9.2 L15.2,4.5",
+        "M8.0,19.5 L8.0,13.8 L16.0,13.8 L16.0,19.5",
+    )
+
+    // Tipped paint bucket pouring a drop, with a plus: new Fill layer.
+    val addFill: ImageVector = Icons.line(
+        "M3.5,13.0 L9.5,7.0 L15.5,13.0 L9.5,19.0 Z",
+        "M6.2,10.3 C4.6,8.6 5.2,6.0 7.6,5.6",
+        "M15.5,13.0 C17.4,14.4 18.4,16.2 18.0,18.2",
+        "M18.0,20.2 m-1.0,0 a1.0,1.0 0 1,0 2.0,0 a1.0,1.0 0 1,0 -2.0,0",
+        "M18.0,2.5 L18.0,8.5",
+        "M15.0,5.5 L21.0,5.5",
+    )
+
+    // Paintbrush with a plus: new Paint layer.
+    val addPaint: ImageVector = Icons.line(
+        "M13.6,10.4 L20.0,4.0",
+        "M13.6,10.4 C11.2,9.4 8.6,11.0 8.6,13.6 C8.6,15.6 7.0,16.9 4.5,17.6 C7.6,19.6 12.2,19.0 13.6,15.6 C14.4,13.8 14.6,12.0 13.6,10.4 Z",
+        "M5.5,2.5 L5.5,8.5",
+        "M2.5,5.5 L8.5,5.5",
+    )
+
+    // Horizontal ellipsis: overflow menu.
+    val more: ImageVector = Icons.line(
+        "M6.0,12.0 m-1.3,0 a1.3,1.3 0 1,0 2.6,0 a1.3,1.3 0 1,0 -2.6,0",
+        "M12.0,12.0 m-1.3,0 a1.3,1.3 0 1,0 2.6,0 a1.3,1.3 0 1,0 -2.6,0",
+        "M18.0,12.0 m-1.3,0 a1.3,1.3 0 1,0 2.6,0 a1.3,1.3 0 1,0 -2.6,0",
+    )
 }

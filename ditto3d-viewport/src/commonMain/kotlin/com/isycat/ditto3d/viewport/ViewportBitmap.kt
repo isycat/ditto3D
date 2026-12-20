@@ -25,6 +25,23 @@ fun Texture2D.previewBitmap(): ImageBitmap {
     }
 }
 
+/** Extracts a single 0..255 channel byte as an opaque grayscale preview bitmap (bounded to [PREVIEW_EDGE]). */
+fun Texture2D.channelPreviewBitmap(extractByte: (Int) -> Int): ImageBitmap {
+    val longest = maxOf(width, height)
+    val edge = minOf(longest, PREVIEW_EDGE)
+    val w = (width * edge / longest).coerceAtLeast(1)
+    val h = (height * edge / longest).coerceAtLeast(1)
+    return withTextureLock(this) {
+        val source = previewSource()
+        rasterBitmap(w, h) { index ->
+            val x = ((index % w) * 2 + 1) * width / (2 * w)
+            val y = ((index / w) * 2 + 1) * height / (2 * h)
+            val v = extractByte(source.argbAt(y * width + x)) and BYTE_MASK
+            OPAQUE_ALPHA_MASK or (v shl Short.SIZE_BITS) or (v shl Byte.SIZE_BITS) or v
+        }
+    }
+}
+
 private inline fun rasterBitmap(width: Int, height: Int, pixel: (Int) -> Int): ImageBitmap {
     val bytes = ByteArray(width * height * BYTES_PER_PIXEL)
     repeat(width * height) { index ->
@@ -42,3 +59,5 @@ private inline fun rasterBitmap(width: Int, height: Int, pixel: (Int) -> Int): I
 private const val PREVIEW_EDGE = 512
 private const val ALPHA_BYTE = 3
 private const val BYTES_PER_PIXEL = 4
+private const val BYTE_MASK = 0xFF
+private const val OPAQUE_ALPHA_MASK = 0xFF shl 24

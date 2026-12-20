@@ -51,6 +51,7 @@ import com.isycat.ditto3d.viewport.Ditto3dViewport
 import com.isycat.ditto3d.viewport.FLOATING_PANEL_GAP
 import com.isycat.ditto3d.viewport.FloatingPanelSide
 import com.isycat.ditto3d.viewport.FocusedInputRegistry
+import com.isycat.ditto3d.viewport.HeadsUpOverlay
 import com.isycat.ditto3d.viewport.HintedScrollColumn
 import com.isycat.ditto3d.viewport.LeftDragMode
 import com.isycat.ditto3d.viewport.LocalFocusedInputRegistry
@@ -166,6 +167,14 @@ internal fun Ditto3dWorkspace(doc: Ditto3dDocument, modifier: Modifier = Modifie
                 modifier = Modifier.fillMaxWidth().padding(top = FLOATING_PANEL_GAP),
             )
 
+            HeadsUpOverlay(
+                liveReadout = doc.liveHeadsUp,
+                liveNote = doc.liveHeadsUpNote,
+                announcement = doc.announcement,
+                onAnnouncementEnded = { ended -> if (doc.announcement == ended) doc.announcement = null },
+                modifier = Modifier.align(Alignment.TopCenter).padding(top = HEADS_UP_BELOW_PILL),
+            )
+
             PanelDockOverlay(dock = dock, panels = activePanels, rootSize = rootSize)
             Ditto3dFloatyRail(doc = doc, rightInset = rightInset)
 
@@ -173,6 +182,20 @@ internal fun Ditto3dWorkspace(doc: Ditto3dDocument, modifier: Modifier = Modifie
                 doc.state.toolMode == ModelToolMode.Paint &&
                 doc.texture2dViewMode != Texture2dViewMode.Hidden
             ) {
+                val paneBottomPad = 54.dp
+                val paneEndPad = rightInset + FLOATING_PANEL_GAP
+                fun clampTex2dOffsets() {
+                    with(density) {
+                        val wPx = tex2dWidthDp.toPx()
+                        val hPx = tex2dHeightDp.toPx()
+                        val minX = (leftInset + FLOATING_PANEL_GAP).toPx() + wPx + paneEndPad.toPx() - rootSize.width
+                        val maxX = paneEndPad.toPx() - FLOATING_PANEL_GAP.toPx()
+                        val minY = HEADS_UP_BELOW_PILL.toPx() + hPx + paneBottomPad.toPx() - rootSize.height
+                        val maxY = paneBottomPad.toPx() - FLOATING_PANEL_GAP.toPx()
+                        tex2dOffsetX = tex2dOffsetX.coerceIn(minOf(minX, maxX), maxX)
+                        tex2dOffsetY = tex2dOffsetY.coerceIn(minOf(minY, maxY), maxY)
+                    }
+                }
                 val isExpanded = doc.texture2dViewMode == Texture2dViewMode.Expanded
                 val paneMod = if (isExpanded) {
                     Modifier
@@ -186,7 +209,7 @@ internal fun Ditto3dWorkspace(doc: Ditto3dDocument, modifier: Modifier = Modifie
                 } else {
                     Modifier
                         .align(Alignment.BottomEnd)
-                        .padding(bottom = 54.dp, end = rightInset + FLOATING_PANEL_GAP)
+                        .padding(bottom = paneBottomPad, end = paneEndPad)
                         .offset { IntOffset(tex2dOffsetX.toInt(), tex2dOffsetY.toInt()) }
                         .size(width = tex2dWidthDp, height = tex2dHeightDp)
                 }
@@ -197,10 +220,18 @@ internal fun Ditto3dWorkspace(doc: Ditto3dDocument, modifier: Modifier = Modifie
                     onMoveDelta = { dx, dy ->
                         tex2dOffsetX += dx
                         tex2dOffsetY += dy
+                        clampTex2dOffsets()
                     },
                     onResizeDelta = { dw, dh ->
+                        val oldW = tex2dWidthDp
+                        val oldH = tex2dHeightDp
                         tex2dWidthDp = (tex2dWidthDp + with(density) { dw.toDp() }).coerceIn(200.dp, 680.dp)
                         tex2dHeightDp = (tex2dHeightDp + with(density) { dh.toDp() }).coerceIn(180.dp, 680.dp)
+                        with(density) {
+                            tex2dOffsetX += (tex2dWidthDp - oldW).toPx()
+                            tex2dOffsetY += (tex2dHeightDp - oldH).toPx()
+                        }
+                        clampTex2dOffsets()
                     },
                 )
             }
@@ -235,14 +266,27 @@ private fun modeSpecificPanels(doc: Ditto3dDocument): List<DockablePanelSpec> {
     }
     if (doc.state.macroMode != MacroMode.Model) return emptyList()
     return when (doc.state.toolMode) {
-        ModelToolMode.Paint -> listOf(
-            DockablePanelSpec(PANEL_KEY_PAINT_BRUSH, Ditto3dStrings.paintSectionBrush()) {
-                InspectorScrollContainer(Modifier.weight(1f).fillMaxWidth()) { PaintBrushPanelSections(doc) }
-            },
-            DockablePanelSpec(PANEL_KEY_PAINT_LAYERS, Ditto3dStrings.paintSectionLayers()) {
-                InspectorScrollContainer(Modifier.weight(1f).fillMaxWidth()) { PaintLayersPanelSections(doc) }
-            },
-        )
+        ModelToolMode.Paint -> {
+            val selectedLayer = doc.materialLayers.firstOrNull { it.id == doc.activePaintLayerId }
+            val isFillSelected = selectedLayer != null && selectedLayer.kind == "Fill"
+            listOf(
+                DockablePanelSpec(
+                    key = PANEL_KEY_PAINT_BRUSH,
+                    title = if (isFillSelected) Ditto3dStrings.paintFillProperties() else Ditto3dStrings.paintSectionBrush(),
+                ) {
+                    InspectorScrollContainer(Modifier.weight(1f).fillMaxWidth()) {
+                        if (isFillSelected) {
+                            FillLayerPropertiesSection(doc, selectedLayer.id)
+                        } else {
+                            PaintBrushPanelSections(doc)
+                        }
+                    }
+                },
+                DockablePanelSpec(PANEL_KEY_PAINT_LAYERS, Ditto3dStrings.paintSectionLayers()) {
+                    InspectorScrollContainer(Modifier.weight(1f).fillMaxWidth()) { PaintLayersPanelSections(doc) }
+                },
+            )
+        }
         ModelToolMode.MeshEdit -> listOf(
             inspectorPanelSpec(doc, PANEL_KEY_INSPECTOR, Ditto3dStrings.panelInspector()),
             DockablePanelSpec(PANEL_KEY_TOOL, "Tool") {
@@ -392,6 +436,7 @@ private fun sculptContextMenu(doc: Ditto3dDocument): List<MenuItem> {
     val basic = Ditto3dPreferencesPages.accessibilityPrefs.contextMenu
     return buildList {
         add(Ditto3dModeMenus.sculptMaskMenu(doc))
+        add(Ditto3dModeMenus.sculptMultiresMenu(doc))
         add(MenuItem.SEPARATOR)
         add(MenuItem(Ditto3dStrings.brushMaskClear(), enabled = canEdit) { doc.actions.sculptMaskOp("clear") })
         add(MenuItem(Ditto3dStrings.brushMaskInvert(), enabled = canEdit) { doc.actions.sculptMaskOp("invert") })

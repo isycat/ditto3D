@@ -1,5 +1,6 @@
 package com.isycat.ditto3d.kernel
 
+import java.lang.foreign.Arena
 import java.lang.foreign.MemorySegment
 import java.lang.foreign.ValueLayout
 
@@ -67,6 +68,33 @@ private const val INT_BYTE_STRIDE = 4L
 fun DittoSceneMaterialStack.undoPaint(): Boolean = (scene.native.ops.dmMatStackUndo.invokeExact(stackPtr) as Int) != 0
 
 fun DittoSceneMaterialStack.redoPaint(): Boolean = (scene.native.ops.dmMatStackRedo.invokeExact(stackPtr) as Int) != 0
+
+fun DittoSceneMaterialStack.refreshDimensionsFromNative(meshId: Long): Boolean {
+    val prevW = width
+    val prevH = height
+    Arena.ofConfined().use { arena ->
+        val outW = arena.allocate(ValueLayout.JAVA_INT)
+        val outH = arena.allocate(ValueLayout.JAVA_INT)
+        scene.native.creative.dmMatStackChannelPtr.invokeExact(stackPtr, 0, outW, outH) as MemorySegment
+        val w = outW.get(ValueLayout.JAVA_INT, 0L)
+        val h = outH.get(ValueLayout.JAVA_INT, 0L)
+        if (w > 0 && h > 0) {
+            width = w
+            height = h
+        }
+    }
+    val changed = width != prevW || height != prevH
+    if (changed) {
+        val (cols, rows) = scene.detectUdimGrid(meshId)
+        udimCols = if (cols > 0 && width % cols == 0) {
+            cols
+        } else {
+            (width / height.coerceAtLeast(1)).coerceAtLeast(1)
+        }
+        udimRows = if (rows > 0 && height % rows == 0) rows else 1
+    }
+    return changed
+}
 
 fun DittoSceneMaterialStack.setFillValues(p: FillValuesParams): Boolean = (
     scene.native.ops.dmMatStackSetFillValues.invokeExact(

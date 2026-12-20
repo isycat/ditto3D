@@ -31,6 +31,17 @@ class Ditto3dDocumentType : FileDocumentType {
         return doc
     }
 
+    override suspend fun recover(context: DocumentContext, copy: FilePath, file: FilePath?): EditorDocument {
+        val bytes = readSceneFileBytes(context, copy)
+        val initialFile = file ?: FilePath.of("Untitled.ditto3d")
+        val doc = Ditto3dDocument(context = context, initialFile = initialFile, isUntitled = file == null, titleOverride = null)
+        runCatching {
+            doc.loadBytesSync(copy.extension, initialFile.nameWithoutExtension, bytes, sourcePath = file ?: copy)
+        }.onFailure { doc.close() }.getOrThrow()
+        doc.recoveredUnsaved = true
+        return doc
+    }
+
     fun sculptSample(context: DocumentContext): EditorDocument {
         val doc = Ditto3dDocument.createEmpty(context, titleOverride = Ditto3dStrings.startSampleSculpt())
         doc.loadInitialPrimitive("quadsphere")

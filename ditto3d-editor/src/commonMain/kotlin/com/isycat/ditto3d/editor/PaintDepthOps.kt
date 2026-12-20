@@ -6,7 +6,6 @@ import com.isycat.ditto3d.core.PaintColorDepth
 import com.isycat.ditto3d.core.PaintColorSpace
 import com.isycat.ditto3d.core.Vec3
 import com.isycat.ditto3d.i18n.Ditto3dStrings
-import kotlinx.coroutines.launch
 import kotlin.math.abs
 
 private const val MAX_UDIM_COLS = 4
@@ -64,13 +63,7 @@ internal fun ScenePaintLayers.importMaterialXXml(xml: String) {
     editActive(LayerEdit.ImportMaterialX(xml), Ditto3dStrings.paintImportMtlx())
 }
 
-internal fun ScenePaintLayers.pickAndImportMaterialX() {
-    doc.context.scope.launch {
-        val chosen = Ditto3dHostHooks.onPickImportFile?.invoke() ?: return@launch
-        val bytes = readSceneFileBytes(doc.context, chosen)
-        importMaterialXXml(bytes.decodeToString())
-    }
-}
+internal fun ScenePaintLayers.pickAndImportMaterialX() = pickAndImportMaterialFile()
 
 internal fun stencilCameraAxes(facing: Vec3): Pair<Vec3, Vec3> {
     val f = facing.normalized()

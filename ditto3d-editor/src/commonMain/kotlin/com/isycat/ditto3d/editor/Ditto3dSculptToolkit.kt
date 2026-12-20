@@ -80,6 +80,7 @@ internal data class SculptToolkitSession(
     val transformScale: Float = 1f,
     val pendingPoints: List<Vec3> = emptyList(),
     val lastDabPos: Vec3? = null,
+    val dabIndex: Long = 0L,
 ) {
     val isActive: Boolean get() = tool != SculptToolkitTool.None
     val isGestureTool: Boolean get() = tool == SculptToolkitTool.LineTrim || tool == SculptToolkitTool.LassoTrim
@@ -88,7 +89,12 @@ internal data class SculptToolkitSession(
 
 internal object Ditto3dSculptToolkit {
     fun selectTool(doc: Ditto3dDocument, tool: SculptToolkitTool) {
-        doc.sculptToolkitSession = doc.sculptToolkitSession.copy(tool = tool, pendingPoints = emptyList(), lastDabPos = null)
+        doc.sculptToolkitSession = doc.sculptToolkitSession.copy(
+            tool = tool,
+            pendingPoints = emptyList(),
+            lastDabPos = null,
+            dabIndex = 0L,
+        )
         doc.liveHeadsUp = when (tool) {
             SculptToolkitTool.LineTrim -> Ditto3dStrings.sculptTkLineTrimHint()
             SculptToolkitTool.LassoTrim -> Ditto3dStrings.sculptTkLassoHint(count = 0)
@@ -135,9 +141,10 @@ internal object Ditto3dSculptToolkit {
             val pos = Vec3(hit.posX, hit.posY, hit.posZ)
             val nrm = Vec3(hit.normX, hit.normY, hit.normZ)
             val prev = doc.sculptToolkitSession.lastDabPos
+            val dabIdx = doc.sculptToolkitSession.dabIndex
             val dir = if (prev != null && (pos - prev).length() > EPS_LEN) (pos - prev).normalized() else Vec3.UNIT_X
-            doc.sculptToolkitSession = doc.sculptToolkitSession.copy(lastDabPos = pos)
-            dispatchToolkitBrushDab(doc, meshId, ToolkitDabInput(pos, nrm, dir, ctrl))
+            doc.sculptToolkitSession = doc.sculptToolkitSession.copy(lastDabPos = pos, dabIndex = dabIdx + 1L)
+            dispatchToolkitBrushDab(doc, meshId, ToolkitDabInput(pos, nrm, dir, ctrl, dabIdx))
         }
         return true
     }
@@ -237,20 +244,26 @@ private suspend fun executeLineTrim(doc: Ditto3dDocument, meshId: Long, a: Vec3,
     Ditto3dSculptToolkit.close(doc)
 }
 
-private data class ToolkitDabInput(val pos: Vec3, val nrm: Vec3, val dir: Vec3, val ctrl: Boolean)
+private data class ToolkitDabInput(val pos: Vec3, val nrm: Vec3, val dir: Vec3, val ctrl: Boolean, val dabIndex: Long)
 
 private suspend fun dispatchToolkitBrushDab(doc: Ditto3dDocument, meshId: Long, input: ToolkitDabInput) {
     val s = doc.sculptToolkitSession
     val prefs = doc.state.brushPrefs
     val angleRad = s.stampAngleDeg * DEG_TO_RAD_F
-    val pos = input.pos
+    val dyn = applySculptBrushDynamics(
+        SculptDabInput(input.pos, input.nrm, prefs.radius, prefs.strength, input.dabIndex),
+        prefs,
+    )
+    val pos = dyn.pos
     val nrm = input.nrm
     val dir = input.dir
     val ctrl = input.ctrl
+    val radius = dyn.radius
+    val strength = dyn.strength
     val modified = when (s.tool) {
         SculptToolkitTool.VdmStamp -> doc.primitives.sculptToolkit.applyStampDab(
             meshId,
-            SculptStampDabSpec.Vdm(s.vdmPreset, pos, nrm, dir, prefs.radius, prefs.strength, angleRad, ctrl),
+            SculptStampDabSpec.Vdm(s.vdmPreset, pos, nrm, dir, radius, strength, angleRad, ctrl),
         )
         SculptToolkitTool.StencilStamp -> doc.primitives.sculptToolkit.applyStampDab(
             meshId,
@@ -260,8 +273,8 @@ private suspend fun dispatchToolkitBrushDab(doc: Ditto3dDocument, meshId: Long, 
                 pos,
                 nrm,
                 dir,
-                prefs.radius,
-                prefs.strength,
+                radius,
+                strength,
                 angleRad,
                 s.stampScale,
                 ctrl,
@@ -269,11 +282,11 @@ private suspend fun dispatchToolkitBrushDab(doc: Ditto3dDocument, meshId: Long, 
         )
         SculptToolkitTool.MultiPlaneScrape -> doc.primitives.sculptToolkit.applyBrushDab(
             meshId,
-            SculptAdvancedBrushDabSpec.MultiPlaneScrape(pos, nrm, dir, prefs.radius, prefs.strength, s.scrapeAngleDeg * DEG_TO_RAD_F, ctrl),
+            SculptAdvancedBrushDabSpec.MultiPlaneScrape(pos, nrm, dir, radius, strength, s.scrapeAngleDeg * DEG_TO_RAD_F, ctrl),
         )
         SculptToolkitTool.BoundaryDeform -> doc.primitives.sculptToolkit.applyBrushDab(
             meshId,
-            SculptAdvancedBrushDabSpec.Boundary(pos, nrm, dir * prefs.radius, prefs.radius, prefs.strength, s.boundaryMode),
+            SculptAdvancedBrushDabSpec.Boundary(pos, nrm, dir * radius, radius, strength, s.boundaryMode),
         )
         SculptToolkitTool.SceneProject -> {
             val targetId = resolveProjectTarget(doc, meshId, s.projectTargetId)
@@ -282,7 +295,7 @@ private suspend fun dispatchToolkitBrushDab(doc: Ditto3dDocument, meshId: Long, 
             } else {
                 doc.primitives.sculptToolkit.applyBrushDab(
                     meshId,
-                    SculptAdvancedBrushDabSpec.SceneProject(targetId, pos, Vec3.ZERO, prefs.radius, prefs.strength),
+                    SculptAdvancedBrushDabSpec.SceneProject(targetId, pos, Vec3.ZERO, radius, strength),
                 )
             }
         }

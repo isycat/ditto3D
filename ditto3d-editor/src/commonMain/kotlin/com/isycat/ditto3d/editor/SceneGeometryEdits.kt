@@ -93,7 +93,7 @@ internal fun SceneEditorDocument.editGeometry(
     }
 }
 
-internal fun SceneEditorDocument.recordGeometryEdit(id: Long, label: String) {
+internal fun SceneEditorDocument.recordGeometryEdit(id: Long, label: String, coupledPaint: Boolean = false) {
     undo.record(
         object : Edit {
             override val name = label
@@ -102,6 +102,18 @@ internal fun SceneEditorDocument.recordGeometryEdit(id: Long, label: String) {
             private fun step(forward: Boolean) {
                 context.scope.launch {
                     primitives.stepHistory(id, forward)
+                    if (coupledPaint && this@recordGeometryEdit is Ditto3dDocument) {
+                        val edit = if (forward) LayerEdit.Redo else LayerEdit.Undo
+                        val result = paint.executeEdit(id, edit, saveUndo = false)
+                        if (state.activeObjectId == id) {
+                            materialLayers = result.layers
+                            if (result.layers.none { it.id == activePaintLayerId }) {
+                                activePaintLayerId = result.layers.lastOrNull()?.id
+                            }
+                        }
+                        paint.attachTexture(id, result.textures)
+                        textureRevision++
+                    }
                     refreshGeometryAfterEdit(id, if (forward) "Redo $label" else "Undo $label")
                 }
             }

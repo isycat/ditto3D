@@ -45,6 +45,14 @@ fun main(args: Array<String>) {
             description = Ditto3dStrings.fileFilterImages(),
         )
     }
+    Ditto3dHostHooks.onPickMaterialFile = {
+        SystemDialogs.openFile(
+            title = "Import Material",
+            directory = null,
+            patterns = listOf("*.dittomat", "*.mtlx"),
+            description = "Materials (.dittomat, .mtlx)",
+        )
+    }
     Ditto3dHostHooks.onPickExport3mfFile = { suggested ->
         SystemDialogs.saveFile(
             title = Ditto3dStrings.export3mfTitle(),

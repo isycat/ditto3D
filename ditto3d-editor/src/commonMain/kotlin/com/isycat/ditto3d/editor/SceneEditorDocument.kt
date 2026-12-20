@@ -180,6 +180,8 @@ abstract class SceneEditorDocument internal constructor(
     var uvOverlaySnapshot: UvOverlaySnapshot? by mutableStateOf(null)
         internal set
 
+    internal var uvPreviewJob: kotlinx.coroutines.Job? = null
+
     var channelSolo: PbrChannelSolo by mutableStateOf(PbrChannelSolo.Lit)
         internal set
 
@@ -196,6 +198,7 @@ abstract class SceneEditorDocument internal constructor(
         internal set
 
     var activePaintLayerId: Int? by mutableStateOf(null)
+    var selectedPaintLayerIds: Set<Int> by mutableStateOf(emptySet())
         internal set
 
     var measureSession: MeasureSessionState by mutableStateOf(MeasureSessionState())
@@ -281,8 +284,9 @@ abstract class SceneEditorDocument internal constructor(
         get() = titleOverride ?: if (isUntitled) Ditto3dStrings.untitledScene() else filePath.nameWithoutExtension
     override val icon: ImageVector get() = Ditto3dActionIcons.brandMark
     private var undoRevision by mutableIntStateOf(0)
+    internal var recoveredUnsaved by mutableStateOf(false)
     override val undo: UndoStack = UndoStack().apply { onChange = { undoRevision++ } }
-    override val dirty: Boolean get() = undoRevision >= 0 && undo.isDirty
+    override val dirty: Boolean get() = recoveredUnsaved || (undoRevision >= 0 && undo.isDirty)
 
     override fun snapshot(): DocumentSnapshot? {
         val primaryId = state.activeObjectId ?: state.order.firstOrNull() ?: return null
@@ -299,6 +303,7 @@ abstract class SceneEditorDocument internal constructor(
 
             override fun savedAs(file: FilePath) {
                 filePath = file
+                recoveredUnsaved = false
                 undo.markSaved()
             }
         }

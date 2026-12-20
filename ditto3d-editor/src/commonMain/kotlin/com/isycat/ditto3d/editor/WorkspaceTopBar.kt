@@ -131,13 +131,14 @@ private fun visibleTopBarMenus(state: SceneDocumentState, menus: List<MenuItem>)
     val macro = state.macroMode
     val tool = state.toolMode
     val inMeshEdit = macro == MacroMode.Model && tool == ModelToolMode.MeshEdit
+    val inSculpt = macro == MacroMode.Model && tool == ModelToolMode.Sculpt
     val allowed = when (macro) {
-        MacroMode.Model -> if (inMeshEdit) {
-            setOf(Ditto3dStrings.actionMenuAdd(), "Select", Ditto3dStrings.actionMenuMesh(), "Boolean")
-        } else {
-            setOf(Ditto3dStrings.actionMenuMesh())
+        MacroMode.Model -> when {
+            inMeshEdit -> setOf(Ditto3dStrings.actionMenuAdd(), "Select", Ditto3dStrings.actionMenuMesh(), "Boolean")
+            inSculpt -> setOf(Ditto3dStrings.actionMenuMesh(), Ditto3dStrings.brushMask(), Ditto3dStrings.multiresSection())
+            else -> setOf(Ditto3dStrings.actionMenuMesh())
         }
-        MacroMode.Uv -> setOf("Select", Ditto3dStrings.actionMenuMesh(), Ditto3dStrings.macroUv())
+        MacroMode.Uv -> setOf("Select", Ditto3dStrings.macroUv())
         MacroMode.Rig -> setOf(Ditto3dStrings.macroRig())
         MacroMode.Nodes -> emptySet()
     }

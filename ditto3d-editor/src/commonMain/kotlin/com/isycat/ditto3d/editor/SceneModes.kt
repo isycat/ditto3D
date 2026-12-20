@@ -14,7 +14,12 @@ internal fun SceneEditorDocument.setSceneMacroMode(mode: MacroMode) {
     val leavingRigWeight = state.macroMode == MacroMode.Rig && mode != MacroMode.Rig && rigSubMode == RigSubMode.WeightPaint
     activeActionTool = null
     clearHoverCursor()
-    state = state.copy(macroMode = mode)
+    val nextEditCtx = if (mode == MacroMode.Uv && state.editContext !in setOf(EditContext.Vertex, EditContext.Edge, EditContext.Face)) {
+        EditContext.Edge
+    } else {
+        state.editContext
+    }
+    state = state.copy(macroMode = mode, editContext = nextEditCtx)
     navigation.recordCurrent()
     if (leavingRigWeight) {
         clearWeightHeatmap()

@@ -15,8 +15,10 @@ import kotlinx.coroutines.launch
 
 internal expect class Ditto3dPaintController(doc: Ditto3dDocument) : ScenePaintLayers
 
-internal suspend fun Ditto3dDocument.syncPaintAfterUvChange(id: Long) {
-    paint.reprojectAfterUvChange(id)?.let { paint.attachTexture(id, it) }
+internal suspend fun Ditto3dDocument.syncPaintAfterUvChange(id: Long, saveUndo: Boolean = true): Boolean {
+    val reprojected = paint.reprojectAfterUvChange(id, saveUndo) ?: return false
+    paint.attachTexture(id, reprojected)
+    return true
 }
 
 internal data class PaintTileShape(val tileSize: Int, val columns: Int)
@@ -57,8 +59,9 @@ internal abstract class ScenePaintLayers(internal val doc: Ditto3dDocument) :
     internal abstract suspend fun displace(meshId: Long, strength: Float, midlevel: Float): Int
     internal abstract suspend fun setAlpha(meshId: Long, width: Int, height: Int, values: FloatArray?, angle: Float)
     internal var customAlpha: DecodedBrushAlpha? = null
+    internal val loadedAlphas = mutableStateListOf<DecodedBrushAlpha>()
 
-    internal abstract suspend fun reprojectAfterUvChange(meshId: Long): PbrTextureSet?
+    internal abstract suspend fun reprojectAfterUvChange(meshId: Long, saveUndo: Boolean = true): PbrTextureSet?
     internal abstract suspend fun exportPaintedThreeMf(
         meshId: Long,
         modelName: String,
@@ -74,6 +77,9 @@ internal abstract class ScenePaintLayers(internal val doc: Ditto3dDocument) :
     ): PaintDragStepOutcome? = defaultStepPaintDragAndRender(request, buildPoints)
     internal abstract suspend fun executeEdit(meshId: Long, edit: LayerEdit, saveUndo: Boolean): LayerEditResult
     internal open suspend fun refreshCustomSoloTexture(meshId: Long, channelName: String?) = Unit
+
+    /** A fresh grayscale texture of one custom channel's composite, for the 2D view; null where the platform cannot pack it. */
+    internal open suspend fun customChannelPreview(meshId: Long, channelName: String): com.isycat.ditto3d.viewport.Texture2D? = null
 
     private val pending = mutableMapOf<Pair<Long, Int>, LayerEdit>()
     private var draining = false
@@ -106,8 +112,11 @@ internal abstract class ScenePaintLayers(internal val doc: Ditto3dDocument) :
     internal companion object {
         const val MAT_MAP_SIZE = 256
         const val OPAQUE_ALPHA = 0xFF shl 24
+        const val NEUTRAL_HEIGHT_ALPHA = 0x80 shl 24
+        const val RGB_MASK = 0x00FF_FFFF
         const val DEFAULT_GREY_ARGB = 0xFFB8B8BF.toInt()
         const val DEFAULT_AORM_ARGB = 0x80FF7A00.toInt()
+        const val IMPORTED_MATERIAL_LAYER_NAME = "Imported Material"
         const val SMART_ANGLE_RAD = 0.95f
         const val SMART_MARGIN = 0.02f
         const val KIND_PAINT = 1
@@ -151,20 +160,43 @@ internal fun Ditto3dPaintController.updateBrush(transform: (PaintBrushState) -> 
 }
 
 internal fun Ditto3dPaintController.loadPresetIntoBrush(material: DittoMatData) {
-    val first = material.layers.firstOrNull()?.let { if (it.children.isNotEmpty()) it.children.first() else it }
-    doc.state = doc.state.copy(
-        activeMaterialName = material.name,
-        paintBrush = doc.state.paintBrush.copy(
-            materialPresetName = material.name,
-            baseR = first?.baseR ?: doc.state.paintBrush.baseR,
-            baseG = first?.baseG ?: doc.state.paintBrush.baseG,
-            baseB = first?.baseB ?: doc.state.paintBrush.baseB,
-            metallic = first?.metallic ?: doc.state.paintBrush.metallic,
-            roughness = first?.roughness ?: doc.state.paintBrush.roughness,
-            height = first?.height ?: doc.state.paintBrush.height,
-        ),
-    )
+    val flatLayers = material.layers.flatMap { layer -> layer.children.ifEmpty { listOf(layer) } }
+    val visibleLayers = flatLayers.filter { it.visible }
+    val first = visibleLayers.firstOrNull() ?: flatLayers.firstOrNull()
+    val firstEmissive = visibleLayers.firstOrNull { it.enableEmissive && it.emissive > EMISSIVE_EPS }
+    val allEnabled = visibleLayers.isEmpty()
+    val updated = doc.state.paintBrush.copy(
+        materialPresetName = material.name,
+        baseR = first?.baseR ?: ScenePaintLayers.DEFAULT_BASE_R,
+        baseG = first?.baseG ?: ScenePaintLayers.DEFAULT_BASE_G,
+        baseB = first?.baseB ?: ScenePaintLayers.DEFAULT_BASE_B,
+        metallic = first?.metallic ?: 0f,
+        roughness = first?.roughness ?: ScenePaintLayers.DEFAULT_ROUGH,
+        height = first?.height ?: 0f,
+        opacity = first?.opacity ?: 1f,
+    ).withPresetChannels(visibleLayers, firstEmissive, allEnabled)
+    doc.state = doc.state.copy(activeMaterialName = material.name, paintBrush = updated)
 }
+
+private fun PaintBrushState.withPresetChannels(
+    visibleLayers: List<com.isycat.dittomat.MatLayer>,
+    firstEmissive: com.isycat.dittomat.MatLayer?,
+    allEnabled: Boolean,
+): PaintBrushState = copy(
+    emissiveR = firstEmissive?.baseR ?: 0f,
+    emissiveG = firstEmissive?.baseG ?: 0f,
+    emissiveB = firstEmissive?.baseB ?: 0f,
+    emissiveStrength = firstEmissive?.emissive ?: 0f,
+    paintBaseColor = allEnabled || visibleLayers.any { it.enableBaseColor },
+    paintMetallic = allEnabled || visibleLayers.any { it.enableMetallic },
+    paintRoughness = allEnabled || visibleLayers.any { it.enableRoughness },
+    paintHeight = allEnabled || visibleLayers.any { it.enableHeight },
+    paintEmissive = firstEmissive != null,
+    paintOpacity = visibleLayers.any { it.opacity < FULL_OPACITY_EPS },
+)
+
+private const val EMISSIVE_EPS = 0.001f
+private const val FULL_OPACITY_EPS = 0.999f
 
 internal fun ScenePaintLayers.reprojectActiveResolution(tileResolution: Int) {
     val meshId = doc.state.activeObjectId ?: return

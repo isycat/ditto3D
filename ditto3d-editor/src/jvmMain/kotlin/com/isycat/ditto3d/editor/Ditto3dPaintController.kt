@@ -22,7 +22,9 @@ import com.isycat.ditto3d.kernel.detectUdimGrid
 import com.isycat.ditto3d.kernel.displaceMeshFromHeight
 import com.isycat.ditto3d.kernel.hasUvs
 import com.isycat.ditto3d.kernel.listLayers
+import com.isycat.ditto3d.kernel.packCustomChannel
 import com.isycat.ditto3d.kernel.pushUndoSnapshot
+import com.isycat.ditto3d.kernel.renameLayer
 import com.isycat.ditto3d.kernel.reprojectStrokes
 import com.isycat.ditto3d.kernel.setBrushAlpha
 import com.isycat.ditto3d.kernel.setBrushEmissive
@@ -36,6 +38,7 @@ import com.isycat.ditto3d.kernel.setLayerUvTransform
 import com.isycat.ditto3d.kernel.setSeamBlendPx
 import com.isycat.ditto3d.kernel.strokeCount
 import com.isycat.ditto3d.viewport.PbrTextureSet
+import com.isycat.ditto3d.viewport.Texture2D
 import com.isycat.dittomat.DittoMatData
 import com.isycat.dittomat.DittoMatEvaluator
 import com.isycat.dittomat.DittoMatRegistry
@@ -87,8 +90,8 @@ internal actual class Ditto3dPaintController actual constructor(doc: Ditto3dDocu
         doc.actor.runOnKernel { scene -> ensureStackSync(scene, meshId).setBrushAlpha(width, height, values, angle) }
     }
 
-    override suspend fun reprojectAfterUvChange(meshId: Long): PbrTextureSet? =
-        doc.actor.runOnKernel { scene -> syncAfterUvChangeSync(scene, meshId) }
+    override suspend fun reprojectAfterUvChange(meshId: Long, saveUndo: Boolean): PbrTextureSet? =
+        doc.actor.runOnKernel { scene -> syncAfterUvChangeSync(scene, meshId, saveUndo) }
 
     override suspend fun exportPaintedThreeMf(
         meshId: Long,
@@ -117,11 +120,23 @@ internal actual class Ditto3dPaintController actual constructor(doc: Ditto3dDocu
             val shape = paintTileShape(scene.detectUdimGrid(meshId).first)
             val stack = scene.studio.createMaterialStackUdim(shape.tileSize, shape.tileSize, shape.columns, 1)
             stack.setSeamBlendPx(doc.state.paintBrush.seamBlendPx)
+            val importedMaps = if (meshId !in reusableTextures) {
+                doc.texturesByMesh[meshId]?.firstOrNull()?.takeIf { it.hasAny }?.let(::prepareImportedFillMaps)
+            } else {
+                null
+            }
             val paintId = initializePaintLayers(meshId, { fill ->
-                stack.addFillLayer(fill.baseR, fill.baseG, fill.baseB, fill.metallic, fill.roughness)
+                val ht = (fill.height * 0.5f + 0.5f).coerceIn(0f, 1f)
+                val fillId = stack.addFillLayer(fill.baseR, fill.baseG, fill.baseB, fill.metallic, fill.roughness, ht)
+                if (importedMaps != null) {
+                    applyImportedFillMaps(stack, fillId, importedMaps)
+                }
+                fillId
             }, stack::addPaintLayer)
             stack.syncUvGutter(meshId)
-            stack.bakeVertexColorsToLayer(meshId, paintId)
+            if (importedMaps == null) {
+                stack.bakeVertexColorsToLayer(meshId, paintId)
+            }
             stack.evaluateDirty()
             stack
         }
@@ -196,6 +211,20 @@ internal actual class Ditto3dPaintController actual constructor(doc: Ditto3dDocu
         return buffers
     }
 
+    private fun applyImportedFillMaps(stack: DittoSceneMaterialStack, layerId: Int, maps: ImportedFillMaps) {
+        val count = maps.width.toLong() * maps.height.toLong()
+        Arena.ofConfined().use { arena ->
+            val baseSeg = arena.allocate(ValueLayout.JAVA_INT, count)
+            val aormSeg = arena.allocate(ValueLayout.JAVA_INT, count)
+            val emSeg = arena.allocate(ValueLayout.JAVA_INT, count)
+            MemorySegment.copy(maps.baseArgb, 0, baseSeg, ValueLayout.JAVA_INT, 0L, maps.baseArgb.size)
+            MemorySegment.copy(maps.aormArgb, 0, aormSeg, ValueLayout.JAVA_INT, 0L, maps.aormArgb.size)
+            MemorySegment.copy(maps.emissiveArgb, 0, emSeg, ValueLayout.JAVA_INT, 0L, maps.emissiveArgb.size)
+            stack.setFillPbrMaps(layerId, NativePbrMapBuffers(maps.width, maps.height, baseSeg, aormSeg, emSeg))
+        }
+        stack.renameLayer(layerId, IMPORTED_MATERIAL_LAYER_NAME)
+    }
+
     private fun toNativeBuffers(set: PbrTextureSet): NativePbrMapBuffers {
         val base = set.baseColor
         val w = base?.width ?: MAT_MAP_SIZE
@@ -247,6 +276,19 @@ internal actual class Ditto3dPaintController actual constructor(doc: Ditto3dDocu
         }
         if (tex != null) {
             doc.customSoloTextures = doc.customSoloTextures + (meshId to tex)
+        }
+    }
+
+    override suspend fun customChannelPreview(meshId: Long, channelName: String): Texture2D? = doc.actor.runOnKernel {
+        val stack = stacks[meshId] ?: return@runOnKernel null
+        stack.evaluateDirty()
+        val count = stack.width * stack.height
+        if (count <= 0) return@runOnKernel null
+        Arena.ofConfined().use { arena ->
+            val seg = arena.allocate(ValueLayout.JAVA_INT, count.toLong())
+            if (!stack.packCustomChannel(channelName, seg, count)) return@runOnKernel null
+            val pixels = seg.toArray(ValueLayout.JAVA_INT)
+            Texture2D(stack.width, stack.height, pixels)
         }
     }
 

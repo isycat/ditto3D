@@ -34,13 +34,16 @@ internal object Ditto3dImageCodec {
         val bytes = runCatching { Files.readAllBytes(path) }.getOrNull() ?: return null
         val lower = path.fileName.toString().lowercase()
         val decoded = if (lower.endsWith(".tga")) {
-            decodeTgaGrayscale(bytes)
+            TgaImage.decode(bytes)?.let { img ->
+                Triple(img.width, img.height, argbToRgbaBytes(img.argb))
+            }
         } else {
-            decodeSkiaGrayscale(bytes)
+            decodeSkiaRgba(bytes)
         } ?: return null
-        val (w, h, raw) = decoded
-        val (outW, outH, resampled) = downsampleIfNeeded(w, h, raw)
-        return DecodedBrushAlpha(outW, outH, resampled, path.fileName.toString())
+        val (w, h, rawRgba) = decoded
+        val (outW, outH, resampledRgba) = downsampleRgbaIfNeeded(w, h, rawRgba)
+        val gray = rgbaToGrayscale(resampledRgba, outW * outH)
+        return DecodedBrushAlpha(outW, outH, gray, path.fileName.toString(), resampledRgba)
     }
 
     fun encodeTextureToWebp(tex: Texture2D, quality: Int = WEBP_QUALITY): ByteArray? {
@@ -66,14 +69,14 @@ internal object Ditto3dImageCodec {
         }
     }
 
-    private fun decodeSkiaGrayscale(bytes: ByteArray): Triple<Int, Int, FloatArray>? {
+    private fun decodeSkiaRgba(bytes: ByteArray): Triple<Int, Int, ByteArray>? {
         val img = runCatching { Image.makeFromEncoded(bytes) }.getOrNull() ?: return null
         return try {
             val w = img.width
             val h = img.height
             val bmp = Bitmap().apply { allocPixels(ImageInfo(w, h, ColorType.RGBA_8888, ColorAlphaType.UNPREMUL)) }
             val rgba = if (w > 0 && h > 0 && img.readPixels(bmp)) bmp.readPixels() else null
-            rgba?.let { Triple(w, h, rgbaToGrayscale(it, w * h)) }
+            rgba?.let { Triple(w, h, it) }
         } finally {
             img.close()
         }

@@ -84,7 +84,6 @@ internal fun MaterialShelfFieldRow(
     selectedName: String?,
     uniformColor: Color,
     onSelect: (String?) -> Unit,
-    onEditMaterial: () -> Unit,
     onNewMaterial: () -> Unit,
     onSaveCurrent: () -> Unit,
 ) {
@@ -101,71 +100,58 @@ internal fun MaterialShelfFieldRow(
 
     TippedFieldRow(
         Ditto3dStrings.paintMaterial(),
-        "Procedural or uniform OpenPBR material preset from the Material Shelf.",
+        "Select a material preset from the Material Shelf or use Custom sliders.",
     ) {
         Box(Modifier.weight(1f)) {
             Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(4.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Row(
-                    modifier = Modifier
-                        .weight(1f)
-                        .height(26.dp)
-                        .clip(shape)
-                        .background(colors.field)
-                        .border(
-                            1.dp,
-                            if (shelfOpen) {
-                                colors.accent
-                            } else if (hover.hovered) {
-                                colors.borderStrong
-                            } else {
-                                colors.border
-                            },
-                            shape,
-                        )
-                        .hoverable(hover.source)
-                        .clickable(hover.source, indication = null) { shelfOpen = !shelfOpen }
-                        .pointerHoverIcon(PointerIcon.Hand)
-                        .padding(horizontal = 5.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(7.dp),
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .size(16.dp)
-                            .clip(RoundedCornerShape(3.dp))
-                            .background(uniformColor)
-                            .border(1.dp, colors.borderStrong, RoundedCornerShape(3.dp)),
-                    ) {
-                        if (previewBmp != null) {
-                            Image(
-                                bitmap = previewBmp,
-                                contentDescription = null,
-                                contentScale = ContentScale.Crop,
-                                filterQuality = FilterQuality.Medium,
-                                modifier = Modifier.size(16.dp),
-                            )
-                        }
-                    }
-                    Label(
-                        text = selectedName ?: Ditto3dStrings.paintUniformColor(),
-                        style = type.small,
-                        color = colors.text,
-                        modifier = Modifier.weight(1f),
-                        maxLines = 1,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(26.dp)
+                    .clip(shape)
+                    .background(colors.field)
+                    .border(
+                        1.dp,
+                        if (shelfOpen) {
+                            colors.accent
+                        } else if (hover.hovered) {
+                            colors.borderStrong
+                        } else {
+                            colors.border
+                        },
+                        shape,
                     )
-                    Icon(Icons.ChevronDown, size = 12.dp, tint = colors.textMuted)
+                    .hoverable(hover.source)
+                    .clickable(hover.source, indication = null) { shelfOpen = !shelfOpen }
+                    .pointerHoverIcon(PointerIcon.Hand)
+                    .padding(horizontal = 5.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(7.dp),
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(16.dp)
+                        .clip(RoundedCornerShape(3.dp))
+                        .background(uniformColor)
+                        .border(1.dp, colors.borderStrong, RoundedCornerShape(3.dp)),
+                ) {
+                    if (previewBmp != null) {
+                        Image(
+                            bitmap = previewBmp,
+                            contentDescription = null,
+                            contentScale = ContentScale.Crop,
+                            filterQuality = FilterQuality.Medium,
+                            modifier = Modifier.size(16.dp),
+                        )
+                    }
                 }
-                IconButton(
-                    icon = Icons.Layers,
-                    tooltip = Ditto3dStrings.paintEditMaterial(),
-                    size = 24.dp,
-                    iconSize = 14.dp,
-                    onClick = onEditMaterial,
+                Label(
+                    text = selectedName ?: Ditto3dStrings.paintUniformColor(),
+                    style = type.small,
+                    color = colors.text,
+                    modifier = Modifier.weight(1f),
+                    maxLines = 1,
                 )
+                Icon(Icons.ChevronDown, size = 12.dp, tint = colors.textMuted)
             }
 
             if (shelfOpen) {
@@ -407,9 +393,9 @@ internal fun Ditto3dPaintController.removeCustomChannel(name: String) {
     customChannels.remove(name)
 }
 
-internal fun Ditto3dPaintController.saveCurrentAsMaterial(spec: MatSwatchSpec): DittoMatData {
+internal fun Ditto3dPaintController.saveCurrentAsMaterial(spec: MatSwatchSpec, customName: String? = null): DittoMatData {
     val idx = DittoMatRegistry.library.size + 1
-    val name = "Custom Material $idx"
+    val name = customName?.trim()?.takeIf(String::isNotEmpty) ?: "Custom Material $idx"
     val created = DittoMatData(
         name = name,
         layers = listOf(

@@ -15,7 +15,6 @@ import com.isycat.ditto3d.kernel.MeshExporter
 import com.isycat.ditto3d.kernel.SceneRaycaster
 import com.isycat.ditto3d.kernel.WeightPaintDabArgs
 import com.isycat.ditto3d.viewport.SculptCursorState
-import com.isycat.ditto3d.viewport.UvCanvasRenderer
 import com.isycat.ditto3d.viewport.UvOverlaySnapshot
 import com.isycat.ditto3d.viewport.ViewportPresentation
 import com.isycat.ditto3d.viewport.WebViewport
@@ -41,11 +40,7 @@ internal actual class SceneRuntime actual constructor(private val doc: Ditto3dDo
         return UvOverlaySnapshot(pairs, flags, flags.size)
     }
 
-    actual suspend fun readUvPreview(meshId: Long): Pair<UvOverlaySnapshot, ImageBitmap?> {
-        val overlay = readUvOverlay(meshId)
-        val backdrop = doc.texturesByMesh[meshId]?.firstOrNull()?.baseColor
-        return overlay to UvCanvasRenderer.render(UV_PREVIEW_PX, overlay, backdrop)
-    }
+    actual suspend fun readUvPreview(meshId: Long): Pair<UvOverlaySnapshot, ImageBitmap?> = readUvOverlay(meshId) to null
 
     actual val skeletons: SkeletonOperations = object : SkeletonOperations {
         override suspend fun addBone(skeletonId: Long, parent: Int, head: Vec3, tail: Vec3) = actor.addBone(skeletonId, parent, head, tail)

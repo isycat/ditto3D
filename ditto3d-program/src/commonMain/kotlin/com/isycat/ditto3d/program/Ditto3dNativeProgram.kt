@@ -16,6 +16,7 @@ import com.isycat.ditto3d.editor.Ditto3dHostHooks
 import com.isycat.ditto3d.i18n.Ditto3dStrings
 import com.isycat.ditto3d.viewport.Ditto3dTheme
 import com.isycat.ditto3d.viewport.HintedScrollColumn
+import com.isycat.dittomat.DittoMatHostHooks
 import com.isycat.editormodule.Command
 import com.isycat.editormodule.host.EditorProgram
 import com.isycat.editormodule.host.HostDocuments
@@ -56,6 +57,7 @@ fun nativeDitto3dProgram(kernelAbiVersion: Int): EditorProgram {
 }
 
 private fun wireNativeHostHooks(documents: HostDocuments) {
+    DittoMatHostHooks.onOpenDocument = documents::show
     val scenes = documents.extensions.files.filterIsInstance<Ditto3dDocumentType>().firstOrNull() ?: return
     Ditto3dHostHooks.onNewScene = { documents.new(scenes) }
 }

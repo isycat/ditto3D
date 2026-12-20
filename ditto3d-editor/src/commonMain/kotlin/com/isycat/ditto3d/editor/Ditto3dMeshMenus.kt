@@ -220,6 +220,7 @@ internal object Ditto3dMeshMenus {
                 MenuItem(Labels.meshDetailFloodFill(), enabled = en) { doc.actions.dyntopoFloodFill() },
                 MenuItem.SEPARATOR,
                 MenuItem(Labels.meshAddMultiresLevel(), enabled = en) { Ditto3dMeshDispatcher.runSculptMenuAction(doc, "multires-add") },
+                MenuItem(Labels.multiresBtnRebuild(), enabled = en) { Ditto3dMeshDispatcher.runSculptMenuAction(doc, "multires-rebuild") },
                 MenuItem(Labels.meshSwitchToBaseLevel(), enabled = en) {
                     Ditto3dMeshDispatcher.runSculptMenuAction(doc, "multires-base")
                 },

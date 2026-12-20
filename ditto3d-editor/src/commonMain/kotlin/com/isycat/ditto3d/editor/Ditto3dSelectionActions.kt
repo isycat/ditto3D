@@ -13,6 +13,10 @@ import com.isycat.ditto3d.i18n.Ditto3dStrings as Labels
 
 /** Context-aware Delete: deletes selected Paint layer in Paint Mode, sub-elements in Edit Mode, or objects in Object Mode. */
 fun Ditto3dDocumentActions.deleteInContext() {
+    if (doc.state.macroMode == MacroMode.Uv) {
+        doc.runUvAction("clear-seam")
+        return
+    }
     if (doc.state.macroMode == MacroMode.Model && doc.state.toolMode == ModelToolMode.Paint) {
         doc.activePaintLayerId?.let { layerId -> doc.paint.removeLayer(layerId) }
         return
@@ -40,6 +44,7 @@ fun Ditto3dDocumentActions.deleteInContext() {
 
 /** Dissolves selected vertices, edges, or faces cleanly in Edit Mode. */
 fun Ditto3dDocumentActions.dissolveActive() {
+    if (doc.state.macroMode == MacroMode.Uv) return
     val ctx = doc.state.editContext
     val meshId = doc.state.activeObjectId ?: return
     if (ctx !in setOf(EditContext.Vertex, EditContext.Edge, EditContext.Face)) return

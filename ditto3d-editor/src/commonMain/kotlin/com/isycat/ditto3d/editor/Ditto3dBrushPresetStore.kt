@@ -85,6 +85,8 @@ private fun writePresetProps(props: MutableMap<String, String>, prefix: String, 
     props["${prefix}sizeJit"] = s.sizeJitter.toString()
     props["${prefix}flowJit"] = s.flowJitter.toString()
     props["${prefix}angleJit"] = s.angleJitter.toString()
+    props["${prefix}scatter"] = s.scatter.toString()
+    s.customAlphaName?.let { props["${prefix}customAlpha"] = it }
     props["${prefix}frontOnly"] = s.frontFacesOnly.toString()
     val ch = p.channels ?: return
     props["${prefix}hasCh"] = "true"
@@ -100,21 +102,7 @@ private fun readPresetProps(props: Map<String, String>, prefix: String): BrushPr
     val name = props["${prefix}name"]?.takeIf { it.isNotBlank() } ?: return null
     val emission = enumOrDefault(props["${prefix}emission"], BrushEmissionMode.Standard)
     val particle = enumOrDefault(props["${prefix}particle"], ParticleBrushKind.RainDrips)
-    val stroke = BrushStrokePresetParams(
-        radius = props["${prefix}radius"]?.toFloatOrNull() ?: 0.30f,
-        strength = props["${prefix}strength"]?.toFloatOrNull() ?: 0.85f,
-        flow = props["${prefix}flow"]?.toFloatOrNull() ?: 1.0f,
-        spacing = props["${prefix}spacing"]?.toFloatOrNull() ?: 0.08f,
-        angleDeg = props["${prefix}angle"]?.toFloatOrNull() ?: 0f,
-        falloffOrdinal = props["${prefix}falloff"]?.toIntOrNull() ?: 0,
-        alphaPreset = enumOrDefault(props["${prefix}alpha"], PaintAlphaPreset.None),
-        alignmentMode = enumOrDefault(props["${prefix}align"], BrushAlignmentMode.MaterialDefault),
-        lazySmoothing = props["${prefix}lazy"]?.toFloatOrNull() ?: 0f,
-        sizeJitter = props["${prefix}sizeJit"]?.toFloatOrNull() ?: 0f,
-        flowJitter = props["${prefix}flowJit"]?.toFloatOrNull() ?: 0f,
-        angleJitter = props["${prefix}angleJit"]?.toFloatOrNull() ?: 0f,
-        frontFacesOnly = props["${prefix}frontOnly"]?.toBooleanStrictOrNull() ?: true,
-    )
+    val stroke = readStrokeParams(props, prefix)
     val channels = if (props["${prefix}hasCh"] == "true") readChannelParams(props, prefix) else null
     return BrushPreset(
         name = name,
@@ -124,6 +112,28 @@ private fun readPresetProps(props: Map<String, String>, prefix: String): BrushPr
         materialRef = props["${prefix}matRef"]?.takeIf { it.isNotBlank() },
         stroke = stroke,
         channels = channels,
+    )
+}
+
+private fun readStrokeParams(props: Map<String, String>, prefix: String): BrushStrokePresetParams {
+    val d = BrushStrokePresetParams()
+    fun f(key: String, def: Float): Float = props["$prefix$key"]?.toFloatOrNull() ?: def
+    return BrushStrokePresetParams(
+        radius = f("radius", d.radius),
+        strength = f("strength", d.strength),
+        flow = f("flow", d.flow),
+        spacing = f("spacing", d.spacing),
+        angleDeg = f("angle", d.angleDeg),
+        falloffOrdinal = props["${prefix}falloff"]?.toIntOrNull() ?: d.falloffOrdinal,
+        alphaPreset = enumOrDefault(props["${prefix}alpha"], d.alphaPreset),
+        alignmentMode = enumOrDefault(props["${prefix}align"], d.alignmentMode),
+        lazySmoothing = f("lazy", d.lazySmoothing),
+        sizeJitter = f("sizeJit", d.sizeJitter),
+        flowJitter = f("flowJit", d.flowJitter),
+        angleJitter = f("angleJit", d.angleJitter),
+        scatter = f("scatter", d.scatter),
+        customAlphaName = props["${prefix}customAlpha"]?.takeIf { it.isNotBlank() },
+        frontFacesOnly = props["${prefix}frontOnly"]?.toBooleanStrictOrNull() ?: d.frontFacesOnly,
     )
 }
 

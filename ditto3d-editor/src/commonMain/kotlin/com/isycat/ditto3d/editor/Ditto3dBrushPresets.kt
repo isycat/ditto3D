@@ -127,12 +127,6 @@ internal fun BrushPresetShelfFieldRow(doc: Ditto3dDocument) {
                     )
                 }
             }
-            IconButton(
-                icon = Icons.Plus,
-                tooltip = "Save current brush as preset",
-                size = Metrics.fieldHeight,
-                iconSize = 12.dp,
-            ) { doc.saveBrushDialogOpen = true }
         }
     }
 }
@@ -187,7 +181,12 @@ internal fun PaintBrushDynamicsRows(doc: Ditto3dDocument) {
 internal fun applyBrushPreset(doc: Ditto3dDocument, preset: BrushPreset) {
     doc.activeBrushPresetName = preset.name
     doc.paint.updateBrush { preset.applyTo(it) }
-    doc.paint.applyPaintAlpha(preset.stroke.alphaPreset, preset.stroke.angleDeg)
+    val savedAlpha = preset.stroke.customAlphaName?.let { name -> doc.paint.loadedAlphas.firstOrNull { it.fileName == name } }
+    if (savedAlpha != null) {
+        doc.paint.selectLoadedPaintAlpha(savedAlpha)
+    } else {
+        doc.paint.applyPaintAlpha(preset.stroke.alphaPreset, preset.stroke.angleDeg)
+    }
     preset.materialRef?.let { matName ->
         doc.paint.loadPresetIntoBrush(DittoMatRegistry.findByName(matName))
     }

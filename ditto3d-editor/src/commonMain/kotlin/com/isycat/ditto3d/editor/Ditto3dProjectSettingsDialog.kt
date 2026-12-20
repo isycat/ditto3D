@@ -94,6 +94,9 @@ internal fun Ditto3dModalDialogsOverlay(doc: Ditto3dDocument) {
     if (doc.saveBrushDialogOpen) {
         SaveBrushPresetDialog(doc)
     }
+    if (doc.saveMaterialDialogOpen) {
+        SaveMaterialPresetDialog(doc)
+    }
     if (doc.bakeMapsDialogOpen) {
         BakeMeshMapsDialog(doc)
     }
@@ -501,6 +504,60 @@ private fun SaveBrushPresetDialog(doc: Ditto3dDocument) {
                     doc.activeBrushPresetName = preset.name
                     doc.saveBrushDialogOpen = false
                     doc.announce("Saved brush \"${preset.name}\"")
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SaveMaterialPresetDialog(doc: Ditto3dDocument) {
+    val colors = LocalColors.current
+    val type = LocalType.current
+    val shape = RoundedCornerShape(MODAL_CORNER)
+    val selectedLayer = doc.materialLayers.firstOrNull { it.id == doc.activePaintLayerId }
+    val fillLayerId = selectedLayer?.takeIf { it.kind == "Fill" }?.id
+    val fillCfg = fillLayerId?.let { doc.paint.fillConfigFor(it) }
+    val b = doc.state.paintBrush
+    val initialName = fillCfg?.materialPresetName ?: b.materialPresetName ?: "Custom Material"
+    var name by remember { mutableStateOf(initialName) }
+
+    ModalBackdrop(onDismiss = { doc.saveMaterialDialogOpen = false }) {
+        Column(
+            modifier = Modifier
+                .width(SMALL_DIALOG_WIDTH)
+                .clip(shape)
+                .background(colors.panel)
+                .border(1.dp, colors.borderStrong, shape)
+                .padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Label("Save Material Preset", style = type.heading, color = colors.accent)
+            TippedFieldRow("Name", "Preset name saved to the Material Shelf.") {
+                TextInput(
+                    value = name,
+                    onCommit = { name = it },
+                    placeholder = "My Material",
+                    modifier = Modifier.weight(1f).trackFocusedInput(),
+                )
+            }
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                DialogActionButton("Cancel", primary = false) { doc.saveMaterialDialogOpen = false }
+                Spacer(Modifier.width(8.dp))
+                DialogActionButton("Save Material", primary = true, enabled = name.isNotBlank()) {
+                    val spec = if (fillCfg != null) {
+                        MatSwatchSpec(fillCfg.baseR, fillCfg.baseG, fillCfg.baseB, fillCfg.metallic, fillCfg.roughness, fillCfg.height)
+                    } else {
+                        MatSwatchSpec(b.baseR, b.baseG, b.baseB, b.metallic, b.roughness, b.height)
+                    }
+                    val created = doc.paint.saveCurrentAsMaterial(spec, customName = name)
+                    if (fillLayerId != null) {
+                        doc.paint.updateFillLayer(fillLayerId) { it.copy(materialPresetName = created.name) }
+                    } else {
+                        doc.paint.loadPresetIntoBrush(created)
+                    }
+                    doc.saveMaterialDialogOpen = false
+                    doc.announce("Saved material \"${created.name}\"")
                 }
             }
         }

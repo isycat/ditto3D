@@ -9,7 +9,6 @@ import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.hypot
 import kotlin.math.max
-import kotlin.math.min
 import kotlin.math.sin
 
 private const val PAINT_ALPHA_SIZE = 64
@@ -114,27 +113,15 @@ private fun pseudoNoise2d(x: Float, y: Float): Float {
     return s - kotlin.math.floor(s)
 }
 
-internal data class DecodedBrushAlpha(val width: Int, val height: Int, val pixels: FloatArray, val fileName: String)
+internal data class DecodedBrushAlpha(
+    val width: Int,
+    val height: Int,
+    val pixels: FloatArray,
+    val fileName: String,
+    val rgba: ByteArray? = null,
+)
 
 internal expect suspend fun readBrushAlpha(doc: Ditto3dDocument, file: FilePath): DecodedBrushAlpha?
-
-internal fun downsampleIfNeeded(w: Int, h: Int, src: FloatArray): Triple<Int, Int, FloatArray> {
-    if (w <= MAX_BRUSH_ALPHA_DIM && h <= MAX_BRUSH_ALPHA_DIM) return Triple(w, h, src)
-    val scale = min(MAX_BRUSH_ALPHA_DIM.toFloat() / w, MAX_BRUSH_ALPHA_DIM.toFloat() / h)
-    val outW = (w * scale).toInt().coerceAtLeast(1)
-    val outH = (h * scale).toInt().coerceAtLeast(1)
-    val out = FloatArray(outW * outH)
-    for (y in 0 until outH) {
-        val sy = ((y + 0.5f) * h / outH - 0.5f).toInt().coerceIn(0, h - 1)
-        for (x in 0 until outW) {
-            val sx = ((x + 0.5f) * w / outW - 0.5f).toInt().coerceIn(0, w - 1)
-            out[y * outW + x] = src[sy * w + sx]
-        }
-    }
-    return Triple(outW, outH, out)
-}
-
-private const val MAX_BRUSH_ALPHA_DIM = 256
 
 internal fun ScenePaintLayers.pickAndLoadPaintAlpha() = doc.context.scope.launch {
     val chosen = Ditto3dHostHooks.onPickImageFile?.invoke() ?: return@launch
@@ -142,11 +129,23 @@ internal fun ScenePaintLayers.pickAndLoadPaintAlpha() = doc.context.scope.launch
         doc.announce(Ditto3dStrings.paintDecodeFailed(chosen.name))
         return@launch
     }
+    loadedAlphas.removeAll { it.fileName.equals(decoded.fileName, ignoreCase = true) }
+    loadedAlphas.add(decoded)
+    selectLoadedPaintAlpha(decoded)
+    doc.announce(Ditto3dStrings.paintAlphaLoaded(name = decoded.fileName, width = decoded.width, height = decoded.height))
+}
+
+internal fun ScenePaintLayers.selectLoadedPaintAlpha(decoded: DecodedBrushAlpha) {
     customAlpha = decoded
     doc.paint.updateBrush { it.copy(alphaPreset = PaintAlphaPreset.None, customAlphaName = decoded.fileName) }
-    val meshId = doc.state.activeObjectId ?: return@launch
-    setAlpha(meshId, decoded.width, decoded.height, decoded.pixels, doc.state.paintBrush.angleDeg * DEG_TO_RAD)
-    doc.announce(Ditto3dStrings.paintAlphaLoaded(name = decoded.fileName, width = decoded.width, height = decoded.height))
+    val meshId = doc.state.activeObjectId ?: return
+    doc.context.scope.launch {
+        setAlpha(meshId, decoded.width, decoded.height, decoded.pixels, doc.state.paintBrush.angleDeg * DEG_TO_RAD)
+    }
+}
+
+internal fun ScenePaintLayers.clearPaintAlpha() {
+    applyPaintAlpha(PaintAlphaPreset.None)
 }
 
 internal fun ScenePaintLayers.reapplyCustomPaintAlphaAngle(angleDeg: Float) {

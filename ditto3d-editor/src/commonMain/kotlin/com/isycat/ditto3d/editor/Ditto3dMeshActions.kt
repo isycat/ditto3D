@@ -62,8 +62,8 @@ fun Ditto3dStudioActions.runExtendedUvOp(label: String, op: suspend (Ditto3dDocu
     val id = doc.state.activeObjectId ?: return
     doc.context.scope.launch {
         op(doc, id)
-        doc.syncPaintAfterUvChange(id)
-        doc.recordGeometryEdit(id, label)
+        val syncedPaint = doc.syncPaintAfterUvChange(id)
+        doc.recordGeometryEdit(id, label, coupledPaint = syncedPaint)
         doc.announce(label)
         refreshUvPreview()
         doc.requestRender()
@@ -159,8 +159,26 @@ object Ditto3dMeshDispatcher {
         "fset-loose" -> doc.actions.runExtendedSculptOp(Labels.meshFaceSetsFromLoose()) { s, id -> s.faceSetInitLoose(id) }
         "fset-masked" -> doc.actions.runExtendedSculptOp(Labels.meshFaceSetFromMask()) { s, id -> s.faceSetFromMasked(id) }
         "reveal-all" -> doc.actions.runExtendedSculptOp(Labels.meshRevealAll()) { s, id -> s.revealAll(id) }
-        "multires-add" -> doc.actions.runExtendedSculptOp(Labels.meshMultiresSubdivide()) { s, id -> s.multiresAddLevel(id) }
-        "multires-base" -> doc.actions.runExtendedSculptOp(Labels.meshMultiresBaseLevel()) { s, id -> s.multiresSwitchLevel(id, 0) }
+        "multires-add" -> doc.actions.runExtendedSculptOp(Labels.meshMultiresSubdivide()) { s, id ->
+            s.multiresAddLevel(id)
+            s.activeMultiresInfo = s.primitives.multires.info(id)
+        }
+        "multires-rebuild" -> doc.actions.runExtendedSculptOp(Labels.multiresBtnRebuild()) { s, id ->
+            s.primitives.multires.rebuildSubdivisions(id, REBUILD_MAX_LEVELS)
+            s.activeMultiresInfo = s.primitives.multires.info(id)
+        }
+        "multires-base" -> doc.actions.runExtendedSculptOp(Labels.meshMultiresBaseLevel()) { s, id ->
+            s.multiresSwitchLevel(id, 0)
+            s.activeMultiresInfo = s.primitives.multires.info(id)
+        }
+        "multires-conform-base" -> doc.actions.runExtendedSculptOp(Labels.multiresBtnConformBase()) { s, id ->
+            s.primitives.multires.conformBase(id)
+            s.activeMultiresInfo = s.primitives.multires.info(id)
+        }
+        "multires-apply-base" -> doc.actions.runExtendedSculptOp(Labels.multiresBtnApplyBase()) { s, id ->
+            s.primitives.multires.applyBase(id)
+            s.activeMultiresInfo = s.primitives.multires.info(id)
+        }
         else -> Unit
     }
 

@@ -14,8 +14,6 @@ import kotlin.math.tan
 private const val RADIUS_EXP_PER_PX = 0.0055f
 private const val LINEAR_PER_PX = 0.0035f
 private const val SPACING_PER_PX = 0.0018f
-private const val MIN_SCULPT_R = 0.002f
-private const val MAX_SCULPT_R = 3.0f
 private const val MIN_PAINT_R = 0.002f
 private const val MAX_PAINT_R = 2.5f
 private const val FINE_RADIUS_THRESHOLD = 0.05f
@@ -105,9 +103,10 @@ internal object Ditto3dBrushGesture {
     }
 
     private fun adjustSculpt(doc: Ditto3dDocument, hAxis: BrushGestureAxis, hDelta: Float, vAxis: BrushGestureAxis, vDelta: Float) {
+        val maxRadius = maxSculptRadiusFor(doc)
         var next = doc.state.brushPrefs
-        next = applySculptAxis(next, hAxis, hDelta)
-        next = applySculptAxis(next, vAxis, vDelta)
+        next = applySculptAxis(next, hAxis, hDelta, maxRadius)
+        next = applySculptAxis(next, vAxis, vDelta, maxRadius)
         doc.state = doc.state.copy(brushPrefs = next)
         doc.sculptCursor = doc.sculptCursor?.copy(radius = next.radius, innerRatio = next.falloffHardness)
         doc.liveHeadsUp = formatHud(next.radius, next.strength, flow = null)
@@ -117,8 +116,11 @@ internal object Ditto3dBrushGesture {
         cur: com.isycat.ditto3d.core.BrushPreferencesState,
         axis: BrushGestureAxis,
         deltaPx: Float,
+        maxRadius: Float,
     ): com.isycat.ditto3d.core.BrushPreferencesState = when (axis) {
-        BrushGestureAxis.Radius -> cur.copy(radius = (cur.radius * exp(deltaPx * RADIUS_EXP_PER_PX)).coerceIn(MIN_SCULPT_R, MAX_SCULPT_R))
+        BrushGestureAxis.Radius -> cur.copy(
+            radius = (cur.radius * exp(deltaPx * RADIUS_EXP_PER_PX)).coerceIn(MIN_SCULPT_RADIUS, maxRadius),
+        )
         BrushGestureAxis.Strength, BrushGestureAxis.Flow ->
             cur.copy(strength = (cur.strength + deltaPx * LINEAR_PER_PX).coerceIn(MIN_STRENGTH, 1f))
         BrushGestureAxis.Spacing -> cur.copy(

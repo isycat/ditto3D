@@ -10,7 +10,6 @@ import com.isycat.ditto3d.core.AnchorMaskChannel
 import com.isycat.ditto3d.core.PaintBlendMode
 import com.isycat.ditto3d.core.PaintColorDepth
 import com.isycat.ditto3d.core.PaintColorSpace
-import com.isycat.ditto3d.core.PaintStencilPattern
 import com.isycat.ditto3d.core.PaintToolKind
 import com.isycat.ditto3d.i18n.Ditto3dStrings
 import com.isycat.ditto3d.viewport.DittoDropdown
@@ -36,9 +35,6 @@ private val CHANNEL_OVERRIDE_MODES = listOf(
     PaintBlendMode.NormalCombine,
 )
 
-private const val STENCIL_SCALE_MIN = 0.05
-private const val STENCIL_SCALE_MAX = 4.0
-private const val STENCIL_ANGLE_MAX = 360.0
 private const val HUNDRED = 100f
 
 private fun fmt2(v: Float): String = (kotlin.math.round(v * HUNDRED) / HUNDRED).toString()
@@ -60,35 +56,6 @@ internal fun PaintCloneAndStencilRows(doc: Ditto3dDocument) {
                     Button(Ditto3dStrings.paintCloneClear()) { doc.paint.updateBrush { it.copy(cloneSource = null) } }
                 }
             }
-        }
-    }
-    if (brush.tool == PaintToolKind.Stencil) {
-        TippedFieldRow(Ditto3dStrings.paintStencilPattern(), Ditto3dStrings.paintStencilPatternTip()) {
-            DittoDropdown(
-                selected = brush.stencilPattern,
-                options = PaintStencilPattern.entries,
-                label = { it.label },
-                onSelect = { pat -> doc.paint.updateBrush { it.copy(stencilPattern = pat) } },
-                modifier = Modifier.weight(1f),
-            )
-        }
-        TippedFieldRow(Ditto3dStrings.paintStencilScale(), Ditto3dStrings.paintStencilScaleTip()) {
-            DpiMatchedSlider(
-                value = brush.stencilScale,
-                range = STENCIL_SCALE_MIN..STENCIL_SCALE_MAX,
-                onChange = { s -> doc.paint.updateBrush { it.copy(stencilScale = s) } },
-                modifier = Modifier.weight(1f),
-            )
-        }
-        TippedFieldRow(Ditto3dStrings.paintStencilAngle(), Ditto3dStrings.paintStencilAngleTip()) {
-            DpiMatchedSlider(
-                value = brush.stencilAngleDeg,
-                range = 0.0..STENCIL_ANGLE_MAX,
-                onChange = { deg -> doc.paint.updateBrush { it.copy(stencilAngleDeg = deg) } },
-                modifier = Modifier.weight(1f),
-                decimals = 0,
-                suffix = "°",
-            )
         }
     }
 }

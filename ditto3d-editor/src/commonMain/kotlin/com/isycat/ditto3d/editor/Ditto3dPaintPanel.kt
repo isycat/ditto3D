@@ -62,6 +62,7 @@ import com.isycat.ditto3d.viewport.HsvColorFieldRow
 import com.isycat.ditto3d.viewport.PbrChannelSolo
 import com.isycat.ditto3d.viewport.TippedFieldRow
 import com.isycat.ditto3d.viewport.canvasPointerDrag
+import com.isycat.ditto3d.viewport.onModifiedPrimaryClick
 import com.isycat.ditto3d.viewport.onSecondaryClick
 import com.isycat.ditto3d.viewport.trackFocusedInput
 import com.isycat.dittomat.DittoMatRegistry
@@ -89,6 +90,8 @@ private const val FILTER_INVERT = 4
 private const val LAYER_DRAG_SLOP_PX = 6f
 private const val LAYER_DRAG_Z = 4f
 private const val LAYER_DRAG_ALPHA = 0.88f
+private const val STENCIL_SCALE_MIN = 0.05
+private const val STENCIL_SCALE_MAX = 4.0
 
 /**
  * Substance Painter-grade Paint Mode Inspector:
@@ -101,19 +104,12 @@ private const val LAYER_DRAG_ALPHA = 0.88f
 @Composable
 internal fun PaintBrushPanelSections(doc: Ditto3dDocument) {
     PaintBrushSection(doc)
-    InspectorSection(title = Ditto3dStrings.paintDynamics(), icon = Icons.Smooth, defaultCollapsed = true) {
-        PaintBrushDynamicsRows(doc)
-    }
     PaintBrushMaterialSection(doc)
 }
 
 @Composable
 internal fun PaintLayersPanelSections(doc: Ditto3dDocument) {
     PaintLayersSection(doc)
-    val selectedLayer = doc.materialLayers.firstOrNull { it.id == doc.activePaintLayerId }
-    if (selectedLayer != null && selectedLayer.kind == "Fill") {
-        FillLayerPropertiesSection(doc, selectedLayer.id)
-    }
     FaceGroupsSection(doc, ModelToolMode.Paint)
     TextureSetAndSeamlessSection(doc)
 }
@@ -205,7 +201,8 @@ private fun PaintLayersSection(doc: Ditto3dDocument) {
             TippedFieldRow(Ditto3dStrings.paintBlendMode(), Ditto3dStrings.paintBlendTip()) {
                 DittoDropdown(
                     selected = PaintBlendMode.fromCode(selectedLayer.blendMode),
-                    options = PaintBlendMode.entries,
+                    options = PaintBlendMode.ordered,
+                    separatorBefore = { it in PaintBlendMode.categoryStarts },
                     label = { it.label },
                     onSelect = { mode -> doc.paint.updateLayerProps(selectedLayer.id, selectedLayer.opacity, mode.code) },
                     modifier = Modifier.weight(1f),
@@ -224,27 +221,38 @@ private fun PaintLayersSection(doc: Ditto3dDocument) {
 }
 
 @Composable
-private fun FillLayerPropertiesSection(doc: Ditto3dDocument, layerId: Int) {
+internal fun FillLayerPropertiesSection(doc: Ditto3dDocument, layerId: Int) {
     val cfg = doc.paint.fillConfigFor(layerId)
 
-    InspectorSection(title = Ditto3dStrings.paintFillProperties(), icon = Icons.Layers) {
+    InspectorSection(
+        title = Ditto3dStrings.paintFillProperties(),
+        icon = Icons.Layers,
+        headerActions = {
+            IconButton(
+                icon = Ditto3dActionIcons.save,
+                tooltip = "Save current material as preset",
+                size = 20.dp,
+                iconSize = 12.dp,
+            ) { doc.saveMaterialDialogOpen = true }
+            IconButton(
+                icon = Icons.Layers,
+                tooltip = Ditto3dStrings.paintEditMaterial(),
+                size = 20.dp,
+                iconSize = 12.dp,
+            ) {
+                cfg.materialPresetName?.let { name -> doc.state = doc.state.copy(activeMaterialName = name) }
+                doc.paint.openActiveMaterialInEditor()
+            }
+        },
+    ) {
         MaterialShelfFieldRow(
             selectedName = cfg.materialPresetName,
             uniformColor = Color(cfg.baseR.coerceIn(0f, 1f), cfg.baseG.coerceIn(0f, 1f), cfg.baseB.coerceIn(0f, 1f)),
             onSelect = { chosen ->
                 doc.paint.updateFillLayer(layerId) { it.copy(materialPresetName = chosen) }
             },
-            onEditMaterial = {
-                cfg.materialPresetName?.let { name -> doc.state = doc.state.copy(activeMaterialName = name) }
-                doc.paint.openActiveMaterialInEditor()
-            },
             onNewMaterial = { doc.paint.createAndEditNewMaterial() },
-            onSaveCurrent = {
-                val created = doc.paint.saveCurrentAsMaterial(
-                    MatSwatchSpec(cfg.baseR, cfg.baseG, cfg.baseB, cfg.metallic, cfg.roughness, cfg.height),
-                )
-                doc.paint.updateFillLayer(layerId) { it.copy(materialPresetName = created.name) }
-            },
+            onSaveCurrent = { doc.saveMaterialDialogOpen = true },
         )
         TippedFieldRow(
             Ditto3dStrings.paintProjection(),
@@ -439,7 +447,9 @@ private fun PaintLayerRow(
     var rowCoords by remember { mutableStateOf<LayoutCoordinates?>(null) }
     var pressRootY by remember { mutableFloatStateOf(0f) }
     var moved by remember { mutableStateOf(false) }
-    val selected = doc.activePaintLayerId == layer.id
+    var pressShift by remember { mutableStateOf(false) }
+    var pressCtrl by remember { mutableStateOf(false) }
+    val selected = doc.activePaintLayerId == layer.id || layer.id in doc.selectedPaintLayerIds
     val bg = when {
         selected -> colors.selection
         hover.hovered -> colors.hover
@@ -464,6 +474,7 @@ private fun PaintLayerRow(
                 .hoverable(hover.source)
                 .pointerHoverIcon(PointerIcon.Hand)
                 .onSecondaryClick {
+                    if (layer.id !in doc.selectedPaintLayerIds) doc.selectedPaintLayerIds = setOf(layer.id)
                     doc.activePaintLayerId = layer.id
                     contextMenuOpen = true
                 }
@@ -490,10 +501,14 @@ private fun PaintLayerRow(
                             moved = false
                             onDragEnd()
                         } else {
-                            doc.activePaintLayerId = layer.id
+                            selectPaintLayer(doc, layer.id, shift = pressShift, ctrl = pressCtrl)
                         }
                     },
                 )
+                .onModifiedPrimaryClick { shift, ctrl ->
+                    pressShift = shift
+                    pressCtrl = ctrl
+                }
                 .padding(start = (6 + layer.depth * 14).dp, end = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -536,17 +551,15 @@ private fun PaintLayersToolbar(doc: Ditto3dDocument, selectedLayer: MaterialLaye
     var maskMenuOpen by remember { mutableStateOf(false) }
     var filterMenuOpen by remember { mutableStateOf(false) }
     var smartMatMenuOpen by remember { mutableStateOf(false) }
-    var exportMenuOpen by remember { mutableStateOf(false) }
+    var moreMenuOpen by remember { mutableStateOf(false) }
 
     Row(
         modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp),
         horizontalArrangement = Arrangement.spacedBy(4.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        IconButton(Icons.Plus, Ditto3dStrings.paintAddFill(), size = 24.dp) { doc.paint.addFillLayer() }
-        IconButton(Icons.Paint, Ditto3dStrings.paintAddPaint(), size = 24.dp) { doc.paint.addPaintLayer() }
-        IconButton(Icons.Directory, Ditto3dStrings.paintAddGroup(), size = 24.dp) { doc.paint.addGroupLayer() }
-        IconButton(Icons.File, Ditto3dStrings.paintImportMtlx(), size = 24.dp) { doc.paint.pickAndImportMaterialX() }
+        IconButton(Ditto3dActionIcons.addFill, Ditto3dStrings.paintAddFill(), size = 24.dp) { doc.paint.addFillLayer() }
+        IconButton(Ditto3dActionIcons.addPaint, Ditto3dStrings.paintAddPaint(), size = 24.dp) { doc.paint.addPaintLayer() }
         Box {
             IconButton(Icons.Layers, Ditto3dStrings.paintSmartMaterials(), size = 24.dp, selected = smartMatMenuOpen) {
                 smartMatMenuOpen = true
@@ -554,9 +567,7 @@ private fun PaintLayersToolbar(doc: Ditto3dDocument, selectedLayer: MaterialLaye
             if (smartMatMenuOpen) {
                 ActionBarPopupMenu(
                     onDismiss = { smartMatMenuOpen = false },
-                    items = SmartMaterialPreset.entries.map { preset ->
-                        MenuItem(preset.label) { doc.paint.applySmartMaterial(preset) }
-                    },
+                    items = smartMaterialMenuItems(doc),
                 )
             }
         }
@@ -593,21 +604,53 @@ private fun PaintLayersToolbar(doc: Ditto3dDocument, selectedLayer: MaterialLaye
         IconButton(Icons.Duplicate, Ditto3dStrings.paintLayerDuplicate(), size = 24.dp, enabled = selectedLayer != null) {
             selectedLayer?.let { doc.paint.duplicateActiveLayer(it.id) }
         }
-        IconButton(Icons.Tools, Ditto3dStrings.materialBakeMaps(), size = 24.dp) { doc.bakeMapsDialogOpen = true }
+        Spacer(Modifier.weight(1f))
         Box {
-            IconButton(Icons.Link, Ditto3dStrings.paintExportMaps(), size = 24.dp, selected = exportMenuOpen) {
-                exportMenuOpen = true
-            }
-            if (exportMenuOpen) {
+            IconButton(Ditto3dActionIcons.more, "More", size = 24.dp, selected = moreMenuOpen) { moreMenuOpen = true }
+            if (moreMenuOpen) {
                 ActionBarPopupMenu(
-                    onDismiss = { exportMenuOpen = false },
-                    items = PbrExportPreset.entries.map { preset ->
-                        MenuItem(preset.label) { Ditto3dSubstanceParity.exportWithPreset(doc, preset) }
-                    } + listOf(MenuItem.SEPARATOR) + bambuThreeMfMenuItems(doc),
+                    onDismiss = { moreMenuOpen = false },
+                    alignEnd = true,
+                    items = layersMoreMenuItems(doc),
                 )
             }
         }
     }
+}
+
+private fun layersMoreMenuItems(doc: Ditto3dDocument): List<MenuItem> = buildList {
+    add(MenuItem(Ditto3dStrings.paintAddGroup(), icon = Icons.Directory) { doc.paint.addGroupLayer() })
+    if (doc.selectedPaintLayerIds.isNotEmpty()) {
+        add(MenuItem("Group Selected Layers", icon = Icons.Directory) { doc.paint.groupSelectedLayers() })
+    }
+    add(MenuItem.SEPARATOR)
+    add(MenuItem("Import Material (.dittomat, .mtlx)\u2026", icon = Icons.File) { doc.paint.pickAndImportMaterialFile() })
+    add(MenuItem(Ditto3dStrings.materialBakeMaps(), icon = Icons.Tools) { doc.bakeMapsDialogOpen = true })
+    add(
+        MenuItem(
+            label = Ditto3dStrings.paintExportMaps(),
+            icon = Icons.Link,
+            children = PbrExportPreset.entries.map { preset ->
+                MenuItem(preset.label) { Ditto3dSubstanceParity.exportWithPreset(doc, preset) }
+            } + listOf(MenuItem.SEPARATOR) + bambuThreeMfMenuItems(doc),
+        ),
+    )
+}
+
+private fun smartMaterialMenuItems(doc: Ditto3dDocument): List<MenuItem> = buildList {
+    DittoMatRegistry.library.forEach { mat ->
+        add(MenuItem(mat.name) { doc.paint.addMaterialLayer(mat.name) })
+    }
+    add(MenuItem.SEPARATOR)
+    add(
+        MenuItem(
+            label = "Procedural Smart Materials",
+            children = SmartMaterialPreset.entries.map { preset -> MenuItem(preset.label) { doc.paint.applySmartMaterial(preset) } },
+        ),
+    )
+    add(MenuItem.SEPARATOR)
+    add(MenuItem("New Material\u2026", icon = Icons.Plus) { doc.paint.createAndEditNewMaterial() })
+    add(MenuItem("Load Material from File\u2026", icon = Icons.Directory) { doc.paint.pickAndImportMaterialFile() })
 }
 
 private fun paintMaskMenuItems(doc: Ditto3dDocument, layerId: Int): List<MenuItem> = listOf(
@@ -664,6 +707,10 @@ private fun paintLayerContextMenuItems(
     canMoveUp: Boolean,
     canMoveDown: Boolean,
 ): List<MenuItem> = buildList {
+    val multi = doc.selectedPaintLayerIds.size > 1
+    add(MenuItem(if (multi) "Group Selected Layers" else "Group Layer", icon = Icons.Directory) { doc.paint.groupSelectedLayers() })
+    if (layer.kind == "Group") add(MenuItem("Ungroup") { doc.paint.ungroupLayer(layer.id) })
+    add(MenuItem.SEPARATOR)
     add(
         MenuItem(if (layer.visible) Ditto3dStrings.actionHide() else Ditto3dStrings.actionShow()) {
             doc.paint.toggleLayerVisible(layer.id)
@@ -704,7 +751,18 @@ private fun PaintLayerSwatch(doc: Ditto3dDocument, layer: MaterialLayerItem) {
 private fun PaintBrushSection(doc: Ditto3dDocument) {
     val brush = doc.state.paintBrush
 
-    InspectorSection(title = Ditto3dStrings.paintBrush(), icon = Icons.Paint) {
+    InspectorSection(
+        title = Ditto3dStrings.paintBrush(),
+        icon = Icons.Paint,
+        headerActions = {
+            IconButton(
+                icon = Ditto3dActionIcons.save,
+                tooltip = "Save current brush as preset",
+                size = 20.dp,
+                iconSize = 12.dp,
+            ) { doc.saveBrushDialogOpen = true }
+        },
+    ) {
         BrushPresetShelfFieldRow(doc)
         PaintCloneAndStencilRows(doc)
         if (brush.tool == PaintToolKind.PolygonFill) {
@@ -770,34 +828,48 @@ private fun PaintBrushSection(doc: Ditto3dDocument) {
         ) {
             DpiPercentSlider(brush.spacing, { v -> doc.paint.updateBrush { it.copy(spacing = v) } }, Modifier.weight(1f), 0.03..0.60)
         }
-        TippedFieldRow(Ditto3dStrings.paintAlpha(), Ditto3dStrings.paintAlphaTip()) {
+        val isStencil = brush.tool == PaintToolKind.Stencil
+        val alphaLabel = if (isStencil) Ditto3dStrings.paintToolStencil() else Ditto3dStrings.paintAlpha()
+        val alphaTip = if (isStencil) {
+            "Image projected in camera space as a stencil mask (shares your loaded Alpha images)."
+        } else {
+            Ditto3dStrings.paintAlphaTip()
+        }
+        TippedFieldRow(alphaLabel, alphaTip) {
             val customAlpha = brush.customAlphaName
+            val loadedNames = doc.paint.loadedAlphas.map { it.fileName }
+            val alphaOptions = buildList<String?> {
+                add(null)
+                addAll(loadedNames)
+                if (customAlpha != null && customAlpha !in loadedNames) add(customAlpha)
+            }
             Row(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
+                DittoDropdown(
+                    selected = customAlpha,
+                    options = alphaOptions,
+                    label = { it ?: "None" },
+                    onSelect = { chosen ->
+                        if (chosen == null) {
+                            doc.paint.clearPaintAlpha()
+                        } else {
+                            doc.paint.loadedAlphas.firstOrNull { it.fileName == chosen }?.let {
+                                doc.paint.selectLoadedPaintAlpha(it)
+                            }
+                        }
+                    },
+                    modifier = Modifier.weight(1f),
+                )
                 if (customAlpha != null) {
-                    Label(
-                        text = customAlpha,
-                        style = LocalType.current.small,
-                        color = LocalColors.current.text,
-                        modifier = Modifier.weight(1f),
-                    )
-                    IconButton(Icons.Close, Ditto3dStrings.paintClearAlpha(), size = 20.dp, iconSize = 10.dp) {
-                        doc.paint.applyPaintAlpha(PaintAlphaPreset.None)
+                    IconButton(Icons.Close, Ditto3dStrings.paintClearAlpha(), size = Metrics.fieldHeight, iconSize = 10.dp) {
+                        doc.paint.clearPaintAlpha()
                     }
-                } else {
-                    DittoDropdown(
-                        selected = brush.alphaPreset,
-                        options = PaintAlphaPreset.entries,
-                        label = { it.label },
-                        onSelect = { preset -> doc.paint.applyPaintAlpha(preset) },
-                        modifier = Modifier.weight(1f),
-                    )
                 }
                 IconButton(Icons.Directory, Ditto3dStrings.paintLoadAlpha(), size = Metrics.fieldHeight, iconSize = 12.dp) {
                     doc.paint.pickAndLoadPaintAlpha()
                 }
             }
         }
-        if (brush.alphaPreset != PaintAlphaPreset.None || brush.customAlphaName != null) {
+        if (brush.customAlphaName != null || isStencil) {
             TippedFieldRow(Ditto3dStrings.paintAngle(), Ditto3dStrings.paintAngleTip()) {
                 DpiMatchedSlider(
                     value = brush.angleDeg,
@@ -806,12 +878,22 @@ private fun PaintBrushSection(doc: Ditto3dDocument) {
                         if (brush.customAlphaName != null) {
                             doc.paint.reapplyCustomPaintAlphaAngle(deg)
                         } else {
-                            doc.paint.applyPaintAlpha(brush.alphaPreset, deg)
+                            doc.paint.updateBrush { it.copy(angleDeg = deg) }
                         }
                     },
                     modifier = Modifier.weight(1f),
                     decimals = 0,
                     suffix = "°",
+                )
+            }
+        }
+        if (isStencil) {
+            TippedFieldRow(Ditto3dStrings.paintStencilScale(), Ditto3dStrings.paintStencilScaleTip()) {
+                DpiMatchedSlider(
+                    value = brush.stencilScale,
+                    range = STENCIL_SCALE_MIN..STENCIL_SCALE_MAX,
+                    onChange = { s -> doc.paint.updateBrush { it.copy(stencilScale = s) } },
+                    modifier = Modifier.weight(1f),
                 )
             }
         }
@@ -832,14 +914,53 @@ private fun PaintBrushSection(doc: Ditto3dDocument) {
         ) {
             Checkbox(brush.frontFacesOnly, onChange = { on -> doc.paint.updateBrush { it.copy(frontFacesOnly = on) } })
         }
+        InspectorSubsection(title = Ditto3dStrings.paintDynamics()) {
+            PaintBrushDynamicsRows(doc)
+        }
     }
+}
+
+/** Click selects one layer, Ctrl toggles, Shift extends from the active layer in visual order. */
+private fun selectPaintLayer(doc: Ditto3dDocument, layerId: Int, shift: Boolean, ctrl: Boolean) {
+    val anchor = doc.activePaintLayerId
+    doc.selectedPaintLayerIds = when {
+        ctrl -> if (layerId in doc.selectedPaintLayerIds) doc.selectedPaintLayerIds - layerId else doc.selectedPaintLayerIds + layerId
+        shift && anchor != null -> {
+            val order = doc.materialLayers.map { it.id }
+            val a = order.indexOf(anchor)
+            val b = order.indexOf(layerId)
+            if (a < 0 || b < 0) setOf(layerId) else order.subList(minOf(a, b), maxOf(a, b) + 1).toSet()
+        }
+        else -> setOf(layerId)
+    }
+    if (!shift) doc.activePaintLayerId = layerId
 }
 
 @Composable
 private fun PaintBrushMaterialSection(doc: Ditto3dDocument) {
     val brush = doc.state.paintBrush
 
-    InspectorSection(title = Ditto3dStrings.paintMaterial(), icon = Icons.Layers) {
+    InspectorSection(
+        title = Ditto3dStrings.paintMaterial(),
+        icon = Icons.Layers,
+        headerActions = {
+            IconButton(
+                icon = Ditto3dActionIcons.save,
+                tooltip = "Save current material as preset",
+                size = 20.dp,
+                iconSize = 12.dp,
+            ) { doc.saveMaterialDialogOpen = true }
+            IconButton(
+                icon = Icons.Layers,
+                tooltip = Ditto3dStrings.paintEditMaterial(),
+                size = 20.dp,
+                iconSize = 12.dp,
+            ) {
+                brush.materialPresetName?.let { name -> doc.state = doc.state.copy(activeMaterialName = name) }
+                doc.paint.openActiveMaterialInEditor()
+            }
+        },
+    ) {
         MaterialShelfFieldRow(
             selectedName = brush.materialPresetName,
             uniformColor = Color(brush.baseR.coerceIn(0f, 1f), brush.baseG.coerceIn(0f, 1f), brush.baseB.coerceIn(0f, 1f)),
@@ -850,17 +971,8 @@ private fun PaintBrushMaterialSection(doc: Ditto3dDocument) {
                     doc.paint.loadPresetIntoBrush(DittoMatRegistry.findByName(chosen))
                 }
             },
-            onEditMaterial = {
-                brush.materialPresetName?.let { name -> doc.state = doc.state.copy(activeMaterialName = name) }
-                doc.paint.openActiveMaterialInEditor()
-            },
             onNewMaterial = { doc.paint.createAndEditNewMaterial() },
-            onSaveCurrent = {
-                val created = doc.paint.saveCurrentAsMaterial(
-                    MatSwatchSpec(brush.baseR, brush.baseG, brush.baseB, brush.metallic, brush.roughness, brush.height),
-                )
-                doc.paint.loadPresetIntoBrush(created)
-            },
+            onSaveCurrent = { doc.saveMaterialDialogOpen = true },
         )
         if (brush.materialPresetName != null) {
             TippedFieldRow(Ditto3dStrings.paintTiling(), Ditto3dStrings.paintBrushTilingTip()) {

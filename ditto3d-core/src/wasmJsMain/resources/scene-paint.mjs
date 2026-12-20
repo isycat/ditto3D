@@ -425,8 +425,31 @@ export function paintCommand(kernel, scene, {mesh, command, args, maps}) {
         case "fill": return kernel.dm_mat_stack_add_fill_layer(ptr, ...args);
         case "paint": return kernel.dm_mat_stack_add_paint_layer(ptr);
         case "saveUndo": return kernel.dm_mat_stack_push_undo_snapshot(ptr);
-        case "undo": return kernel.dm_mat_stack_undo(ptr);
-        case "redo": return kernel.dm_mat_stack_redo(ptr);
+        case "undo":
+        case "redo": {
+            const ok = command === "undo" ? kernel.dm_mat_stack_undo(ptr) : kernel.dm_mat_stack_redo(ptr);
+            if (ok && typeof kernel.dm_mat_stack_channel_ptr === "function") {
+                withAllocation(kernel, 16, out => {
+                    kernel.dm_mat_stack_channel_ptr(ptr, 0, out, out + 4);
+                    const v = new DataView(kernel.memory.buffer);
+                    const w = v.getUint32(out, true);
+                    const h = v.getUint32(out + 4, true);
+                    if (w > 0 && h > 0 && (w !== stack.width || h !== stack.height)) {
+                        kernel.dm_mesh_detect_udim_grid(scene, mesh, out + 8, out + 12);
+                        const cols = v.getUint32(out + 8, true);
+                        const rows = v.getUint32(out + 12, true);
+                        freeScratch(kernel, stack);
+                        stack.width = w;
+                        stack.height = h;
+                        stack.columns = cols > 0 && w % cols === 0 ? cols : Math.max(1, Math.trunc(w / Math.max(1, h)));
+                        stack.rows = rows > 0 && h % rows === 0 ? rows : 1;
+                        stack.baked = false;
+                        stack.full = true;
+                    }
+                });
+            }
+            return ok;
+        }
         case "properties": return kernel.dm_mat_stack_set_layer_props(ptr, ...args);
         case "remove": return kernel.dm_mat_stack_remove_layer(ptr, ...args);
         case "move": return kernel.dm_mat_stack_move_layer(ptr, ...args);

@@ -154,6 +154,8 @@ data class BrushStrokePresetParams(
     val sizeJitter: Float = 0f,
     val flowJitter: Float = 0f,
     val angleJitter: Float = 0f,
+    val scatter: Float = 0f,
+    val customAlphaName: String? = null,
     val frontFacesOnly: Boolean = true,
 )
 
@@ -204,6 +206,8 @@ data class BrushPreset(
             sizeJitter = stroke.sizeJitter,
             flowJitter = stroke.flowJitter,
             angleJitter = stroke.angleJitter,
+            scatter = stroke.scatter,
+            customAlphaName = stroke.customAlphaName,
             frontFacesOnly = stroke.frontFacesOnly,
         )
         val ch = channels ?: return base
@@ -248,6 +252,8 @@ data class BrushPreset(
                 sizeJitter = state.sizeJitter,
                 flowJitter = state.flowJitter,
                 angleJitter = state.angleJitter,
+                scatter = state.scatter,
+                customAlphaName = state.customAlphaName,
                 frontFacesOnly = state.frontFacesOnly,
             ),
             channels = if (includeChannels) {

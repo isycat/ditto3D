@@ -20,7 +20,7 @@ internal fun Ditto3dStudioActions.updateUvPrefs(transform: (UvPreferencesState) 
 internal fun Ditto3dDocument.syncPaintUdimGrid() {
     val id = state.activeObjectId ?: return
     context.scope.launch {
-        syncPaintAfterUvChange(id)
+        syncPaintAfterUvChange(id, saveUndo = false)
         requestRender()
     }
 }
@@ -51,8 +51,8 @@ private fun Ditto3dDocument.updateUvOverlay(fast: Boolean = false, change: suspe
 internal fun Ditto3dDocument.finishUvTransform() {
     val id = state.activeObjectId ?: return
     context.scope.launch {
-        syncPaintAfterUvChange(id)
-        recordGeometryEdit(id, Ditto3dStrings.uvTransform())
+        val syncedPaint = syncPaintAfterUvChange(id)
+        recordGeometryEdit(id, Ditto3dStrings.uvTransform(), coupledPaint = syncedPaint)
         refreshUvPreview()
         requestRender()
     }
@@ -102,8 +102,8 @@ internal fun Ditto3dDocument.runUvAction(action: String) {
             "relax" -> primitives.uv.relaxUvs(id, iterations = prefs.relaxIterations)
             "pack" -> primitives.uv.packUdim(id, tileCount = prefs.udimTiles, margin = prefs.islandMargin)
         }
-        if (action !in setOf("seams", "mark-seam", "clear-seam")) syncPaintAfterUvChange(id)
-        recordGeometryEdit(id, label)
+        val syncedPaint = if (action !in setOf("seams", "mark-seam")) syncPaintAfterUvChange(id) else false
+        recordGeometryEdit(id, label, coupledPaint = syncedPaint)
         announce(label)
         refreshUvPreview()
         requestRender()

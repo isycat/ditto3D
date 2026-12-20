@@ -336,6 +336,9 @@ data class BrushPreferencesState(
     val pressureAffectsRadius: Boolean = true,
     val pressureAffectsStrength: Boolean = true,
     val lazyMouseSmoothing: Float = 0f,
+    val sizeJitter: Float = 0f,
+    val strengthJitter: Float = 0f,
+    val scatter: Float = 0f,
     val topologyRake: Float = 0f,
     val cavityMaskFactor: Float = 2.5f,
     val meshFilterStrength: Float = 0.35f,
@@ -446,6 +449,20 @@ enum class PaintBlendMode(val label: String) {
 
     companion object {
         fun fromCode(code: Int): PaintBlendMode = entries.getOrElse(code) { Normal }
+
+        /** Photoshop / Affinity ordering: normal, darken, lighten, contrast, inversion, component, normal-map. */
+        val ordered: List<PaintBlendMode> = listOf(
+            Normal, PassThrough,
+            Darken, Multiply, ColorBurn,
+            Lighten, Screen, ColorDodge, Add,
+            Overlay, SoftLight, HardLight, VividLight, LinearLight, PinLight,
+            Difference, Exclusion, Subtract, Divide,
+            Hue, Saturation, Color, Luminosity,
+            NormalCombine,
+        )
+
+        /** First mode of each category in [ordered]; a menu draws a separator before it. */
+        val categoryStarts: Set<PaintBlendMode> = setOf(Darken, Lighten, Overlay, Difference, Hue, NormalCombine)
     }
 }
 
@@ -643,6 +660,8 @@ enum class UvToolKind {
     Move,
     Rotate,
     Scale,
+    CutSeam,
+    WeldSeam,
     SculptGrab,
     SculptRelax,
     SculptPinch,

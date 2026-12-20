@@ -80,11 +80,17 @@ private fun SculptBrushSection(doc: Ditto3dDocument) {
     val prefs = doc.state.brushPrefs
     val unit = doc.state.projectSettings.lengthUnitOverride ?: doc.state.viewportPrefs.lengthUnit
     val canDyntopo = supportsDynamicDetail(doc.activeBrush)
+    val maxRadius = maxSculptRadiusFor(doc).toDouble()
     InspectorSection(title = brushDisplayName(doc.activeBrush), icon = Icons.Raise) {
         TippedFieldRow(Ditto3dStrings.brushRadius(), "World-space influence radius of the sculpt brush ([ / ] or Ctrl+Alt drag).") {
-            DpiMatchedSlider(prefs.radius, 0.002..3.0, { v ->
-                doc.updateBrushPrefs { it.copy(radius = v) }
-            }, Modifier.weight(1f), decimals = 3)
+            DpiMatchedSlider(
+                value = prefs.radius,
+                range = MIN_SCULPT_RADIUS.toDouble()..maxRadius,
+                onChange = { v -> doc.updateBrushPrefs { it.copy(radius = v) } },
+                modifier = Modifier.weight(1f),
+                decimals = 3,
+                logScale = true,
+            )
         }
         TippedFieldRow(Ditto3dStrings.brushStrength(), "Intensity of each brush dab; hold Shift to smooth or Ctrl to invert.") {
             DpiPercentSlider(prefs.strength, { v -> doc.updateBrushPrefs { it.copy(strength = v) } }, Modifier.weight(1f), 0.05..1.0)
@@ -202,16 +208,29 @@ private fun SculptBrushSection(doc: Ditto3dDocument) {
                 range = 0.0..0.90,
             )
         }
+        InspectorSubsection(title = Ditto3dStrings.paintDynamics()) {
+            SculptBrushDynamicsRows(doc)
+        }
     }
     SculptToolkitSection(doc)
     SculptMaskSection(doc)
     SculptAutoMaskSection(doc)
-    SculptMultiresSection(doc)
-    SculptMeshFilterSection(doc)
-    SculptClothFilterSection(doc)
-    SculptColorFilterSection(doc)
     FaceGroupsSection(doc, ModelToolMode.Sculpt)
     ZbrushSculptLayersSection(doc)
+}
+
+@Composable
+private fun SculptBrushDynamicsRows(doc: Ditto3dDocument) {
+    val prefs = doc.state.brushPrefs
+    TippedFieldRow(Ditto3dStrings.sculptSizeJitter(), Ditto3dStrings.sculptSizeJitterTip()) {
+        DpiPercentSlider(prefs.sizeJitter, { v -> doc.updateBrushPrefs { it.copy(sizeJitter = v) } }, Modifier.weight(1f))
+    }
+    TippedFieldRow(Ditto3dStrings.sculptStrengthJitter(), Ditto3dStrings.sculptStrengthJitterTip()) {
+        DpiPercentSlider(prefs.strengthJitter, { v -> doc.updateBrushPrefs { it.copy(strengthJitter = v) } }, Modifier.weight(1f))
+    }
+    TippedFieldRow(Ditto3dStrings.sculptScatter(), Ditto3dStrings.sculptScatterTip()) {
+        DpiPercentSlider(prefs.scatter, { v -> doc.updateBrushPrefs { it.copy(scatter = v) } }, Modifier.weight(1f))
+    }
 }
 
 @Composable

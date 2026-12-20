@@ -28,6 +28,7 @@ import com.isycat.ditto3d.kernel.moveLayer
 import com.isycat.ditto3d.kernel.moveLayerIntoGroup
 import com.isycat.ditto3d.kernel.paint2dUdimDab
 import com.isycat.ditto3d.kernel.redoPaint
+import com.isycat.ditto3d.kernel.refreshDimensionsFromNative
 import com.isycat.ditto3d.kernel.registerCustomChannel
 import com.isycat.ditto3d.kernel.removeLayer
 import com.isycat.ditto3d.kernel.renameLayer
@@ -77,10 +78,24 @@ internal fun Ditto3dPaintController.editNativeStack(meshId: Long, stack: DittoSc
         is LayerEdit.FillMask -> stack.addMaskFill(edit.layerId, edit.white)
         is LayerEdit.InvertMask -> stack.invertMask(edit.layerId)
         is LayerEdit.ClearMask -> stack.clearMask(edit.layerId)
-        LayerEdit.Undo -> stack.undoPaint()
-        LayerEdit.Redo -> stack.redoPaint()
+        LayerEdit.Undo -> {
+            stack.undoPaint()
+            syncStackDimensionsAfterUndoRedo(meshId, stack)
+        }
+        LayerEdit.Redo -> {
+            stack.redoPaint()
+            syncStackDimensionsAfterUndoRedo(meshId, stack)
+        }
     }
     return null
+}
+
+private fun Ditto3dPaintController.syncStackDimensionsAfterUndoRedo(meshId: Long, stack: DittoSceneMaterialStack) {
+    if (stack.refreshDimensionsFromNative(meshId)) {
+        bakedMeshes.remove(meshId)
+        reusableTextures.remove(meshId)
+        packBuffers.remove(meshId)
+    }
 }
 
 private fun Ditto3dPaintController.applyBake(meshId: Long, stack: DittoSceneMaterialStack, edit: LayerEdit.Bake) {
@@ -113,7 +128,8 @@ private fun Ditto3dPaintController.createLayer(meshId: Long, stack: DittoSceneMa
     is LayerEdit.AddGroup -> stack.addGroupLayer(edit.name, edit.passThrough).takeIf { it > 0 }
     is LayerEdit.ImportMaterialX -> stack.importMaterialX(edit.xml).takeIf { it > 0 }
     is LayerEdit.Fill -> with(edit.config) {
-        val id = stack.addFillLayer(baseR, baseG, baseB, metallic, roughness)
+        val ht = (height * 0.5f + 0.5f).coerceIn(0f, 1f)
+        val id = stack.addFillLayer(baseR, baseG, baseB, metallic, roughness, ht)
         materialPresetName?.let { stack.setFillPbrMaps(id, resolveNativeMaterialMaps(it)) }
         customValues.forEach { (name, value) -> stack.setFillCustomChannel(id, name, value) }
         id

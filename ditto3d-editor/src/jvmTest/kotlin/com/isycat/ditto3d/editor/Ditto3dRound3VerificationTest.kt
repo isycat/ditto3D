@@ -113,7 +113,7 @@ class Ditto3dRound3VerificationTest {
         a = 1f,
         metallic = 0f,
         roughness = 0.45f,
-        height = 0.0f,
+        height = 0.5f,
         radius = 0.25f,
         strength = 1.0f,
         falloff = FalloffCurve.Smooth,

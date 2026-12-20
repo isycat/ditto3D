@@ -51,4 +51,16 @@ class DittoMatDocumentType : FileDocumentType {
             initialData = parsed,
         )
     }
+
+    override suspend fun recover(context: DocumentContext, copy: FilePath, file: FilePath?): EditorDocument {
+        val raw = context.files.read(copy).decodeToString()
+        val parsed = runCatching { DittoMatData.fromJson(raw) }.getOrElse { DittoMatData.defaultPresets().first() }
+        DittoMatRegistry.register(parsed)
+        return DittoMatDocument(
+            context = context,
+            initialFile = file ?: FilePath.of("Untitled.dittomat"),
+            isUntitled = file == null,
+            initialData = parsed,
+        ).also { it.recoveredUnsaved = true }
+    }
 }

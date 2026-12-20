@@ -2,6 +2,7 @@ package com.isycat.ditto3d.editor
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.hoverable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -19,6 +20,8 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
@@ -52,6 +55,7 @@ import androidx.compose.ui.window.Popup
 import androidx.compose.ui.window.PopupPositionProvider
 import androidx.compose.ui.window.PopupProperties
 import androidx.compose.ui.zIndex
+import com.isycat.ditto3d.core.MultiresInfo
 import com.isycat.ditto3d.i18n.Ditto3dStrings
 import com.isycat.ditto3d.kernel.BrushKind
 import com.isycat.ditto3d.viewport.ActionBarPopupMenu
@@ -61,7 +65,9 @@ import toolkit.ui.Icon
 import toolkit.ui.IconButton
 import toolkit.ui.Icons
 import toolkit.ui.Label
+import toolkit.ui.LabelColumn
 import toolkit.ui.LocalColors
+import toolkit.ui.LocalLabelColumn
 import toolkit.ui.LocalType
 import toolkit.ui.MenuItem
 import toolkit.ui.rememberHover
@@ -82,6 +88,12 @@ private val MORE_ROW_H = 30.dp
 private val MORE_ROW_ICON = 16.dp
 private val MORE_GAP = 6.dp
 private val TIP_GAP = 8.dp
+private val FILTER_POPUP_W = 286.dp
+private val FILTER_POPUP_PAD = 10.dp
+private val FILTER_TAB_CORNER = 6.dp
+private val FILTER_LABEL_W = 84.dp
+private const val FILTER_LABEL_MIN_W = 72.0
+private const val FILTER_LABEL_MAX_W = 120.0
 private const val BAR_DRAG_SLOP_PX = 6f
 private const val POPUP_DRAG_OUT_PX = 20f
 private const val MORE_DROP_INFLATE_PX = 10f
@@ -143,6 +155,18 @@ internal fun SculptActionButtons(doc: Ditto3dDocument) {
     var dropOnMore by remember { mutableStateOf(false) }
     var moreBounds by remember { mutableStateOf<Rect?>(null) }
     var moreOpen by remember { mutableStateOf(false) }
+    var filtersOpen by remember { mutableStateOf(false) }
+    var activeFilterTab by remember { mutableStateOf(SculptFilterTab.Mesh) }
+
+    val activeMesh = doc.state.activeObject()?.takeIf { it.isMesh && !it.locked }
+    val activeMeshId = activeMesh?.id
+    LaunchedEffect(activeMeshId, doc.state.revision) {
+        doc.activeMultiresInfo = if (activeMeshId != null) {
+            doc.primitives.multires.info(activeMeshId)
+        } else {
+            MultiresInfo()
+        }
+    }
 
     for (idx in pinned.indices) {
         val kind = pinned[idx]
@@ -224,6 +248,35 @@ internal fun SculptActionButtons(doc: Ditto3dDocument) {
             )
         }
     }
+
+    BarDivider()
+
+    Box {
+        BarIcon(
+            icon = Icons.Filter,
+            tooltip = Ditto3dStrings.sculptActionFilters(),
+            selected = filtersOpen,
+            enabled = activeMeshId != null,
+        ) {
+            filtersOpen = !filtersOpen
+        }
+        if (filtersOpen && activeMeshId != null) {
+            SculptFiltersPopup(
+                doc = doc,
+                meshId = activeMeshId,
+                activeTab = activeFilterTab,
+                onSelectTab = { activeFilterTab = it },
+                onDismiss = { filtersOpen = false },
+            )
+        }
+    }
+
+    BarMenuButton(
+        icon = Icons.Layers,
+        tooltip = Ditto3dStrings.multiresSection(),
+        enabled = activeMeshId != null,
+        items = { Ditto3dModeMenus.sculptMultiresMenuItems(doc) },
+    )
 }
 
 @Composable
@@ -520,6 +573,113 @@ private fun ResetBrushBarRow(onClick: () -> Unit) {
         contentAlignment = Alignment.CenterStart,
     ) {
         Label("Reset Brush Bar", style = type.small, color = colors.textSecondary, maxLines = 1)
+    }
+}
+
+private enum class SculptFilterTab {
+    Mesh,
+    Cloth,
+    Color,
+    ;
+
+    fun localizedLabel(): String = when (this) {
+        Mesh -> Ditto3dStrings.sculptFilterTabMesh()
+        Cloth -> Ditto3dStrings.sculptFilterTabCloth()
+        Color -> Ditto3dStrings.sculptFilterTabColor()
+    }
+}
+
+@Composable
+private fun SculptFiltersPopup(
+    doc: Ditto3dDocument,
+    meshId: Long,
+    activeTab: SculptFilterTab,
+    onSelectTab: (SculptFilterTab) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val colors = LocalColors.current
+    val gapPx = with(LocalDensity.current) { MORE_GAP.roundToPx() }
+    val provider = remember(gapPx) { EndAbovePositionProvider(gapPx) }
+    val shape = RoundedCornerShape(MORE_MENU_CORNER)
+    val labelColumn = remember { LabelColumn(FILTER_LABEL_W, FILTER_LABEL_MIN_W..FILTER_LABEL_MAX_W) {} }
+
+    Popup(
+        popupPositionProvider = provider,
+        onDismissRequest = onDismiss,
+        properties = PopupProperties(focusable = true),
+        onPreviewKeyEvent = { ev ->
+            if (ev.type == KeyEventType.KeyDown && ev.key == Key.Escape) {
+                onDismiss()
+                true
+            } else {
+                false
+            }
+        },
+    ) {
+        Ditto3dTheme {
+            CompositionLocalProvider(LocalLabelColumn provides labelColumn) {
+                Column(
+                    modifier = Modifier
+                        .shadow(10.dp, shape)
+                        .clip(shape)
+                        .background(colors.panelRaised)
+                        .border(1.dp, colors.borderStrong, shape)
+                        .width(FILTER_POPUP_W)
+                        .padding(FILTER_POPUP_PAD),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        for (tab in SculptFilterTab.entries) {
+                            SculptFilterTabPill(
+                                label = tab.localizedLabel(),
+                                selected = tab == activeTab,
+                                onClick = { onSelectTab(tab) },
+                                modifier = Modifier.weight(1f),
+                            )
+                        }
+                    }
+                    when (activeTab) {
+                        SculptFilterTab.Mesh -> SculptMeshFilterContent(doc, meshId)
+                        SculptFilterTab.Cloth -> SculptClothFilterContent(doc, meshId)
+                        SculptFilterTab.Color -> SculptColorFilterContent(doc, meshId)
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SculptFilterTabPill(label: String, selected: Boolean, onClick: () -> Unit, modifier: Modifier = Modifier) {
+    val colors = LocalColors.current
+    val type = LocalType.current
+    val hover = rememberHover()
+    val shape = RoundedCornerShape(FILTER_TAB_CORNER)
+    val bg = when {
+        selected -> colors.selection
+        hover.hovered -> colors.hover
+        else -> colors.field
+    }
+    Box(
+        modifier = modifier
+            .height(26.dp)
+            .clip(shape)
+            .background(bg)
+            .border(1.dp, if (selected) colors.accent else colors.border, shape)
+            .hoverable(hover.source)
+            .clickable(hover.source, indication = null, onClick = onClick)
+            .pointerHoverIcon(PointerIcon.Hand),
+        contentAlignment = Alignment.Center,
+    ) {
+        Label(
+            text = label,
+            style = type.small,
+            color = if (selected) colors.accent else colors.text,
+            maxLines = 1,
+        )
     }
 }
 

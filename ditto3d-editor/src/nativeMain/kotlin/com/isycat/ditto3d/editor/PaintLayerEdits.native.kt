@@ -111,10 +111,28 @@ internal fun Ditto3dPaintController.editNativeStack(
         is LayerEdit.FillMask -> dm_mat_stack_add_mask_fill(ptr, edit.layerId.toUInt(), if (edit.white) 1 else 0)
         is LayerEdit.InvertMask -> dm_mat_stack_invert_mask(ptr, edit.layerId.toUInt())
         is LayerEdit.ClearMask -> dm_mat_stack_clear_mask(ptr, edit.layerId.toUInt())
-        LayerEdit.Undo -> dm_mat_stack_undo(ptr)
-        LayerEdit.Redo -> dm_mat_stack_redo(ptr)
+        LayerEdit.Undo -> applyUndoRedo(sc, meshId, stack, undo = true)
+        LayerEdit.Redo -> applyUndoRedo(sc, meshId, stack, undo = false)
     }
     return null
+}
+
+private fun Ditto3dPaintController.applyUndoRedo(sc: CPointer<DmScene>, meshId: Long, stack: NativeMaterialStackHandle, undo: Boolean) {
+    if (undo) dm_mat_stack_undo(stack.ptr) else dm_mat_stack_redo(stack.ptr)
+    val prevW = stack.width
+    val prevH = stack.height
+    stack.refreshDimensions()
+    if (stack.width != prevW || stack.height != prevH) {
+        val (cols, rows) = Ditto3dPaintController.detectUdimGridSync(sc, meshId)
+        stack.udimCols = if (cols > 0 && stack.width % cols == 0) {
+            cols
+        } else {
+            (stack.width / stack.height.coerceAtLeast(1)).coerceAtLeast(1)
+        }
+        stack.udimRows = if (rows > 0 && stack.height % rows == 0) rows else 1
+        bakedMeshes.remove(meshId)
+        reusableTextures.remove(meshId)
+    }
 }
 
 private fun applyAnchorMaskRef(stack: NativeMaterialStackHandle, edit: LayerEdit.AnchorMaskRef) {

@@ -37,13 +37,21 @@ internal sealed interface LayerEdit {
     data class SeamBlend(val pixels: Int) : LayerEdit
     data class ActiveFaceGroup(val id: Int?) : LayerEdit
     data class FaceGroupMask(val layerId: Int, val group: Int, val featherPx: Float) : LayerEdit
-    data class Dabs2d(val points: List<Pair<Float, Float>>, val radius: Float, val brush: PaintBrushState, val selected: Int?) : LayerEdit {
+    data class Dabs2d(
+        val points: List<Pair<Float, Float>>,
+        val radius: Float,
+        val brush: PaintBrushState,
+        val selected: Int?,
+        val pen: PaintPen = PaintPen(1f, false, false),
+    ) : LayerEdit {
         val falloff = FalloffCurve.entries.getOrElse(brush.falloffOrdinal) { FalloffCurve.Smooth }
         val mask = brush.tool == PaintToolKind.MaskPaint
-        val eraser = brush.tool == PaintToolKind.Eraser
+        val eraser = brush.tool == PaintToolKind.Eraser ||
+            (pen.isEraser && Ditto3dPreferencesPages.penPrefs.autoSwitchEraser)
         val emissive = if (brush.paintEmissive) brush.emissiveStrength else 0f
         val height = (brush.height * 0.5f + 0.5f).coerceIn(0f, 1f)
-        val strength = (brush.strength * brush.flow).coerceIn(0.04f, 1f)
+        val strength = (brush.strength * brush.flow * Ditto3dPreferencesPages.penPrefs.strengthMultiplier(pen.pressure, pen.isStylus))
+            .coerceIn(0.04f, 1f)
     }
     data class Effect(val layerId: Int, val mask: PaintMask) : LayerEdit
     data class Filter(val layerId: Int, val kind: Int, val a: Float = 0f, val b: Float = 0f, val c: Float = 0f) : LayerEdit

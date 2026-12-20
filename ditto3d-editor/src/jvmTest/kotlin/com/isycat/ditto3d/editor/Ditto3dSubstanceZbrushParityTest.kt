@@ -292,7 +292,9 @@ class Ditto3dSubstanceZbrushParityTest {
                 val dab2d = Paint2dUdimDabParams(pl, 1.5f, 0.5f, 0x1F, 0.2f, 0.4f, 0.9f, 0f, 0.4f, 0.7f, 0.08f, 0.9f)
                 assertTrue(stack.paint2dUdimDab(dab2d) > 0)
                 assertTrue(stack.beginPaintStroke(pl))
-                val dab3d = MaterialDab3dParams(PaintDab3dParams(pl, cx = 0f, cy = 1f, cz = 0f, radius = 0.6f, strength = 0.9f))
+                val dab3d = MaterialDab3dParams(
+                    PaintDab3dParams(pl, cx = 0f, cy = 1f, cz = 0f, height = 0.9f, radius = 0.6f, strength = 0.9f),
+                )
                 assertTrue(stack.paint3dMaterialDab(meshId, dab3d) > 0)
                 assertTrue(stack.endPaintStroke())
                 assertEquals(1, stack.strokeCount())

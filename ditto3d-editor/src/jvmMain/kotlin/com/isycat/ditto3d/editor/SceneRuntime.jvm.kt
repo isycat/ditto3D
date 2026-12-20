@@ -25,7 +25,6 @@ import com.isycat.ditto3d.viewport.DirectViewportBridge
 import com.isycat.ditto3d.viewport.GpuViewportThread
 import com.isycat.ditto3d.viewport.RenderMeshInput
 import com.isycat.ditto3d.viewport.SculptCursorState
-import com.isycat.ditto3d.viewport.UvCanvasRenderer
 import com.isycat.ditto3d.viewport.UvOverlaySnapshot
 import com.isycat.ditto3d.viewport.ViewportPresentation
 import com.isycat.ditto3d.viewport.ViewportRenderRequest
@@ -55,11 +54,7 @@ internal actual class SceneRuntime actual constructor(private val doc: Ditto3dDo
     actual val primitives: ScenePrimitives get() = actor
     actual suspend fun readUvOverlay(meshId: Long): UvOverlaySnapshot = actor.runOnKernel { it.surface.syncUvOverlay(meshId).toSnapshot() }
 
-    actual suspend fun readUvPreview(meshId: Long): Pair<UvOverlaySnapshot, ImageBitmap?> = actor.runOnKernel { scene ->
-        val snapshot = scene.surface.syncUvOverlay(meshId).toSnapshot()
-        val backdrop = doc.texturesByMesh[meshId]?.firstOrNull()?.baseColor
-        snapshot to UvCanvasRenderer.render(UV_PREVIEW_PX, snapshot, backdrop)
-    }
+    actual suspend fun readUvPreview(meshId: Long): Pair<UvOverlaySnapshot, ImageBitmap?> = readUvOverlay(meshId) to null
 
     actual val sceneFiles: SceneFileReader get() = actor
 

@@ -7,6 +7,10 @@ import com.isycat.ditto3d.core.facing
 import com.isycat.ditto3d.kernel.cinterop.dm_mat_stack_paint_3d_clone
 import com.isycat.ditto3d.kernel.cinterop.dm_mat_stack_paint_3d_stencil
 import kotlinx.cinterop.CPointer
+import kotlinx.cinterop.UByteVar
+import kotlinx.cinterop.addressOf
+import kotlinx.cinterop.reinterpret
+import kotlinx.cinterop.usePinned
 
 private const val DEG_HALF_TURN = 180.0
 
@@ -45,8 +49,10 @@ internal fun Ditto3dPaintController.dispatchStencilRibbon(sc: CPointer<DmScene>,
     val brush = doc.state.paintBrush
     val d = spec.baseDab
     val (right, up) = stencilCameraAxes(doc.camera.facing())
-    val angleRad = (brush.stencilAngleDeg * kotlin.math.PI / DEG_HALF_TURN).toFloat()
-    for (pt in spec.points) {
+    val angleRad = (brush.angleDeg * kotlin.math.PI / DEG_HALF_TURN).toFloat()
+    val alpha = customAlpha
+    val rgba = alpha?.rgba
+    val callPoint = { pt: com.isycat.ditto3d.core.Vec3, sw: UInt, sh: UInt, sPtr: CPointer<UByteVar>? ->
         dm_mat_stack_paint_3d_stencil(
             stack.ptr,
             sc,
@@ -63,10 +69,10 @@ internal fun Ditto3dPaintController.dispatchStencilRibbon(sc: CPointer<DmScene>,
             up.z,
             brush.stencilScale,
             angleRad,
-            brush.stencilPattern.code.toUInt(),
             0u,
-            0u,
-            null,
+            sw,
+            sh,
+            sPtr,
             d.channelMask.toUInt(),
             d.r,
             d.g,
@@ -80,4 +86,14 @@ internal fun Ditto3dPaintController.dispatchStencilRibbon(sc: CPointer<DmScene>,
             spec.sym.axisMask.toUInt(),
         )
     }
+    if (alpha != null && rgba != null && rgba.size >= alpha.width * alpha.height * RGBA_STRIDE) {
+        rgba.usePinned { pin ->
+            val ptr = pin.addressOf(0).reinterpret<UByteVar>()
+            for (pt in spec.points) callPoint(pt, alpha.width.toUInt(), alpha.height.toUInt(), ptr)
+        }
+    } else {
+        for (pt in spec.points) callPoint(pt, 0u, 0u, null)
+    }
 }
+
+private const val RGBA_STRIDE = 4

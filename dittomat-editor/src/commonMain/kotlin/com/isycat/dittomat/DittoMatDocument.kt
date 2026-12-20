@@ -110,8 +110,9 @@ class DittoMatDocument(
     override val title: String get() = data.name.ifBlank { DittoMatStrings.matUntitled() }
     override val icon: ImageVector get() = Icons.Layers
     private var undoRevision by mutableIntStateOf(0)
+    internal var recoveredUnsaved by mutableStateOf(false)
     override val undo: UndoStack = UndoStack().apply { onChange = { undoRevision++ } }
-    override val dirty: Boolean get() = undoRevision >= 0 && undo.isDirty
+    override val dirty: Boolean get() = recoveredUnsaved || (undoRevision >= 0 && undo.isDirty)
 
     override fun snapshot(): DocumentSnapshot = object : DocumentSnapshot {
         override suspend fun write(files: FileStore, file: FilePath) {
@@ -120,6 +121,7 @@ class DittoMatDocument(
 
         override fun savedAs(file: FilePath) {
             filePath = file
+            recoveredUnsaved = false
             undo.markSaved()
         }
     }

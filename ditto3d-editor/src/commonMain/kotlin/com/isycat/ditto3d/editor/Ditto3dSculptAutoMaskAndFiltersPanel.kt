@@ -1,6 +1,7 @@
 package com.isycat.ditto3d.editor
 
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.runtime.Composable
@@ -16,7 +17,6 @@ import androidx.compose.ui.unit.dp
 import com.isycat.ditto3d.core.ColorFilterParam
 import com.isycat.ditto3d.core.SculptAutoMaskFlags
 import com.isycat.ditto3d.i18n.Ditto3dStrings
-import com.isycat.ditto3d.viewport.DittoDropdown
 import com.isycat.ditto3d.viewport.DittoSliderField
 import com.isycat.ditto3d.viewport.TippedFieldRow
 import kotlinx.coroutines.launch
@@ -132,23 +132,18 @@ private fun AutoMaskToggleRow(label: String, tip: String, checked: Boolean, onTo
 }
 
 @Composable
-internal fun SculptClothFilterSection(doc: Ditto3dDocument) {
-    val active = doc.state.activeObject()?.takeIf { it.isMesh && !it.locked } ?: return
-    val meshId = active.id
+internal fun SculptClothFilterContent(doc: Ditto3dDocument, meshId: Long) {
     var force by remember { mutableStateOf(SculptClothForceKind.Gravity) }
     var strength by remember { mutableFloatStateOf(CLOTH_DEFAULT_STRENGTH) }
     var substeps by remember { mutableIntStateOf(CLOTH_DEFAULT_SUBSTEPS) }
 
-    InspectorSection(title = Ditto3dStrings.clothFilterSection(), icon = Icons.Smooth, defaultCollapsed = true) {
-        TippedFieldRow(Ditto3dStrings.clothForceLabel(), Ditto3dStrings.clothForceTip()) {
-            DittoDropdown(
-                selected = force,
-                options = SculptClothForceKind.entries,
-                label = { it.localizedLabel() },
-                onSelect = { force = it },
-                modifier = Modifier.weight(1f),
-            )
-        }
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        FilterOptionChipGrid(
+            selected = force,
+            options = SculptClothForceKind.entries,
+            label = { it.localizedLabel() },
+            onSelect = { force = it },
+        )
         TippedFieldRow(Ditto3dStrings.modParamStrength(), Ditto3dStrings.filterStrengthTip()) {
             DittoSliderField(
                 value = strength,
@@ -179,9 +174,7 @@ internal fun SculptClothFilterSection(doc: Ditto3dDocument) {
 }
 
 @Composable
-internal fun SculptColorFilterSection(doc: Ditto3dDocument) {
-    val active = doc.state.activeObject()?.takeIf { it.isMesh && !it.locked } ?: return
-    val meshId = active.id
+internal fun SculptColorFilterContent(doc: Ditto3dDocument, meshId: Long) {
     var kind by remember { mutableStateOf(SculptColorFilterKind.Fill) }
     var r by remember { mutableFloatStateOf(COLOR_DEFAULT_R) }
     var g by remember { mutableFloatStateOf(COLOR_DEFAULT_G) }
@@ -189,16 +182,13 @@ internal fun SculptColorFilterSection(doc: Ditto3dDocument) {
     var amount by remember { mutableFloatStateOf(COLOR_DEFAULT_AMOUNT) }
     var strength by remember { mutableFloatStateOf(COLOR_DEFAULT_STRENGTH) }
 
-    InspectorSection(title = Ditto3dStrings.colorFilterSection(), icon = Icons.Filter, defaultCollapsed = true) {
-        TippedFieldRow(Ditto3dStrings.colorFilterTypeLabel(), Ditto3dStrings.colorFilterTypeTip()) {
-            DittoDropdown(
-                selected = kind,
-                options = SculptColorFilterKind.entries,
-                label = { it.localizedLabel() },
-                onSelect = { kind = it },
-                modifier = Modifier.weight(1f),
-            )
-        }
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        FilterOptionChipGrid(
+            selected = kind,
+            options = SculptColorFilterKind.entries,
+            label = { it.localizedLabel() },
+            onSelect = { kind = it },
+        )
         when (kind) {
             SculptColorFilterKind.Fill -> ColorFilterRgbRow(r, g, b, { r = it }, { g = it }, { b = it })
             SculptColorFilterKind.Smooth -> Unit

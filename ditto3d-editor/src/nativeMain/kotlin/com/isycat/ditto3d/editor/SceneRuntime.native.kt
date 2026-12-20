@@ -45,12 +45,12 @@ import com.isycat.ditto3d.viewport.NativeViewportRenderRequest
 import com.isycat.ditto3d.viewport.NativeViewportShading
 import com.isycat.ditto3d.viewport.PbrTextureSet
 import com.isycat.ditto3d.viewport.SculptCursorState
-import com.isycat.ditto3d.viewport.UvCanvasRenderer
 import com.isycat.ditto3d.viewport.UvOverlaySnapshot
 import com.isycat.ditto3d.viewport.ViewportPresentation
 import kotlinx.cinterop.CPointer
 import kotlinx.cinterop.addressOf
 import kotlinx.cinterop.alloc
+import kotlinx.cinterop.convert
 import kotlinx.cinterop.get
 import kotlinx.cinterop.memScoped
 import kotlinx.cinterop.ptr
@@ -58,6 +58,7 @@ import kotlinx.cinterop.usePinned
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import platform.posix.memcpy
 import kotlin.math.cos
 import kotlin.math.sin
 
@@ -92,17 +93,19 @@ internal actual class SceneRuntime actual constructor(private val doc: Ditto3dDo
             if (count <= 0 || pairsPtr == null || flagsPtr == null) {
                 return@memScoped UvOverlaySnapshot(FloatArray(0), ByteArray(0), 0)
             }
-            val pairs = FloatArray(count * UV_FLOATS_PER_EDGE) { i -> pairsPtr[i] }
-            val flags = ByteArray(count) { i -> flagsPtr[i].toByte() }
+            val pairs = FloatArray(count * UV_FLOATS_PER_EDGE)
+            pairs.usePinned { pin ->
+                memcpy(pin.addressOf(0), pairsPtr, (pairs.size.toLong() * Float.SIZE_BYTES).convert())
+            }
+            val flags = ByteArray(count)
+            flags.usePinned { pin ->
+                memcpy(pin.addressOf(0), flagsPtr, count.toLong().convert())
+            }
             UvOverlaySnapshot(pairs, flags, count)
         }
     }
 
-    actual suspend fun readUvPreview(meshId: Long): Pair<UvOverlaySnapshot, ImageBitmap?> {
-        val overlay = readUvOverlay(meshId)
-        val backdrop = doc.texturesByMesh[meshId]?.firstOrNull()?.baseColor
-        return overlay to UvCanvasRenderer.render(UV_PREVIEW_PX, overlay, backdrop)
-    }
+    actual suspend fun readUvPreview(meshId: Long): Pair<UvOverlaySnapshot, ImageBitmap?> = readUvOverlay(meshId) to null
 
     actual fun requestFastRender() = scheduleRender(computeSubSelection = false, asyncReadback = true)
 
