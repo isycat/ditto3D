@@ -36,20 +36,48 @@ data class SceneDocumentState(
 
     fun activeObject(): SceneObjectInfo? = activeObjectId?.let(objectsById::get)
 
+    val canSubEdit: Boolean get() = activeObject()?.isMesh == true
+
+    val isInMeshSubEdit: Boolean
+        get() = (macroMode == MacroMode.Uv || (macroMode == MacroMode.Model && toolMode == ModelToolMode.MeshEdit)) &&
+            editContext.isSubElement &&
+            canSubEdit
+
+    fun normalized(): SceneDocumentState {
+        val validSelected = selectedIds.filterTo(LinkedHashSet()) { it in objectsById }
+        val validIsolated = isolatedIds.filterTo(LinkedHashSet()) { it in objectsById }
+        val validActive = activeObjectId?.takeIf { it in validSelected } ?: validSelected.firstOrNull()
+        val activeIsMesh = validActive?.let { objectsById[it]?.isMesh == true } == true
+        val validEditContext = if (editContext.isSubElement && !activeIsMesh) EditContext.Object else editContext
+        val unchanged = validSelected == selectedIds && validIsolated == isolatedIds && validActive == activeObjectId
+        return if (unchanged && validEditContext == editContext) {
+            this
+        } else {
+            copy(
+                selectedIds = validSelected,
+                activeObjectId = validActive,
+                isolatedIds = validIsolated,
+                editContext = validEditContext,
+            )
+        }
+    }
+
     fun withAddedObject(info: SceneObjectInfo, select: Boolean = true): SceneDocumentState {
         val nextObjects = objectsById + (info.id to info)
         val nextOrder = if (info.id in objectsById) order else order + info.id
         val delta = statsDelta(objectsById[info.id], info)
         val nextSelected = if (select) setOf(info.id) else selectedIds
+        val nextEditContext = if (select && editContext.isSubElement) EditContext.Object else editContext
         return copy(
             objectsById = nextObjects,
             order = nextOrder,
             selectedIds = nextSelected,
             activeObjectId = if (select) info.id else activeObjectId,
+            editContext = nextEditContext,
             selectionHistory = if (select) selectionHistory.record(nextSelected) else selectionHistory,
             stats = stats.applyDelta(delta),
             revision = revision + 1L,
-        )
+        ).normalized()
     }
 
     fun withUpdatedObject(id: Long, transform: (SceneObjectInfo) -> SceneObjectInfo): SceneDocumentState {
@@ -76,39 +104,45 @@ data class SceneDocumentState(
             order = nextOrder,
             selectedIds = nextSelected,
             activeObjectId = nextActive,
+            isolatedIds = isolatedIds - id,
             selectionHistory = selectionHistory.record(nextSelected),
             stats = stats.applyDelta(delta),
             revision = revision + 1L,
-        )
+        ).normalized()
     }
 
     fun withSelection(ids: Set<Long>, activeId: Long? = ids.firstOrNull()): SceneDocumentState {
-        val valid = ids.filter { it in objectsById }.toSet()
+        val valid = ids.filterTo(LinkedHashSet()) { it in objectsById }
         val resolvedActive = activeId?.takeIf { it in valid } ?: valid.firstOrNull()
         return copy(
             selectedIds = valid,
             activeObjectId = resolvedActive,
             selectionHistory = selectionHistory.record(valid),
-        )
+        ).normalized()
     }
 
     fun withSelectionBack(): SceneDocumentState {
         val prev = selectionHistory.back()
+        val valid = prev.current.filterTo(LinkedHashSet()) { it in objectsById }
         return copy(
-            selectedIds = prev.current,
-            activeObjectId = prev.current.firstOrNull(),
+            selectedIds = valid,
+            activeObjectId = valid.firstOrNull(),
             selectionHistory = prev,
-        )
+        ).normalized()
     }
 
     fun withSelectionForward(): SceneDocumentState {
         val next = selectionHistory.forward()
+        val valid = next.current.filterTo(LinkedHashSet()) { it in objectsById }
         return copy(
-            selectedIds = next.current,
-            activeObjectId = next.current.firstOrNull(),
+            selectedIds = valid,
+            activeObjectId = valid.firstOrNull(),
             selectionHistory = next,
-        )
+        ).normalized()
     }
+
+    fun withEditContext(ctx: EditContext): SceneDocumentState =
+        if (ctx.isSubElement && !canSubEdit) this else copy(editContext = ctx).normalized()
 
     private data class StatsDelta(val objects: Int, val verts: Int, val tris: Int, val edges: Int)
 

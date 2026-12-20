@@ -143,7 +143,7 @@ internal class GpuOverlayRenderer {
             drawCachedSelectedFaces(req.meshes, viewProj, syncLock)
         }
         if (drawWire) {
-            drawCachedWireframe(req.meshes, ctx, onSolidMesh = req.shading != ShadingMode.Wireframe)
+            drawCachedWireframe(req.meshes, ctx, onSolidMesh = req.shading != ShadingMode.Wireframe, showSelectedEdges = inSubEdit)
         }
         if (inSubEdit) {
             if (req.editContext == EditContext.Vertex) {
@@ -246,7 +246,13 @@ internal class GpuOverlayRenderer {
         glBindVertexArray(0)
     }
 
-    private fun uploadWireframeIfStale(meshes: List<RenderMeshInput>, ctx: OverlayPassCtx, onSolidMesh: Boolean, key: Long) {
+    private fun uploadWireframeIfStale(
+        meshes: List<RenderMeshInput>,
+        ctx: OverlayPassCtx,
+        onSolidMesh: Boolean,
+        showSelectedEdges: Boolean,
+        key: Long,
+    ) {
         if (key == wireCacheKey) return
         val lock = ctx.syncLock
         val acquired = when {
@@ -259,7 +265,7 @@ internal class GpuOverlayRenderer {
             return
         }
         val verts = try {
-            GpuOverlayBatch.buildWireframe(meshes, onSolidMesh = onSolidMesh)
+            GpuOverlayBatch.buildWireframe(meshes, onSolidMesh = onSolidMesh, showSelectedEdges = showSelectedEdges)
         } finally {
             lock?.unlock()
         }
@@ -269,8 +275,8 @@ internal class GpuOverlayRenderer {
         wireCacheKey = key
     }
 
-    private fun drawCachedWireframe(meshes: List<RenderMeshInput>, ctx: OverlayPassCtx, onSolidMesh: Boolean) {
-        var key = CACHE_KEY_SEED * CACHE_KEY_PRIME + if (onSolidMesh) 1L else 0L
+    private fun drawCachedWireframe(meshes: List<RenderMeshInput>, ctx: OverlayPassCtx, onSolidMesh: Boolean, showSelectedEdges: Boolean) {
+        var key = CACHE_KEY_SEED * CACHE_KEY_PRIME + (if (onSolidMesh) 2L else 0L) + if (showSelectedEdges) 1L else 0L
         for (m in meshes) {
             val g = m.surfaceView.generations
             key = key * CACHE_KEY_PRIME + m.id
@@ -281,7 +287,7 @@ internal class GpuOverlayRenderer {
             key = key * CACHE_KEY_PRIME + if (m.selected) 1L else 0L
         }
         ensureWireframeVao()
-        uploadWireframeIfStale(meshes, ctx, onSolidMesh, key)
+        uploadWireframeIfStale(meshes, ctx, onSolidMesh, showSelectedEdges, key)
         if (wireVertCount <= 0) return
         glEnable(GL_DEPTH_TEST)
         glDepthMask(false)
@@ -338,6 +344,7 @@ internal class GpuOverlayRenderer {
             val ov = m.overlayView
             val rv = m.overlayRenderView
             key = key * CACHE_KEY_PRIME + m.id
+            key = key * CACHE_KEY_PRIME + if (m.selected) 1L else 0L
             key = key * CACHE_KEY_PRIME + g.geometry
             key = key * CACHE_KEY_PRIME + g.topology
             key = key * CACHE_KEY_PRIME + g.attribute

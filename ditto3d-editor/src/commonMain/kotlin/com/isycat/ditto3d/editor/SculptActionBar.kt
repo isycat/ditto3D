@@ -2,7 +2,6 @@ package com.isycat.ditto3d.editor
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.hoverable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -20,13 +19,13 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -46,6 +45,7 @@ import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalViewConfiguration
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntRect
 import androidx.compose.ui.unit.IntSize
@@ -55,19 +55,21 @@ import androidx.compose.ui.window.Popup
 import androidx.compose.ui.window.PopupPositionProvider
 import androidx.compose.ui.window.PopupProperties
 import androidx.compose.ui.zIndex
+import com.isycat.ditto3d.core.Ditto3dKeys
 import com.isycat.ditto3d.core.MultiresInfo
 import com.isycat.ditto3d.i18n.Ditto3dStrings
 import com.isycat.ditto3d.kernel.BrushKind
 import com.isycat.ditto3d.viewport.ActionBarPopupMenu
 import com.isycat.ditto3d.viewport.Ditto3dTheme
 import com.isycat.ditto3d.viewport.canvasPointerDrag
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import toolkit.ui.Icon
 import toolkit.ui.IconButton
 import toolkit.ui.Icons
 import toolkit.ui.Label
-import toolkit.ui.LabelColumn
 import toolkit.ui.LocalColors
-import toolkit.ui.LocalLabelColumn
 import toolkit.ui.LocalType
 import toolkit.ui.MenuItem
 import toolkit.ui.rememberHover
@@ -88,12 +90,6 @@ private val MORE_ROW_H = 30.dp
 private val MORE_ROW_ICON = 16.dp
 private val MORE_GAP = 6.dp
 private val TIP_GAP = 8.dp
-private val FILTER_POPUP_W = 286.dp
-private val FILTER_POPUP_PAD = 10.dp
-private val FILTER_TAB_CORNER = 6.dp
-private val FILTER_LABEL_W = 84.dp
-private const val FILTER_LABEL_MIN_W = 72.0
-private const val FILTER_LABEL_MAX_W = 120.0
 private const val BAR_DRAG_SLOP_PX = 6f
 private const val POPUP_DRAG_OUT_PX = 20f
 private const val MORE_DROP_INFLATE_PX = 10f
@@ -155,8 +151,6 @@ internal fun SculptActionButtons(doc: Ditto3dDocument) {
     var dropOnMore by remember { mutableStateOf(false) }
     var moreBounds by remember { mutableStateOf<Rect?>(null) }
     var moreOpen by remember { mutableStateOf(false) }
-    var filtersOpen by remember { mutableStateOf(false) }
-    var activeFilterTab by remember { mutableStateOf(SculptFilterTab.Mesh) }
 
     val activeMesh = doc.state.activeObject()?.takeIf { it.isMesh && !it.locked }
     val activeMeshId = activeMesh?.id
@@ -179,6 +173,7 @@ internal fun SculptActionButtons(doc: Ditto3dDocument) {
         DraggableSculptBrushButton(
             doc = doc,
             kind = kind,
+            slotIndex = idx,
             canUnpin = pinned.size > 1,
             drag = SculptBrushBarDrag(
                 isDragging = isDragging,
@@ -251,46 +246,45 @@ internal fun SculptActionButtons(doc: Ditto3dDocument) {
 
     BarDivider()
 
-    Box {
-        BarIcon(
-            icon = Icons.Filter,
-            tooltip = Ditto3dStrings.sculptActionFilters(),
-            selected = filtersOpen,
-            enabled = activeMeshId != null,
-        ) {
-            filtersOpen = !filtersOpen
-        }
-        if (filtersOpen && activeMeshId != null) {
-            SculptFiltersPopup(
-                doc = doc,
-                meshId = activeMeshId,
-                activeTab = activeFilterTab,
-                onSelectTab = { activeFilterTab = it },
-                onDismiss = { filtersOpen = false },
-            )
-        }
-    }
+    BarMenuButton(
+        icon = Icons.Filter,
+        tooltip = Ditto3dStrings.sculptActionFilters(),
+        enabled = activeMeshId != null,
+        items = { Ditto3dModeMenus.sculptFilterMenuItems(doc) },
+    )
 
     BarMenuButton(
         icon = Icons.Layers,
-        tooltip = Ditto3dStrings.multiresSection(),
+        tooltip = Ditto3dStrings.actionMenuMesh(),
         enabled = activeMeshId != null,
-        items = { Ditto3dModeMenus.sculptMultiresMenuItems(doc) },
+        items = { Ditto3dModeMenus.sculptMeshMenuItems(doc) },
     )
 }
 
 @Composable
-private fun DraggableSculptBrushButton(doc: Ditto3dDocument, kind: BrushKind, canUnpin: Boolean, drag: SculptBrushBarDrag) {
+private fun DraggableSculptBrushButton(
+    doc: Ditto3dDocument,
+    kind: BrushKind,
+    slotIndex: Int,
+    canUnpin: Boolean,
+    drag: SculptBrushBarDrag,
+) {
     val colors = LocalColors.current
     val hover = rememberHover()
+    val scope = rememberCoroutineScope()
+    val holdMs = LocalViewConfiguration.current.longPressTimeoutMillis
     val shape = RoundedCornerShape(SCULPT_BTN_CORNER)
+    val hasHoldMenu = kind == BrushKind.Mask
     var coords by remember { mutableStateOf<LayoutCoordinates?>(null) }
     var pressRoot by remember { mutableStateOf(Offset.Zero) }
     var dragging by remember { mutableStateOf(false) }
     var menuOpen by remember { mutableStateOf(false) }
+    var holdOpened by remember { mutableStateOf(false) }
+    var holdJob by remember { mutableStateOf<Job?>(null) }
 
-    val selected = doc.activeBrush == kind
-    val label = sculptBrushLabel(kind)
+    val selected = doc.activeBrush == kind || (hasHoldMenu && menuOpen)
+    val baseLabel = sculptBrushLabel(kind)
+    val label = Ditto3dKeys.sculptBrushSlots.getOrNull(slotIndex)?.let { doc.tipWithShortcut(baseLabel, it) } ?: baseLabel
     val bg = when {
         selected -> colors.selection
         hover.hovered -> colors.hover
@@ -316,29 +310,47 @@ private fun DraggableSculptBrushButton(doc: Ditto3dDocument, kind: BrushKind, ca
                 .pointerHoverIcon(PointerIcon.Hand)
                 .canvasPointerDrag(
                     onPress = { s ->
+                        holdJob?.cancel()
+                        holdJob = null
+                        holdOpened = false
                         if (s.secondary) {
                             menuOpen = true
                             dragging = false
                         } else {
                             pressRoot = coords?.localToRoot(Offset(s.x, s.y)) ?: Offset(s.x, s.y)
                             dragging = false
+                            if (hasHoldMenu) {
+                                holdJob = scope.launch {
+                                    delay(holdMs)
+                                    if (!dragging) {
+                                        holdOpened = true
+                                        menuOpen = true
+                                    }
+                                }
+                            }
                         }
                     },
                     onDrag = { s ->
-                        if (s.secondary) return@canvasPointerDrag
+                        if (s.secondary || holdOpened) return@canvasPointerDrag
                         val rootPos = coords?.localToRoot(Offset(s.x, s.y)) ?: Offset(s.x, s.y)
                         val totalDx = rootPos.x - pressRoot.x
                         val totalDy = rootPos.y - pressRoot.y
                         if (!dragging && hypot(totalDx, totalDy) > BAR_DRAG_SLOP_PX) {
+                            holdJob?.cancel()
+                            holdJob = null
                             dragging = true
                             drag.onStart()
                         }
                         if (dragging) drag.onMove(totalDx, rootPos)
                     },
                     onRelease = {
+                        holdJob?.cancel()
+                        holdJob = null
                         if (dragging) {
                             dragging = false
                             drag.onEnd()
+                        } else if (holdOpened) {
+                            holdOpened = false
                         } else if (!menuOpen) {
                             doc.studio.selectBrush(kind)
                         }
@@ -347,6 +359,15 @@ private fun DraggableSculptBrushButton(doc: Ditto3dDocument, kind: BrushKind, ca
             contentAlignment = Alignment.Center,
         ) {
             Icon(Ditto3dSculptBrushIcons.forBrush(kind), size = SCULPT_ICON_SIZE, tint = tint)
+            if (hasHoldMenu) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.BottomEnd)
+                        .padding(HOLD_MARK_INSET)
+                        .size(HOLD_MARK_SIZE)
+                        .background(colors.textMuted.copy(alpha = 0.72f), HOLD_CORNER_SHAPE),
+                )
+            }
         }
 
         if (hover.hovered && !drag.isDragging && !menuOpen) {
@@ -356,24 +377,34 @@ private fun DraggableSculptBrushButton(doc: Ditto3dDocument, kind: BrushKind, ca
         if (menuOpen) {
             ActionBarPopupMenu(
                 onDismiss = { menuOpen = false },
-                items = buildList {
-                    if (canUnpin) {
-                        add(
-                            MenuItem(label = "Move to More Brushes", icon = Ditto3dSculptBrushIcons.moreEllipsis) {
-                                Ditto3dPreferencesPages.unpinSculptBrush(kind)
-                            },
-                        )
-                    }
-                    if (Ditto3dPreferencesPages.pinnedSculptBrushes != Ditto3dPreferencesPages.DEFAULT_PINNED_SCULPT_BRUSHES) {
-                        add(
-                            MenuItem(label = "Reset Brush Bar") {
-                                Ditto3dPreferencesPages.resetPinnedSculptBrushes()
-                            },
-                        )
-                    }
+                items = buildSculptBrushButtonMenu(doc, kind, canUnpin),
+            )
+        }
+    }
+}
+
+private fun buildSculptBrushButtonMenu(doc: Ditto3dDocument, kind: BrushKind, canUnpin: Boolean): List<MenuItem> {
+    val barItems = buildList {
+        if (canUnpin) {
+            add(
+                MenuItem(label = "Move to More Brushes", icon = Ditto3dSculptBrushIcons.moreEllipsis) {
+                    Ditto3dPreferencesPages.unpinSculptBrush(kind)
                 },
             )
         }
+        if (Ditto3dPreferencesPages.pinnedSculptBrushes != Ditto3dPreferencesPages.DEFAULT_PINNED_SCULPT_BRUSHES) {
+            add(
+                MenuItem(label = "Reset Brush Bar") {
+                    Ditto3dPreferencesPages.resetPinnedSculptBrushes()
+                },
+            )
+        }
+    }
+    return if (kind == BrushKind.Mask) {
+        Ditto3dModeMenus.sculptMaskMenuItems(doc) +
+            if (barItems.isNotEmpty()) listOf(MenuItem.SEPARATOR) + barItems else emptyList()
+    } else {
+        barItems
     }
 }
 
@@ -573,113 +604,6 @@ private fun ResetBrushBarRow(onClick: () -> Unit) {
         contentAlignment = Alignment.CenterStart,
     ) {
         Label("Reset Brush Bar", style = type.small, color = colors.textSecondary, maxLines = 1)
-    }
-}
-
-private enum class SculptFilterTab {
-    Mesh,
-    Cloth,
-    Color,
-    ;
-
-    fun localizedLabel(): String = when (this) {
-        Mesh -> Ditto3dStrings.sculptFilterTabMesh()
-        Cloth -> Ditto3dStrings.sculptFilterTabCloth()
-        Color -> Ditto3dStrings.sculptFilterTabColor()
-    }
-}
-
-@Composable
-private fun SculptFiltersPopup(
-    doc: Ditto3dDocument,
-    meshId: Long,
-    activeTab: SculptFilterTab,
-    onSelectTab: (SculptFilterTab) -> Unit,
-    onDismiss: () -> Unit,
-) {
-    val colors = LocalColors.current
-    val gapPx = with(LocalDensity.current) { MORE_GAP.roundToPx() }
-    val provider = remember(gapPx) { EndAbovePositionProvider(gapPx) }
-    val shape = RoundedCornerShape(MORE_MENU_CORNER)
-    val labelColumn = remember { LabelColumn(FILTER_LABEL_W, FILTER_LABEL_MIN_W..FILTER_LABEL_MAX_W) {} }
-
-    Popup(
-        popupPositionProvider = provider,
-        onDismissRequest = onDismiss,
-        properties = PopupProperties(focusable = true),
-        onPreviewKeyEvent = { ev ->
-            if (ev.type == KeyEventType.KeyDown && ev.key == Key.Escape) {
-                onDismiss()
-                true
-            } else {
-                false
-            }
-        },
-    ) {
-        Ditto3dTheme {
-            CompositionLocalProvider(LocalLabelColumn provides labelColumn) {
-                Column(
-                    modifier = Modifier
-                        .shadow(10.dp, shape)
-                        .clip(shape)
-                        .background(colors.panelRaised)
-                        .border(1.dp, colors.borderStrong, shape)
-                        .width(FILTER_POPUP_W)
-                        .padding(FILTER_POPUP_PAD),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(4.dp),
-                    ) {
-                        for (tab in SculptFilterTab.entries) {
-                            SculptFilterTabPill(
-                                label = tab.localizedLabel(),
-                                selected = tab == activeTab,
-                                onClick = { onSelectTab(tab) },
-                                modifier = Modifier.weight(1f),
-                            )
-                        }
-                    }
-                    when (activeTab) {
-                        SculptFilterTab.Mesh -> SculptMeshFilterContent(doc, meshId)
-                        SculptFilterTab.Cloth -> SculptClothFilterContent(doc, meshId)
-                        SculptFilterTab.Color -> SculptColorFilterContent(doc, meshId)
-                    }
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun SculptFilterTabPill(label: String, selected: Boolean, onClick: () -> Unit, modifier: Modifier = Modifier) {
-    val colors = LocalColors.current
-    val type = LocalType.current
-    val hover = rememberHover()
-    val shape = RoundedCornerShape(FILTER_TAB_CORNER)
-    val bg = when {
-        selected -> colors.selection
-        hover.hovered -> colors.hover
-        else -> colors.field
-    }
-    Box(
-        modifier = modifier
-            .height(26.dp)
-            .clip(shape)
-            .background(bg)
-            .border(1.dp, if (selected) colors.accent else colors.border, shape)
-            .hoverable(hover.source)
-            .clickable(hover.source, indication = null, onClick = onClick)
-            .pointerHoverIcon(PointerIcon.Hand),
-        contentAlignment = Alignment.Center,
-    ) {
-        Label(
-            text = label,
-            style = type.small,
-            color = if (selected) colors.accent else colors.text,
-            maxLines = 1,
-        )
     }
 }
 

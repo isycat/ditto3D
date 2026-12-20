@@ -18,6 +18,8 @@ import com.isycat.ditto3d.i18n.Ditto3dStrings
 import com.isycat.ditto3d.kernel.BrushKind
 import com.isycat.ditto3d.kernel.FalloffCurve
 import com.isycat.ditto3d.viewport.DittoDropdown
+import com.isycat.ditto3d.viewport.FlatSegmentItem
+import com.isycat.ditto3d.viewport.FlatSegmentedRail
 import com.isycat.ditto3d.viewport.TippedFieldRow
 import toolkit.ui.Checkbox
 import toolkit.ui.IconButton
@@ -82,6 +84,18 @@ private fun SculptBrushSection(doc: Ditto3dDocument) {
     val canDyntopo = supportsDynamicDetail(doc.activeBrush)
     val maxRadius = maxSculptRadiusFor(doc).toDouble()
     InspectorSection(title = brushDisplayName(doc.activeBrush), icon = Icons.Raise) {
+        if (doc.activeBrush == BrushKind.Mask) {
+            TippedFieldRow(Ditto3dStrings.sculptMaskMode(), Ditto3dStrings.sculptMaskModeTip()) {
+                FlatSegmentedRail(Modifier.weight(1f)) {
+                    FlatSegmentItem(Ditto3dStrings.sculptMaskPaint(), !prefs.maskErase) {
+                        doc.updateBrushPrefs { it.copy(maskErase = false) }
+                    }
+                    FlatSegmentItem(Ditto3dStrings.sculptMaskErase(), prefs.maskErase) {
+                        doc.updateBrushPrefs { it.copy(maskErase = true) }
+                    }
+                }
+            }
+        }
         TippedFieldRow(Ditto3dStrings.brushRadius(), "World-space influence radius of the sculpt brush ([ / ] or Ctrl+Alt drag).") {
             DpiMatchedSlider(
                 value = prefs.radius,
@@ -212,8 +226,6 @@ private fun SculptBrushSection(doc: Ditto3dDocument) {
             SculptBrushDynamicsRows(doc)
         }
     }
-    SculptToolkitSection(doc)
-    SculptMaskSection(doc)
     SculptAutoMaskSection(doc)
     FaceGroupsSection(doc, ModelToolMode.Sculpt)
     ZbrushSculptLayersSection(doc)

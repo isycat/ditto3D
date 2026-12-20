@@ -5,7 +5,6 @@ import com.isycat.ditto3d.core.SceneObjectInfo
 import com.isycat.ditto3d.kernel.LineDrillSpec
 import com.isycat.ditto3d.kernel.PlaneSpec
 import kotlinx.coroutines.launch
-import toolkit.ui.Icons
 import toolkit.ui.MenuItem
 import com.isycat.ditto3d.i18n.Ditto3dStrings as Labels
 
@@ -30,7 +29,7 @@ internal object Ditto3dBooleanMenuOps {
         val hasLine = hasMesh && resolveLine(doc) != null
         return MenuItem(
             label = Labels.meshBoolean(),
-            icon = Icons.Tools,
+            icon = Ditto3dActionIcons.booleanVenn,
             children = listOf(
                 MenuItem(Labels.meshJoin(), enabled = hasTwoMeshes) { Ditto3dRound3Actions.booleanWithOther(doc, op = BOOL_OP_UNION) },
                 MenuItem(Labels.meshCut(), enabled = hasTwoMeshes) { Ditto3dRound3Actions.booleanWithOther(doc, op = BOOL_OP_DIFF) },
@@ -121,7 +120,7 @@ internal object Ditto3dBooleanMenuOps {
             .withUpdatedObject(source.id) { it.copy(visible = false) }
             .withAddedObject(objA)
             .withAddedObject(objB)
-            .copy(selectedIds = setOf(ids.first, ids.second), activeObjectId = ids.first)
+            .withSelection(setOf(ids.first, ids.second), activeId = ids.first)
         doc.announce(label)
         doc.requestRender()
     }

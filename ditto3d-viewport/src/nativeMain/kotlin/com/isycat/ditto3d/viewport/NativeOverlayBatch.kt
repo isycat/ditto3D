@@ -227,13 +227,13 @@ internal object NativeOverlayBatch {
                 val verts = rv.moonshine_vertices ?: return@memScoped
                 val views = NativeMeshViews(rv, ov, verts, rv.vertex_count.toInt())
                 if (drawWire) {
-                    appendEdges(depthLines, views, mesh.selected, palette)
+                    appendEdges(depthLines, views, mesh.selected, scOv.inSubEdit, palette)
                 }
-                if (scOv.inSubEdit) {
+                if (scOv.inSubEdit && mesh.selected) {
                     val t2fCount = alloc<UIntVar>()
                     val t2fPtr = dm_mesh_tri_to_face(scene, mesh.id.toULong(), t2fCount.ptr)
                     appendSelectedFaces(depthTris, views, t2fPtr, t2fCount.value.toInt(), faceFillCol)
-                    if (mesh.selected && scOv.editContext == EditContext.Vertex) {
+                    if (scOv.editContext == EditContext.Vertex) {
                         appendIdleVertexDots(depthPts, verts, views.vCount, idlePtCol)
                     }
                     appendSelectedVertexDots(selPts, views, pickedCol)
@@ -254,10 +254,11 @@ internal object NativeOverlayBatch {
         }
     }
 
-    private fun appendEdges(out: FloatBatch, views: NativeMeshViews, selected: Boolean, palette: WirePalette) {
+    private fun appendEdges(out: FloatBatch, views: NativeMeshViews, selected: Boolean, showSelectedEdges: Boolean, palette: WirePalette) {
         val pairs = views.ov.edge_pairs ?: return
         val flags = views.ov.edge_flags ?: return
         val baseCol = if (selected) palette.sel else palette.idle
+        val highlightSelected = showSelectedEdges && selected
         val edgeCount = views.ov.edge_count.toInt()
         for (e in 0 until edgeCount) {
             val a = pairs[e * 2].toInt()
@@ -265,7 +266,7 @@ internal object NativeOverlayBatch {
             if (a !in 0 until views.vCount || b !in 0 until views.vCount) continue
             val fl = flags[e].toInt()
             val col = when {
-                (fl and EDGE_SELECTED_BIT) != 0 -> palette.picked
+                highlightSelected && (fl and EDGE_SELECTED_BIT) != 0 -> palette.picked
                 (fl and EDGE_SEAM_BIT) != 0 -> palette.seam
                 (fl and EDGE_UV_CUT_BIT) != 0 -> palette.cut
                 else -> baseCol

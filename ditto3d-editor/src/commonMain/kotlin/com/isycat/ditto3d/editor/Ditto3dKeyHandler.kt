@@ -307,10 +307,6 @@ private fun meshEditPlainAction(doc: Ditto3dDocument, key: Key): (() -> Unit)? =
     Key.K -> ({ Ditto3dModelingTool.activate(doc, InteractiveModelingTool.Knife) })
     Key.E -> doc.actions::extrudeActive
     Key.I -> doc.actions::insetActive
-    Key.One -> ({ doc.view.setEditContext(EditContext.Object) })
-    Key.Two -> ({ doc.view.setEditContext(EditContext.Vertex) })
-    Key.Three -> ({ doc.view.setEditContext(EditContext.Edge) })
-    Key.Four -> ({ doc.view.setEditContext(EditContext.Face) })
     Key.M -> ({ handleMergeOrLitKey(doc) })
     Key.O -> ({ toggleProportionalEdit(doc) })
     Key.V -> ({ Ditto3dRound2Actions.runEditOp(doc, "rip") })

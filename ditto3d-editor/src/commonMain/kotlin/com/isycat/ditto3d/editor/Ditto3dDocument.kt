@@ -11,6 +11,7 @@ import com.isycat.ditto3d.core.EditContext
 import com.isycat.ditto3d.core.GizmoMode
 import com.isycat.ditto3d.core.MacroMode
 import com.isycat.ditto3d.core.ModelToolMode
+import com.isycat.ditto3d.core.PaintToolKind
 import com.isycat.ditto3d.core.ViewPreset
 import com.isycat.ditto3d.i18n.Ditto3dStrings
 import com.isycat.ditto3d.viewport.Ditto3dTheme
@@ -62,24 +63,38 @@ class Ditto3dDocument(context: DocumentContext, initialFile: FilePath, isUntitle
     internal var sculptToolkitSession: SculptToolkitSession by mutableStateOf(SculptToolkitSession())
     internal var organicObjectsById: Map<Long, OrganicObjectData> by mutableStateOf(emptyMap())
     internal var productionState: ProductionPanelState by mutableStateOf(ProductionPanelState())
-    override fun commands(): List<MenuItem> = listOf(
+    internal fun addMenuItems(): List<MenuItem> = (addPrimitivesSubmenu(this).children.orEmpty()) + listOf(
+        MenuItem.SEPARATOR,
+        MenuItem(Ditto3dStrings.organicAddBezier(), icon = Icons.Spline) { Ditto3dOrganicBlocking.addBezierCurve(this) },
+        MenuItem(Ditto3dStrings.organicAddNurbs(), icon = Icons.Spline) { Ditto3dOrganicBlocking.addNurbsSurface(this) },
+        MenuItem(Ditto3dStrings.organicAddMetaball(), icon = Icons.Orbit) { Ditto3dOrganicBlocking.addMetaballCluster(this) },
+        MenuItem.SEPARATOR,
+        MenuItem(Ditto3dStrings.actionImportMeshFile(), icon = Icons.Directory) { importMeshFile() },
+    )
+
+    override fun commands(): List<MenuItem> = listOfNotNull(
         MenuItem(
             label = Ditto3dStrings.actionMenuAdd(),
             icon = Icons.Plus,
-            children = (addPrimitivesSubmenu(this).children.orEmpty()) + listOf(
-                MenuItem.SEPARATOR,
-                MenuItem(Ditto3dStrings.organicAddBezier(), icon = Icons.Spline) { Ditto3dOrganicBlocking.addBezierCurve(this) },
-                MenuItem(Ditto3dStrings.organicAddNurbs(), icon = Icons.Spline) { Ditto3dOrganicBlocking.addNurbsSurface(this) },
-                MenuItem(Ditto3dStrings.organicAddMetaball(), icon = Icons.Orbit) { Ditto3dOrganicBlocking.addMetaballCluster(this) },
-                MenuItem.SEPARATOR,
-                MenuItem(Ditto3dStrings.actionImportMeshFile(), icon = Icons.Directory) { importMeshFile() },
-            ),
+            children = addMenuItems(),
         ),
         Ditto3dMeshMenus.selectSubmenu(this),
         Ditto3dBooleanMenuOps.booleanMenu(this),
+        meshTopMenu(),
+        Ditto3dModeMenus.uvMenu(this),
         MenuItem(
+            label = Ditto3dStrings.macroRig(),
+            icon = Icons.Animation,
+            children = Ditto3dModeMenus.rigMenus(this),
+        ),
+    ) + documentUtilityMenuItems(this)
+
+    private fun meshTopMenu(): MenuItem? = when {
+        state.macroMode == MacroMode.Model && state.toolMode == ModelToolMode.Paint -> null
+        state.macroMode == MacroMode.Model && state.toolMode == ModelToolMode.Sculpt -> Ditto3dModeMenus.sculptMeshMenu(this)
+        else -> MenuItem(
             label = Ditto3dStrings.actionMenuMesh(),
-            icon = Icons.Tools,
+            icon = Ditto3dActionIcons.meshCube,
             children = listOf(
                 MenuItem(Ditto3dStrings.actionExtrude(), shortcut = shortcutHint(Ditto3dKeys.extrude)) { actions.extrudeActive() },
                 MenuItem(Ditto3dStrings.actionInset(), shortcut = shortcutHint(Ditto3dKeys.inset)) { actions.insetActive() },
@@ -103,19 +118,7 @@ class Ditto3dDocument(context: DocumentContext, initialFile: FilePath, isUntitle
                 Ditto3dMeshMenus.remeshSubmenu(this),
                 Ditto3dMeshMenus.deformSubmenu(this),
             ),
-        ),
-        Ditto3dModeMenus.uvMenu(this),
-        MenuItem(
-            label = Ditto3dStrings.macroRig(),
-            icon = Icons.Animation,
-            children = Ditto3dModeMenus.rigMenus(this),
-        ),
-    ) + sculptTopMenus() + documentUtilityMenuItems(this)
-
-    private fun sculptTopMenus(): List<MenuItem> = if (state.macroMode == MacroMode.Model && state.toolMode == ModelToolMode.Sculpt) {
-        Ditto3dModeMenus.sculptMenus(this)
-    } else {
-        emptyList()
+        )
     }
 
     override fun perform(command: Command): Boolean = when (command) {
@@ -150,6 +153,25 @@ class Ditto3dDocument(context: DocumentContext, initialFile: FilePath, isUntitle
                 add(KeyAction(Ditto3dKeys.domainFace) { view.setEditContext(EditContext.Face) })
                 add(KeyAction(Ditto3dKeys.subdivide) { actions.subdivideActive() })
                 add(KeyAction(Ditto3dKeys.smoothSubdivide) { actions.smoothSubdivideActive() })
+                add(KeyAction(Ditto3dKeys.openAddMenu) { cursorPopupMenu = addMenuItems() })
+            }
+            if (state.macroMode == MacroMode.Model && state.toolMode == ModelToolMode.Sculpt) {
+                Ditto3dKeys.sculptBrushSlots.forEachIndexed { slot, decl ->
+                    add(
+                        KeyAction(decl) {
+                            Ditto3dPreferencesPages.pinnedSculptBrushes.getOrNull(slot)?.let(studio::selectBrush)
+                        },
+                    )
+                }
+            }
+            if (state.macroMode == MacroMode.Model && state.toolMode == ModelToolMode.Paint) {
+                add(KeyAction(Ditto3dKeys.paintToolBrush) { paint.updateBrush { it.copy(tool = PaintToolKind.Brush) } })
+                add(KeyAction(Ditto3dKeys.paintToolEraser) { paint.updateBrush { it.copy(tool = PaintToolKind.Eraser) } })
+                add(KeyAction(Ditto3dKeys.paintToolSmudge) { paint.updateBrush { it.copy(tool = PaintToolKind.Smudge) } })
+                add(KeyAction(Ditto3dKeys.paintToolClone) { paint.updateBrush { it.copy(tool = PaintToolKind.Clone) } })
+                add(KeyAction(Ditto3dKeys.paintToolStencil) { paint.updateBrush { it.copy(tool = PaintToolKind.Stencil) } })
+                add(KeyAction(Ditto3dKeys.paintToolPolyFill) { paint.updateBrush { it.copy(tool = PaintToolKind.PolygonFill) } })
+                add(KeyAction(Ditto3dKeys.paintToolMask) { activateOrTogglePaintMaskTool() })
             }
             add(KeyAction(Ditto3dKeys.frameSelection) { view.frameSelection() })
             add(KeyAction(Ditto3dKeys.toggleWireframe) { view.toggleWireframeOverlay() })

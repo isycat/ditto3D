@@ -18,6 +18,7 @@ import com.isycat.ditto3d.core.flown
 import com.isycat.ditto3d.core.lookFrom
 import com.isycat.ditto3d.core.spinQuarter
 import com.isycat.ditto3d.i18n.Ditto3dStrings
+import com.isycat.ditto3d.viewport.CursorMenuOverlay
 import com.isycat.ditto3d.viewport.Ditto3dViewport
 import com.isycat.ditto3d.viewport.LeftDragMode
 import com.isycat.ditto3d.viewport.PbrChannelSolo
@@ -125,6 +126,7 @@ internal fun SceneViewport(
             gizmoRotatePreview = if (showHandles) doc.gizmoRotatePreview else null,
             viewMenu = viewMenuActions,
             contextMenuItems = contextMenu,
+            cursorMenu = doc.cursorPopupMenu?.let { CursorMenuOverlay(it) { doc.cursorPopupMenu = null } },
             hudInsets = hudInsets,
             interactions = interactions,
             modifier = Modifier.fillMaxSize(),

@@ -32,14 +32,14 @@ class SculptAutoMaskAndDataTransferTest {
             assertTrue(
                 actor.filters.applyColorFilter(
                     mesh,
-                    SculptColorFilterKind.Fill.code,
+                    0,
                     ColorFilterParam(0.3f, 0.6f, 0.9f, 1f),
                     strength = 1f,
                 ) > 0,
             )
-            for (kind in SculptColorFilterKind.entries.filter { it != SculptColorFilterKind.Fill }) {
-                val affected = actor.filters.applyColorFilter(mesh, kind.code, ColorFilterParam(0.15f), strength = 0.5f)
-                assertTrue(affected > 0, "Color filter $kind should update mesh vertices")
+            for (kindCode in 1..4) {
+                val affected = actor.filters.applyColorFilter(mesh, kindCode, ColorFilterParam(0.15f), strength = 0.5f)
+                assertTrue(affected > 0, "Color filter $kindCode should update mesh vertices")
             }
 
             actor.stepHistory(mesh, forward = false)
@@ -59,7 +59,7 @@ class SculptAutoMaskAndDataTransferTest {
             assertTrue(
                 actor.filters.applyColorFilter(
                     source,
-                    SculptColorFilterKind.Fill.code,
+                    0,
                     ColorFilterParam(0.8f, 0.2f, 0.4f, 1f),
                     strength = 1f,
                 ) > 0,

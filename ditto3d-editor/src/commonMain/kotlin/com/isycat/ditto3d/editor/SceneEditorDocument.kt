@@ -10,7 +10,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.vector.ImageVector
 import com.isycat.ditto3d.core.BrushPreferencesState
-import com.isycat.ditto3d.core.EditContext
 import com.isycat.ditto3d.core.GizmoMode
 import com.isycat.ditto3d.core.MacroMode
 import com.isycat.ditto3d.core.MeasuredFeature
@@ -24,11 +23,14 @@ import com.isycat.ditto3d.core.ScenePrimitives
 import com.isycat.ditto3d.core.ShapeKeyInfo
 import com.isycat.ditto3d.core.Texture2dViewMode
 import com.isycat.ditto3d.core.Vec3
+import com.isycat.ditto3d.core.isSubElement
 import com.isycat.ditto3d.i18n.Ditto3dStrings
 import com.isycat.ditto3d.kernel.BrushKind
 import com.isycat.ditto3d.kernel.FaceGroupInfo
 import com.isycat.ditto3d.kernel.MeshExportFormat
 import com.isycat.ditto3d.kernel.MeshExporter
+import com.isycat.ditto3d.kernel.MeshMode
+import com.isycat.ditto3d.kernel.SelectionDomain
 import com.isycat.ditto3d.viewport.GizmoPartId
 import com.isycat.ditto3d.viewport.GizmoRotatePreview
 import com.isycat.ditto3d.viewport.HeadsUpAnnouncement
@@ -41,9 +43,10 @@ import com.isycat.ditto3d.viewport.ViewportPresentation
 import com.isycat.editormodule.extension.DocumentContext
 import com.isycat.editormodule.extension.DocumentSnapshot
 import com.isycat.editormodule.extension.EditorDocument
+import kotlinx.coroutines.launch
 import toolkit.files.FilePath
 import toolkit.files.FileStore
-import toolkit.ui.model.Edit
+import toolkit.ui.MenuItem
 import toolkit.ui.model.UndoStack
 import kotlin.concurrent.Volatile
 
@@ -145,6 +148,8 @@ abstract class SceneEditorDocument internal constructor(
     var activeActionTool: ActiveActionTool? by mutableStateOf(null)
         internal set
 
+    internal var cursorPopupMenu: List<MenuItem>? by mutableStateOf(null)
+
     val skeletonBones: List<SkeletonBoneItem>
         get() = Ditto3dHierarchyOps.activeSkeletonId(this)?.let { bonesBySkeletonId[it] }.orEmpty()
 
@@ -165,8 +170,48 @@ abstract class SceneEditorDocument internal constructor(
     var filePath: FilePath by mutableStateOf(initialFile)
         internal set
 
-    override var state: SceneDocumentState by mutableStateOf(SceneDocumentState())
-        internal set
+    private val stateBacking = mutableStateOf(SceneDocumentState())
+
+    override var state: SceneDocumentState
+        get() = stateBacking.value
+        internal set(rawNext) {
+            val prev = stateBacking.value
+            val next = rawNext.normalized()
+            if (next == prev) return
+            stateBacking.value = next
+            onStateTransition(prev, next)
+        }
+
+    private fun onStateTransition(prev: SceneDocumentState, next: SceneDocumentState) {
+        val deselectedMeshes = ((prev.selectedIds + setOfNotNull(prev.activeObjectId)) - next.selectedIds)
+            .filter { prev.objectsById[it]?.isMesh == true }
+        val activeChanged = prev.activeObjectId != next.activeObjectId
+        if (activeChanged || (prev.editContext.isSubElement && !next.editContext.isSubElement)) {
+            lastSubPickAnchor = null
+            subSelectionCounts = SubSelectionCounts()
+            subSelectionCentroid = null
+        }
+        if (deselectedMeshes.isNotEmpty() || (next.isInMeshSubEdit && activeChanged)) {
+            syncTransitionMeshModes(prev, next, deselectedMeshes)
+        }
+    }
+
+    private fun syncTransitionMeshModes(prev: SceneDocumentState, next: SceneDocumentState, deselectedMeshes: List<Long>) {
+        context.scope.launch {
+            for (id in deselectedMeshes) {
+                for (domain in SelectionDomain.entries) primitives.clearSelection(id, domain)
+                if (id in next.objectsById && prev.editContext.isSubElement) {
+                    primitives.setMode(id, MeshMode.Object)
+                }
+            }
+            if (next.isInMeshSubEdit) {
+                for (id in next.selectedIds) {
+                    if (next.objectById(id)?.isMesh == true) primitives.setMode(id, MeshMode.Edit)
+                }
+            }
+            requestRender()
+        }
+    }
 
     override var camera: OrbitCamera by mutableStateOf(OrbitCamera())
         internal set
@@ -331,7 +376,7 @@ internal fun SceneEditorDocument.activeGizmoOrigin(): Vec3? {
     if (state.macroMode != MacroMode.Model || state.toolMode != ModelToolMode.MeshEdit || state.gizmoMode == GizmoMode.Select) {
         return null
     }
-    val subCent = subSelectionCentroid?.takeIf { state.editContext in setOf(EditContext.Vertex, EditContext.Edge, EditContext.Face) }
+    val subCent = subSelectionCentroid?.takeIf { state.editContext.isSubElement }
     val selected = state.selectedIds.mapNotNull { state.objectById(it) }
     val fallback = if (selected.isEmpty()) {
         state.activeObject()?.bounds?.center

@@ -8,7 +8,7 @@ import com.isycat.ditto3d.i18n.Ditto3dStrings as Labels
  * shared by the document menu bar, right-click viewport context menu, and ActionBar menus.
  */
 internal object Ditto3dMeshMenus {
-    private fun canEditMesh(doc: Ditto3dDocument): Boolean = doc.state.activeObject()?.let { !it.locked } == true
+    private fun canEditMesh(doc: Ditto3dDocument): Boolean = doc.state.activeObject()?.let { it.isMesh && !it.locked } == true
 
     private fun inSubEdit(doc: Ditto3dDocument): Boolean = doc.state.editContext in setOf(
         com.isycat.ditto3d.core.EditContext.Vertex,
@@ -17,7 +17,7 @@ internal object Ditto3dMeshMenus {
     )
 
     private fun hasTwoMeshes(doc: Ditto3dDocument): Boolean =
-        canEditMesh(doc) && doc.state.order.count { doc.state.objectById(it)?.visible == true } >= 2
+        canEditMesh(doc) && doc.state.order.count { doc.state.objectById(it)?.let { o -> o.isMesh && o.visible } == true } >= 2
 
     fun normalsSubmenu(doc: Ditto3dDocument): MenuItem {
         val en = canEditMesh(doc)

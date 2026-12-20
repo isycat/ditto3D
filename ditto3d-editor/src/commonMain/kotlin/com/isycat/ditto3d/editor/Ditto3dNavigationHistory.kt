@@ -6,6 +6,7 @@ import androidx.compose.runtime.setValue
 import com.isycat.ditto3d.core.EditContext
 import com.isycat.ditto3d.core.MacroMode
 import com.isycat.ditto3d.core.ModelToolMode
+import com.isycat.ditto3d.core.isSubElement
 import com.isycat.ditto3d.kernel.MeshMode
 import kotlinx.coroutines.launch
 
@@ -75,7 +76,8 @@ internal class Ditto3dNavigationHistory(private val doc: SceneEditorDocument) {
     private fun applyVisit(visit: NavigationVisit) {
         val existingIds = visit.selectedIds.filterTo(LinkedHashSet()) { it in doc.state.objectsById }
         val activeId = visit.activeObjectId?.takeIf { it in existingIds } ?: existingIds.firstOrNull()
-        val effectiveCtx = if (activeId == null && visit.editContext in SUB_EDIT_CTXS) {
+        val activeIsMesh = activeId != null && doc.state.objectById(activeId)?.isMesh == true
+        val effectiveCtx = if (!activeIsMesh && visit.editContext.isSubElement) {
             EditContext.Object
         } else {
             visit.editContext
@@ -89,15 +91,16 @@ internal class Ditto3dNavigationHistory(private val doc: SceneEditorDocument) {
             selectedIds = existingIds,
             activeObjectId = activeId,
         )
-        if (activeId != null) {
+        val meshIds = existingIds.filter { doc.state.objectById(it)?.isMesh == true }
+        if (meshIds.isNotEmpty()) {
             val meshMode = when {
                 visit.macroMode == MacroMode.Model && visit.toolMode == ModelToolMode.Sculpt -> MeshMode.Sculpt
                 visit.macroMode == MacroMode.Model && visit.toolMode == ModelToolMode.Paint -> MeshMode.Paint
-                effectiveCtx in SUB_EDIT_CTXS -> MeshMode.Edit
+                effectiveCtx.isSubElement -> MeshMode.Edit
                 else -> MeshMode.Object
             }
             doc.context.scope.launch {
-                doc.primitives.setMode(activeId, meshMode)
+                for (id in meshIds) doc.primitives.setMode(id, meshMode)
                 if (visit.macroMode == MacroMode.Uv) doc.refreshUvPreview()
                 doc.requestRender()
             }
@@ -116,6 +119,5 @@ internal class Ditto3dNavigationHistory(private val doc: SceneEditorDocument) {
 
     private companion object {
         const val HISTORY_STEPS = 50
-        val SUB_EDIT_CTXS = setOf(EditContext.Vertex, EditContext.Edge, EditContext.Face)
     }
 }

@@ -11,6 +11,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.unit.dp
 import com.isycat.ditto3d.core.MeshCleanup
+import com.isycat.ditto3d.i18n.Ditto3dStrings
+import com.isycat.ditto3d.viewport.DittoDropdown
 import com.isycat.ditto3d.viewport.DittoPillSegmented
 import com.isycat.ditto3d.viewport.DittoSliderField
 import com.isycat.ditto3d.viewport.TippedFieldRow
@@ -43,6 +45,8 @@ internal fun ActionToolInspectorPane(doc: Ditto3dDocument, tool: ActiveActionToo
             ActionToolKind.SmoothMesh -> SmoothFields(doc, tool)
             ActionToolKind.Solidify -> SolidifyFields(doc, tool)
             ActionToolKind.Mirror -> MirrorFields(doc, tool)
+            ActionToolKind.MeshFilter -> MeshFilterFields(doc, tool)
+            ActionToolKind.ClothFilter -> ClothFilterFields(doc, tool)
         }
         ActionToolFooterButtons(doc, tool)
     }
@@ -205,6 +209,68 @@ private fun MirrorFields(doc: Ditto3dDocument, tool: ActiveActionTool) {
 }
 
 @Composable
+private fun MeshFilterFields(doc: Ditto3dDocument, tool: ActiveActionTool) {
+    TippedFieldRow("Type", "Deformation filter applied across all unmasked vertices.") {
+        DittoDropdown(
+            selected = tool.meshFilterKind,
+            options = SculptMeshFilterKind.entries,
+            label = { it.localizedLabel() },
+            onSelect = { k -> doc.activeActionTool = tool.copy(meshFilterKind = k) },
+            modifier = Modifier.weight(1f),
+        )
+    }
+    TippedFieldRow(Ditto3dStrings.modParamStrength(), Ditto3dStrings.filterStrengthTip()) {
+        DittoSliderField(
+            value = tool.meshFilterStrength,
+            range = -1f..1f,
+            onChange = { v -> doc.activeActionTool = tool.copy(meshFilterStrength = v) },
+            decimals = 2,
+            modifier = Modifier.weight(1f),
+        )
+    }
+    TippedFieldRow(Ditto3dStrings.modParamIterations(), Ditto3dStrings.filterIterationsTip()) {
+        DittoSliderField(
+            value = tool.meshFilterIterations.toFloat(),
+            range = 1f..MAX_FILTER_ITERS.toFloat(),
+            onChange = { v -> doc.activeActionTool = tool.copy(meshFilterIterations = v.toInt().coerceIn(1, MAX_FILTER_ITERS)) },
+            decimals = 0,
+            modifier = Modifier.weight(1f),
+        )
+    }
+}
+
+@Composable
+private fun ClothFilterFields(doc: Ditto3dDocument, tool: ActiveActionTool) {
+    TippedFieldRow("Force", "Cloth simulation force applied across all unmasked vertices.") {
+        DittoDropdown(
+            selected = tool.clothForceKind,
+            options = SculptClothForceKind.entries,
+            label = { it.localizedLabel() },
+            onSelect = { f -> doc.activeActionTool = tool.copy(clothForceKind = f) },
+            modifier = Modifier.weight(1f),
+        )
+    }
+    TippedFieldRow(Ditto3dStrings.modParamStrength(), Ditto3dStrings.filterStrengthTip()) {
+        DittoSliderField(
+            value = tool.clothStrength,
+            range = -1f..1f,
+            onChange = { v -> doc.activeActionTool = tool.copy(clothStrength = v) },
+            decimals = 2,
+            modifier = Modifier.weight(1f),
+        )
+    }
+    TippedFieldRow(Ditto3dStrings.clothSubstepsLabel(), Ditto3dStrings.clothSubstepsTip()) {
+        DittoSliderField(
+            value = tool.clothSubsteps.toFloat(),
+            range = 1f..MAX_CLOTH_SUBSTEPS.toFloat(),
+            onChange = { v -> doc.activeActionTool = tool.copy(clothSubsteps = v.toInt().coerceIn(1, MAX_CLOTH_SUBSTEPS)) },
+            decimals = 0,
+            modifier = Modifier.weight(1f),
+        )
+    }
+}
+
+@Composable
 private fun ActionToolFooterButtons(doc: Ditto3dDocument, tool: ActiveActionTool) {
     Column(Modifier.fillMaxWidth().padding(top = 8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Row(
@@ -238,6 +304,18 @@ internal fun applyActiveActionTool(doc: Ditto3dDocument, tool: ActiveActionTool)
                 ActionToolKind.SmoothMesh -> smooth(id, tool.smoothFactor, tool.smoothIterations)
                 ActionToolKind.Solidify -> solidify(id, tool.solidifyThickness, tool.solidifyOffset)
                 ActionToolKind.Mirror -> mirror(id, tool.mirrorAxis, tool.mirrorBisect, tool.mirrorWeldThreshold)
+                ActionToolKind.MeshFilter -> multires.applyMeshFilter(
+                    id,
+                    tool.meshFilterKind.code,
+                    tool.meshFilterStrength,
+                    tool.meshFilterIterations,
+                )
+                ActionToolKind.ClothFilter -> filters.applyClothFilter(
+                    id,
+                    tool.clothForceKind.code,
+                    tool.clothStrength,
+                    tool.clothSubsteps,
+                )
             }
         }
     }
@@ -251,12 +329,16 @@ private fun iconForActionTool(kind: ActionToolKind): ImageVector = when (kind) {
     ActionToolKind.SmoothMesh -> Icons.Raise
     ActionToolKind.Solidify -> Icons.Layers
     ActionToolKind.Mirror -> Ditto3dActionIcons.symmetry
+    ActionToolKind.MeshFilter -> Icons.Filter
+    ActionToolKind.ClothFilter -> Icons.Filter
 }
 
 private val MIRROR_AXES = listOf("X", "Y", "Z")
 private const val MIN_VOXEL_SIZE = 0.005f
 private const val MAX_VOXEL_SIZE = 0.50f
 private const val MAX_SMOOTH_ITERS = 20
+private const val MAX_FILTER_ITERS = 12
+private const val MAX_CLOTH_SUBSTEPS = 16
 private const val MIN_DECIMATE_RATIO = 0.05f
 private const val MAX_DECIMATE_RATIO = 0.95f
 private const val MIN_MERGE_DIST = 0.0001f

@@ -258,7 +258,11 @@ class VulkanViewportRenderer(private val scene: DittoScene) : AutoCloseable {
         if (!drawWire && !req.inSubEdit) return EMPTY_FLOATS
         val key = overlayKey(req.meshes, (if (drawWire) 1L else 0L) * 4L + (if (onSolid) 2L else 0L) + if (req.inSubEdit) 1L else 0L)
         if (key == cachedDepthLinesKey) return cachedDepthLines
-        val wire = if (drawWire) GpuOverlayBatch.buildWireframeLines(req.meshes, onSolidMesh = onSolid) else EMPTY_FLOATS
+        val wire = if (drawWire) {
+            GpuOverlayBatch.buildWireframeLines(req.meshes, onSolidMesh = onSolid, showSelectedEdges = req.inSubEdit)
+        } else {
+            EMPTY_FLOATS
+        }
         val seams = if (req.inSubEdit) GpuOverlayBatch.buildUvSeamEdges(req.meshes) else EMPTY_FLOATS
         val selEdges = if (req.inSubEdit) GpuOverlayBatch.buildSelectedEdges(req.meshes) else EMPTY_FLOATS
         cachedDepthLines = concatFloats(concatFloats(wire, seams), selEdges)

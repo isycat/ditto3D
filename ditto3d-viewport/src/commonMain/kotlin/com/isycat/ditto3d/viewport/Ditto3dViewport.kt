@@ -78,6 +78,8 @@ private class StepEnv(
  * - SpaceMouse 6-DOF flight via [LocalMotion]
  * - Subtle hover stats readout at bottom-left, borderless top-center HeadsUp, ViewCube, ViewMenu, and right-click menu
  */
+data class CursorMenuOverlay(val items: List<MenuItem>, val onDismiss: () -> Unit)
+
 @Composable
 fun Ditto3dViewport(
     frameBitmap: ImageBitmap?,
@@ -99,11 +101,13 @@ fun Ditto3dViewport(
     gizmoRotatePreview: GizmoRotatePreview? = null,
     viewMenu: ViewMenuActions? = null,
     contextMenuItems: (() -> List<MenuItem>)? = null,
+    cursorMenu: CursorMenuOverlay? = null,
     hudInsets: ViewportHudInsets = ViewportHudInsets(),
 ) {
     val colors = LocalColors.current
     val density = LocalDensity.current
     var contextMenuPos by remember { mutableStateOf<Offset?>(null) }
+    var lastPointerPos by remember { mutableStateOf<Offset?>(null) }
     var marquee by remember { mutableStateOf<MarqueeBox?>(null) }
     var circleOverlay by remember { mutableStateOf<CircleOverlay?>(null) }
     var lassoRevision by remember { mutableIntStateOf(0) }
@@ -148,7 +152,10 @@ fun Ditto3dViewport(
             )
         }
         val stepHandler = remember(env, overlays) {
-            { step: PointerFrameStep -> handleViewportStep(step, env, overlays) }
+            { step: PointerFrameStep ->
+                lastPointerPos = Offset(step.x, step.y)
+                handleViewportStep(step, env, overlays)
+            }
         }
 
         val hideOsPointer = leftDragMode == LeftDragMode.SculptOrOrbit
@@ -159,17 +166,23 @@ fun Ditto3dViewport(
                 .viewportPointerSteps(
                     onStep = stepHandler,
                     onPrimaryClick = { px, py, shift, ctrl ->
+                        lastPointerPos = Offset(px, py)
                         contextMenuPos = null
+                        cursorMenu?.onDismiss?.invoke()
                         interactions.onPrimaryPick(px * invW, py * invH, shift, ctrl)
                     },
                     onSecondaryClick = { px, py ->
+                        lastPointerPos = Offset(px, py)
+                        cursorMenu?.onDismiss?.invoke()
                         interactions.onSecondaryClick(px, py)
                         if (contextMenuItems != null) {
                             contextMenuPos = Offset(px, py)
                         }
                     },
                     onPrimaryPress = { info ->
+                        lastPointerPos = Offset(info.x, info.y)
                         contextMenuPos = null
+                        cursorMenu?.onDismiss?.invoke()
                         interactions.onPrimaryPress(info.x * invW, info.y * invH, info.shift, info.ctrl, info.alt)
                     },
                     onPrimaryRelease = { px, py, wasDrag, _ ->
@@ -287,6 +300,12 @@ fun Ditto3dViewport(
             if (menuAt != null && contextMenuItems != null) {
                 Box(Modifier.offset { IntOffset(menuAt.x.roundToInt(), menuAt.y.roundToInt()) }) {
                     ActionBarPopupMenu(onDismiss = { contextMenuPos = null }, items = contextMenuItems(), preferAbove = false)
+                }
+            }
+            if (cursorMenu != null) {
+                val at = lastPointerPos ?: Offset(widthPx * 0.5f, heightPx * 0.5f)
+                Box(Modifier.offset { IntOffset(at.x.roundToInt(), at.y.roundToInt()) }) {
+                    ActionBarPopupMenu(onDismiss = cursorMenu.onDismiss, items = cursorMenu.items, preferAbove = false)
                 }
             }
         }

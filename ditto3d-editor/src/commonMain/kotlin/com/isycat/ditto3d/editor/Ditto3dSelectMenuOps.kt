@@ -89,6 +89,7 @@ internal object Ditto3dSelectMenuOps {
         val hasMesh = selectedMeshIds(doc).isNotEmpty()
         return MenuItem(
             label = Labels.toolSelect(),
+            icon = Ditto3dActionIcons.selectTool,
             enabled = hasAny,
             children = listOf(
                 MenuItem(Labels.inputAll(), shortcut = "Ctrl+A", enabled = hasAny) { doc.actions.selectAllInContext() },

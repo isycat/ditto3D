@@ -1,15 +1,15 @@
 package com.isycat.ditto3d.editor
 
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.SubcomposeLayout
+import androidx.compose.ui.unit.Dp
 import com.isycat.ditto3d.core.MacroMode
 import com.isycat.ditto3d.core.ModelToolMode
 import com.isycat.ditto3d.core.SceneDocumentState
@@ -22,43 +22,62 @@ import com.isycat.ditto3d.viewport.FlatMenuTab
 import com.isycat.ditto3d.viewport.FlatModeTab
 import toolkit.ui.MenuItem
 
-// Two-pill top bar: centered 6-tab mode pill that never shifts + separate mode menus pill.
+private data class TopDomainMenu(val label: String, val icon: ImageVector?, val children: List<MenuItem>)
+
+// Two-pill top bar: centered 6-tab mode pill that never shifts + separate mode menus pill
+// whose labels automatically collapse to icon-only when space beside the mode pill is tight.
 @Composable
 internal fun FloatingTopBarCluster(
     state: SceneDocumentState,
     menus: List<MenuItem>,
     setToolMode: (ModelToolMode) -> Unit,
     setMacroMode: (MacroMode) -> Unit,
-    leftInset: androidx.compose.ui.unit.Dp,
+    leftInset: Dp,
+    rightInset: Dp,
     placement: TopMenuPlacement,
     modifier: Modifier = Modifier,
 ) {
     val visibleMenus = visibleTopBarMenus(state, menus)
-    Layout(
-        modifier = modifier,
-        content = {
-            FloatingModeTabsPill(state, setToolMode, setMacroMode)
-            if (visibleMenus.isNotEmpty()) {
-                FloatingDomainMenusPill(visibleMenus)
-            }
-        },
-    ) { measurables, constraints ->
+    var openMenuLabel by remember { mutableStateOf<String?>(null) }
+    SubcomposeLayout(modifier = modifier) { constraints ->
         val loose = constraints.copy(minWidth = 0, minHeight = 0)
-        val modePlaceable = measurables[0].measure(loose)
-        val menuPlaceable = measurables.getOrNull(1)?.measure(loose)
-        val height = maxOf(modePlaceable.height, menuPlaceable?.height ?: 0)
+        val modePlaceable = subcompose("mode") {
+            FloatingModeTabsPill(state, setToolMode, setMacroMode)
+        }.first().measure(loose)
+
         val modeX = ((constraints.maxWidth - modePlaceable.width) / 2).coerceAtLeast(0)
         val gapPx = FLOATING_PANEL_GAP.roundToPx()
         val leftStartPx = (leftInset + FLOATING_PANEL_GAP).roundToPx()
+        val rightLimitPx = (constraints.maxWidth - rightInset.roundToPx() - gapPx).coerceAtLeast(0)
+
+        val menuPlaceable = if (visibleMenus.isEmpty()) {
+            null
+        } else {
+            val availPx = when (placement) {
+                TopMenuPlacement.NextToModePill -> rightLimitPx - (modeX + modePlaceable.width + gapPx)
+                TopMenuPlacement.TopLeftAfterHierarchy -> modeX - leftStartPx - gapPx
+            }
+            val fullPlaceable = subcompose("menu-full") {
+                FloatingDomainMenusPill(visibleMenus, showLabels = true, openMenuLabel = openMenuLabel) { openMenuLabel = it }
+            }.first().measure(loose)
+            if (fullPlaceable.width <= availPx || visibleMenus.any { it.icon == null }) {
+                fullPlaceable
+            } else {
+                subcompose("menu-compact") {
+                    FloatingDomainMenusPill(visibleMenus, showLabels = false, openMenuLabel = openMenuLabel) { openMenuLabel = it }
+                }.first().measure(loose)
+            }
+        }
+
+        val height = maxOf(modePlaceable.height, menuPlaceable?.height ?: 0)
         layout(constraints.maxWidth, height) {
             modePlaceable.placeRelative(modeX, (height - modePlaceable.height) / 2)
             if (menuPlaceable != null) {
                 val menuX = when (placement) {
                     TopMenuPlacement.NextToModePill -> (modeX + modePlaceable.width + gapPx)
-                        .coerceAtMost((constraints.maxWidth - menuPlaceable.width - gapPx).coerceAtLeast(0))
+                        .coerceAtMost((rightLimitPx - menuPlaceable.width).coerceAtLeast(0))
                     TopMenuPlacement.TopLeftAfterHierarchy ->
-                        leftStartPx
-                            .coerceAtMost((modeX - menuPlaceable.width - gapPx).coerceAtLeast(leftStartPx))
+                        leftStartPx.coerceAtMost((modeX - menuPlaceable.width - gapPx).coerceAtLeast(leftStartPx))
                 }
                 menuPlaceable.placeRelative(menuX, (height - menuPlaceable.height) / 2)
             }
@@ -104,21 +123,27 @@ private fun FloatingModeTabsPill(state: SceneDocumentState, setToolMode: (ModelT
 }
 
 @Composable
-private fun FloatingDomainMenusPill(visibleMenus: List<Pair<String, List<MenuItem>>>) {
-    var openMenuLabel by remember { mutableStateOf<String?>(null) }
+private fun FloatingDomainMenusPill(
+    visibleMenus: List<TopDomainMenu>,
+    showLabels: Boolean,
+    openMenuLabel: String?,
+    onOpenChange: (String?) -> Unit,
+) {
     DittoFloatingTopPill {
-        for ((menuLabel, menuChildren) in visibleMenus) {
-            val isOpen = openMenuLabel == menuLabel
+        for (menu in visibleMenus) {
+            val isOpen = openMenuLabel == menu.label
             Box {
                 FlatMenuTab(
-                    label = menuLabel,
+                    label = menu.label,
+                    icon = menu.icon,
+                    showLabel = showLabels,
                     open = isOpen,
-                    onClick = { openMenuLabel = if (isOpen) null else menuLabel },
+                    onClick = { onOpenChange(if (isOpen) null else menu.label) },
                 )
                 if (isOpen) {
                     ActionBarPopupMenu(
-                        items = menuChildren,
-                        onDismiss = { openMenuLabel = null },
+                        items = menu.children,
+                        onDismiss = { onOpenChange(null) },
                         preferAbove = false,
                     )
                 }
@@ -127,16 +152,14 @@ private fun FloatingDomainMenusPill(visibleMenus: List<Pair<String, List<MenuIte
     }
 }
 
-private fun visibleTopBarMenus(state: SceneDocumentState, menus: List<MenuItem>): List<Pair<String, List<MenuItem>>> {
+private fun visibleTopBarMenus(state: SceneDocumentState, menus: List<MenuItem>): List<TopDomainMenu> {
     val macro = state.macroMode
-    val tool = state.toolMode
-    val inMeshEdit = macro == MacroMode.Model && tool == ModelToolMode.MeshEdit
-    val inSculpt = macro == MacroMode.Model && tool == ModelToolMode.Sculpt
+    val inMeshEdit = macro == MacroMode.Model && state.toolMode == ModelToolMode.MeshEdit
     val allowed = when (macro) {
-        MacroMode.Model -> when {
-            inMeshEdit -> setOf(Ditto3dStrings.actionMenuAdd(), "Select", Ditto3dStrings.actionMenuMesh(), "Boolean")
-            inSculpt -> setOf(Ditto3dStrings.actionMenuMesh(), Ditto3dStrings.brushMask(), Ditto3dStrings.multiresSection())
-            else -> setOf(Ditto3dStrings.actionMenuMesh())
+        MacroMode.Model -> if (inMeshEdit) {
+            setOf(Ditto3dStrings.actionMenuAdd(), "Select", Ditto3dStrings.actionMenuMesh(), "Boolean")
+        } else {
+            emptySet()
         }
         MacroMode.Uv -> setOf("Select", Ditto3dStrings.macroUv())
         MacroMode.Rig -> setOf(Ditto3dStrings.macroRig())
@@ -145,6 +168,6 @@ private fun visibleTopBarMenus(state: SceneDocumentState, menus: List<MenuItem>)
     return menus.mapNotNull { menu ->
         val lbl = menu.label
         val kids = menu.children
-        if (lbl != null && lbl in allowed && !kids.isNullOrEmpty()) lbl to kids else null
+        if (lbl != null && lbl in allowed && !kids.isNullOrEmpty()) TopDomainMenu(lbl, menu.icon, kids) else null
     }
 }

@@ -49,7 +49,7 @@ internal object Ditto3dHierarchyOps {
         for (tid in targets) {
             next = next.withReparented(tid, groupId)
         }
-        next = next.copy(selectedIds = setOf(groupId), activeObjectId = groupId)
+        next = next.withSelection(setOf(groupId), activeId = groupId)
         commitVirtualState(doc, Labels.objectGroupSelected(), prev, next)
     }
 

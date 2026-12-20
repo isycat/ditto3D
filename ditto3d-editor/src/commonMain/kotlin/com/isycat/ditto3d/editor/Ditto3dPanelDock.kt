@@ -58,6 +58,7 @@ internal const val PANEL_KEY_INSPECTOR = "inspector"
 internal const val PANEL_KEY_TOOL = "tool"
 internal const val PANEL_KEY_PAINT_BRUSH = "paint-brush"
 internal const val PANEL_KEY_PAINT_LAYERS = "paint-layers"
+internal const val PANEL_KEY_SKELETON = "skeleton"
 
 private val DEFAULT_LEFT_WIDTH = 224.dp
 private val DEFAULT_RIGHT_WIDTH = 316.dp
@@ -76,6 +77,7 @@ internal data class DockablePanelSpec(val key: String, val title: String, val co
 internal fun createDefaultPanelDock(): PanelDockState = PanelDockState(
     mapOf(
         PANEL_KEY_HIERARCHY to PanelPlacement(FloatingPanelSide.Left, DEFAULT_LEFT_WIDTH, bottom = false),
+        PANEL_KEY_SKELETON to PanelPlacement(FloatingPanelSide.Left, DEFAULT_LEFT_WIDTH, bottom = true),
         PANEL_KEY_INSPECTOR to PanelPlacement(FloatingPanelSide.Right, DEFAULT_RIGHT_WIDTH, bottom = false),
         PANEL_KEY_TOOL to PanelPlacement(FloatingPanelSide.Right, DEFAULT_RIGHT_WIDTH, bottom = true),
         PANEL_KEY_PAINT_BRUSH to PanelPlacement(FloatingPanelSide.Right, DEFAULT_RIGHT_WIDTH, bottom = false),

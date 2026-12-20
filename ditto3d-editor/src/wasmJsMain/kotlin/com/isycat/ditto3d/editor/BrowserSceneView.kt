@@ -5,10 +5,6 @@ package com.isycat.ditto3d.editor
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
-import com.isycat.ditto3d.core.EditContext
-import com.isycat.ditto3d.core.MacroMode
-import com.isycat.ditto3d.core.ModelToolMode
-import com.isycat.ditto3d.core.SceneDocumentState
 import com.isycat.ditto3d.core.SceneObjectInfo
 import com.isycat.ditto3d.core.SelectionInfo
 import com.isycat.ditto3d.core.Vec3
@@ -44,14 +40,11 @@ internal class BrowserSceneView(private val doc: SceneEditorDocument, private va
         }
     }
 
-    private fun SceneDocumentState.showSelection() = macroMode == MacroMode.Uv ||
-        (toolMode == ModelToolMode.MeshEdit && editContext in SUB_EDIT)
-
     fun refreshFrame() {
         val surface = presentation as? WebViewport ?: return
         val state = doc.state
         val prefs = state.viewportPrefs
-        val vertices = state.showSelection()
+        val vertices = state.isInMeshSubEdit
         surface.showScene(
             prefs.shadingFor(state.macroMode, state.toolMode),
             doc.channelSolo,
@@ -76,7 +69,7 @@ internal class BrowserSceneView(private val doc: SceneEditorDocument, private va
         val revision = requested
         if (closed || id !in uploaded) return
         val state = doc.state
-        val overlay = state.showSelection()
+        val overlay = state.isInMeshSubEdit
         val version = surface.meshVersion(id)
         val snapshot = if (overlay) actor.editSnapshot(id, state.editContext, version) else actor.surfaceSnapshot(id, version)
         if (!closed && revision == requested) {
@@ -118,7 +111,7 @@ internal class BrowserSceneView(private val doc: SceneEditorDocument, private va
             materials.remove(id)
         }
         val selected = state.selectedIds.ifEmpty { setOfNotNull(state.activeObjectId) }
-        val overlay = state.showSelection()
+        val overlay = state.isInMeshSubEdit
         val selections = mutableListOf<SelectionInfo>()
         for (id in state.order) {
             val obj = objects[id]?.takeIf { it.isMesh } ?: continue
@@ -165,9 +158,5 @@ internal class BrowserSceneView(private val doc: SceneEditorDocument, private va
         closed = true
         (presentation as? WebViewport)?.dispose()
         presentation = null
-    }
-
-    private companion object {
-        val SUB_EDIT = setOf(EditContext.Vertex, EditContext.Edge, EditContext.Face)
     }
 }

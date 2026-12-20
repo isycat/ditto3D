@@ -82,7 +82,14 @@ fun FlatModeTab(label: String, selected: Boolean, onClick: () -> Unit, modifier:
  * visually harmonized with [FlatModeTab] and opening a themed [ActionBarPopupMenu] directly underneath.
  */
 @Composable
-fun FlatMenuTab(label: String, open: Boolean, onClick: () -> Unit, modifier: Modifier = Modifier) {
+fun FlatMenuTab(
+    label: String,
+    open: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    icon: ImageVector? = null,
+    showLabel: Boolean = true,
+) {
     val colors = LocalColors.current
     val type = LocalType.current
     val hover = rememberHover()
@@ -97,20 +104,27 @@ fun FlatMenuTab(label: String, open: Boolean, onClick: () -> Unit, modifier: Mod
         hover.hovered -> colors.text
         else -> colors.textSecondary
     }
-    Row(
-        modifier = modifier
-            .height(26.dp)
-            .clip(shape)
-            .background(bg)
-            .hoverable(hover.source)
-            .clickable(hover.source, indication = null, onClick = onClick)
-            .pointerHoverIcon(PointerIcon.Hand)
-            .padding(horizontal = 8.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(3.dp),
-    ) {
-        Label(label, style = type.small, color = fg)
-        Icon(toolkit.ui.Icons.ChevronDown, size = 10.dp, tint = fg)
+    DittoHoverTooltip(tooltip = if (showLabel) null else label) {
+        Row(
+            modifier = modifier
+                .height(26.dp)
+                .clip(shape)
+                .background(bg)
+                .hoverable(hover.source)
+                .clickable(hover.source, indication = null, onClick = onClick)
+                .pointerHoverIcon(PointerIcon.Hand)
+                .padding(horizontal = if (showLabel) 8.dp else 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(if (showLabel) 4.dp else 2.dp),
+        ) {
+            if (icon != null) {
+                Icon(icon, size = 14.dp, tint = fg)
+            }
+            if (showLabel || icon == null) {
+                Label(label, style = type.small, color = fg)
+            }
+            Icon(toolkit.ui.Icons.ChevronDown, size = 10.dp, tint = fg)
+        }
     }
 }
 

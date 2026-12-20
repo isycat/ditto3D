@@ -7,7 +7,6 @@ import cnames.structs.DmScene
 import cnames.structs.DmSkeleton
 import com.isycat.ditto3d.core.EditContext
 import com.isycat.ditto3d.core.MacroMode
-import com.isycat.ditto3d.core.ModelToolMode
 import com.isycat.ditto3d.core.NativeSceneActor
 import com.isycat.ditto3d.core.SceneDocumentState
 import com.isycat.ditto3d.core.SceneFileReader
@@ -15,6 +14,7 @@ import com.isycat.ditto3d.core.ScenePrimitives
 import com.isycat.ditto3d.core.ShadingMode
 import com.isycat.ditto3d.core.Vec3
 import com.isycat.ditto3d.core.isEffectivelyVisible
+import com.isycat.ditto3d.core.isSubElement
 import com.isycat.ditto3d.kernel.MeshExporter
 import com.isycat.ditto3d.kernel.SceneRaycaster
 import com.isycat.ditto3d.kernel.WeightPaintDabArgs
@@ -118,7 +118,7 @@ internal actual class SceneRuntime actual constructor(private val doc: Ditto3dDo
         snap: SceneDocumentState,
         texturesOverride: Map<Long, List<PbrTextureSet>>? = null,
     ) {
-        val req = buildRenderRequest(snap, isSubEdit(snap), texturesOverride)
+        val req = buildRenderRequest(snap, snap.isInMeshSubEdit, texturesOverride)
         viewport.render(sc, req, asyncReadback = true)
     }
 
@@ -134,7 +134,7 @@ internal actual class SceneRuntime actual constructor(private val doc: Ditto3dDo
         idleFlushJob?.cancel()
         val ticket = actor.nextRevision()
         val snap = doc.state
-        val inSubEdit = isSubEdit(snap)
+        val inSubEdit = snap.isInMeshSubEdit
         val req = buildRenderRequest(snap, inSubEdit)
         doc.context.scope.launch {
             val subInfo = actor.runLatest(ticket) { sc ->
@@ -161,7 +161,7 @@ internal actual class SceneRuntime actual constructor(private val doc: Ditto3dDo
         texturesOverride: Map<Long, List<PbrTextureSet>>? = null,
     ): NativeViewportRenderRequest {
         val inUvMode = snap.macroMode == MacroMode.Uv
-        val uvEditCtx = snap.editContext.takeIf { it in SUB_EDIT_CONTEXTS } ?: EditContext.Face
+        val uvEditCtx = snap.editContext.takeIf { it.isSubElement } ?: EditContext.Face
         val effectiveEditCtx = if (inUvMode) uvEditCtx else snap.editContext
         val selected = snap.selectedIds.ifEmpty { setOfNotNull(snap.activeObjectId) }
         val texMap = texturesOverride ?: doc.texturesByMesh
@@ -320,7 +320,6 @@ internal actual class SceneRuntime actual constructor(private val doc: Ditto3dDo
     }
 
     private companion object {
-        val SUB_EDIT_CONTEXTS = setOf(EditContext.Vertex, EditContext.Edge, EditContext.Face)
         const val UV_FLOATS_PER_EDGE = 4
         const val UV_PREVIEW_PX = 512
         const val VEC3_STRIDE = 3
@@ -328,9 +327,6 @@ internal actual class SceneRuntime actual constructor(private val doc: Ditto3dDo
         const val IDLE_FLUSH_DELAY_MS = 18L
         const val HEAT_DIFFUSION_STEPS = 8u
         const val HALF = 0.5f
-
-        fun isSubEdit(snap: SceneDocumentState): Boolean = snap.macroMode == MacroMode.Uv ||
-            (snap.toolMode == ModelToolMode.MeshEdit && snap.editContext in SUB_EDIT_CONTEXTS)
     }
 }
 

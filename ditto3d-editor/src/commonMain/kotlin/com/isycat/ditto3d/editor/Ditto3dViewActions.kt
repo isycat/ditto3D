@@ -11,6 +11,7 @@ import com.isycat.ditto3d.core.OrbitStyle
 import com.isycat.ditto3d.core.ProjectionMode
 import com.isycat.ditto3d.core.ShadingMode
 import com.isycat.ditto3d.core.ViewPreset
+import com.isycat.ditto3d.core.isSubElement
 import com.isycat.ditto3d.core.lockedAbout
 import com.isycat.ditto3d.core.orbitAbout
 import com.isycat.ditto3d.core.zoomToward
@@ -32,11 +33,14 @@ class Ditto3dViewActions internal constructor(internal val doc: SceneEditorDocum
     }
 
     fun setEditContext(ctx: EditContext) {
+        if (ctx.isSubElement && !doc.state.canSubEdit) return
         val prevCtx = doc.state.editContext
         doc.clearSubPickAnchor()
-        doc.state = doc.state.copy(editContext = ctx)
+        doc.state = doc.state.withEditContext(ctx)
         doc.navigation.recordCurrent()
-        val ids = doc.state.selectedIds.ifEmpty { listOfNotNull(doc.state.activeObjectId) }
+        val ids = doc.state.selectedIds
+            .ifEmpty { listOfNotNull(doc.state.activeObjectId) }
+            .filter { doc.state.objectById(it)?.isMesh == true }
         if (ids.isNotEmpty()) {
             val prevDomain = domainOrNull(prevCtx)
             val nextDomain = domainOrNull(ctx)

@@ -11,39 +11,42 @@ import com.isycat.ditto3d.i18n.Ditto3dStrings as Labels
  * Mode-specific submenus for Sculpt, UV, and Rig/Weights modes.
  */
 internal object Ditto3dModeMenus {
-    private fun canEditMesh(doc: Ditto3dDocument): Boolean = doc.state.activeObject()?.let { !it.locked } == true
+    private fun canEditMesh(doc: Ditto3dDocument): Boolean = doc.state.activeObject()?.let { it.isMesh && !it.locked } == true
 
-    /** Sculpt-mode-only vertex mask menu (shown in top bar and Sculpt right-click menu, never leaked into Edit mode). */
-    fun sculptMaskMenu(doc: Ditto3dDocument): MenuItem {
+    /** Sculpt-mode vertex mask items shared by the Mask tool Hold Menu and Sculpt right-click menu. */
+    fun sculptMaskMenuItems(doc: Ditto3dDocument): List<MenuItem> {
         val en = canEditMesh(doc)
         val maskOn = doc.state.brushPrefs.maskEnabled
-        return MenuItem(
-            label = Labels.brushMask(),
-            enabled = en,
-            children = listOf(
-                MenuItem(
-                    label = Labels.sculptMaskEnabled(),
-                    shortcut = "Ctrl+Alt+M",
-                    checked = maskOn,
-                    enabled = en,
-                ) { doc.actions.setSculptMaskEnabled(!maskOn) },
-                MenuItem.SEPARATOR,
-                MenuItem(Labels.paintMaskClear(), shortcut = "Alt+M", enabled = en) { doc.actions.sculptMaskOp("clear") },
-                MenuItem(Labels.paintMaskInvert(), shortcut = "Ctrl+I", enabled = en) { doc.actions.sculptMaskOp("invert") },
-                MenuItem(Labels.brushMaskSmooth(), enabled = en) { doc.actions.sculptMaskOp("smooth") },
-                MenuItem(Labels.meshSharpenMask(), enabled = en) { Ditto3dMeshDispatcher.runSculptMenuAction(doc, "mask-sharpen") },
-                MenuItem(Labels.sculptMaskGrow(), enabled = en) { doc.actions.sculptMaskOp("grow") },
-                MenuItem(Labels.sculptMaskShrink(), enabled = en) { doc.actions.sculptMaskOp("shrink") },
-                MenuItem.SEPARATOR,
-                MenuItem(Labels.meshMaskByCavity(), enabled = en) { doc.actions.sculptMaskOp("cavity") },
-                MenuItem(Labels.meshMaskByTopNormal(), enabled = en) { Ditto3dMeshDispatcher.runSculptMenuAction(doc, "mask-normal") },
-                MenuItem(Labels.meshSliceMask(), enabled = en) { Ditto3dMeshDispatcher.runSculptMenuAction(doc, "mask-slice") },
-                MenuItem(Labels.sculptMaskExtract(), enabled = en) { Ditto3dRound2Actions.extractMaskToMesh(doc) },
-            ),
+        return listOf(
+            MenuItem(
+                label = Labels.sculptMaskEnabled(),
+                shortcut = "Ctrl+Alt+M",
+                checked = maskOn,
+                enabled = en,
+            ) { doc.actions.setSculptMaskEnabled(!maskOn) },
+            MenuItem.SEPARATOR,
+            MenuItem(Labels.paintMaskClear(), shortcut = "Alt+M", enabled = en) { doc.actions.sculptMaskOp("clear") },
+            MenuItem(Labels.paintMaskInvert(), shortcut = "Ctrl+I", enabled = en) { doc.actions.sculptMaskOp("invert") },
+            MenuItem(Labels.brushMaskSmooth(), enabled = en) { doc.actions.sculptMaskOp("smooth") },
+            MenuItem(Labels.meshSharpenMask(), enabled = en) { Ditto3dMeshDispatcher.runSculptMenuAction(doc, "mask-sharpen") },
+            MenuItem(Labels.sculptMaskGrow(), enabled = en) { doc.actions.sculptMaskOp("grow") },
+            MenuItem(Labels.sculptMaskShrink(), enabled = en) { doc.actions.sculptMaskOp("shrink") },
+            MenuItem.SEPARATOR,
+            MenuItem(Labels.meshMaskByCavity(), enabled = en) { doc.actions.sculptMaskOp("cavity") },
+            MenuItem(Labels.meshMaskByTopNormal(), enabled = en) { Ditto3dMeshDispatcher.runSculptMenuAction(doc, "mask-normal") },
+            MenuItem(Labels.meshSliceMask(), enabled = en) { Ditto3dMeshDispatcher.runSculptMenuAction(doc, "mask-slice") },
+            MenuItem(Labels.sculptMaskExtract(), enabled = en) { Ditto3dRound2Actions.extractMaskToMesh(doc) },
         )
     }
 
-    /** Sculpt-mode Multiresolution actions shared by Action Bar, Top Bar, and Sculpt right-click menu. */
+    /** Sculpt-mode-only vertex mask submenu (used in Sculpt right-click menu). */
+    fun sculptMaskMenu(doc: Ditto3dDocument): MenuItem = MenuItem(
+        label = Labels.brushMask(),
+        enabled = canEditMesh(doc),
+        children = sculptMaskMenuItems(doc),
+    )
+
+    /** Sculpt-mode Multiresolution items. */
     fun sculptMultiresMenuItems(doc: Ditto3dDocument): List<MenuItem> {
         val activeMesh = doc.state.activeObject()?.takeIf { it.isMesh && !it.locked }
         val meshId = activeMesh?.id
@@ -61,52 +64,67 @@ internal object Ditto3dModeMenus {
                 },
             )
             if (meshId != null && info.maxLevel > 0) {
-                add(MenuItem.SEPARATOR)
                 add(
-                    MenuItem(label = Labels.multiresLevelUp(), enabled = info.activeLevel < info.maxLevel) {
-                        doc.switchMultiresLevel(meshId, info.activeLevel + 1)
-                    },
-                )
-                add(
-                    MenuItem(label = Labels.multiresLevelDown(), enabled = info.activeLevel > 0) {
-                        doc.switchMultiresLevel(meshId, info.activeLevel - 1)
-                    },
-                )
-                add(MenuItem.SEPARATOR)
-                for (lvl in 0..info.maxLevel) {
-                    val lvlLabel = if (lvl == 0) Labels.multiresLevelBase() else Labels.multiresLevelItem(level = lvl)
-                    add(
-                        MenuItem(label = lvlLabel, checked = info.activeLevel == lvl, enabled = true) {
-                            doc.switchMultiresLevel(meshId, lvl)
+                    MenuItem(
+                        label = "${Labels.multiresSection()} (${info.activeLevel}/${info.maxLevel})",
+                        enabled = true,
+                        children = buildList {
+                            for (lvl in 0..info.maxLevel) {
+                                val lvlLabel = if (lvl == 0) Labels.multiresLevelBase() else Labels.multiresLevelItem(level = lvl)
+                                add(
+                                    MenuItem(label = lvlLabel, checked = info.activeLevel == lvl, enabled = true) {
+                                        doc.switchMultiresLevel(meshId, lvl)
+                                    },
+                                )
+                            }
+                            add(MenuItem.SEPARATOR)
+                            add(
+                                MenuItem(label = Labels.multiresBtnApplyBase(), enabled = true) {
+                                    doc.applyMultiresBase(meshId)
+                                },
+                            )
                         },
-                    )
-                }
-                add(MenuItem.SEPARATOR)
-                add(
-                    MenuItem(label = Labels.multiresBtnConformBase(), enabled = true) {
-                        doc.conformMultiresBase(meshId)
-                    },
-                )
-                add(
-                    MenuItem(label = Labels.multiresBtnApplyBase(), enabled = true) {
-                        doc.applyMultiresBase(meshId)
-                    },
+                    ),
                 )
             }
         }
     }
 
-    fun sculptMultiresMenu(doc: Ditto3dDocument): MenuItem = MenuItem(
-        label = Labels.multiresSection(),
+    /** Sculpt-relevant mesh operations shared with Multiresolution (Subdivide / Rebuild) on the Sculpt Action Bar. */
+    fun sculptMeshMenuItems(doc: Ditto3dDocument): List<MenuItem> {
+        val en = canEditMesh(doc)
+        return sculptMultiresMenuItems(doc) + listOf(
+            MenuItem.SEPARATOR,
+            MenuItem(Labels.meshVoxelRemeshTool(), enabled = en) { doc.openActionTool(ActionToolKind.VoxelRemesh) },
+            MenuItem(Labels.meshDecimateTool(), enabled = en) { doc.openActionTool(ActionToolKind.Decimate) },
+            MenuItem(Labels.meshDetailFloodFill(), enabled = en) { doc.actions.dyntopoFloodFill() },
+            MenuItem.SEPARATOR,
+            MenuItem(Labels.meshSymmetrizeX(), enabled = en) { Ditto3dMeshDispatcher.runTopologyAction(doc, "symmetrize") },
+            Ditto3dMeshMenus.shadingSubmenu(doc),
+            MenuItem(Labels.meshRecalculateOutside(), shortcut = "Shift+N", enabled = en) {
+                Ditto3dMeshDispatcher.runNormalAction(doc, "outside")
+            },
+            MenuItem(Labels.meshApplyTransform(), enabled = en) { Ditto3dMeshDispatcher.runTopologyAction(doc, "apply-trs") },
+        )
+    }
+
+    fun sculptMeshMenu(doc: Ditto3dDocument): MenuItem = MenuItem(
+        label = Labels.actionMenuMesh(),
         icon = Icons.Layers,
         enabled = canEditMesh(doc),
-        children = sculptMultiresMenuItems(doc),
+        children = sculptMeshMenuItems(doc),
     )
 
-    fun sculptMenus(doc: Ditto3dDocument): List<MenuItem> = listOf(
-        sculptMaskMenu(doc),
-        sculptMultiresMenu(doc),
-    )
+    /** Standard action-tool filter menu for the Sculpt Action Bar (Sculpt-only geometry/cloth filters). */
+    fun sculptFilterMenuItems(doc: Ditto3dDocument): List<MenuItem> {
+        val en = canEditMesh(doc)
+        return listOf(
+            MenuItem(Labels.sculptFilterTabMesh(), enabled = en) { doc.openActionTool(ActionToolKind.MeshFilter) },
+            MenuItem(Labels.sculptFilterTabCloth(), enabled = en) { doc.openActionTool(ActionToolKind.ClothFilter) },
+            MenuItem.SEPARATOR,
+            MenuItem(Labels.brushFairSurface(), enabled = en) { doc.actions.sculptFairSurface() },
+        )
+    }
 
     fun uvMenuItems(doc: Ditto3dDocument): List<MenuItem> {
         val en = canEditMesh(doc)
@@ -168,6 +186,7 @@ internal object Ditto3dModeMenus {
 
     fun uvMenu(doc: Ditto3dDocument): MenuItem = MenuItem(
         label = Labels.macroUv(),
+        icon = Icons.Grid,
         enabled = canEditMesh(doc),
         children = uvMenuItems(doc),
     )
@@ -218,7 +237,7 @@ internal object Ditto3dModeMenus {
                 Ditto3dMeshMenus.meshExtraSubmenu(doc),
                 Ditto3dMeshMenus.selectSubmenu(doc),
             )
-            ModelToolMode.Sculpt -> sculptMenus(doc)
+            ModelToolMode.Sculpt -> emptyList()
             ModelToolMode.Paint -> emptyList()
         }
     }

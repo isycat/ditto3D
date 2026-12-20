@@ -8,10 +8,8 @@ import toolkit.ui.model.Edit
 import com.isycat.ditto3d.i18n.Ditto3dStrings as Labels
 
 internal fun SceneEditorDocument.selectObject(id: Long, additive: Boolean = false) {
-    val prev = state.selectedIds
-    val next = if (additive) prev + id else setOf(id)
+    val next = if (additive) state.selectedIds + id else setOf(id)
     state = state.withSelection(next, activeId = id)
-    clearSubSelectionsForRemoved(prev - next)
     navigation.recordCurrent()
     refreshFaceGroups()
     if (state.toolMode == ModelToolMode.Paint) {
@@ -152,7 +150,7 @@ private suspend fun SceneEditorDocument.duplicateInfo(src: SceneObjectInfo): Sce
 }
 
 internal fun SceneEditorDocument.refreshFaceGroups() {
-    val meshId = state.activeObjectId ?: run {
+    val meshId = state.activeObjectId?.takeIf { state.objectById(it)?.isMesh == true } ?: run {
         faceGroups = emptyList()
         return
     }

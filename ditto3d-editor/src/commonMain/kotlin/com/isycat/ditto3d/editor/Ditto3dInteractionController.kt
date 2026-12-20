@@ -12,6 +12,7 @@ import com.isycat.ditto3d.core.ShadingMode
 import com.isycat.ditto3d.core.SymmetrySettings
 import com.isycat.ditto3d.core.Vec3
 import com.isycat.ditto3d.core.facing
+import com.isycat.ditto3d.core.isSubElement
 import com.isycat.ditto3d.core.projectToPixel
 import com.isycat.ditto3d.i18n.Ditto3dStrings
 import com.isycat.ditto3d.kernel.BoxSelectQuery
@@ -280,17 +281,8 @@ internal class Ditto3dInteractionController(internal val doc: Ditto3dDocument) {
     }
 
     fun onSecondaryClick(pxX: Float, pxY: Float) {
-        if (doc.state.macroMode != MacroMode.Model) return
-        val nx = pxX / doc.viewportWidthPx().coerceAtLeast(1)
-        val ny = pxY / doc.viewportHeightPx().coerceAtLeast(1)
-        val ray = doc.camera.screenRay(nx, ny, doc.viewportAspect())
-        doc.context.scope.launch {
-            val hit = doc.raycaster.raycastScene(ray.query())
-            if (hit == null && doc.state.editContext in setOf(EditContext.Scene, EditContext.Object)) {
-                doc.state = doc.state.withSelection(emptySet())
-                doc.requestRender()
-            }
-        }
+        if (pxX.isNaN() || pxY.isNaN()) return
+        // Secondary click opens the viewport context menu without altering the current selection.
     }
 
     fun onPrimaryClick(normX: Float, normY: Float, shift: Boolean, ctrl: Boolean) {
@@ -326,7 +318,7 @@ internal class Ditto3dInteractionController(internal val doc: Ditto3dDocument) {
     }
 
     private fun handleUvPrimaryClick(normX: Float, normY: Float, shift: Boolean, ctrl: Boolean) {
-        val activeId = doc.state.activeObjectId ?: return
+        val activeId = doc.state.activeObjectId?.takeIf { doc.state.objectById(it)?.isMesh == true } ?: return
         val seamAction = when (doc.state.uvPrefs.activeTool) {
             com.isycat.ditto3d.core.UvToolKind.CutSeam -> true
             com.isycat.ditto3d.core.UvToolKind.WeldSeam -> false
@@ -335,7 +327,7 @@ internal class Ditto3dInteractionController(internal val doc: Ditto3dDocument) {
         val uvCtx = if (seamAction != null) {
             EditContext.Edge
         } else {
-            doc.state.editContext.takeIf(::isSubElementCtx) ?: EditContext.Edge
+            doc.state.editContext.takeIf { it.isSubElement } ?: EditContext.Edge
         }
         pickSubElement(this, SubPickRequest(activeId, uvCtx, normX, normY, shift, ctrl, uvSeamAction = seamAction))
     }
@@ -350,7 +342,7 @@ internal class Ditto3dInteractionController(internal val doc: Ditto3dDocument) {
         }
         val editCtx = doc.state.editContext
         val activeId = doc.state.activeObjectId
-        if (activeId != null && isSubElementCtx(editCtx)) {
+        if (activeId != null && doc.state.objectById(activeId)?.isMesh == true && editCtx.isSubElement) {
             pickSubElement(this, SubPickRequest(activeId, editCtx, normX, normY, shift, ctrl))
         } else {
             doc.pickObjectByRay(normX, normY, shift, ctrl)
@@ -769,8 +761,6 @@ private fun buildPaintRibbonPoints(tool: PaintToolKind, prevDab: Vec3, hitPos: V
 private const val MIN_DYNTOPO_DETAIL = 0.015f
 private const val MAX_DYNTOPO_DETAIL = 0.60f
 
-private fun isSubElementCtx(ctx: EditContext): Boolean = ctx in setOf(EditContext.Vertex, EditContext.Edge, EditContext.Face)
-
 private fun domainForEditCtx(ctx: EditContext): SelectionDomain = when (ctx) {
     EditContext.Vertex -> SelectionDomain.Vertex
     EditContext.Edge -> SelectionDomain.Edge
@@ -956,6 +946,10 @@ internal fun Ditto3dInteractionController.circleSelect(spec: CircleSelectSpec) =
 internal fun Ditto3dInteractionController.lassoSelect(polyNormXY: FloatArray, shift: Boolean, ctrl: Boolean) =
     performLassoSelect(doc, polyNormXY, shift, ctrl)
 
+private fun selectedMeshIds(doc: Ditto3dDocument): List<Long> = doc.state.selectedIds
+    .ifEmpty { listOfNotNull(doc.state.activeObjectId) }
+    .filter { doc.state.objectById(it)?.isMesh == true }
+
 private fun performBoxSelect(doc: Ditto3dDocument, rect: BoxSelectRect) {
     if (doc.state.macroMode != MacroMode.Model && doc.state.macroMode != MacroMode.Uv) return
     val minNx = min(rect.startX, rect.endX)
@@ -964,12 +958,12 @@ private fun performBoxSelect(doc: Ditto3dDocument, rect: BoxSelectRect) {
     val maxNy = max(rect.startY, rect.endY)
     val op = selectionOpOf(rect.shift, rect.ctrl)
     val editCtx = if (doc.state.macroMode == MacroMode.Uv) {
-        doc.state.editContext.takeIf(::isSubElementCtx) ?: EditContext.Edge
+        doc.state.editContext.takeIf { it.isSubElement } ?: EditContext.Edge
     } else {
         doc.state.editContext
     }
-    val selectedMeshes = doc.state.selectedIds.ifEmpty { listOfNotNull(doc.state.activeObjectId) }
-    if (selectedMeshes.isNotEmpty() && isSubElementCtx(editCtx)) {
+    val selectedMeshes = selectedMeshIds(doc)
+    if (selectedMeshes.isNotEmpty() && editCtx.isSubElement) {
         val domain = domainForEditCtx(editCtx)
         val vp = doc.camera.viewProjectionMatrix(doc.viewportAspect())
         val xray = doc.state.viewportPrefs.xraySelection ||
@@ -994,11 +988,11 @@ private fun performCircleSelect(doc: Ditto3dDocument, spec: CircleSelectSpec) {
     if (doc.state.macroMode != MacroMode.Model) return
     val op = if (spec.ctrl) SelectionOp.Subtract else SelectionOp.Add
     val editCtx = doc.state.editContext
-    val selectedMeshes = doc.state.selectedIds.ifEmpty { listOfNotNull(doc.state.activeObjectId) }
+    val selectedMeshes = selectedMeshIds(doc)
     val aspect = doc.viewportAspect()
     val cx = spec.normX * 2f - 1f
     val cy = 1f - spec.normY * 2f
-    if (selectedMeshes.isNotEmpty() && isSubElementCtx(editCtx)) {
+    if (selectedMeshes.isNotEmpty() && editCtx.isSubElement) {
         val domain = domainForEditCtx(editCtx)
         val vp = doc.camera.viewProjectionMatrix(aspect)
         val xray = doc.state.viewportPrefs.xraySelection ||
@@ -1034,8 +1028,8 @@ private fun performLassoSelect(doc: Ditto3dDocument, polyNormXY: FloatArray, shi
         i += 2
     }
     val editCtx = doc.state.editContext
-    val selectedMeshes = doc.state.selectedIds.ifEmpty { listOfNotNull(doc.state.activeObjectId) }
-    if (selectedMeshes.isNotEmpty() && isSubElementCtx(editCtx)) {
+    val selectedMeshes = selectedMeshIds(doc)
+    if (selectedMeshes.isNotEmpty() && editCtx.isSubElement) {
         val domain = domainForEditCtx(editCtx)
         val vp = doc.camera.viewProjectionMatrix(doc.viewportAspect())
         val xray = doc.state.viewportPrefs.xraySelection ||
@@ -1094,7 +1088,6 @@ private fun selectObjectsByScreenPredicate(doc: Ditto3dDocument, op: SelectionOp
         SelectionOp.Subtract -> prev - hitIds
     }
     doc.state = doc.state.withSelection(next)
-    doc.clearSubSelectionsForRemoved(prev - next)
     doc.navigation.recordCurrent()
     doc.requestRender()
 }

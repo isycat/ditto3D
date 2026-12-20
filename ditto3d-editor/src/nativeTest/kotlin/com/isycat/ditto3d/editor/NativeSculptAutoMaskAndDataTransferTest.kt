@@ -25,7 +25,7 @@ class NativeSculptAutoMaskAndDataTransferTest {
             assertTrue(
                 actor.filters.applyColorFilter(
                     source,
-                    SculptColorFilterKind.Fill.code,
+                    0,
                     ColorFilterParam(0.25f, 0.75f, 0.5f, 1f),
                     1f,
                 ) > 0,

@@ -17,8 +17,13 @@ internal object Ditto3dRound3Actions {
     }
 
     fun booleanWithOther(doc: Ditto3dDocument, op: Int) {
-        val idA = doc.state.activeObjectId ?: return
-        val idB = doc.state.order.firstOrNull { it != idA } ?: return
+        val state = doc.state
+        val idA = state.activeObjectId?.takeIf { state.objectById(it)?.isMesh == true } ?: return
+        val idB = state.selectedIds.firstOrNull { it != idA && state.objectById(it)?.isMesh == true }
+            ?: state.order.firstOrNull { id ->
+                id != idA && state.objectById(id)?.let { it.isMesh && it.visible } == true
+            }
+            ?: return
         val label = when (op) {
             0 -> Ditto3dStrings.editBooleanUnion()
             2 -> Ditto3dStrings.editBooleanIntersect()

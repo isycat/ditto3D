@@ -82,6 +82,8 @@ enum class EditContext {
     Pose,
 }
 
+val EditContext.isSubElement: Boolean get() = this == EditContext.Vertex || this == EditContext.Edge || this == EditContext.Face
+
 enum class GizmoMode {
     Select,
     Move,

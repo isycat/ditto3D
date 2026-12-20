@@ -190,6 +190,14 @@ object Ditto3dKeys {
         defaults = listOf(KeyChord(KeyCodes.DIGIT_2, control = true, shift = true)),
     )
 
+    val openAddMenu: KeyDeclaration = KeyDeclaration(
+        id = "ditto3d.edit.open_add_menu",
+        title = "Add menu",
+        explains = "Open the Add menu at the pointer",
+        context = editContext,
+        defaults = listOf(KeyChord(KeyCodes.A)),
+    )
+
     val sculptToggle: KeyDeclaration = KeyDeclaration(
         id = "ditto3d.sculpt.toggle",
         title = "Sculpt brush",
@@ -204,6 +212,96 @@ object Ditto3dKeys {
         explains = "Activate material and texture painting mode",
         context = paintContext,
         defaults = listOf(KeyChord(KeyCodes.P)),
+    )
+
+    private val SLOT_DIGITS: List<Int> = listOf(
+        KeyCodes.DIGIT_1,
+        KeyCodes.DIGIT_2,
+        KeyCodes.DIGIT_3,
+        KeyCodes.DIGIT_4,
+        KeyCodes.DIGIT_5,
+        KeyCodes.DIGIT_6,
+        KeyCodes.DIGIT_7,
+        KeyCodes.DIGIT_8,
+        KeyCodes.DIGIT_9,
+        KeyCodes.DIGIT_0,
+    )
+
+    val sculptBrushSlots: List<KeyDeclaration> = SLOT_DIGITS.mapIndexed { idx, code ->
+        val slot = idx + 1
+        KeyDeclaration(
+            id = "ditto3d.sculpt.brush_slot_$slot",
+            title = "Brush slot $slot",
+            explains = "Select sculpt brush in action bar slot $slot",
+            context = sculptContext,
+            defaults = listOf(KeyChord(code)),
+        )
+    }
+
+    val paintToolBrush: KeyDeclaration = KeyDeclaration(
+        id = "ditto3d.paint.tool_brush",
+        title = "Paint Brush",
+        explains = "Select the Paint Brush tool",
+        context = paintContext,
+        defaults = listOf(KeyChord(KeyCodes.DIGIT_1)),
+    )
+
+    val paintToolEraser: KeyDeclaration = KeyDeclaration(
+        id = "ditto3d.paint.tool_eraser",
+        title = "Eraser",
+        explains = "Select the Eraser tool",
+        context = paintContext,
+        defaults = listOf(KeyChord(KeyCodes.DIGIT_2)),
+    )
+
+    val paintToolSmudge: KeyDeclaration = KeyDeclaration(
+        id = "ditto3d.paint.tool_smudge",
+        title = "Smudge",
+        explains = "Select the Smudge tool",
+        context = paintContext,
+        defaults = listOf(KeyChord(KeyCodes.DIGIT_3)),
+    )
+
+    val paintToolClone: KeyDeclaration = KeyDeclaration(
+        id = "ditto3d.paint.tool_clone",
+        title = "Clone",
+        explains = "Select the Clone stamp tool",
+        context = paintContext,
+        defaults = listOf(KeyChord(KeyCodes.DIGIT_4)),
+    )
+
+    val paintToolStencil: KeyDeclaration = KeyDeclaration(
+        id = "ditto3d.paint.tool_stencil",
+        title = "Stencil",
+        explains = "Select the Stencil tool",
+        context = paintContext,
+        defaults = listOf(KeyChord(KeyCodes.DIGIT_5)),
+    )
+
+    val paintToolPolyFill: KeyDeclaration = KeyDeclaration(
+        id = "ditto3d.paint.tool_poly_fill",
+        title = "Polygon Fill",
+        explains = "Select the Polygon Fill tool",
+        context = paintContext,
+        defaults = listOf(KeyChord(KeyCodes.DIGIT_6)),
+    )
+
+    val paintToolMask: KeyDeclaration = KeyDeclaration(
+        id = "ditto3d.paint.tool_mask",
+        title = "Paint Mask",
+        explains = "Select the Paint Mask tool (press again to toggle reveal/hide)",
+        context = paintContext,
+        defaults = listOf(KeyChord(KeyCodes.DIGIT_7)),
+    )
+
+    val paintToolKeys: List<KeyDeclaration> = listOf(
+        paintToolBrush,
+        paintToolEraser,
+        paintToolSmudge,
+        paintToolClone,
+        paintToolStencil,
+        paintToolPolyFill,
+        paintToolMask,
     )
 
     val selectionBack: KeyDeclaration = KeyDeclaration(
@@ -245,11 +343,12 @@ object Ditto3dKeys {
         domainFace,
         subdivide,
         smoothSubdivide,
+        openAddMenu,
         sculptToggle,
         paintToggle,
         selectionBack,
         selectionForward,
-    )
+    ) + sculptBrushSlots + paintToolKeys
 
     /** Formats the primary chord of [declaration] so tooltips never drift from key declarations. */
     fun formatShortcut(declaration: KeyDeclaration): String? = declaration.defaults.firstOrNull()?.text(mac = false)

@@ -4,10 +4,10 @@ import androidx.compose.ui.graphics.ImageBitmap
 import com.isycat.ditto3d.core.EditContext
 import com.isycat.ditto3d.core.JvmSceneActor
 import com.isycat.ditto3d.core.MacroMode
-import com.isycat.ditto3d.core.ModelToolMode
 import com.isycat.ditto3d.core.SceneFileReader
 import com.isycat.ditto3d.core.ScenePrimitives
 import com.isycat.ditto3d.core.Vec3
+import com.isycat.ditto3d.core.isSubElement
 import com.isycat.ditto3d.kernel.DittoSceneMaterialStack
 import com.isycat.ditto3d.kernel.DittoSceneRig
 import com.isycat.ditto3d.kernel.MeshExporter
@@ -66,10 +66,7 @@ internal actual class SceneRuntime actual constructor(private val doc: Ditto3dDo
         val ticket = actor.nextRevision()
         val snapshotState = state
         val texMap = texturesByMesh
-        val inSubEdit = snapshotState.macroMode == MacroMode.Uv || (
-            snapshotState.toolMode == ModelToolMode.MeshEdit &&
-                snapshotState.editContext in setOf(EditContext.Vertex, EditContext.Edge, EditContext.Face)
-            )
+        val inSubEdit = snapshotState.isInMeshSubEdit
         context.scope.launch {
             val synced = actor.runLatest(ticket) { scene ->
                 syncRenderMeshInputs(scene, snapshotState, texMap, inSubEdit)
@@ -166,11 +163,8 @@ internal var Ditto3dDocument.directMeshInputs: List<RenderMeshInput>
 internal fun Ditto3dDocument.buildViewportRenderRequest(w: Int, h: Int): ViewportRenderRequest {
     val snap = state
     val inUvMode = snap.macroMode == MacroMode.Uv
-    val inSubEdit = inUvMode || (
-        snap.toolMode == ModelToolMode.MeshEdit &&
-            snap.editContext in setOf(EditContext.Vertex, EditContext.Edge, EditContext.Face)
-        )
-    val uvEditCtx = snap.editContext.takeIf { it in setOf(EditContext.Vertex, EditContext.Edge, EditContext.Face) } ?: EditContext.Face
+    val inSubEdit = snap.isInMeshSubEdit
+    val uvEditCtx = snap.editContext.takeIf { it.isSubElement } ?: EditContext.Face
     val effectiveEditCtx = if (inUvMode) uvEditCtx else snap.editContext
     val showMaterialBumps = true
     val customSolo = customChannelSolo

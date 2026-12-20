@@ -211,4 +211,18 @@ object Ditto3dActionIcons {
         "M12.0,12.0 m-1.3,0 a1.3,1.3 0 1,0 2.6,0 a1.3,1.3 0 1,0 -2.6,0",
         "M18.0,12.0 m-1.3,0 a1.3,1.3 0 1,0 2.6,0 a1.3,1.3 0 1,0 -2.6,0",
     )
+
+    // Overlapping two-circle Venn diagram for Boolean operations.
+    val booleanVenn: ImageVector = Icons.line(
+        "M9.2,12.0 m-5.4,0 a5.4,5.4 0 1,0 10.8,0 a5.4,5.4 0 1,0 -10.8,0",
+        "M14.8,12.0 m-5.4,0 a5.4,5.4 0 1,0 10.8,0 a5.4,5.4 0 1,0 -10.8,0",
+    )
+
+    // Isometric 3D cube wireframe for Mesh operations.
+    val meshCube: ImageVector = Icons.line(
+        "M12.0,3.8 L19.2,7.9 L19.2,16.1 L12.0,20.2 L4.8,16.1 L4.8,7.9 Z",
+        "M12.0,12.0 L12.0,20.2",
+        "M12.0,12.0 L4.8,7.9",
+        "M12.0,12.0 L19.2,7.9",
+    )
 }

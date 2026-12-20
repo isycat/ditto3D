@@ -80,16 +80,33 @@ internal object GpuOverlayBatch {
         accentRgba(WIRE_VOID_ALPHA) to wireDefaultRgba()
     }
 
-    fun buildWireframe(meshes: List<RenderMeshInput>, onSolidMesh: Boolean = true): FloatArray {
+    private class WirePalette(val sel: Rgba, val idle: Rgba, val picked: Rgba, val seam: Rgba, val uvCut: Rgba)
+
+    private fun buildWirePalette(onSolidMesh: Boolean): WirePalette {
+        val (selWire, idleWire) = wireEdgeColors(onSolidMesh)
+        return WirePalette(
+            sel = selWire,
+            idle = idleWire,
+            picked = selectionMagentaRgba(1f),
+            seam = Rgba(SEAM_RED_R, SEAM_RED_G, SEAM_RED_B, 1f),
+            uvCut = Rgba(UV_CUT_ORANGE_R, UV_CUT_ORANGE_G, UV_CUT_ORANGE_B, 1f),
+        )
+    }
+
+    private fun resolveWireEdgeColor(edgeFlag: Int, highlightSelected: Boolean, baseCol: Rgba, palette: WirePalette): Rgba = when {
+        highlightSelected && (edgeFlag and EditOverlayView.EDGE_SELECTED_BIT) != 0 -> palette.picked
+        (edgeFlag and EditOverlayView.EDGE_SEAM_BIT) != 0 -> palette.seam
+        (edgeFlag and EditOverlayView.EDGE_UV_CUT_BIT) != 0 -> palette.uvCut
+        else -> baseCol
+    }
+
+    fun buildWireframe(meshes: List<RenderMeshInput>, onSolidMesh: Boolean = true, showSelectedEdges: Boolean = false): FloatArray {
         val totalEdges = meshes.sumOf { it.overlayView?.edges?.edgeCount ?: 0 }
         if (totalEdges == 0) return FloatArray(0)
         val out = FloatBatch(totalEdges * WIRE_VERTEX_FLOATS * 2)
         // High-contrast dark charcoal edges over shaded surfaces so lines never fade
         // into mid-grey highlights; bright lavender wires when viewing pure Wireframe over dark void.
-        val (selWire, idleWire) = wireEdgeColors(onSolidMesh)
-        val pickedEdge = selectionMagentaRgba(1f)
-        val seamEdge = Rgba(SEAM_RED_R, SEAM_RED_G, SEAM_RED_B, 1f)
-        val uvCutEdge = Rgba(UV_CUT_ORANGE_R, UV_CUT_ORANGE_G, UV_CUT_ORANGE_B, 1f)
+        val palette = buildWirePalette(onSolidMesh)
         for (mesh in meshes) {
             val ov = mesh.overlayView ?: continue
             val rv = mesh.overlayRenderView ?: continue
@@ -97,19 +114,15 @@ internal object GpuOverlayBatch {
             val vSeg = rv.moonshineVertices
             val pairs = ov.edges.edgePairs
             val flags = ov.edges.edgeFlags
-            val baseCol = if (mesh.selected) selWire else idleWire
+            val baseCol = if (mesh.selected) palette.sel else palette.idle
+            val highlightSelected = showSelectedEdges && mesh.selected
             for (e in 0 until ov.edges.edgeCount) {
                 val base = e.toLong() * EDGE_PAIR_BYTES
                 val a = pairs.get(ValueLayout.JAVA_INT, base)
                 val c = pairs.get(ValueLayout.JAVA_INT, base + INT_BYTES)
                 if (a !in 0 until rv.vertexCount || c !in 0 until rv.vertexCount) continue
                 val edgeFlag = flags.get(ValueLayout.JAVA_BYTE, e.toLong()).toInt()
-                val col = when {
-                    (edgeFlag and EditOverlayView.EDGE_SELECTED_BIT) != 0 -> pickedEdge
-                    (edgeFlag and EditOverlayView.EDGE_SEAM_BIT) != 0 -> seamEdge
-                    (edgeFlag and EditOverlayView.EDGE_UV_CUT_BIT) != 0 -> uvCutEdge
-                    else -> baseCol
-                }
+                val col = resolveWireEdgeColor(edgeFlag, highlightSelected, baseCol, palette)
                 pushWireVertex(out, readPos(vSeg, a, stride), readOctNormal(vSeg, a, stride), col)
                 pushWireVertex(out, readPos(vSeg, c, stride), readOctNormal(vSeg, c, stride), col)
             }
@@ -118,14 +131,11 @@ internal object GpuOverlayBatch {
     }
 
     /** Builds 7-float `[x, y, z, r, g, b, a]` wireframe line vertices for `dittomesh-gpu` depth-tested overlays. */
-    fun buildWireframeLines(meshes: List<RenderMeshInput>, onSolidMesh: Boolean = true): FloatArray {
+    fun buildWireframeLines(meshes: List<RenderMeshInput>, onSolidMesh: Boolean = true, showSelectedEdges: Boolean = false): FloatArray {
         val totalEdges = meshes.sumOf { it.overlayView?.edges?.edgeCount ?: 0 }
         if (totalEdges == 0) return FloatArray(0)
         val out = FloatBatch(totalEdges * LINE_VERTEX_FLOATS * 2)
-        val (selWire, idleWire) = wireEdgeColors(onSolidMesh)
-        val pickedEdge = selectionMagentaRgba(1f)
-        val seamEdge = Rgba(SEAM_RED_R, SEAM_RED_G, SEAM_RED_B, 1f)
-        val uvCutEdge = Rgba(UV_CUT_ORANGE_R, UV_CUT_ORANGE_G, UV_CUT_ORANGE_B, 1f)
+        val palette = buildWirePalette(onSolidMesh)
         for (mesh in meshes) {
             val ov = mesh.overlayView ?: continue
             val rv = mesh.overlayRenderView ?: continue
@@ -133,19 +143,15 @@ internal object GpuOverlayBatch {
             val vSeg = rv.moonshineVertices
             val pairs = ov.edges.edgePairs
             val flags = ov.edges.edgeFlags
-            val baseCol = if (mesh.selected) selWire else idleWire
+            val baseCol = if (mesh.selected) palette.sel else palette.idle
+            val highlightSelected = showSelectedEdges && mesh.selected
             for (e in 0 until ov.edges.edgeCount) {
                 val base = e.toLong() * EDGE_PAIR_BYTES
                 val a = pairs.get(ValueLayout.JAVA_INT, base)
                 val c = pairs.get(ValueLayout.JAVA_INT, base + INT_BYTES)
                 if (a !in 0 until rv.vertexCount || c !in 0 until rv.vertexCount) continue
                 val edgeFlag = flags.get(ValueLayout.JAVA_BYTE, e.toLong()).toInt()
-                val col = when {
-                    (edgeFlag and EditOverlayView.EDGE_SELECTED_BIT) != 0 -> pickedEdge
-                    (edgeFlag and EditOverlayView.EDGE_SEAM_BIT) != 0 -> seamEdge
-                    (edgeFlag and EditOverlayView.EDGE_UV_CUT_BIT) != 0 -> uvCutEdge
-                    else -> baseCol
-                }
+                val col = resolveWireEdgeColor(edgeFlag, highlightSelected, baseCol, palette)
                 pushLine(out, readPos(vSeg, a, stride), readPos(vSeg, c, stride), col)
             }
         }
@@ -184,6 +190,7 @@ internal object GpuOverlayBatch {
         val out = FloatBatch(512)
         val fillCol = selectionMagentaRgba(FACE_SEL_ALPHA)
         for (mesh in meshes) {
+            if (!mesh.selected) continue
             val ov = mesh.overlayView
             val rv = mesh.overlayRenderView
             if (ov != null && rv != null && ov.selection.faceSelectWordCount > 0) {
@@ -251,9 +258,12 @@ internal object GpuOverlayBatch {
         val out = FloatBatch(512)
         val selVertCol = selectionMagentaRgba(1f)
         for (mesh in meshes) {
-            val ov = mesh.overlayView ?: continue
-            val rv = mesh.overlayRenderView ?: continue
-            appendSelectedVertexPoints(out, ov, rv, selVertCol)
+            if (!mesh.selected) continue
+            val ov = mesh.overlayView
+            val rv = mesh.overlayRenderView
+            if (ov != null && rv != null) {
+                appendSelectedVertexPoints(out, ov, rv, selVertCol)
+            }
         }
         return out.toArray()
     }
@@ -278,26 +288,33 @@ internal object GpuOverlayBatch {
         val out = FloatBatch(512)
         val selEdgeCol = selectionMagentaRgba(1f)
         for (mesh in meshes) {
-            val ov = mesh.overlayView ?: continue
-            val rv = mesh.overlayRenderView ?: continue
-            val stride = DittoMeshNative.MOONSHINE_VERTEX_BYTES
-            val vSeg = rv.moonshineVertices
-            val pairs = ov.edges.edgePairs
-            val flags = ov.edges.edgeFlags
-            for (e in 0 until ov.edges.edgeCount) {
-                if ((flags.get(ValueLayout.JAVA_BYTE, e.toLong()).toInt() and EditOverlayView.EDGE_SELECTED_BIT) == 0) continue
-                val base = e.toLong() * EDGE_PAIR_BYTES
-                val a = pairs.get(ValueLayout.JAVA_INT, base)
-                val c = pairs.get(ValueLayout.JAVA_INT, base + INT_BYTES)
-                if (a in 0 until rv.vertexCount && c in 0 until rv.vertexCount) {
-                    pushLine(out, readPos(vSeg, a, stride), readPos(vSeg, c, stride), selEdgeCol)
-                }
-            }
-            if (ov.selection.faceSelectWordCount > 0) {
-                appendSelectedFaceBoundaryEdges(out, mesh, ov, rv, selEdgeCol)
+            if (!mesh.selected) continue
+            val ov = mesh.overlayView
+            val rv = mesh.overlayRenderView
+            if (ov != null && rv != null) {
+                appendSelectedEdges(out, mesh, ov, rv, selEdgeCol)
             }
         }
         return out.toArray()
+    }
+
+    private fun appendSelectedEdges(out: FloatBatch, mesh: RenderMeshInput, ov: EditOverlayView, rv: ZeroCopyRenderView, col: Rgba) {
+        val stride = DittoMeshNative.MOONSHINE_VERTEX_BYTES
+        val vSeg = rv.moonshineVertices
+        val pairs = ov.edges.edgePairs
+        val flags = ov.edges.edgeFlags
+        for (e in 0 until ov.edges.edgeCount) {
+            if ((flags.get(ValueLayout.JAVA_BYTE, e.toLong()).toInt() and EditOverlayView.EDGE_SELECTED_BIT) == 0) continue
+            val base = e.toLong() * EDGE_PAIR_BYTES
+            val a = pairs.get(ValueLayout.JAVA_INT, base)
+            val c = pairs.get(ValueLayout.JAVA_INT, base + INT_BYTES)
+            if (a in 0 until rv.vertexCount && c in 0 until rv.vertexCount) {
+                pushLine(out, readPos(vSeg, a, stride), readPos(vSeg, c, stride), col)
+            }
+        }
+        if (ov.selection.faceSelectWordCount > 0) {
+            appendSelectedFaceBoundaryEdges(out, mesh, ov, rv, col)
+        }
     }
 
     /**
@@ -308,9 +325,10 @@ internal object GpuOverlayBatch {
         val out = FloatBatch(256)
         val selEdgeCol = selectionMagentaRgba(1f)
         for (mesh in meshes) {
-            val ov = mesh.overlayView ?: continue
-            val rv = mesh.overlayRenderView ?: continue
-            if (ov.selection.faceSelectWordCount > 0) {
+            if (!mesh.selected) continue
+            val ov = mesh.overlayView
+            val rv = mesh.overlayRenderView
+            if (ov != null && rv != null && ov.selection.faceSelectWordCount > 0) {
                 appendSelectedFaceBoundaryEdges(out, mesh, ov, rv, selEdgeCol)
             }
         }

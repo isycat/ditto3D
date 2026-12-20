@@ -45,9 +45,9 @@ private val BAR_CORNER = 12.dp
 private val TOOL_BUTTON_SIZE = 34.dp
 private val TOOL_ICON_SIZE = 18.dp
 private val DIVIDER_HEIGHT = 24.dp
-private val HOLD_MARK_SIZE = 6.dp
-private val HOLD_MARK_INSET = 2.dp
-private val HOLD_CORNER_SHAPE = GenericShape { size, _ ->
+internal val HOLD_MARK_SIZE = 6.dp
+internal val HOLD_MARK_INSET = 2.dp
+internal val HOLD_CORNER_SHAPE = GenericShape { size, _ ->
     moveTo(size.width, 0f)
     lineTo(size.width, size.height)
     lineTo(0f, size.height)
@@ -149,7 +149,8 @@ internal fun HoldMenuBarButton(
 @Composable
 private fun MeshEditActionButtons(doc: Ditto3dDocument) {
     val hasSelection = doc.state.activeObject() != null
-    val inSubEdit = doc.state.editContext in setOf(EditContext.Vertex, EditContext.Edge, EditContext.Face)
+    val hasMeshSelection = doc.state.activeObject()?.isMesh == true
+    val inSubEdit = doc.state.isInMeshSubEdit
     val selectModeLabel = when (doc.state.selectTool) {
         SelectToolKind.Box -> Ditto3dStrings.selectModeBox()
         SelectToolKind.Circle -> Ditto3dStrings.selectModeCircle()
@@ -216,26 +217,26 @@ private fun MeshEditActionButtons(doc: Ditto3dDocument) {
     BarIcon(
         Ditto3dActionIcons.domainVertex,
         doc.tipWithShortcut(Ditto3dStrings.editDomainVertex(), Ditto3dKeys.domainVertex),
-        selected = hasSelection && doc.state.editContext == EditContext.Vertex,
-        enabled = hasSelection,
+        selected = hasMeshSelection && doc.state.editContext == EditContext.Vertex,
+        enabled = hasMeshSelection,
     ) { doc.view.setEditContext(EditContext.Vertex) }
     BarIcon(
         Ditto3dActionIcons.domainEdge,
         doc.tipWithShortcut(Ditto3dStrings.editDomainEdge(), Ditto3dKeys.domainEdge),
-        selected = hasSelection && doc.state.editContext == EditContext.Edge,
-        enabled = hasSelection,
+        selected = hasMeshSelection && doc.state.editContext == EditContext.Edge,
+        enabled = hasMeshSelection,
     ) { doc.view.setEditContext(EditContext.Edge) }
     BarIcon(
         Ditto3dActionIcons.domainFace,
         doc.tipWithShortcut(Ditto3dStrings.editDomainFace(), Ditto3dKeys.domainFace),
-        selected = hasSelection && doc.state.editContext == EditContext.Face,
-        enabled = hasSelection,
+        selected = hasMeshSelection && doc.state.editContext == EditContext.Face,
+        enabled = hasMeshSelection,
     ) { doc.view.setEditContext(EditContext.Face) }
     BarDivider()
     BarIcon(
         Icons.Raise,
         doc.tipWithShortcut(Ditto3dStrings.actionExtrude(), Ditto3dKeys.extrude),
-        enabled = hasSelection,
+        enabled = hasMeshSelection,
     ) { doc.actions.extrudeActive() }
     BarIcon(
         Ditto3dActionIcons.measure,
@@ -257,11 +258,21 @@ private fun MeshEditActionButtons(doc: Ditto3dDocument) {
             }
         },
     )
-    AccessibilityBasicActionBarButtons(doc = doc, hasSelection = hasSelection, inSubEdit = inSubEdit)
+    AccessibilityBasicActionBarButtons(
+        doc = doc,
+        hasSelection = hasSelection,
+        hasMeshSelection = hasMeshSelection,
+        inSubEdit = inSubEdit,
+    )
 }
 
 @Composable
-private fun AccessibilityBasicActionBarButtons(doc: Ditto3dDocument, hasSelection: Boolean, inSubEdit: Boolean) {
+private fun AccessibilityBasicActionBarButtons(
+    doc: Ditto3dDocument,
+    hasSelection: Boolean,
+    hasMeshSelection: Boolean,
+    inSubEdit: Boolean,
+) {
     val cfg = Ditto3dPreferencesPages.accessibilityPrefs.actionBar
     val showDissolve = cfg.isEnabled(BasicQuickAction.Dissolve)
     val showDelete = cfg.isEnabled(BasicQuickAction.Delete)
@@ -272,7 +283,7 @@ private fun AccessibilityBasicActionBarButtons(doc: Ditto3dDocument, hasSelectio
         BarIcon(
             Ditto3dActionIcons.dissolve,
             doc.tipWithShortcut(Ditto3dStrings.actionDissolve(), Ditto3dKeys.dissolve),
-            enabled = hasSelection && inSubEdit,
+            enabled = hasMeshSelection && inSubEdit,
         ) { doc.actions.dissolveActive() }
     }
     if (showDelete) {
@@ -294,22 +305,46 @@ private fun AccessibilityBasicActionBarButtons(doc: Ditto3dDocument, hasSelectio
 private fun PaintActionButtons(doc: Ditto3dDocument) {
     val brush = doc.state.paintBrush
     val tool = brush.tool
-    BarIcon(Icons.Paint, Ditto3dStrings.paintToolBrush(), selected = tool == PaintToolKind.Brush) {
+    BarIcon(
+        Icons.Paint,
+        doc.tipWithShortcut(Ditto3dStrings.paintToolBrush(), Ditto3dKeys.paintToolBrush),
+        selected = tool == PaintToolKind.Brush,
+    ) {
         doc.paint.updateBrush { it.copy(tool = PaintToolKind.Brush) }
     }
-    BarIcon(Icons.Erase, Ditto3dStrings.paintToolEraser(), selected = tool == PaintToolKind.Eraser) {
+    BarIcon(
+        Icons.Erase,
+        doc.tipWithShortcut(Ditto3dStrings.paintToolEraser(), Ditto3dKeys.paintToolEraser),
+        selected = tool == PaintToolKind.Eraser,
+    ) {
         doc.paint.updateBrush { it.copy(tool = PaintToolKind.Eraser) }
     }
-    BarIcon(Icons.Smooth, Ditto3dStrings.paintToolSmudge(), selected = tool == PaintToolKind.Smudge) {
+    BarIcon(
+        Icons.Smooth,
+        doc.tipWithShortcut(Ditto3dStrings.paintToolSmudge(), Ditto3dKeys.paintToolSmudge),
+        selected = tool == PaintToolKind.Smudge,
+    ) {
         doc.paint.updateBrush { it.copy(tool = PaintToolKind.Smudge) }
     }
-    BarIcon(Icons.Duplicate, Ditto3dStrings.paintToolClone(), selected = tool == PaintToolKind.Clone) {
+    BarIcon(
+        Icons.Duplicate,
+        doc.tipWithShortcut(Ditto3dStrings.paintToolClone(), Ditto3dKeys.paintToolClone),
+        selected = tool == PaintToolKind.Clone,
+    ) {
         doc.paint.updateBrush { it.copy(tool = PaintToolKind.Clone) }
     }
-    BarIcon(Icons.Grid, Ditto3dStrings.paintToolStencil(), selected = tool == PaintToolKind.Stencil) {
+    BarIcon(
+        Icons.Grid,
+        doc.tipWithShortcut(Ditto3dStrings.paintToolStencil(), Ditto3dKeys.paintToolStencil),
+        selected = tool == PaintToolKind.Stencil,
+    ) {
         doc.paint.updateBrush { it.copy(tool = PaintToolKind.Stencil) }
     }
-    BarIcon(Ditto3dActionIcons.polyFill, Ditto3dStrings.paintToolPolyFill(), selected = tool == PaintToolKind.PolygonFill) {
+    BarIcon(
+        Ditto3dActionIcons.polyFill,
+        doc.tipWithShortcut(Ditto3dStrings.paintToolPolyFill(), Ditto3dKeys.paintToolPolyFill),
+        selected = tool == PaintToolKind.PolygonFill,
+    ) {
         doc.paint.updateBrush { it.copy(tool = PaintToolKind.PolygonFill) }
     }
     val maskActive = tool == PaintToolKind.MaskPaint
@@ -318,7 +353,7 @@ private fun PaintActionButtons(doc: Ditto3dDocument) {
         brush.maskPaintWhite -> Ditto3dActionIcons.maskReveal
         else -> Ditto3dActionIcons.maskHide
     }
-    val maskTip = when {
+    val maskBaseTip = when {
         !maskActive -> Ditto3dStrings.paintToolMask()
         brush.maskPaintWhite -> Ditto3dStrings.paintMaskClickToHide(
             tool = Ditto3dStrings.paintToolMask(),
@@ -329,17 +364,22 @@ private fun PaintActionButtons(doc: Ditto3dDocument) {
             mode = Ditto3dStrings.paintMaskPaintBlack(),
         )
     }
-    BarIcon(maskIcon, maskTip, selected = maskActive) {
-        if (maskActive) {
-            val nextWhite = !brush.maskPaintWhite
-            doc.paint.updateBrush { it.copy(maskPaintWhite = nextWhite) }
-            doc.announce(if (nextWhite) Ditto3dStrings.paintMaskPaintWhite() else Ditto3dStrings.paintMaskPaintBlack())
-        } else {
-            doc.paint.updateBrush { it.copy(tool = PaintToolKind.MaskPaint) }
-        }
+    BarIcon(maskIcon, doc.tipWithShortcut(maskBaseTip, Ditto3dKeys.paintToolMask), selected = maskActive) {
+        doc.activateOrTogglePaintMaskTool()
     }
     BarDivider()
     BarIcon(Icons.Search, Ditto3dStrings.paintToolEyedropper(), selected = tool == PaintToolKind.Eyedropper) {
         doc.paint.updateBrush { it.copy(tool = PaintToolKind.Eyedropper) }
+    }
+}
+
+internal fun Ditto3dDocument.activateOrTogglePaintMaskTool() {
+    val brush = state.paintBrush
+    if (brush.tool == PaintToolKind.MaskPaint) {
+        val nextWhite = !brush.maskPaintWhite
+        paint.updateBrush { it.copy(maskPaintWhite = nextWhite) }
+        announce(if (nextWhite) Ditto3dStrings.paintMaskPaintWhite() else Ditto3dStrings.paintMaskPaintBlack())
+    } else {
+        paint.updateBrush { it.copy(tool = PaintToolKind.MaskPaint) }
     }
 }
