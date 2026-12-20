@@ -2,18 +2,27 @@ import org.jetbrains.kotlin.gradle.ExperimentalWasmDsl
 import org.jetbrains.kotlin.gradle.plugin.mpp.KotlinNativeTarget
 import org.jetbrains.kotlin.konan.target.HostManager
 import org.jetbrains.kotlin.konan.target.KonanTarget
+import java.util.concurrent.TimeUnit
 
 plugins {
     alias(libs.plugins.kotlin.multiplatform)
     alias(libs.plugins.isycat.native)
 }
 
+val useLocalDittomesh = providers.gradleProperty("dittomeshLocal").map { it.toBoolean() }.getOrElse(false)
 val nativeLibName = System.mapLibraryName("dittomesh")
 val siblingDittomeshDir = rootProject.projectDir.resolve("../dittoMESH-kernel").takeIf { it.isDirectory }
     ?: rootProject.projectDir.resolve("../dittomesh")
 val siblingNativeDir = siblingDittomeshDir.resolve("target/release")
 val siblingNativeLib = siblingNativeDir.resolve(nativeLibName)
 val siblingIncludeDir = siblingDittomeshDir.resolve("include")
+
+configurations.all {
+    resolutionStrategy.cacheChangingModulesFor(
+        if (System.getenv("CI") != null) 0 else 5,
+        if (System.getenv("CI") != null) TimeUnit.SECONDS else TimeUnit.MINUTES,
+    )
+}
 
 fun rustStaticTarget(target: KonanTarget): String? = when (target) {
     KonanTarget.MINGW_X64 -> "x86_64-pc-windows-gnu"
@@ -35,8 +44,8 @@ fun staticKernelArchive(target: KonanTarget): File? {
 }
 
 val bundleNativeLib by tasks.registering(Copy::class) {
-    description = "Copies the built dittomesh native library into classpath resources for standalone packaging."
-    if (siblingNativeLib.isFile) {
+    description = "Copies a locally built dittomesh native library into classpath resources when -PdittomeshLocal=true."
+    if (useLocalDittomesh && siblingNativeLib.isFile) {
         from(siblingNativeLib)
         into(layout.buildDirectory.dir("generated-native/native"))
     }
@@ -112,6 +121,9 @@ kotlin {
         jvmMain {
             kotlin.srcDir("src/main/kotlin")
             resources.srcDir(bundleNativeLib.map { layout.buildDirectory.dir("generated-native").get() })
+            dependencies {
+                implementation(libs.dittomesh.kernel)
+            }
         }
         jvmTest {
             kotlin.srcDir("src/test/kotlin")

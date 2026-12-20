@@ -57,7 +57,10 @@ tasks.named<ProcessResources>("wasmJsTestProcessResources") {
 }
 
 val kernelRoot = providers.gradleProperty("dittomeshDir").map(::file)
-    .orElse(rootProject.layout.projectDirectory.dir("../dittomesh").asFile)
+    .orElse(
+        rootProject.layout.projectDirectory.dir("../dittoMESH-kernel").asFile.takeIf { it.isDirectory }
+            ?: rootProject.layout.projectDirectory.dir("../dittomesh").asFile,
+    )
 val kernelTarget = layout.buildDirectory.dir("cargo")
 val kernel = tasks.register<Exec>("buildKernel") {
     workingDir(kernelRoot.get())

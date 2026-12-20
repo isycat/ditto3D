@@ -10,6 +10,7 @@ kotlinx-serialization = "1.9.0"
 lwjgl = "3.3.6"
 isycat-host = "0.27.0"
 isycat-fluent = "0.2.0"
+dittomesh-kernel = "0.1.0-SNAPSHOT"
 ktlint-gradle = "14.2.0"
 ktlint = "1.8.0"
 detekt = "1.23.8"
@@ -43,6 +44,9 @@ hid4java = { module = "org.hid4java:hid4java", version = "0.8.0" }
 
 # Localization (kotlin-fluent)
 fluent-core = { module = "com.isycat:fluent-core", version.ref = "isycat-fluent" }
+
+# Mesh kernel (dittoMESH-kernel)
+dittomesh-kernel = { module = "com.isycat:dittomesh-kernel", version.ref = "dittomesh-kernel" }
 
 # Compose & Skiko
 compose-runtime = { module = "org.jetbrains.compose.runtime:runtime", version.ref = "compose" }
