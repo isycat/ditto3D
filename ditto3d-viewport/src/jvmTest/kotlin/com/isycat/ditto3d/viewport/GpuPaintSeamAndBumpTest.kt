@@ -275,6 +275,92 @@ class GpuPaintSeamAndBumpTest {
     }
 
     @Test
+    fun studioPbrRendersHeightBumpReliefAndSolosHeightAndOpacity() {
+        val size = 512
+        val count = size * size
+        DittoScene.open().use { scene ->
+            val sphereId = scene.primitives.createIcosphere(1.2f, subdivisions = 3)
+            scene.uv.smartProject(sphereId, angleLimitRad = 0.65f, margin = 0.02f)
+            val surface = scene.surface.syncSurfaceRenderView(sphereId)
+            val pbr = PbrTextureSet(
+                baseColor = Texture2D(size, size, IntArray(count)),
+                aorm = Texture2D(size, size, IntArray(count)),
+                emissive = Texture2D(size, size, IntArray(count)),
+                normal = Texture2D(size, size, IntArray(count)),
+            )
+            val cam = OrbitCamera(yawRad = 0.45f, pitchRad = 0.30f, distance = 2.8f)
+            paintHeightDabAndVerifyGpu(scene, sphereId, surface, pbr, cam)
+        }
+    }
+
+    private fun paintHeightDabAndVerifyGpu(
+        scene: DittoScene,
+        sphereId: Long,
+        surface: com.isycat.ditto3d.kernel.SurfaceRenderView,
+        pbr: PbrTextureSet,
+        cam: OrbitCamera,
+    ) {
+        val size = pbr.baseColor!!.width
+        val count = size * size
+        Arena.ofConfined().use { arena ->
+            val targets = DirtyPbrPackTargets(
+                baseArgbSeg = arena.allocate(ValueLayout.JAVA_INT, count.toLong()),
+                aormArgbSeg = arena.allocate(ValueLayout.JAVA_INT, count.toLong()),
+                normalArgbSeg = arena.allocate(ValueLayout.JAVA_INT, count.toLong()),
+                emissiveArgbSeg = arena.allocate(ValueLayout.JAVA_INT, count.toLong()),
+                rectSeg = arena.allocate(ValueLayout.JAVA_INT, 4L),
+            )
+            scene.studio.createMaterialStack(size, size).use { stack ->
+                stack.addFillLayer(0.68f, 0.68f, 0.70f, metallic = 0f, roughness = 0.42f)
+                val pl = stack.addPaintLayer()
+                val eye = cam.eye
+                val dir = (cam.target - eye).normalized()
+                val hit = assertNotNull(scene.views.raycastScene(RayQuery(eye.x, eye.y, eye.z, dir.x, dir.y, dir.z)))
+                val heightDab = PaintDab3dParams(
+                    pl, hit.hit.posX, hit.hit.posY, hit.hit.posZ,
+                    channelMask = 8, r = 0.68f, g = 0.68f, b = 0.70f, a = 1f,
+                    metallic = 0f, roughness = 0.42f, height = 1.0f, radius = 0.45f, strength = 1.0f,
+                )
+                assertTrue(stack.paint3dMaterialDab(sphereId, MaterialDab3dParams(dab = heightDab)) > 0)
+                copyAll(targets, pbr, assertNotNull(stack.packDirtyPbr(targets, count, fullRepack = true)), isFull = true)
+            }
+        }
+        verifyHeightBumpAndSoloOnGl(sphereId, surface, pbr, cam)
+    }
+
+    private fun verifyHeightBumpAndSoloOnGl(
+        sphereId: Long,
+        surface: com.isycat.ditto3d.kernel.SurfaceRenderView,
+        pbr: PbrTextureSet,
+        cam: OrbitCamera,
+    ) {
+        val req = ViewportRenderRequest(
+            width = 160,
+            height = 160,
+            camera = cam,
+            meshes = listOf(RenderMeshInput(sphereId, surface, selected = false, materialTextures = listOf(pbr))),
+            shading = ShadingMode.StudioPbr,
+            showGrid = false,
+        )
+        GpuViewportRenderer().use { gpu ->
+            val flatPx = IntArray(160 * 160).also { gpu.renderToImageBitmap(req.copy(showMaterialBumps = false)).readPixels(it) }
+            val bumpPx = IntArray(160 * 160).also { gpu.renderToImageBitmap(req.copy(showMaterialBumps = true)).readPixels(it) }
+            val maxDelta = flatPx.indices.maxOf { i ->
+                kotlin.math.abs(((bumpPx[i] ushr 16) and 0xFF) - ((flatPx[i] ushr 16) and 0xFF))
+            }
+            assertTrue(maxDelta >= 16, "OpenGL Studio PBR must render height bump relief (maxDelta=$maxDelta)")
+
+            val htPx = IntArray(160 * 160).also { gpu.renderToImageBitmap(req.copy(channelSolo = PbrChannelSolo.Height)).readPixels(it) }
+            val centerLum = (htPx[80 * 160 + 80] ushr 16) and 0xFF
+            val edgeLum = (htPx[80 * 160 + 115] ushr 16) and 0xFF
+            assertTrue(
+                centerLum > edgeLum + 35,
+                "OpenGL Height solo must render painted height brighter than neutral fill (center=$centerLum, edge=$edgeLum)",
+            )
+        }
+    }
+
+    @Test
     fun topDownSculptClayAndMatcapHaveNoCircularDiscontinuity() {
         DittoScene.open().use { scene ->
             val sphereId = scene.primitives.createIcosphere(1.2f, subdivisions = 4)

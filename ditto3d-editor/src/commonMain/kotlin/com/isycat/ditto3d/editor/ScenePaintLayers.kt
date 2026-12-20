@@ -73,6 +73,7 @@ internal abstract class ScenePaintLayers(internal val doc: Ditto3dDocument) :
         buildPoints: (Vec3, Vec3, Float) -> List<Vec3>,
     ): PaintDragStepOutcome? = defaultStepPaintDragAndRender(request, buildPoints)
     internal abstract suspend fun executeEdit(meshId: Long, edit: LayerEdit, saveUndo: Boolean): LayerEditResult
+    internal open suspend fun refreshCustomSoloTexture(meshId: Long, channelName: String?) = Unit
 
     private val pending = mutableMapOf<Pair<Long, Int>, LayerEdit>()
     private var draining = false

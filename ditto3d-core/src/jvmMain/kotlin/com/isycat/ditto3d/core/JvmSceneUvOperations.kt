@@ -29,6 +29,10 @@ internal class JvmSceneUvOperations(private val actor: JvmSceneActor) : SceneUvO
         actor.runOnKernel { it.uv.unwrapSlim(meshId, iterations, margin) }
     }
 
+    override suspend fun unwrapPelt(meshId: Long, iterations: Int, margin: Float, stretcherTension: Float) {
+        actor.runOnKernel { it.uv.unwrapPelt(meshId, iterations, margin, stretcherTension) }
+    }
+
     override suspend fun unwrapLscm(meshId: Long, margin: Float, relaxIters: Int) {
         actor.runOnKernel { it.uv.unwrapLscm(meshId, margin, relaxIters) }
     }

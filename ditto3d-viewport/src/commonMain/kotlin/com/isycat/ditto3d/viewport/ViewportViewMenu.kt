@@ -47,6 +47,8 @@ data class ViewMenuActions(
     val orbitAbout: OrbitAbout,
     val shading: ShadingMode,
     val channelSolo: PbrChannelSolo = PbrChannelSolo.Lit,
+    val customChannelSolo: String? = null,
+    val customChannels: List<String> = emptyList(),
     val showGrid: Boolean,
     val showWireframeOverlay: Boolean,
     val bloom: Boolean = true,
@@ -57,6 +59,7 @@ data class ViewMenuActions(
     val onSetOrbitAbout: (OrbitAbout) -> Unit,
     val onSetShading: (ShadingMode) -> Unit,
     val onSetChannelSolo: ((PbrChannelSolo) -> Unit)? = null,
+    val onSetCustomChannelSolo: ((String?) -> Unit)? = null,
     val onToggleGrid: () -> Unit,
     val onToggleWireframeOverlay: () -> Unit,
     val onToggleBloom: () -> Unit = {},
@@ -164,17 +167,29 @@ fun ViewportViewMenu(actions: ViewMenuActions, modifier: Modifier = Modifier) {
                 )
                 val setChannel = actions.onSetChannelSolo
                 if (setChannel != null) {
-                    add(
-                        MenuItem(
-                            label = l.channelTitle,
-                            children = PbrChannelSolo.entries.map { ch ->
+                    val customSetter = actions.onSetCustomChannelSolo
+                    val channelItems = buildList {
+                        for (ch in PbrChannelSolo.entries) {
+                            add(
                                 MenuItem(
                                     label = l.channelLabels[ch] ?: ch.name,
-                                    checked = actions.channelSolo == ch,
-                                ) { setChannel(ch) }
-                            },
-                        ),
-                    )
+                                    checked = actions.customChannelSolo == null && actions.channelSolo == ch,
+                                ) { setChannel(ch) },
+                            )
+                        }
+                        if (actions.customChannels.isNotEmpty() && customSetter != null) {
+                            add(MenuItem.SEPARATOR)
+                            for (name in actions.customChannels) {
+                                add(
+                                    MenuItem(
+                                        label = name,
+                                        checked = actions.customChannelSolo == name,
+                                    ) { customSetter(name) },
+                                )
+                            }
+                        }
+                    }
+                    add(MenuItem(label = l.channelTitle, children = channelItems))
                 }
                 add(MenuItem.SEPARATOR)
                 add(MenuItem(l.grid, checked = actions.showGrid) { actions.onToggleGrid() })

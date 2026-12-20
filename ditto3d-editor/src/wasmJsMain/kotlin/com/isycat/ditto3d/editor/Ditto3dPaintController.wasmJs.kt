@@ -452,7 +452,8 @@ internal actual class Ditto3dPaintController actual constructor(doc: Ditto3dDocu
 
     private suspend fun addFill(meshId: Long, fill: FillLayerConfig): Int {
         val actor = doc.actor
-        val id = asInt(actor.paintCommand(meshId, "fill", fill.baseR, fill.baseG, fill.baseB, 1, fill.metallic, fill.roughness, 0))
+        val ht = (fill.height * 0.5f + 0.5f).coerceIn(0f, 1f)
+        val id = asInt(actor.paintCommand(meshId, "fill", fill.baseR, fill.baseG, fill.baseB, 1, fill.metallic, fill.roughness, ht))
         fill.materialPresetName?.let { applyMaps(meshId, id, it) }
         fill.customValues.forEach { (name, value) ->
             val v = value.coerceIn(0f, 1f)

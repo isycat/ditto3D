@@ -8,4 +8,6 @@ enum class PbrChannelSolo {
     Metallic,
     AmbientOcclusion,
     Emissive,
+    Height,
+    Opacity,
 }

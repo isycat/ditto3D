@@ -968,7 +968,12 @@ private fun LayerChannelToggleRow(doc: Ditto3dDocument, layer: MaterialLayerItem
             add(MenuItem(Ditto3dStrings.paintChannelSettings()) { doc.openChannelSettings(channelId) })
             if (channelCode != null) addAll(paintChannelBlendMenuItems(doc, layer.id, channelCode))
             if (solo != null) {
-                add(MenuItem(Ditto3dStrings.paintSolo(), checked = doc.channelSolo == solo) { doc.view.setChannelSolo(solo) })
+                val isSoloed = doc.customChannelSolo == null && doc.channelSolo == solo
+                add(
+                    MenuItem(Ditto3dStrings.paintSolo(), checked = isSoloed) {
+                        doc.view.setChannelSolo(if (isSoloed) PbrChannelSolo.Lit else solo)
+                    },
+                )
             }
         }
     }
@@ -980,8 +985,12 @@ private fun LayerChannelToggleRow(doc: Ditto3dDocument, layer: MaterialLayerItem
             onToggle = { doc.openChannelSettings(ch.id) },
             onRemove = { doc.pendingDeleteChannel = ch.name },
             contextMenuItems = {
+                val isSoloed = doc.customChannelSolo == ch.name
                 listOf(
                     MenuItem(Ditto3dStrings.paintChannelSettings()) { doc.openChannelSettings(ch.id) },
+                    MenuItem(Ditto3dStrings.paintSolo(), checked = isSoloed) {
+                        doc.view.setCustomChannelSolo(if (isSoloed) null else ch.name)
+                    },
                     MenuItem.SEPARATOR,
                     MenuItem(Ditto3dStrings.paintDeleteChannel()) { doc.pendingDeleteChannel = ch.name },
                 )
@@ -1015,7 +1024,7 @@ private fun LayerChannelToggleRow(doc: Ditto3dDocument, layer: MaterialLayerItem
             (mask and BIT_HEIGHT) != 0,
             colors.warning,
             onToggle = { toggle(BIT_HEIGHT) },
-            contextMenuItems = builtInMenu(CHANNEL_ID_HEIGHT, CH_CODE_HEIGHT, PbrChannelSolo.Normal),
+            contextMenuItems = builtInMenu(CHANNEL_ID_HEIGHT, CH_CODE_HEIGHT, PbrChannelSolo.Height),
         ),
         ChannelChipItem(
             Ditto3dStrings.channelEmissive(),
@@ -1029,7 +1038,7 @@ private fun LayerChannelToggleRow(doc: Ditto3dDocument, layer: MaterialLayerItem
             (mask and BIT_OPACITY) != 0,
             colors.textSecondary,
             onToggle = { toggle(BIT_OPACITY) },
-            contextMenuItems = builtInMenu(CHANNEL_ID_OPACITY, null, null),
+            contextMenuItems = builtInMenu(CHANNEL_ID_OPACITY, null, PbrChannelSolo.Opacity),
         ),
     ) + customItems
     Column(Modifier.fillMaxWidth().padding(vertical = 2.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {

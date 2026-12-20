@@ -302,6 +302,7 @@ fn main(
     var ao = 1.0;
     var rough = 0.48;
     var metal = 0.0;
+    var heightVal = 0.5;
     var emissive = vec3<f32>(0.0);
     var texAlpha = 1.0;
 
@@ -324,10 +325,11 @@ fn main(
         texAlpha = baseSample.a;
     }
     if (global.uHasAorm != 0i) {
-        let aorm = textureSampleGrad(uAormTexImage, texSampler, uv, gradX, gradY).rgb;
+        let aorm = textureSampleGrad(uAormTexImage, texSampler, uv, gradX, gradY);
         ao = aorm.r;
         rough = aorm.g;
         metal = aorm.b;
+        heightVal = aorm.a;
     }
     if (global.uHasEmissive != 0i) {
         emissive = textureSampleGrad(uEmissiveTexImage, texSampler, uv, gradX, gradY).rgb;
@@ -346,6 +348,8 @@ fn main(
     if (global.uChannelSolo == 4i) { return FragmentOutput(vec4<f32>(vec3<f32>(metal), 1.0)); }
     if (global.uChannelSolo == 5i) { return FragmentOutput(vec4<f32>(vec3<f32>(ao), 1.0)); }
     if (global.uChannelSolo == 6i) { return FragmentOutput(vec4<f32>(emissive, 1.0)); }
+    if (global.uChannelSolo == 7i) { return FragmentOutput(vec4<f32>(vec3<f32>(heightVal), 1.0)); }
+    if (global.uChannelSolo == 8i) { return FragmentOutput(vec4<f32>(vec3<f32>(texAlpha), 1.0)); }
 
     if (texAlpha < 0.01) {
         discard;

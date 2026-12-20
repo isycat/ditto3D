@@ -125,6 +125,7 @@ function meshOperation(k, { op, id, parameters }) {
         case "autoSeams": return k.dm_uv_auto_seams(scene, id, ...parameters);
         case "markSelectedSeams": return k.dm_uv_mark_selected_seams(scene, id, ...parameters);
         case "unwrapSlim": return k.dm_uv_unwrap_slim(scene, id, ...parameters);
+        case "unwrapPelt": return k.dm_uv_unwrap_pelt(scene, id, ...parameters);
         case "unwrapLscm": return k.dm_uv_unwrap_lscm(scene, id, ...parameters);
         case "projectBox": return k.dm_uv_project_box(scene, id, ...parameters);
         case "projectCylindrical": return k.dm_uv_project_cylindrical(scene, id, ...parameters);

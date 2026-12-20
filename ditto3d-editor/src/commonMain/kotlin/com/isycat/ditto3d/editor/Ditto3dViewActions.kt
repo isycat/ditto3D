@@ -85,6 +85,7 @@ class Ditto3dViewActions internal constructor(internal val doc: SceneEditorDocum
     }
 
     fun setChannelSolo(solo: PbrChannelSolo) {
+        doc.customChannelSolo = null
         doc.channelSolo = solo
         doc.requestFastRender()
     }
@@ -179,4 +180,25 @@ fun Ditto3dViewActions.toggleShowFps() {
     doc.state = doc.state.copy(
         viewportPrefs = doc.state.viewportPrefs.copy(showFps = !doc.state.viewportPrefs.showFps),
     )
+}
+
+fun Ditto3dViewActions.setCustomChannelSolo(name: String?) {
+    if (name == null) {
+        doc.customChannelSolo = null
+        doc.channelSolo = PbrChannelSolo.Lit
+        doc.requestFastRender()
+        return
+    }
+    doc.customChannelSolo = name
+    doc.channelSolo = PbrChannelSolo.BaseColor
+    val meshId = doc.state.activeObjectId
+    val paint = (doc as? Ditto3dDocument)?.paint
+    if (meshId != null && paint != null) {
+        doc.context.scope.launch {
+            paint.refreshCustomSoloTexture(meshId, name)
+            doc.requestFastRender()
+        }
+    } else {
+        doc.requestFastRender()
+    }
 }

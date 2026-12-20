@@ -45,6 +45,10 @@ class DittoMeshSurfaceNative internal constructor(private val linker: Linker, pr
         "dm_mesh_tri_to_face",
         FunctionDescriptor.of(ValueLayout.ADDRESS, ValueLayout.ADDRESS, ValueLayout.JAVA_LONG, ValueLayout.ADDRESS),
     )
+    val dmMeshHasUvs: MethodHandle = downcall(
+        "dm_mesh_has_uvs",
+        FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.JAVA_LONG),
+    )
     val dmMeshSyncUvOverlay: MethodHandle = downcall(
         "dm_mesh_sync_uv_overlay",
         FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.JAVA_LONG, ValueLayout.ADDRESS),

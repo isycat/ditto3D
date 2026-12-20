@@ -320,3 +320,5 @@ object DittoNativeImages {
     private const val SHIFT_R = 16
     private const val SHIFT_G = 8
 }
+
+fun DittoSceneSurface.hasUvs(meshId: Long): Boolean = (scene.native.surface.dmMeshHasUvs.invokeExact(scene.scenePtr, meshId) as Int) != 0

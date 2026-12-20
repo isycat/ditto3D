@@ -399,9 +399,11 @@ internal object GpuViewportShaders {
             float ndotv = max(0.0, rawNdotV);
 
             vec3 base = vColor;
+            float texAlpha = 1.0;
             float ao = 1.0;
             float rough = 0.48;
             float metal = 0.0;
+            float heightVal = 0.5;
             vec3 emissive = vec3(0.0);
 
             vec2 uvFlipped = vec2(vUv.x, 1.0 - vUv.y);
@@ -424,13 +426,16 @@ internal object GpuViewportShaders {
                 gradY = duv2 / gridF;
             }
             if (uHasBaseColor != 0) {
-                base = multiTile ? textureGrad(uBaseColorTex, uv, gradX, gradY).rgb : texture(uBaseColorTex, uv).rgb;
+                vec4 baseSample = multiTile ? textureGrad(uBaseColorTex, uv, gradX, gradY) : texture(uBaseColorTex, uv);
+                base = baseSample.rgb;
+                texAlpha = baseSample.a;
             }
             if (uHasAorm != 0) {
-                vec3 aorm = multiTile ? textureGrad(uAormTex, uv, gradX, gradY).rgb : texture(uAormTex, uv).rgb;
+                vec4 aorm = multiTile ? textureGrad(uAormTex, uv, gradX, gradY) : texture(uAormTex, uv);
                 ao = aorm.r;
                 rough = aorm.g;
                 metal = aorm.b;
+                heightVal = aorm.a;
             }
             if (uHasEmissive != 0) {
                 emissive = multiTile ? textureGrad(uEmissiveTex, uv, gradX, gradY).rgb : texture(uEmissiveTex, uv).rgb;
@@ -449,9 +454,10 @@ internal object GpuViewportShaders {
             if (uChannelSolo == 4) { fragColor = vec4(vec3(metal), 1.0); return; }
             if (uChannelSolo == 5) { fragColor = vec4(vec3(ao), 1.0); return; }
             if (uChannelSolo == 6) { fragColor = vec4(emissive, 1.0); return; }
+            if (uChannelSolo == 7) { fragColor = vec4(vec3(heightVal), 1.0); return; }
+            if (uChannelSolo == 8) { fragColor = vec4(vec3(texAlpha), 1.0); return; }
 
             vec3 baseLin = srgbToLinear(base);
-            float texAlpha = uHasBaseColor != 0 ? (multiTile ? textureGrad(uBaseColorTex, uv, gradX, gradY).a : texture(uBaseColorTex, uv).a) : 1.0;
             if (texAlpha < 0.01) discard;
             float coatW = 0.0;
             float coatR = 0.1;

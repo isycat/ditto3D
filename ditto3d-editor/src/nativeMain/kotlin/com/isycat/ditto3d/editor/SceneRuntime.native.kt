@@ -154,22 +154,24 @@ internal actual class SceneRuntime actual constructor(private val doc: Ditto3dDo
         val selected = snap.selectedIds.ifEmpty { setOfNotNull(snap.activeObjectId) }
         val texMap = texturesOverride ?: doc.texturesByMesh
         val shading = snap.viewportPrefs.shadingFor(snap.macroMode, snap.toolMode)
+        val customSolo = doc.customChannelSolo
+        val customSoloTex = doc.customSoloTextures
         val meshes = snap.order.mapNotNull { id ->
             val obj = snap.objectsById[id]?.takeIf { it.isMesh } ?: return@mapNotNull null
             if (!snap.isEffectivelyVisible(id)) return@mapNotNull null
-            val isSel = id in selected
             NativeMeshDrawRequest(
                 id = obj.id,
-                selected = isSel,
+                selected = id in selected,
                 opacity = if (shading == ShadingMode.XRay) XRAY_OPACITY else 1f,
-                materialTextures = texMap[id].orEmpty(),
+                materialTextures = resolveMaterialSlots(texMap[id].orEmpty(), customSolo, customSoloTex[id]),
             )
         }
+        val effectiveSolo = if (customSolo != null) com.isycat.ditto3d.viewport.PbrChannelSolo.BaseColor else doc.channelSolo
         val style = NativeViewportShading(
             shading = shading,
             showGrid = snap.viewportPrefs.showGridFor(snap.macroMode, snap.toolMode),
             showWireframeOverlay = snap.viewportPrefs.showWireframeOverlay || inSubEdit,
-            channelSolo = doc.channelSolo,
+            channelSolo = effectiveSolo,
             showMaterialBumps = true,
             bloom = snap.viewportPrefs.bloom,
         )
@@ -379,4 +381,13 @@ internal class NativeSubSelectionAcc {
         }
         return SubSelectionCounts(vSel, eSel, fSel) to centroid
     }
+}
+
+private fun resolveMaterialSlots(
+    rawSlots: List<PbrTextureSet>,
+    customSolo: String?,
+    soloTex: com.isycat.ditto3d.viewport.Texture2D?,
+): List<PbrTextureSet> {
+    if (customSolo == null || soloTex == null) return rawSlots
+    return if (rawSlots.isEmpty()) listOf(PbrTextureSet(baseColor = soloTex)) else rawSlots.map { it.copy(baseColor = soloTex) }
 }

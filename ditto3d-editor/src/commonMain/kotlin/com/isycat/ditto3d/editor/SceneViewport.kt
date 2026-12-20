@@ -57,11 +57,14 @@ internal fun SceneViewport(
     val cameraProvider = remember(doc) { { doc.camera } }
     val viewMenuLabels = remember(doc) { buildViewMenuLabels(doc) }
     val inPaint = doc.state.macroMode == MacroMode.Model && doc.state.toolMode == ModelToolMode.Paint
+    val customChannels = doc.state.projectSettings.customChannels().map { it.name }
     val viewMenuActions = remember(
         prefs,
         doc.state.macroMode,
         doc.state.toolMode,
         doc.channelSolo,
+        doc.customChannelSolo,
+        customChannels,
         doc.texture2dViewMode,
         onResetLayout,
         viewMenuLabels,
@@ -72,6 +75,8 @@ internal fun SceneViewport(
             orbitAbout = prefs.orbitAbout,
             shading = prefs.shadingFor(doc.state.macroMode, doc.state.toolMode),
             channelSolo = doc.channelSolo,
+            customChannelSolo = doc.customChannelSolo,
+            customChannels = customChannels,
             showGrid = prefs.showGridFor(doc.state.macroMode, doc.state.toolMode),
             showWireframeOverlay = prefs.showWireframeOverlay,
             bloom = prefs.bloom,
@@ -82,6 +87,7 @@ internal fun SceneViewport(
             onSetOrbitAbout = doc.view::setOrbitAbout,
             onSetShading = doc.view::updateShading,
             onSetChannelSolo = doc.view::setChannelSolo,
+            onSetCustomChannelSolo = { doc.view.setCustomChannelSolo(it) },
             onToggleGrid = doc.view::toggleGrid,
             onToggleWireframeOverlay = doc.view::toggleWireframeOverlay,
             onToggleBloom = doc::toggleViewportBloom,
@@ -186,6 +192,8 @@ internal fun pbrChannelSoloLabel(solo: PbrChannelSolo): String = when (solo) {
     PbrChannelSolo.Metallic -> Ditto3dStrings.channelMetallic()
     PbrChannelSolo.AmbientOcclusion -> Ditto3dStrings.channelAo()
     PbrChannelSolo.Emissive -> Ditto3dStrings.channelEmissive()
+    PbrChannelSolo.Height -> Ditto3dStrings.channelHeight()
+    PbrChannelSolo.Opacity -> Ditto3dStrings.paintOpacity()
 }
 
 fun SceneEditorDocument.shortcutHint(declaration: KeyDeclaration): String? = Ditto3dKeys.formatShortcut(declaration)

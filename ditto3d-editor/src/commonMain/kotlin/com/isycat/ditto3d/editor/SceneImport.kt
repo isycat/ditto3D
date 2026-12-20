@@ -69,5 +69,5 @@ private suspend fun SceneEditorDocument.applyImportedObjects(
         syncPaintLayers()
     }
     requestRender()
-    refreshUvPreview()
+    if (state.macroMode == com.isycat.ditto3d.core.MacroMode.Uv) refreshUvPreview()
 }

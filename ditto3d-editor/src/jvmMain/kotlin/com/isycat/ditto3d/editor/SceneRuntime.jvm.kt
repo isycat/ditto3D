@@ -178,17 +178,37 @@ internal fun Ditto3dDocument.buildViewportRenderRequest(w: Int, h: Int): Viewpor
     val uvEditCtx = snap.editContext.takeIf { it in setOf(EditContext.Vertex, EditContext.Edge, EditContext.Face) } ?: EditContext.Face
     val effectiveEditCtx = if (inUvMode) uvEditCtx else snap.editContext
     val showMaterialBumps = true
+    val customSolo = customChannelSolo
+    val effectiveMeshes = if (customSolo != null) {
+        directMeshInputs.map { input ->
+            val soloTex = customSoloTextures[input.id]
+            if (soloTex != null) {
+                val slots = input.materialTextures
+                val updated = if (slots.isEmpty()) {
+                    listOf(com.isycat.ditto3d.viewport.PbrTextureSet(baseColor = soloTex))
+                } else {
+                    slots.map { it.copy(baseColor = soloTex) }
+                }
+                input.copy(materialTextures = updated)
+            } else {
+                input
+            }
+        }
+    } else {
+        directMeshInputs
+    }
+    val effectiveSolo = if (customSolo != null) com.isycat.ditto3d.viewport.PbrChannelSolo.BaseColor else channelSolo
     return ViewportRenderRequest(
         width = w,
         height = h,
         camera = camera,
-        meshes = directMeshInputs,
+        meshes = effectiveMeshes,
         shading = snap.viewportPrefs.shadingFor(snap.macroMode, snap.toolMode),
         showGrid = snap.viewportPrefs.showGridFor(snap.macroMode, snap.toolMode),
         showWireframeOverlay = snap.viewportPrefs.showWireframeOverlay || inSubEdit,
         editContext = effectiveEditCtx,
         inSubEdit = inSubEdit,
-        channelSolo = channelSolo,
+        channelSolo = effectiveSolo,
         sculptCursor = null,
         symmetryOverlay = symmetryPlane(snap),
         showMaterialBumps = showMaterialBumps,

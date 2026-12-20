@@ -15,6 +15,7 @@ import com.isycat.ditto3d.core.UvBackdropMode
 import com.isycat.ditto3d.core.UvPreferencesState
 import com.isycat.ditto3d.core.UvToolKind
 import com.isycat.ditto3d.core.UvTransformStep
+import com.isycat.ditto3d.core.UvUnwrapMethod
 import com.isycat.ditto3d.i18n.Ditto3dStrings
 import com.isycat.ditto3d.kernel.UvSculptDabSpec
 import com.isycat.ditto3d.viewport.DittoDropdown
@@ -92,6 +93,41 @@ internal fun UvWorkspaceContent(doc: Ditto3dDocument, leftClearance: Dp, hudInse
     }
 }
 
+private fun uvUnwrapMenuItems(doc: Ditto3dDocument): List<MenuItem> {
+    val active = doc.state.uvPrefs.unwrapMethod
+    return listOf(
+        MenuItem(Ditto3dStrings.uvUnwrapPelt(), checked = active == UvUnwrapMethod.Pelt) {
+            doc.runUvUnwrap(UvUnwrapMethod.Pelt)
+        },
+        MenuItem(Ditto3dStrings.uvUnwrapSlim(), checked = active == UvUnwrapMethod.MinimumStretch) {
+            doc.runUvUnwrap(UvUnwrapMethod.MinimumStretch)
+        },
+        MenuItem(Ditto3dStrings.uvUnwrapLscm(), checked = active == UvUnwrapMethod.AngleBased) {
+            doc.runUvUnwrap(UvUnwrapMethod.AngleBased)
+        },
+        MenuItem(Ditto3dStrings.uvSmartProject(), checked = active == UvUnwrapMethod.SmartProject) {
+            doc.runUvUnwrap(UvUnwrapMethod.SmartProject)
+        },
+        MenuItem(Ditto3dStrings.uvFollowQuads(), checked = active == UvUnwrapMethod.FollowActiveQuads) {
+            doc.runUvUnwrap(UvUnwrapMethod.FollowActiveQuads)
+        },
+        MenuItem.SEPARATOR,
+        MenuItem(Ditto3dStrings.uvProjectBox(), checked = active == UvUnwrapMethod.Cube) {
+            doc.runUvUnwrap(UvUnwrapMethod.Cube)
+        },
+        MenuItem(Ditto3dStrings.uvProjectCyl(), checked = active == UvUnwrapMethod.Cylinder) {
+            doc.runUvUnwrap(UvUnwrapMethod.Cylinder)
+        },
+        MenuItem(Ditto3dStrings.uvProjectSph(), checked = active == UvUnwrapMethod.Sphere) {
+            doc.runUvUnwrap(UvUnwrapMethod.Sphere)
+        },
+        MenuItem.SEPARATOR,
+        MenuItem(Ditto3dStrings.uvMirrorU()) { Ditto3dRound3Actions.mirrorSelectedUvs(doc, axis = 0) },
+        MenuItem(Ditto3dStrings.uvMirrorV()) { Ditto3dRound3Actions.mirrorSelectedUvs(doc, axis = 1) },
+        MenuItem(Ditto3dStrings.uvReset()) { doc.runUvAction("reset") },
+    )
+}
+
 private fun uvCanvasContextMenu(doc: Ditto3dDocument): List<MenuItem> = listOf(
     MenuItem(Ditto3dStrings.actionSelectAll(), shortcut = "Ctrl+A") { doc.actions.selectAllInContext() },
     MenuItem.SEPARATOR,
@@ -99,17 +135,12 @@ private fun uvCanvasContextMenu(doc: Ditto3dDocument): List<MenuItem> = listOf(
     MenuItem(Ditto3dStrings.uvClearSeam()) { doc.runUvAction("clear-seam") },
     MenuItem(Ditto3dStrings.uvAutoSeams()) { doc.runUvAction("seams") },
     MenuItem.SEPARATOR,
-    MenuItem(Ditto3dStrings.uvUnwrap()) { doc.runUvAction("unwrap") },
-    MenuItem(Ditto3dStrings.uvUnwrapLscm()) { doc.runUvAction("lscm") },
-    MenuItem(Ditto3dStrings.uvSmartProject()) { doc.runUvAction("smart") },
+    MenuItem(label = Ditto3dStrings.uvUnwrap(), children = uvUnwrapMenuItems(doc)),
     MenuItem.SEPARATOR,
     MenuItem(Ditto3dStrings.uvOrient()) { doc.runUvAction("orient") },
     MenuItem(Ditto3dStrings.uvEqualize()) { doc.runUvAction("avg-scale") },
     MenuItem(Ditto3dStrings.uvPackUdim()) { doc.runUvAction("pack") },
     MenuItem(Ditto3dStrings.uvRelax()) { doc.runUvAction("relax") },
-    MenuItem.SEPARATOR,
-    MenuItem(Ditto3dStrings.uvMirrorU()) { Ditto3dRound3Actions.mirrorSelectedUvs(doc, axis = 0) },
-    MenuItem(Ditto3dStrings.uvMirrorV()) { Ditto3dRound3Actions.mirrorSelectedUvs(doc, axis = 1) },
 )
 
 @Composable
@@ -176,30 +207,12 @@ private fun UvFloatingActionBar(doc: Ditto3dDocument, modifier: Modifier = Modif
         BarDivider()
         HoldMenuBarButton(
             icon = Icons.Grid,
-            tooltip = Ditto3dStrings.uvUnwrap(),
+            tooltip = "${Ditto3dStrings.uvUnwrap()} (${uvUnwrapMethodLabel(prefs.unwrapMethod)})",
             selected = false,
             enabled = hasActive,
-            onClick = { doc.runUvAction("unwrap") },
-            items = {
-                listOf(
-                    MenuItem(Ditto3dStrings.uvUnwrap()) { doc.runUvAction("unwrap") },
-                    MenuItem(Ditto3dStrings.uvUnwrapLscm()) { doc.runUvAction("lscm") },
-                    MenuItem(Ditto3dStrings.uvFollowQuads()) { Ditto3dRound2Actions.runEditOp(doc, "uv-follow-quads") },
-                    MenuItem(Ditto3dStrings.uvSmartProject()) { doc.runUvAction("smart") },
-                    MenuItem.SEPARATOR,
-                    MenuItem(Ditto3dStrings.uvProjectBox()) { doc.runUvAction("box") },
-                    MenuItem(Ditto3dStrings.uvProjectCyl()) { doc.runUvAction("cylinder") },
-                    MenuItem(Ditto3dStrings.uvProjectSph()) { doc.runUvAction("sphere") },
-                    MenuItem.SEPARATOR,
-                    MenuItem(Ditto3dStrings.uvMirrorU()) { Ditto3dRound3Actions.mirrorSelectedUvs(doc, axis = 0) },
-                    MenuItem(Ditto3dStrings.uvMirrorV()) { Ditto3dRound3Actions.mirrorSelectedUvs(doc, axis = 1) },
-                    MenuItem(Ditto3dStrings.uvReset()) { doc.runUvAction("reset") },
-                )
-            },
+            onClick = { doc.runUvUnwrap() },
+            items = { uvUnwrapMenuItems(doc) },
         )
-        BarIcon(Icons.BoxCollider, Ditto3dStrings.uvSmartProject(), enabled = hasActive) {
-            doc.runUvAction("smart")
-        }
         BarDivider()
         BarIcon(Icons.Orbit, Ditto3dStrings.uvOrient(), enabled = hasActive) {
             doc.runUvAction("orient")
@@ -223,6 +236,29 @@ private fun UvFloatingActionBar(doc: Ditto3dDocument, modifier: Modifier = Modif
 internal fun UvInspectorSections(doc: Ditto3dDocument) {
     val prefs: UvPreferencesState = doc.state.uvPrefs
     InspectorSection(title = Ditto3dStrings.uvSectionSettings(), icon = Icons.Grid) {
+        FieldRow(Ditto3dStrings.uvUnwrapMethod()) {
+            DittoDropdown(
+                selected = prefs.unwrapMethod,
+                options = UvUnwrapMethod.entries,
+                label = ::uvUnwrapMethodLabel,
+                onSelect = { method -> doc.updateUvPrefs { it.copy(unwrapMethod = method) } },
+                modifier = Modifier.weight(1f),
+            )
+        }
+        if (prefs.unwrapMethod == UvUnwrapMethod.Pelt) {
+            FieldRow(Ditto3dStrings.uvPeltTension()) {
+                DpiMatchedSlider(
+                    value = prefs.peltTension * PELT_TENSION_PERCENT,
+                    range = 0.0..100.0,
+                    onChange = { v ->
+                        doc.updateUvPrefs { it.copy(peltTension = (v / PELT_TENSION_PERCENT).coerceIn(0f, 1f)) }
+                    },
+                    modifier = Modifier.weight(1f),
+                    decimals = 0,
+                    suffix = "%",
+                )
+            }
+        }
         FieldRow(Ditto3dStrings.uvBackdrop()) {
             DittoDropdown(
                 selected = prefs.backdrop,
@@ -281,4 +317,17 @@ internal fun UvInspectorSections(doc: Ditto3dDocument) {
             )
         }
     }
+}
+
+private const val PELT_TENSION_PERCENT = 100f
+
+internal fun uvUnwrapMethodLabel(method: UvUnwrapMethod): String = when (method) {
+    UvUnwrapMethod.Pelt -> Ditto3dStrings.uvUnwrapPelt()
+    UvUnwrapMethod.MinimumStretch -> Ditto3dStrings.uvUnwrapSlim()
+    UvUnwrapMethod.AngleBased -> Ditto3dStrings.uvUnwrapLscm()
+    UvUnwrapMethod.SmartProject -> Ditto3dStrings.uvSmartProject()
+    UvUnwrapMethod.FollowActiveQuads -> Ditto3dStrings.uvFollowQuads()
+    UvUnwrapMethod.Cube -> Ditto3dStrings.uvProjectBox()
+    UvUnwrapMethod.Cylinder -> Ditto3dStrings.uvProjectCyl()
+    UvUnwrapMethod.Sphere -> Ditto3dStrings.uvProjectSph()
 }

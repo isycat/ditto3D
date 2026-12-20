@@ -42,8 +42,13 @@ internal fun SceneEditorDocument.setSceneToolMode(mode: ModelToolMode) {
     syncSceneModesAndRender(meshMode, refreshUv = false)
 }
 
-private fun resolveMeshModeFor(macro: MacroMode, tool: ModelToolMode, ctx: EditContext): MeshMode = when {
-    macro == MacroMode.Uv -> MeshMode.Edit
+private const val MAX_UV_EDIT_TOPO_TRIS = 100_000
+
+private fun SceneEditorDocument.resolveMeshModeFor(macro: MacroMode, tool: ModelToolMode, ctx: EditContext): MeshMode = when {
+    macro == MacroMode.Uv -> {
+        val heavy = (state.activeObject()?.triangleCount ?: 0) > MAX_UV_EDIT_TOPO_TRIS
+        if (heavy) MeshMode.Object else MeshMode.Edit
+    }
     macro != MacroMode.Model -> MeshMode.Object
     tool == ModelToolMode.Sculpt -> MeshMode.Sculpt
     tool == ModelToolMode.Paint -> MeshMode.Paint

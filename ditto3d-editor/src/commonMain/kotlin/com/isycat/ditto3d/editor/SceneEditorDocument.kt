@@ -183,6 +183,12 @@ abstract class SceneEditorDocument internal constructor(
     var channelSolo: PbrChannelSolo by mutableStateOf(PbrChannelSolo.Lit)
         internal set
 
+    var customChannelSolo: String? by mutableStateOf(null)
+        internal set
+
+    var customSoloTextures: Map<Long, com.isycat.ditto3d.viewport.Texture2D> by mutableStateOf(emptyMap())
+        internal set
+
     var activeBrush: BrushKind by mutableStateOf(BrushKind.Draw)
         internal set
 

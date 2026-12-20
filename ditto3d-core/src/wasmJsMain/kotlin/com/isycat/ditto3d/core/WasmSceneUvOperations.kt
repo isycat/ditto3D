@@ -12,6 +12,9 @@ internal class WasmSceneUvOperations(private val actor: WasmSceneActor) : SceneU
     override suspend fun unwrapSlim(meshId: Long, iterations: Int, margin: Float) =
         actor.meshOperation("unwrapSlim", meshId, iterations.toDouble(), margin.toDouble())
 
+    override suspend fun unwrapPelt(meshId: Long, iterations: Int, margin: Float, stretcherTension: Float) =
+        actor.meshOperation("unwrapPelt", meshId, iterations.toDouble(), margin.toDouble(), stretcherTension.toDouble())
+
     override suspend fun unwrapLscm(meshId: Long, margin: Float, relaxIters: Int) =
         actor.meshOperation("unwrapLscm", meshId, margin.toDouble(), relaxIters.toDouble())
 

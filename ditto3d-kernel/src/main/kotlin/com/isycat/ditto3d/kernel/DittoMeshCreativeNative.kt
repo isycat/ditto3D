@@ -98,6 +98,17 @@ class DittoMeshCreativeNative internal constructor(private val linker: Linker, p
             ValueLayout.JAVA_FLOAT,
         ),
     )
+    val dmUvUnwrapPelt: MethodHandle = downcall(
+        "dm_uv_unwrap_pelt",
+        FunctionDescriptor.of(
+            ValueLayout.JAVA_INT,
+            ValueLayout.ADDRESS,
+            ValueLayout.JAVA_LONG,
+            ValueLayout.JAVA_INT,
+            ValueLayout.JAVA_FLOAT,
+            ValueLayout.JAVA_FLOAT,
+        ),
+    )
     val dmUvSmartProject: MethodHandle = downcall(
         "dm_uv_smart_project",
         FunctionDescriptor.of(

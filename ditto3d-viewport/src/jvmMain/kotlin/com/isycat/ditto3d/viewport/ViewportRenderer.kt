@@ -394,6 +394,8 @@ class ViewportRenderer {
         val ao = if (aormArgb != null) ((aormArgb ushr SHIFT_RED) and BYTE_MASK) / CHANNEL_MAX else 1f
         val roughness = if (aormArgb != null) ((aormArgb ushr SHIFT_GREEN) and BYTE_MASK) / CHANNEL_MAX else DEFAULT_ROUGHNESS
         val metallic = if (aormArgb != null) (aormArgb and BYTE_MASK) / CHANNEL_MAX else 0f
+        val heightVal = if (aormArgb != null) ((aormArgb ushr SHIFT_ALPHA) and BYTE_MASK) / CHANNEL_MAX else HALF
+        val opacity = ((bcArgb ushr SHIFT_ALPHA) and BYTE_MASK) / CHANNEL_MAX
 
         val emArgb = textures.emissive?.sampleArgb(u, v)
         val emissive = if (emArgb != null) {
@@ -413,6 +415,8 @@ class ViewportRenderer {
             PbrChannelSolo.Metallic -> packFloatRgb(metallic, metallic, metallic)
             PbrChannelSolo.Emissive -> packFloatRgb(emissive.x, emissive.y, emissive.z)
             PbrChannelSolo.Normal -> packFloatRgb(info.normal.x * HALF + HALF, info.normal.y * HALF + HALF, info.normal.z * HALF + HALF)
+            PbrChannelSolo.Height -> packFloatRgb(heightVal, heightVal, heightVal)
+            PbrChannelSolo.Opacity -> packFloatRgb(opacity, opacity, opacity)
             PbrChannelSolo.Lit -> computeStudioLight(
                 info = info,
                 sample = PbrSurfaceSample(Vec3(baseR, baseG, baseB), roughness, metallic, ao, emissive),

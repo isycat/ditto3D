@@ -7,6 +7,7 @@ interface SceneUvOperations : SceneUvEditing {
     suspend fun autoSeams(meshId: Long, angleDeg: Float)
     suspend fun markSelectedSeams(meshId: Long, seam: Boolean)
     suspend fun unwrapSlim(meshId: Long, iterations: Int, margin: Float)
+    suspend fun unwrapPelt(meshId: Long, iterations: Int, margin: Float, stretcherTension: Float)
     suspend fun unwrapLscm(meshId: Long, margin: Float, relaxIters: Int)
     suspend fun projectBox(meshId: Long, scale: Float)
     suspend fun projectCylindrical(meshId: Long)

@@ -52,6 +52,7 @@ import kotlinx.cinterop.usePinned
 private const val DEFAULT_GRUNGE_AMOUNT = 0.25f
 private const val DEFAULT_GRUNGE_SCALE = 8.0f
 private const val DEFAULT_MASK_SEED = 42u
+private const val HALF_HEIGHT = 0.5f
 
 internal fun Ditto3dPaintController.editNativeStack(
     sc: CPointer<DmScene>,
@@ -201,7 +202,8 @@ private fun Ditto3dPaintController.createLayer(
         }
     }
     is LayerEdit.Fill -> with(edit.config) {
-        val id = dm_mat_stack_add_fill_layer(stack.ptr, baseR, baseG, baseB, 1f, metallic, roughness, 0f).toInt()
+        val ht = (height * HALF_HEIGHT + HALF_HEIGHT).coerceIn(0f, 1f)
+        val id = dm_mat_stack_add_fill_layer(stack.ptr, baseR, baseG, baseB, 1f, metallic, roughness, ht).toInt()
         materialPresetName?.let { setFillMaps(stack, id, resolveMaterialMaps(it)) }
         customValues.forEach { (name, value) ->
             val v = value.coerceIn(0f, 1f)

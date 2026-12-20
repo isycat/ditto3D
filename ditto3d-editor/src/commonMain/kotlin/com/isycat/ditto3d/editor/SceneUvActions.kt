@@ -4,6 +4,7 @@ import com.isycat.ditto3d.core.SceneUvOperations
 import com.isycat.ditto3d.core.UvPreferencesState
 import com.isycat.ditto3d.core.UvSelectionBox
 import com.isycat.ditto3d.core.UvTransformStep
+import com.isycat.ditto3d.core.UvUnwrapMethod
 import com.isycat.ditto3d.i18n.Ditto3dStrings
 import com.isycat.ditto3d.kernel.SelectionOp
 import com.isycat.ditto3d.kernel.UvSculptDabSpec
@@ -57,32 +58,38 @@ internal fun Ditto3dDocument.finishUvTransform() {
     }
 }
 
+internal fun Ditto3dDocument.runUvUnwrap(method: UvUnwrapMethod = state.uvPrefs.unwrapMethod) {
+    if (state.uvPrefs.unwrapMethod != method) {
+        updateUvPrefs { it.copy(unwrapMethod = method) }
+    }
+    when (method) {
+        UvUnwrapMethod.Pelt -> runUvAction("pelt")
+        UvUnwrapMethod.MinimumStretch -> runUvAction("unwrap")
+        UvUnwrapMethod.AngleBased -> runUvAction("lscm")
+        UvUnwrapMethod.SmartProject -> runUvAction("smart")
+        UvUnwrapMethod.FollowActiveQuads -> Ditto3dRound2Actions.runEditOp(this, "uv-follow-quads")
+        UvUnwrapMethod.Cube -> runUvAction("box")
+        UvUnwrapMethod.Cylinder -> runUvAction("cylinder")
+        UvUnwrapMethod.Sphere -> runUvAction("sphere")
+    }
+}
+
 internal fun Ditto3dDocument.runUvAction(action: String) {
     val id = state.activeObjectId ?: return
     val prefs = state.uvPrefs
     val angleRad = (prefs.angleLimitDeg * PI / 180.0).toFloat()
-    val label = when (action) {
-        "seams" -> Ditto3dStrings.uvAutoSeams()
-        "mark-seam" -> Ditto3dStrings.uvMarkSeam()
-        "clear-seam" -> Ditto3dStrings.uvClearSeam()
-        "unwrap" -> Ditto3dStrings.uvUnwrap()
-        "lscm" -> Ditto3dStrings.uvUnwrapLscm()
-        "smart" -> Ditto3dStrings.uvSmartProject()
-        "box" -> Ditto3dStrings.uvProjectBox()
-        "cylinder" -> Ditto3dStrings.uvProjectCyl()
-        "sphere" -> Ditto3dStrings.uvProjectSph()
-        "reset" -> Ditto3dStrings.uvReset()
-        "orient" -> Ditto3dStrings.uvOrient()
-        "avg-scale" -> Ditto3dStrings.uvEqualize()
-        "relax" -> Ditto3dStrings.uvRelax()
-        "pack" -> Ditto3dStrings.uvPackUdim()
-        else -> return
-    }
+    val label = uvActionLabel(action) ?: return
     context.scope.launch {
         when (action) {
             "seams" -> primitives.uv.autoSeams(id, angleDeg = prefs.angleLimitDeg)
             "mark-seam" -> primitives.uv.markSelectedSeams(id, seam = true)
             "clear-seam" -> primitives.uv.markSelectedSeams(id, seam = false)
+            "pelt" -> primitives.uv.unwrapPelt(
+                id,
+                iterations = prefs.relaxIterations,
+                margin = prefs.islandMargin,
+                stretcherTension = prefs.peltTension,
+            )
             "unwrap" -> primitives.uv.unwrapSlim(id, iterations = prefs.relaxIterations, margin = prefs.islandMargin)
             "lscm" -> primitives.uv.unwrapLscm(id, margin = prefs.islandMargin, relaxIters = prefs.relaxIterations)
             "smart" -> primitives.smartProject(id, angle = angleRad, margin = prefs.islandMargin)
@@ -101,4 +108,23 @@ internal fun Ditto3dDocument.runUvAction(action: String) {
         refreshUvPreview()
         requestRender()
     }
+}
+
+private fun uvActionLabel(action: String): String? = when (action) {
+    "seams" -> Ditto3dStrings.uvAutoSeams()
+    "mark-seam" -> Ditto3dStrings.uvMarkSeam()
+    "clear-seam" -> Ditto3dStrings.uvClearSeam()
+    "pelt" -> Ditto3dStrings.uvUnwrapPelt()
+    "unwrap" -> Ditto3dStrings.uvUnwrapSlim()
+    "lscm" -> Ditto3dStrings.uvUnwrapLscm()
+    "smart" -> Ditto3dStrings.uvSmartProject()
+    "box" -> Ditto3dStrings.uvProjectBox()
+    "cylinder" -> Ditto3dStrings.uvProjectCyl()
+    "sphere" -> Ditto3dStrings.uvProjectSph()
+    "reset" -> Ditto3dStrings.uvReset()
+    "orient" -> Ditto3dStrings.uvOrient()
+    "avg-scale" -> Ditto3dStrings.uvEqualize()
+    "relax" -> Ditto3dStrings.uvRelax()
+    "pack" -> Ditto3dStrings.uvPackUdim()
+    else -> null
 }

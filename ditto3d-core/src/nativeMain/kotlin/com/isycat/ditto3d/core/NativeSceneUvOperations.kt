@@ -19,6 +19,7 @@ import com.isycat.ditto3d.kernel.cinterop.dm_uv_select_box
 import com.isycat.ditto3d.kernel.cinterop.dm_uv_select_island_at
 import com.isycat.ditto3d.kernel.cinterop.dm_uv_transform_selected
 import com.isycat.ditto3d.kernel.cinterop.dm_uv_unwrap_lscm
+import com.isycat.ditto3d.kernel.cinterop.dm_uv_unwrap_pelt
 import com.isycat.ditto3d.kernel.cinterop.dm_uv_unwrap_slim
 
 internal class NativeSceneUvOperations(private val actor: NativeSceneActor) : SceneUvOperations {
@@ -32,6 +33,10 @@ internal class NativeSceneUvOperations(private val actor: NativeSceneActor) : Sc
 
     override suspend fun unwrapSlim(meshId: Long, iterations: Int, margin: Float) {
         actor.runOnKernel { dm_uv_unwrap_slim(it, meshId.toULong(), iterations.toUInt(), margin) }
+    }
+
+    override suspend fun unwrapPelt(meshId: Long, iterations: Int, margin: Float, stretcherTension: Float) {
+        actor.runOnKernel { dm_uv_unwrap_pelt(it, meshId.toULong(), iterations.toUInt(), margin, stretcherTension) }
     }
 
     override suspend fun unwrapLscm(meshId: Long, margin: Float, relaxIters: Int) {

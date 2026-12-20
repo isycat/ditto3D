@@ -85,6 +85,15 @@ class Ditto3dOpenPbrMaterialXTest {
             assertTrue(abs((px and 0xFF) - 153) <= 1)
             assertTrue(abs(((px ushr 24) and 0xFF) - 102) <= 1)
             assertEquals(8, PbrExportPreset.OpenPbrMaterialX.paintMaps(1, 1).size)
+
+            doc.paint.refreshCustomSoloTexture(meshId, "Coat")
+            val soloTex = assertNotNull(doc.customSoloTextures[meshId], "Expected packed custom solo texture for Coat")
+            val sr = (soloTex.pixels[0] ushr 16) and 0xFF
+            assertTrue(abs(sr - 204) <= 1, "Custom solo Coat=0.8 must pack to ~204 (got $sr)")
+
+            doc.view.setChannelSolo(com.isycat.ditto3d.viewport.PbrChannelSolo.Height)
+            assertEquals(com.isycat.ditto3d.viewport.PbrChannelSolo.Height, doc.channelSolo)
+            assertNull(doc.customChannelSolo)
         } finally {
             docs.front?.let { docs.close(it) }
             scope.cancel()

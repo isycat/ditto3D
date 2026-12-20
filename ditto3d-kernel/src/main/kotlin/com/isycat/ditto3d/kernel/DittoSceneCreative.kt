@@ -12,6 +12,9 @@ class DittoSceneUv internal constructor(internal val scene: DittoScene) {
     fun unwrapSlim(meshId: Long, iterations: Int = DEFAULT_SLIM_ITERS, margin: Float = DEFAULT_MARGIN): Int =
         scene.native.creative.dmUvUnwrapSlim.invokeExact(scene.scenePtr, meshId, iterations, margin) as Int
 
+    fun unwrapPelt(meshId: Long, iterations: Int = DEFAULT_SLIM_ITERS, margin: Float = DEFAULT_MARGIN, stretcherTension: Float = 0f): Int =
+        scene.native.creative.dmUvUnwrapPelt.invokeExact(scene.scenePtr, meshId, iterations, margin, stretcherTension) as Int
+
     fun smartProject(meshId: Long, angleLimitRad: Float = DEFAULT_ANGLE_RAD, margin: Float = DEFAULT_MARGIN): Int =
         scene.native.creative.dmUvSmartProject.invokeExact(scene.scenePtr, meshId, angleLimitRad, margin) as Int
 

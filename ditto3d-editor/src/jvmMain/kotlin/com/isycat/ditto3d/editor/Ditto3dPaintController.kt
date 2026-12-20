@@ -20,6 +20,7 @@ import com.isycat.ditto3d.kernel.addAoMask
 import com.isycat.ditto3d.kernel.addCurvatureMask
 import com.isycat.ditto3d.kernel.detectUdimGrid
 import com.isycat.ditto3d.kernel.displaceMeshFromHeight
+import com.isycat.ditto3d.kernel.hasUvs
 import com.isycat.ditto3d.kernel.listLayers
 import com.isycat.ditto3d.kernel.pushUndoSnapshot
 import com.isycat.ditto3d.kernel.reprojectStrokes
@@ -105,7 +106,7 @@ internal actual class Ditto3dPaintController actual constructor(doc: Ditto3dDocu
         stacks[meshId]?.let { return it }
         // Auto-unwrap only when UV0 is completely missing; Dyntopo preserves exact Corner UV0 so
         // sculpting never wipes an existing paintjob.
-        if (scene.surface.syncUvOverlay(meshId).edgeCount == 0) {
+        if (!scene.surface.hasUvs(meshId)) {
             scene.uv.smartProject(meshId, angleLimitRad = SMART_ANGLE_RAD, margin = SMART_MARGIN)
             val srvAfter = scene.surface.syncSurfaceRenderView(meshId)
             doc.directMeshInputs = doc.directMeshInputs.map { input ->
@@ -232,6 +233,21 @@ internal actual class Ditto3dPaintController actual constructor(doc: Ditto3dDocu
         val id = editNativeStack(meshId, stack, edit)
         stack.evaluateDirty()
         LayerEditResult(id, mapMaterialLayers(stack), packStackTextures(meshId, stack))
+    }
+
+    override suspend fun refreshCustomSoloTexture(meshId: Long, channelName: String?) {
+        if (channelName == null) {
+            doc.customSoloTextures = doc.customSoloTextures - meshId
+            return
+        }
+        val tex = doc.actor.runOnKernel { scene ->
+            val stack = ensureStackSync(scene, meshId)
+            stack.evaluateDirty()
+            packCustomSoloSync(meshId, stack, channelName)
+        }
+        if (tex != null) {
+            doc.customSoloTextures = doc.customSoloTextures + (meshId to tex)
+        }
     }
 
     override fun attachTexture(meshId: Long, textures: PbrTextureSet) = doc.attachMeshTexture(meshId, textures)

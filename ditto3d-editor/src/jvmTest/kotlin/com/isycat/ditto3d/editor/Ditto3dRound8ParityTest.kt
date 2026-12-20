@@ -243,4 +243,34 @@ class Ditto3dRound8ParityTest {
             }
         }
     }
+
+    @Test
+    fun peltUnwrapSmartProjectAndOccludedEdgePickWorkEndToEnd() {
+        DittoScene.open().use { scene ->
+            val sphereId = scene.primitives.createIcosphere(radius = 1.0f, subdivisions = 2)
+            scene.setMode(sphereId, MeshMode.Edit)
+            val peltIslands = scene.uv.unwrapPelt(sphereId, iterations = 10, margin = 0.01f, stretcherTension = 0f)
+            assertEquals(1, peltIslands, "Pelt unwrap should open closed sphere into 1 continuous pelt")
+            val smartIslands = scene.uv.smartProject(sphereId, angleLimitRad = 0.96f, margin = 0.01f)
+            assertTrue(smartIslands in 6..24, "Expected clean dominant-plane Smart Project charts, got $smartIslands")
+
+            val cubeId = scene.primitives.createCube(size = 2.0f)
+            scene.setMode(cubeId, MeshMode.Edit)
+            val cam = OrbitCamera(target = Vec3.ZERO, distance = 5.0f, yawRad = 0.12f, pitchRad = 0.08f)
+            val vp = cam.viewProjectionMatrix(aspect = 1.0f)
+            val backNdc = projectPointToNdc(vp, Vec3(-1f, 0f, -1f))
+            val pickedBack = scene.surface.pickElementNdc(cubeId, vp, backNdc.first, backNdc.second, 0.045f, edge = true)
+            assertEquals(-1, pickedBack, "Edge mode must not click through front face to select obscured back edge")
+            val frontNdc = projectPointToNdc(vp, Vec3(1f, 0f, 1f))
+            val pickedFront = scene.surface.pickElementNdc(cubeId, vp, frontNdc.first, frontNdc.second, 0.045f, edge = true)
+            assertTrue(pickedFront >= 0, "Visible front edge must be picked")
+        }
+    }
+}
+
+private fun projectPointToNdc(vp: FloatArray, p: Vec3): Pair<Float, Float> {
+    val x = vp[0] * p.x + vp[4] * p.y + vp[8] * p.z + vp[12]
+    val y = vp[1] * p.x + vp[5] * p.y + vp[9] * p.z + vp[13]
+    val w = vp[3] * p.x + vp[7] * p.y + vp[11] * p.z + vp[15]
+    return (x / w) to (y / w)
 }

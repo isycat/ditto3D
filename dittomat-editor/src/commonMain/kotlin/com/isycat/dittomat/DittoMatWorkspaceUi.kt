@@ -181,6 +181,8 @@ private fun DittoMatTopPill(doc: DittoMatDocument, modifier: Modifier = Modifier
         PbrChannelSolo.Metallic,
         PbrChannelSolo.AmbientOcclusion,
         PbrChannelSolo.Emissive,
+        PbrChannelSolo.Height,
+        PbrChannelSolo.Opacity,
     )
     DittoFloatingTopPill(modifier = modifier) {
         Spacer(Modifier.width(4.dp))
@@ -581,4 +583,6 @@ private fun matChannelLabel(solo: PbrChannelSolo): String = when (solo) {
     PbrChannelSolo.Metallic -> DittoMatStrings.matChannelMetallic()
     PbrChannelSolo.AmbientOcclusion -> DittoMatStrings.matChannelAo()
     PbrChannelSolo.Emissive -> DittoMatStrings.matChannelEmissive()
+    PbrChannelSolo.Height -> DittoMatStrings.matChannelHeight()
+    PbrChannelSolo.Opacity -> DittoMatStrings.matChannelOpacity()
 }

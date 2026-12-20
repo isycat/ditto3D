@@ -12,6 +12,7 @@ import com.isycat.ditto3d.kernel.PackedDirtyTilesResult
 import com.isycat.ditto3d.kernel.ReprojectStrokesParams
 import com.isycat.ditto3d.kernel.detectUdimGrid
 import com.isycat.ditto3d.kernel.displaceMeshFromHeight
+import com.isycat.ditto3d.kernel.packCustomChannel
 import com.isycat.ditto3d.kernel.packDirtyPbrTiles
 import com.isycat.ditto3d.kernel.packOpenPbrLobes
 import com.isycat.ditto3d.kernel.reprojectStrokes
@@ -68,7 +69,27 @@ internal fun Ditto3dPaintController.packStackTextures(
     markChannelTilesDirty((ch and PACK_CH_AORM) != 0, set.aorm, packed, isFullRect)
     markChannelTilesDirty((ch and PACK_CH_NORMAL) != 0, set.normal, packed, isFullRect)
     markChannelTilesDirty((ch and PACK_CH_EMISSIVE) != 0, set.emissive, packed, isFullRect)
+    doc.customChannelSolo?.let { chName ->
+        packCustomSoloSync(meshId, stack, chName)?.let { soloTex ->
+            if (doc.customSoloTextures[meshId] !== soloTex) {
+                doc.customSoloTextures = doc.customSoloTextures + (meshId to soloTex)
+            }
+        }
+    }
     return packOpenPbrLobes(meshId, stack, set, packed, isFullRect)
+}
+
+internal fun Ditto3dPaintController.packCustomSoloSync(meshId: Long, stack: DittoSceneMaterialStack, channelName: String): Texture2D? {
+    val w = stack.width
+    val h = stack.height
+    val count = w * h
+    if (count <= 0) return null
+    val existing = doc.customSoloTextures[meshId]?.takeIf { it.width == w && it.height == h && it.nativePixels != null }
+    val seg = existing?.nativePixels ?: mapArena.allocate(ValueLayout.JAVA_INT, count.toLong())
+    if (!stack.packCustomChannel(channelName, seg, count)) return null
+    val tex = existing ?: nativeTexture2D(w, h, seg)
+    tex.bumpRevision()
+    return tex
 }
 
 private fun Ditto3dPaintController.packOpenPbrLobes(

@@ -67,12 +67,16 @@ object UvCanvasRenderer {
         }
     }
 
+    private const val MAX_PREVIEW_LINES = 150_000
+
     private fun drawUvEdges(pixels: IntArray, s: Int, overlay: UvOverlaySnapshot) {
         val pairs = overlay.edgePairs
         val flags = overlay.edgeFlags
         val scale = (s - 1).toFloat()
         val count = minOf(overlay.edgeCount, pairs.size / UV_EDGE_FLOATS, flags.size)
-        for (e in 0 until count) {
+        val stride = if (count > MAX_PREVIEW_LINES) (count / MAX_PREVIEW_LINES).coerceAtLeast(1) else 1
+        var e = 0
+        while (e < count) {
             val base = e * UV_EDGE_FLOATS
             val u0 = pairs[base]
             val v0 = pairs[base + OFFSET_V0]
@@ -85,6 +89,7 @@ object UvCanvasRenderer {
                 else -> UV_EDGE_COLOR
             }
             drawLine(pixels, s, UvSegment(u0 * scale, (1f - v0) * scale, u1 * scale, (1f - v1) * scale), color)
+            e += stride
         }
     }
 

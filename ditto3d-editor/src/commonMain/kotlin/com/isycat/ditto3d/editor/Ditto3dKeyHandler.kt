@@ -314,9 +314,26 @@ private fun handleMergeOrLitKey(doc: Ditto3dDocument) {
 }
 
 private fun cyclePaintChannelSolo(doc: Ditto3dDocument) {
-    val entries = PbrChannelSolo.entries
-    val next = entries[(entries.indexOf(doc.channelSolo) + 1) % entries.size]
-    doc.view.setChannelSolo(next)
+    val builtIn = PbrChannelSolo.entries
+    val custom = doc.state.projectSettings.customChannels().map { it.name }
+    val activeCustom = doc.customChannelSolo
+    if (activeCustom != null) {
+        val idx = custom.indexOf(activeCustom)
+        if (idx >= 0 && idx + 1 < custom.size) {
+            doc.view.setCustomChannelSolo(custom[idx + 1])
+        } else {
+            doc.view.setChannelSolo(PbrChannelSolo.Lit)
+        }
+        return
+    }
+    val curIdx = builtIn.indexOf(doc.channelSolo)
+    if (curIdx + 1 < builtIn.size) {
+        doc.view.setChannelSolo(builtIn[curIdx + 1])
+    } else if (custom.isNotEmpty()) {
+        doc.view.setCustomChannelSolo(custom.first())
+    } else {
+        doc.view.setChannelSolo(PbrChannelSolo.Lit)
+    }
 }
 
 private fun togglePaintEraserOrMask(doc: Ditto3dDocument) {

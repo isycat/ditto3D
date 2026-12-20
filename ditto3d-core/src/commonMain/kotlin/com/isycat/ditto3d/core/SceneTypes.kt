@@ -655,12 +655,25 @@ enum class UvBackdropMode {
     None,
 }
 
+enum class UvUnwrapMethod {
+    Pelt,
+    MinimumStretch,
+    AngleBased,
+    SmartProject,
+    FollowActiveQuads,
+    Cube,
+    Cylinder,
+    Sphere,
+}
+
 data class UvPreferencesState(
     val activeTool: UvToolKind = UvToolKind.Select,
+    val unwrapMethod: UvUnwrapMethod = UvUnwrapMethod.SmartProject,
     val backdrop: UvBackdropMode = UvBackdropMode.Texture,
     val angleLimitDeg: Float = 55f,
-    val islandMargin: Float = 0.02f,
-    val relaxIterations: Int = 6,
+    val islandMargin: Float = 0.015f,
+    val relaxIterations: Int = 8,
+    val peltTension: Float = 0f,
     val udimTiles: Int = 1,
 )
 

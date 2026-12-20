@@ -29,6 +29,7 @@ import com.isycat.ditto3d.kernel.cinterop.dm_mat_stack_has_mask
 import com.isycat.ditto3d.kernel.cinterop.dm_mat_stack_layer_count
 import com.isycat.ditto3d.kernel.cinterop.dm_mat_stack_layer_hierarchy
 import com.isycat.ditto3d.kernel.cinterop.dm_mat_stack_layer_info
+import com.isycat.ditto3d.kernel.cinterop.dm_mat_stack_pack_custom_channel_argb_flipped
 import com.isycat.ditto3d.kernel.cinterop.dm_mat_stack_pack_dirty_pbr_tiles_argb_flipped
 import com.isycat.ditto3d.kernel.cinterop.dm_mat_stack_pack_openpbr_lobes_argb_flipped
 import com.isycat.ditto3d.kernel.cinterop.dm_mat_stack_paint_3d_material_ribbon
@@ -50,6 +51,7 @@ import com.isycat.ditto3d.kernel.cinterop.dm_mat_stack_stroke_count
 import com.isycat.ditto3d.kernel.cinterop.dm_mat_stack_sync_uv_gutter
 import com.isycat.ditto3d.kernel.cinterop.dm_mesh_detect_udim_grid
 import com.isycat.ditto3d.kernel.cinterop.dm_mesh_export_3mf
+import com.isycat.ditto3d.kernel.cinterop.dm_mesh_has_uvs
 import com.isycat.ditto3d.kernel.cinterop.dm_mesh_raycast
 import com.isycat.ditto3d.kernel.cinterop.dm_mesh_sync_uv_overlay
 import com.isycat.ditto3d.kernel.cinterop.dm_uv_smart_project
@@ -185,10 +187,7 @@ internal actual class Ditto3dPaintController actual constructor(doc: Ditto3dDocu
     internal fun ensureStackSync(sc: CPointer<DmScene>, meshId: Long): NativeMaterialStackHandle {
         stacks[meshId]?.let { return it }
         val uid = meshId.toULong()
-        val hasUvs = memScoped {
-            val ov = alloc<DmUvOverlayView>()
-            dm_mesh_sync_uv_overlay(sc, uid, ov.ptr) != 0 && ov.edge_count > 0u
-        }
+        val hasUvs = dm_mesh_has_uvs(sc, uid) != 0
         if (!hasUvs) {
             dm_uv_smart_project(sc, uid, SMART_ANGLE_RAD, SMART_MARGIN)
         }
@@ -199,7 +198,8 @@ internal actual class Ditto3dPaintController actual constructor(doc: Ditto3dDocu
         val paintId = initializePaintLayers(
             meshId,
             { fill ->
-                dm_mat_stack_add_fill_layer(ptr, fill.baseR, fill.baseG, fill.baseB, 1f, fill.metallic, fill.roughness, 0f).toInt()
+                val ht = (fill.height * HALF_HEIGHT + HALF_HEIGHT).coerceIn(0f, 1f)
+                dm_mat_stack_add_fill_layer(ptr, fill.baseR, fill.baseG, fill.baseB, 1f, fill.metallic, fill.roughness, ht).toInt()
             },
             { dm_mat_stack_add_paint_layer(ptr).toInt() },
         )
@@ -322,6 +322,19 @@ internal actual class Ditto3dPaintController actual constructor(doc: Ditto3dDocu
         val id = editNativeStack(sc, meshId, stack, edit)
         dm_mat_stack_evaluate_dirty(stack.ptr)
         LayerEditResult(id, readMaterialLayers(stack), packStackTextures(meshId, stack))
+    }
+
+    override suspend fun refreshCustomSoloTexture(meshId: Long, channelName: String?) {
+        if (channelName == null) {
+            doc.customSoloTextures = doc.customSoloTextures - meshId
+            return
+        }
+        val tex = doc.actor.runOnKernel { sc ->
+            val stack = ensureStackSync(sc, meshId)
+            dm_mat_stack_evaluate_dirty(stack.ptr)
+            packCustomSoloSync(meshId, stack, channelName)
+        }
+        if (tex != null) doc.customSoloTextures = doc.customSoloTextures + (meshId to tex)
     }
 
     override fun attachTexture(meshId: Long, textures: PbrTextureSet) = attachTextureAfterDrag(meshId, textures, rendered = false)
@@ -497,6 +510,13 @@ internal actual class Ditto3dPaintController actual constructor(doc: Ditto3dDocu
         notifyDirty((ch and PACK_CH_AORM) != 0, aormTex, rectCount, isFullRect)
         notifyDirty((ch and PACK_CH_NORMAL) != 0, normalTex, rectCount, isFullRect)
         notifyDirty((ch and PACK_CH_EMISSIVE) != 0, emTex, rectCount, isFullRect)
+        doc.customChannelSolo?.let { chName ->
+            packCustomSoloSync(meshId, stack, chName)?.let { soloTex ->
+                if (doc.customSoloTextures[meshId] !== soloTex) {
+                    doc.customSoloTextures = doc.customSoloTextures + (meshId to soloTex)
+                }
+            }
+        }
         return outSet
     }
 
@@ -526,201 +546,6 @@ internal actual class Ditto3dPaintController actual constructor(doc: Ditto3dDocu
         return created to true
     }
 
-    private fun dispatchPaintRibbonSync(sc: CPointer<DmScene>, stack: NativeMaterialStackHandle, spec: PaintRibbonSpec) {
-        val brush = doc.state.paintBrush
-        when {
-            brush.tool == PaintToolKind.Brush && brush.emissionMode == BrushEmissionMode.Particle ->
-                dispatchParticleRibbon(sc, stack, spec)
-            brush.tool == PaintToolKind.Brush || brush.tool == PaintToolKind.Eraser ->
-                dispatchBrushRibbon(sc, stack, spec)
-            brush.tool == PaintToolKind.MaskPaint ->
-                dispatchMaskRibbon(sc, stack, spec)
-            brush.tool == PaintToolKind.Smudge ->
-                dispatchSmudgeRibbon(sc, stack, spec)
-            brush.tool == PaintToolKind.Clone ->
-                dispatchCloneRibbon(sc, stack, spec)
-            brush.tool == PaintToolKind.Stencil ->
-                dispatchStencilRibbon(sc, stack, spec)
-            brush.tool == PaintToolKind.PolygonFill -> {
-                val d = spec.baseDab
-                dm_mat_stack_polygon_fill_3d(
-                    stack.ptr,
-                    sc,
-                    spec.meshId.toULong(),
-                    d.layerId.toUInt(),
-                    spec.triIndex.toUInt(),
-                    brush.polygonFillMode.code.toUInt(),
-                    0u,
-                    d.channelMask.toUInt(),
-                    d.r,
-                    d.g,
-                    d.b,
-                    d.a,
-                    d.metallic,
-                    d.roughness,
-                    d.height,
-                    1f,
-                )
-            }
-            else -> Unit
-        }
-    }
-
-    private fun dispatchBrushRibbon(sc: CPointer<DmScene>, stack: NativeMaterialStackHandle, spec: PaintRibbonSpec) {
-        val brush = doc.state.paintBrush
-        val scattered = applyBrushScatter(spec.points, spec.baseDab.radius, brush.scatter)
-        val count = copyRibbonPoints(scattered)
-        val maps = brush.materialPresetName?.let(::resolveMaterialMaps)
-        dm_mat_stack_set_brush_alignment(stack.ptr, brush.alignmentCode().toUInt())
-        val d = applyBrushJitter(spec.baseDab, brush.sizeJitter, brush.flowJitter)
-        val sym = spec.sym
-        ribbonPoints.usePinned { ptPin ->
-            val call = { w: UInt, h: UInt, bPtr: CPointer<IntVar>?, aPtr: CPointer<IntVar>?, ePtr: CPointer<IntVar>? ->
-                dm_mat_stack_paint_3d_material_ribbon(
-                    stack.ptr,
-                    sc,
-                    spec.meshId.toULong(),
-                    d.layerId.toUInt(),
-                    ptPin.addressOf(0),
-                    count.toUInt(),
-                    d.channelMask.toUInt(),
-                    d.r,
-                    d.g,
-                    d.b,
-                    d.a,
-                    d.metallic,
-                    d.roughness,
-                    d.height,
-                    d.radius,
-                    d.strength,
-                    d.falloff.code.toUInt(),
-                    d.symmetryMask.toUInt(),
-                    sym.origin.x,
-                    sym.origin.y,
-                    sym.origin.z,
-                    sym.effectiveRadialCount.toUInt(),
-                    sym.radialAxis.toUInt(),
-                    if (d.eraser) 1u else 0u,
-                    brush.materialTiling,
-                    w,
-                    h,
-                    bPtr,
-                    aPtr,
-                    ePtr,
-                )
-            }
-            if (maps != null) {
-                maps.baseArgb.usePinned { bp ->
-                    maps.aormArgb.usePinned { ap ->
-                        maps.emissiveArgb.usePinned { ep ->
-                            call(maps.width.toUInt(), maps.height.toUInt(), bp.addressOf(0), ap.addressOf(0), ep.addressOf(0))
-                        }
-                    }
-                }
-            } else {
-                call(0u, 0u, null, null, null)
-            }
-        }
-    }
-
-    private fun dispatchMaskRibbon(sc: CPointer<DmScene>, stack: NativeMaterialStackHandle, spec: PaintRibbonSpec) {
-        val brush = doc.state.paintBrush
-        val count = copyRibbonPoints(spec.points)
-        val targetLayerId = doc.activePaintLayerId ?: spec.baseDab.layerId
-        val targetValue = if (brush.maskPaintWhite && !spec.useEraser) 1f else 0f
-        ribbonPoints.usePinned { ptPin ->
-            dm_mat_stack_paint_mask_3d_ribbon(
-                stack.ptr,
-                sc,
-                spec.meshId.toULong(),
-                targetLayerId.toUInt(),
-                ptPin.addressOf(0),
-                count.toUInt(),
-                targetValue,
-                spec.baseDab.radius,
-                spec.baseDab.strength,
-                spec.baseDab.falloff.code.toUInt(),
-                spec.sym.axisMask.toUInt(),
-            )
-        }
-    }
-
-    private fun dispatchSmudgeRibbon(sc: CPointer<DmScene>, stack: NativeMaterialStackHandle, spec: PaintRibbonSpec) {
-        val d = spec.baseDab
-        for (i in spec.points.indices) {
-            val pt = spec.points[i]
-            val prev = if (i > 0) spec.points[i - 1] else pt
-            dm_mat_stack_paint_3d_smudge(
-                stack.ptr,
-                sc,
-                spec.meshId.toULong(),
-                d.layerId.toUInt(),
-                prev.x,
-                prev.y,
-                prev.z,
-                pt.x,
-                pt.y,
-                pt.z,
-                d.radius,
-                d.strength,
-                d.falloff.code.toUInt(),
-            )
-        }
-    }
-
-    private fun dispatchParticleRibbon(sc: CPointer<DmScene>, stack: NativeMaterialStackHandle, spec: PaintRibbonSpec) {
-        val brush = doc.state.paintBrush
-        val d = spec.baseDab
-        for (pt in spec.points) {
-            dm_mat_stack_paint_particle_brush(
-                stack.ptr,
-                sc,
-                spec.meshId.toULong(),
-                d.layerId.toUInt(),
-                pt.x,
-                pt.y,
-                pt.z,
-                brush.particleKind.code.toUInt(),
-                PARTICLE_COUNT,
-                PARTICLE_STEPS,
-                0f,
-                PARTICLE_GRAVITY,
-                0f,
-                brush.baseR,
-                brush.baseG,
-                brush.baseB,
-                1f,
-                brush.metallic,
-                brush.roughness,
-                brush.height,
-                d.radius,
-                d.strength,
-                pt.particleSeed().toUInt(),
-            )
-        }
-    }
-
-    private fun pickSurfaceMaterialSync(sc: CPointer<DmScene>, stack: NativeMaterialStackHandle, meshId: Long, hitPos: Vec3) {
-        val out = FloatArray(SAMPLE_PBR_COUNT)
-        val ok = out.usePinned { pin ->
-            dm_mat_stack_sample_pbr_at_world(stack.ptr, sc, meshId.toULong(), hitPos.x, hitPos.y, hitPos.z, pin.addressOf(0)) != 0
-        }
-        if (!ok) return
-        val brush = doc.state.paintBrush
-        doc.state = doc.state.copy(
-            paintBrush = brush.copy(
-                materialPresetName = null,
-                baseR = out[0].coerceIn(0f, 1f),
-                baseG = out[1].coerceIn(0f, 1f),
-                baseB = out[2].coerceIn(0f, 1f),
-                metallic = out[SAMPLE_METALLIC_IDX].coerceIn(0f, 1f),
-                roughness = out[SAMPLE_ROUGH_IDX].coerceIn(MIN_PICK_ROUGHNESS, 1f),
-                height = out[SAMPLE_HEIGHT_IDX].coerceIn(0f, 1f),
-            ),
-        )
-        doc.announce(Ditto3dStrings.paintPickedMaterial())
-    }
-
     internal companion object {
         const val NAME_BUF_CAP = 256
         const val MAX_DIRTY_TILE_RECTS = 64
@@ -743,6 +568,7 @@ internal actual class Ditto3dPaintController actual constructor(doc: Ditto3dDocu
         const val SAMPLE_ROUGH_IDX = 4
         const val SAMPLE_HEIGHT_IDX = 5
         const val MIN_PICK_ROUGHNESS = 0.02f
+        const val HALF_HEIGHT = 0.5f
 
         fun detectUdimGridSync(sc: CPointer<DmScene>, meshId: Long): Pair<Int, Int> = memScoped {
             val cols = alloc<UIntVar>()
@@ -751,6 +577,225 @@ internal actual class Ditto3dPaintController actual constructor(doc: Ditto3dDocu
             if (ok) cols.value.toInt().coerceAtLeast(1) to rows.value.toInt().coerceAtLeast(1) else 1 to 1
         }
     }
+}
+
+private fun Ditto3dPaintController.dispatchPaintRibbonSync(
+    sc: CPointer<DmScene>,
+    stack: NativeMaterialStackHandle,
+    spec: PaintRibbonSpec,
+) {
+    val brush = doc.state.paintBrush
+    when {
+        brush.tool == PaintToolKind.Brush && brush.emissionMode == BrushEmissionMode.Particle ->
+            dispatchParticleRibbon(sc, stack, spec)
+        brush.tool == PaintToolKind.Brush || brush.tool == PaintToolKind.Eraser ->
+            dispatchBrushRibbon(sc, stack, spec)
+        brush.tool == PaintToolKind.MaskPaint ->
+            dispatchMaskRibbon(sc, stack, spec)
+        brush.tool == PaintToolKind.Smudge ->
+            dispatchSmudgeRibbon(sc, stack, spec)
+        brush.tool == PaintToolKind.Clone ->
+            dispatchCloneRibbon(sc, stack, spec)
+        brush.tool == PaintToolKind.Stencil ->
+            dispatchStencilRibbon(sc, stack, spec)
+        brush.tool == PaintToolKind.PolygonFill -> {
+            val d = spec.baseDab
+            dm_mat_stack_polygon_fill_3d(
+                stack.ptr,
+                sc,
+                spec.meshId.toULong(),
+                d.layerId.toUInt(),
+                spec.triIndex.toUInt(),
+                brush.polygonFillMode.code.toUInt(),
+                0u,
+                d.channelMask.toUInt(),
+                d.r,
+                d.g,
+                d.b,
+                d.a,
+                d.metallic,
+                d.roughness,
+                d.height,
+                1f,
+            )
+        }
+        else -> Unit
+    }
+}
+
+private fun Ditto3dPaintController.dispatchBrushRibbon(sc: CPointer<DmScene>, stack: NativeMaterialStackHandle, spec: PaintRibbonSpec) {
+    val brush = doc.state.paintBrush
+    val scattered = applyBrushScatter(spec.points, spec.baseDab.radius, brush.scatter)
+    val count = copyRibbonPoints(scattered)
+    val maps = brush.materialPresetName?.let(::resolveMaterialMaps)
+    dm_mat_stack_set_brush_alignment(stack.ptr, brush.alignmentCode().toUInt())
+    val d = applyBrushJitter(spec.baseDab, brush.sizeJitter, brush.flowJitter)
+    val sym = spec.sym
+    ribbonPoints.usePinned { ptPin ->
+        val call = { w: UInt, h: UInt, bPtr: CPointer<IntVar>?, aPtr: CPointer<IntVar>?, ePtr: CPointer<IntVar>? ->
+            dm_mat_stack_paint_3d_material_ribbon(
+                stack.ptr,
+                sc,
+                spec.meshId.toULong(),
+                d.layerId.toUInt(),
+                ptPin.addressOf(0),
+                count.toUInt(),
+                d.channelMask.toUInt(),
+                d.r,
+                d.g,
+                d.b,
+                d.a,
+                d.metallic,
+                d.roughness,
+                d.height,
+                d.radius,
+                d.strength,
+                d.falloff.code.toUInt(),
+                d.symmetryMask.toUInt(),
+                sym.origin.x,
+                sym.origin.y,
+                sym.origin.z,
+                sym.effectiveRadialCount.toUInt(),
+                sym.radialAxis.toUInt(),
+                if (d.eraser) 1u else 0u,
+                brush.materialTiling,
+                w,
+                h,
+                bPtr,
+                aPtr,
+                ePtr,
+            )
+        }
+        if (maps != null) {
+            maps.baseArgb.usePinned { bp ->
+                maps.aormArgb.usePinned { ap ->
+                    maps.emissiveArgb.usePinned { ep ->
+                        call(maps.width.toUInt(), maps.height.toUInt(), bp.addressOf(0), ap.addressOf(0), ep.addressOf(0))
+                    }
+                }
+            }
+        } else {
+            call(0u, 0u, null, null, null)
+        }
+    }
+}
+
+private fun Ditto3dPaintController.dispatchMaskRibbon(sc: CPointer<DmScene>, stack: NativeMaterialStackHandle, spec: PaintRibbonSpec) {
+    val brush = doc.state.paintBrush
+    val count = copyRibbonPoints(spec.points)
+    val targetLayerId = doc.activePaintLayerId ?: spec.baseDab.layerId
+    val targetValue = if (brush.maskPaintWhite && !spec.useEraser) 1f else 0f
+    ribbonPoints.usePinned { ptPin ->
+        dm_mat_stack_paint_mask_3d_ribbon(
+            stack.ptr,
+            sc,
+            spec.meshId.toULong(),
+            targetLayerId.toUInt(),
+            ptPin.addressOf(0),
+            count.toUInt(),
+            targetValue,
+            spec.baseDab.radius,
+            spec.baseDab.strength,
+            spec.baseDab.falloff.code.toUInt(),
+            spec.sym.axisMask.toUInt(),
+        )
+    }
+}
+
+private fun Ditto3dPaintController.dispatchSmudgeRibbon(sc: CPointer<DmScene>, stack: NativeMaterialStackHandle, spec: PaintRibbonSpec) {
+    val d = spec.baseDab
+    for (i in spec.points.indices) {
+        val pt = spec.points[i]
+        val prev = if (i > 0) spec.points[i - 1] else pt
+        dm_mat_stack_paint_3d_smudge(
+            stack.ptr,
+            sc,
+            spec.meshId.toULong(),
+            d.layerId.toUInt(),
+            prev.x,
+            prev.y,
+            prev.z,
+            pt.x,
+            pt.y,
+            pt.z,
+            d.radius,
+            d.strength,
+            d.falloff.code.toUInt(),
+        )
+    }
+}
+
+private fun Ditto3dPaintController.dispatchParticleRibbon(sc: CPointer<DmScene>, stack: NativeMaterialStackHandle, spec: PaintRibbonSpec) {
+    val brush = doc.state.paintBrush
+    val d = spec.baseDab
+    for (pt in spec.points) {
+        dm_mat_stack_paint_particle_brush(
+            stack.ptr,
+            sc,
+            spec.meshId.toULong(),
+            d.layerId.toUInt(),
+            pt.x,
+            pt.y,
+            pt.z,
+            brush.particleKind.code.toUInt(),
+            Ditto3dPaintController.PARTICLE_COUNT,
+            Ditto3dPaintController.PARTICLE_STEPS,
+            0f,
+            Ditto3dPaintController.PARTICLE_GRAVITY,
+            0f,
+            brush.baseR,
+            brush.baseG,
+            brush.baseB,
+            1f,
+            brush.metallic,
+            brush.roughness,
+            brush.height,
+            d.radius,
+            d.strength,
+            pt.particleSeed().toUInt(),
+        )
+    }
+}
+
+private fun Ditto3dPaintController.pickSurfaceMaterialSync(
+    sc: CPointer<DmScene>,
+    stack: NativeMaterialStackHandle,
+    meshId: Long,
+    hitPos: Vec3,
+) {
+    val out = FloatArray(Ditto3dPaintController.SAMPLE_PBR_COUNT)
+    val ok = out.usePinned { pin ->
+        dm_mat_stack_sample_pbr_at_world(stack.ptr, sc, meshId.toULong(), hitPos.x, hitPos.y, hitPos.z, pin.addressOf(0)) != 0
+    }
+    if (!ok) return
+    val brush = doc.state.paintBrush
+    doc.state = doc.state.copy(
+        paintBrush = brush.copy(
+            materialPresetName = null,
+            baseR = out[0].coerceIn(0f, 1f),
+            baseG = out[1].coerceIn(0f, 1f),
+            baseB = out[2].coerceIn(0f, 1f),
+            metallic = out[Ditto3dPaintController.SAMPLE_METALLIC_IDX].coerceIn(0f, 1f),
+            roughness = out[Ditto3dPaintController.SAMPLE_ROUGH_IDX].coerceIn(Ditto3dPaintController.MIN_PICK_ROUGHNESS, 1f),
+            height = out[Ditto3dPaintController.SAMPLE_HEIGHT_IDX].coerceIn(0f, 1f),
+        ),
+    )
+    doc.announce(Ditto3dStrings.paintPickedMaterial())
+}
+
+private fun Ditto3dPaintController.packCustomSoloSync(meshId: Long, stack: NativeMaterialStackHandle, channelName: String): Texture2D? {
+    val w = stack.width
+    val h = stack.height
+    val count = w * h
+    if (count <= 0) return null
+    val existing = doc.customSoloTextures[meshId]?.takeIf { it.width == w && it.height == h }
+    val tex = existing ?: Texture2D(w, h, IntArray(count))
+    val ok = tex.pixels.usePinned { pin ->
+        dm_mat_stack_pack_custom_channel_argb_flipped(stack.ptr, channelName, pin.addressOf(0), count.toUInt()) != 0
+    }
+    if (!ok) return null
+    tex.bumpRevision()
+    return tex
 }
 
 private fun Ditto3dPaintController.packOpenPbrLobes(

@@ -2,6 +2,7 @@ package com.isycat.ditto3d.editor
 
 import com.isycat.ditto3d.core.MacroMode
 import com.isycat.ditto3d.core.ModelToolMode
+import com.isycat.ditto3d.core.UvUnwrapMethod
 import toolkit.ui.MenuItem
 import com.isycat.ditto3d.i18n.Ditto3dStrings as Labels
 
@@ -49,11 +50,24 @@ internal object Ditto3dModeMenus {
             label = Labels.macroUv(),
             enabled = en,
             children = listOf(
-                MenuItem(Labels.meshUnwrapSlim(), enabled = en) { doc.studio.runUvAction("unwrap") },
-                MenuItem(Labels.uvUnwrapLscm(), enabled = en) { Ditto3dMeshDispatcher.runUvMenuAction(doc, "lscm") },
-                MenuItem(Labels.uvFollowQuads(), enabled = en) { Ditto3dRound2Actions.runEditOp(doc, "uv-follow-quads") },
-                MenuItem(Labels.meshSmartUvProject(), enabled = en) { doc.studio.runUvAction("smart") },
-                MenuItem(Labels.meshLightmapPack(), enabled = en) { Ditto3dMeshDispatcher.runUvMenuAction(doc, "lightmap") },
+                MenuItem(
+                    label = Labels.uvUnwrap(),
+                    enabled = en,
+                    children = listOf(
+                        MenuItem(Labels.uvUnwrapPelt(), enabled = en) { doc.runUvUnwrap(UvUnwrapMethod.Pelt) },
+                        MenuItem(Labels.uvUnwrapSlim(), enabled = en) { doc.runUvUnwrap(UvUnwrapMethod.MinimumStretch) },
+                        MenuItem(Labels.uvUnwrapLscm(), enabled = en) { doc.runUvUnwrap(UvUnwrapMethod.AngleBased) },
+                        MenuItem(Labels.uvSmartProject(), enabled = en) { doc.runUvUnwrap(UvUnwrapMethod.SmartProject) },
+                        MenuItem(Labels.uvFollowQuads(), enabled = en) { doc.runUvUnwrap(UvUnwrapMethod.FollowActiveQuads) },
+                        MenuItem.SEPARATOR,
+                        MenuItem(Labels.uvProjectBox(), enabled = en) { doc.runUvUnwrap(UvUnwrapMethod.Cube) },
+                        MenuItem(Labels.uvProjectCyl(), enabled = en) { doc.runUvUnwrap(UvUnwrapMethod.Cylinder) },
+                        MenuItem(Labels.uvProjectSph(), enabled = en) { doc.runUvUnwrap(UvUnwrapMethod.Sphere) },
+                        MenuItem.SEPARATOR,
+                        MenuItem(Labels.meshLightmapPack(), enabled = en) { Ditto3dMeshDispatcher.runUvMenuAction(doc, "lightmap") },
+                        MenuItem(Labels.uvReset(), enabled = en) { doc.studio.runUvAction("reset") },
+                    ),
+                ),
                 MenuItem.SEPARATOR,
                 MenuItem(Labels.uvAutoSeams(), enabled = en) { doc.studio.runUvAction("seams") },
                 MenuItem(Labels.meshSeamsFromIslands(), enabled = en) { Ditto3dMeshDispatcher.runUvMenuAction(doc, "seams-islands") },
