@@ -118,6 +118,7 @@ data class ViewportRenderRequest(
     val channelSolo: PbrChannelSolo = PbrChannelSolo.Lit,
     val showMaterialBumps: Boolean = true,
     val bloom: Boolean = true,
+    val heightDisplacementScale: Float = 0f,
     val sculptCursor: SculptCursorState? = null,
     val symmetryOverlay: SymmetryPlaneOverlay? = null,
     val elevateSelected: Boolean = false,
@@ -207,6 +208,7 @@ class GpuViewportRenderer : AutoCloseable {
         val hasNormal: Int = glGetUniformLocation(program, "uHasNormal")
         val hasOpenPbr: Int = glGetUniformLocation(program, "uHasOpenPbr")
         val udimGrid: Int = glGetUniformLocation(program, "uUdimGrid")
+        val displacementScale: Int = glGetUniformLocation(program, "uDisplacementScale")
     }
 
     private class GridUniforms(program: Int) {
@@ -504,6 +506,7 @@ class GpuViewportRenderer : AutoCloseable {
         glUniform1i(u.cameraOrtho, if (req.camera.isOrthographic) 1 else 0)
         glUniform1i(u.shadingMode, req.shading.ordinal)
         glUniform1i(u.channelSolo, req.channelSolo.ordinal)
+        glUniform1f(u.displacementScale, req.heightDisplacementScale.coerceAtLeast(0f))
         glUniform1i(u.baseColorTex, 0)
         glUniform1i(u.aormTex, 1)
         glUniform1i(u.emissiveTex, 2)

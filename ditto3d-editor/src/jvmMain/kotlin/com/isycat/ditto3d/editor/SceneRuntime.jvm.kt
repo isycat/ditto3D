@@ -202,6 +202,7 @@ internal fun Ditto3dDocument.buildViewportRenderRequest(w: Int, h: Int): Viewpor
         symmetryOverlay = symmetryPlane(snap),
         showMaterialBumps = showMaterialBumps,
         bloom = snap.viewportPrefs.bloom,
+        heightDisplacementScale = snap.viewportPrefs.effectiveHeightDisplacementScale,
         elevateSelected = shouldElevateSelected(snap),
         constructionOverlays = Ditto3dConstructionOps.collectOverlays(snap),
         boneSegments = Ditto3dHierarchyOps.collectBoneOverlays(this),

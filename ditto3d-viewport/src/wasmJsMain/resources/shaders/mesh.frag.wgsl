@@ -11,6 +11,7 @@ struct Params {
     uHasNormal: i32,
     uHasOpenPbr: i32,
     uUdimGrid: vec2<i32>,
+    uDisplacementScale: f32,
 }
 
 struct FragmentOutput {
@@ -264,12 +265,92 @@ fn evalViewSpaceMatcap(n: vec3<f32>, viewDir: vec3<f32>, baseLin: vec3<f32>) -> 
     return linearToSrgb(pbrNeutralToneMap(hdr));
 }
 
+fn parallaxOcclusionUv(
+    sampleUv: vec2<f32>,
+    tileMin: vec2<f32>,
+    tileMax: vec2<f32>,
+    multiTile: bool,
+    gridF: vec2<f32>,
+    n: vec3<f32>,
+    viewDir: vec3<f32>,
+    dp1: vec3<f32>,
+    dp2: vec3<f32>,
+    gradX: vec2<f32>,
+    gradY: vec2<f32>,
+    baseH: f32,
+    dispScale: f32,
+) -> vec2<f32> {
+    let ndv = dot(n, viewDir);
+    if (ndv <= 0.05) {
+        return sampleUv;
+    }
+    let vTan = viewDir - n * ndv;
+    let deltaP = vTan * (2.0 * dispScale / max(ndv, 0.25));
+    let area = dot(n, cross(dp1, dp2));
+    if (abs(area) <= 1e-18) {
+        return sampleUv;
+    }
+    let dp2perp = cross(dp2, n);
+    let dp1perp = cross(n, dp1);
+    let a = dot(dp2perp, deltaP) / area;
+    let b = dot(dp1perp, deltaP) / area;
+    let maxShift = vec2<f32>(0.04) / gridF;
+    let uvSpan = clamp(a * gradX + b * gradY, -maxShift, maxShift);
+    if (dot(uvSpan, uvSpan) <= 1e-12) {
+        return sampleUv;
+    }
+
+    var hi = 1.0;
+    var hiUv = sampleUv + uvSpan * (hi - baseH);
+    hiUv = select(hiUv, clamp(hiUv, tileMin, tileMax), multiTile);
+    var hHi = textureSampleLevel(uAormTexImage, texSampler, hiUv, 0.0).a;
+    if (hHi >= hi) {
+        return hiUv;
+    }
+    var lo = 0.0;
+    var hLo = hHi;
+    let stepH = 0.125;
+    for (var i = 1; i <= 8; i = i + 1) {
+        let cur = max(1.0 - f32(i) * stepH, 0.0);
+        var curUv = sampleUv + uvSpan * (cur - baseH);
+        curUv = select(curUv, clamp(curUv, tileMin, tileMax), multiTile);
+        let hCur = textureSampleLevel(uAormTexImage, texSampler, curUv, 0.0).a;
+        if (hCur >= cur) {
+            lo = cur;
+            hLo = hCur;
+            break;
+        }
+        hi = cur;
+        hHi = hCur;
+    }
+    for (var r = 0; r < 2; r = r + 1) {
+        let mid = 0.5 * (lo + hi);
+        var midUv = sampleUv + uvSpan * (mid - baseH);
+        midUv = select(midUv, clamp(midUv, tileMin, tileMax), multiTile);
+        let hMid = textureSampleLevel(uAormTexImage, texSampler, midUv, 0.0).a;
+        if (hMid >= mid) {
+            lo = mid;
+            hLo = hMid;
+        } else {
+            hi = mid;
+            hHi = hMid;
+        }
+    }
+    let dLo = max(hLo - lo, 0.0);
+    let dHi = max(hi - hHi, 0.0);
+    let t = dLo / max(dLo + dHi, 1e-6);
+    let finalH = mix(lo, hi, t);
+    let shifted = sampleUv + uvSpan * (finalH - baseH);
+    return select(shifted, clamp(shifted, tileMin, tileMax), multiTile);
+}
+
 @fragment
 fn main(
     @location(0) vWorldPos: vec3<f32>,
     @location(1) vVertNormal: vec3<f32>,
     @location(2) vColor: vec3<f32>,
     @location(3) vUv: vec2<f32>,
+    @location(4) vDispHeight: f32,
     @builtin(front_facing) gl_FrontFacing: bool,
 ) -> FragmentOutput {
     let screenDx = dpdx(vWorldPos);
@@ -312,13 +393,36 @@ fn main(
     var uv = uvFlipped;
     var gradX = uvDx;
     var gradY = uvDy;
+    var gridF = vec2<f32>(1.0, 1.0);
+    var tileMin = vec2<f32>(0.0, 0.0);
+    var tileMax = vec2<f32>(1.0, 1.0);
     if (multiTile) {
-        let gridF = vec2<f32>(f32(global.uUdimGrid.x), f32(global.uUdimGrid.y));
+        gridF = vec2<f32>(f32(global.uUdimGrid.x), f32(global.uUdimGrid.y));
         let tile = clamp(floor(vUv), vec2<f32>(0.0), gridF - vec2<f32>(1.0));
         let localUv = clamp(vUv - tile, vec2<f32>(0.0005), vec2<f32>(0.9995));
         uv = vec2<f32>((tile.x + localUv.x) / gridF.x, 1.0 - (tile.y + localUv.y) / gridF.y);
         gradX = uvDx / gridF;
         gradY = uvDy / gridF;
+        tileMin = vec2<f32>((tile.x + 0.0005) / gridF.x, 1.0 - (tile.y + 0.9995) / gridF.y);
+        tileMax = vec2<f32>((tile.x + 0.9995) / gridF.x, 1.0 - (tile.y + 0.0005) / gridF.y);
+    }
+
+    if (global.uDisplacementScale > 0.0 && global.uHasAorm != 0i && global.uChannelSolo == 0i && global.uShadingMode == 0i) {
+        uv = parallaxOcclusionUv(
+            uv,
+            tileMin,
+            tileMax,
+            multiTile,
+            gridF,
+            n,
+            viewDir,
+            screenDx,
+            -screenDy,
+            gradX,
+            gradY,
+            vDispHeight,
+            global.uDisplacementScale,
+        );
     }
 
     if (global.uHasBaseColor != 0i) {

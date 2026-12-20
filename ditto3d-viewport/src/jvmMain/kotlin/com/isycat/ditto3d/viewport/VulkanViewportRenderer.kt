@@ -400,7 +400,7 @@ class VulkanViewportRenderer(private val scene: DittoScene) : AutoCloseable {
                 gridAxisZColor = floatArrayOf(axisZ.red, axisZ.green, axisZ.blue, 1f),
             ),
             flags = GpuRenderFlags(
-                shadingMode = req.shading.ordinal,
+                shadingMode = packShadingAndDisplacement(req.shading.ordinal, req.heightDisplacementScale),
                 channelSolo = req.channelSolo.ordinal,
                 showGrid = req.showGrid,
                 bloom = req.bloom,

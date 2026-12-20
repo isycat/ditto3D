@@ -169,6 +169,7 @@ private fun TextureSetAndSeamlessSection(doc: Ditto3dDocument) {
                 Button(Ditto3dStrings.paintReproject()) { doc.paint.reprojectActiveResolution(brush.textureResolution) }
             }
         }
+        HeightDisplacementControls(doc)
         TippedFieldRow(
             Ditto3dStrings.paintDisplace(),
             Ditto3dStrings.paintDisplaceTip(),
@@ -181,6 +182,34 @@ private fun TextureSetAndSeamlessSection(doc: Ditto3dDocument) {
             )
         }
         Button(Ditto3dStrings.paintApplyDisplacement()) { doc.paint.applyCrackFreeDisplacement() }
+    }
+}
+
+@Composable
+private fun HeightDisplacementControls(doc: Ditto3dDocument) {
+    val prefs = doc.state.viewportPrefs
+    TippedFieldRow(
+        "Height Displacement",
+        "Deform mesh geometry and parallax live in the viewport from the painted heightmap",
+    ) {
+        Checkbox(
+            prefs.heightDisplacementEnabled,
+            onChange = doc::setViewportHeightDisplacementEnabled,
+        )
+    }
+    if (prefs.heightDisplacementEnabled) {
+        TippedFieldRow(
+            "Displacement Depth",
+            "Live height displacement depth in scene units",
+        ) {
+            DpiMatchedSlider(
+                value = prefs.heightDisplacementScale,
+                range = 0.0..0.25,
+                onChange = doc::setViewportHeightDisplacementScale,
+                modifier = Modifier.weight(1f),
+                decimals = 3,
+            )
+        }
     }
 }
 
@@ -1067,6 +1096,7 @@ private fun PaintBrushMaterialSection(doc: Ditto3dDocument) {
         ) {
             DpiMatchedSlider(brush.height, -1.0..1.0, { v -> doc.paint.updateBrush { it.copy(height = v) } }, Modifier.weight(1f))
         }
+        HeightDisplacementControls(doc)
         if (brush.paintOpacity) {
             TippedFieldRow(
                 Ditto3dStrings.paintOpacity(),

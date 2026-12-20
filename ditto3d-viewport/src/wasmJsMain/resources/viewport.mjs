@@ -57,6 +57,7 @@ class Surface {
         this.showGrid = true;
         this.solo = 0;
         this.shading = 0;
+        this.displacementScale = 0;
         this.dots = false;
         this.hasFrame = false;
         this.drawMs = 0;
@@ -166,7 +167,8 @@ class Surface {
             opacity: 1,
             solo: this.solo,
             singleMesh: this.singleMesh,
-            shading: this.shading
+            shading: this.shading,
+            displacementScale: this.displacementScale
         };
         Object.assign(frame, { width: this.width, height: this.height, active: this.active, dots: this.dots });
         this.inFlight = true;

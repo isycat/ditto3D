@@ -6,6 +6,8 @@ import com.isycat.ditto3d.core.UvSelectionBox
 import com.isycat.ditto3d.core.UvTransformStep
 import com.isycat.ditto3d.core.UvUnwrapMethod
 import com.isycat.ditto3d.i18n.Ditto3dStrings
+import com.isycat.ditto3d.kernel.MeshMode
+import com.isycat.ditto3d.kernel.SelectionDomain
 import com.isycat.ditto3d.kernel.SelectionOp
 import com.isycat.ditto3d.kernel.UvSculptDabSpec
 import kotlinx.coroutines.launch
@@ -84,8 +86,8 @@ internal fun Ditto3dDocument.runUvAction(action: String) {
     context.scope.launch {
         when (action) {
             "seams" -> primitives.uv.autoSeams(id, angleDeg = prefs.angleLimitDeg)
-            "mark-seam" -> primitives.uv.markSelectedSeams(id, seam = true)
-            "clear-seam" -> primitives.uv.markSelectedSeams(id, seam = false)
+            "mark-seam" -> markOrClearSelectedSeams(id, seam = true)
+            "clear-seam" -> markOrClearSelectedSeams(id, seam = false)
             "pelt" -> primitives.uv.unwrapPelt(
                 id,
                 iterations = prefs.relaxIterations,
@@ -110,6 +112,30 @@ internal fun Ditto3dDocument.runUvAction(action: String) {
         refreshUvPreview()
         requestRender()
     }
+}
+
+private suspend fun Ditto3dDocument.markOrClearSelectedSeams(id: Long, seam: Boolean) {
+    primitives.setMode(id, MeshMode.Edit)
+    val convertedFromOther = !hasSelected(id, SelectionDomain.Edge) && convertNonEdgeSelectionToEdges(id)
+    primitives.uv.markSelectedSeams(id, seam = seam)
+    if (convertedFromOther) {
+        primitives.clearSelection(id, SelectionDomain.Edge)
+    }
+}
+
+private suspend fun Ditto3dDocument.convertNonEdgeSelectionToEdges(id: Long): Boolean {
+    val source = when {
+        hasSelected(id, SelectionDomain.Face) -> SelectionDomain.Face
+        hasSelected(id, SelectionDomain.Vertex) -> SelectionDomain.Vertex
+        else -> return false
+    }
+    primitives.convertSelection(id, source, SelectionDomain.Edge)
+    return true
+}
+
+private suspend fun Ditto3dDocument.hasSelected(meshId: Long, domain: SelectionDomain): Boolean {
+    val first = input.firstSelected(meshId, domain)
+    return first > 0 || input.isSelected(meshId, domain, 0)
 }
 
 private fun uvActionLabel(action: String): String? = when (action) {

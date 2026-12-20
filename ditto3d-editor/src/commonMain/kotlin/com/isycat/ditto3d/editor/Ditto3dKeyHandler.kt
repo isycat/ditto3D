@@ -97,7 +97,11 @@ private fun handleCtrlShortcut(doc: Ditto3dDocument, key: Key, shift: Boolean): 
         Key.V -> true.also { if (doc.state.macroMode != MacroMode.Uv) doc.actions.pasteClipboard() }
         Key.A -> true.also { doc.actions.selectAllInContext() }
         Key.I -> true.also {
-            if (doc.state.toolMode == ModelToolMode.Sculpt) doc.actions.sculptMaskOp("invert") else doc.actions.invertSelection()
+            if (doc.state.macroMode == MacroMode.Model && doc.state.toolMode == ModelToolMode.Sculpt) {
+                doc.actions.sculptMaskOp("invert")
+            } else {
+                doc.actions.invertSelection()
+            }
         }
         Key.G -> true.also { if (doc.state.macroMode != MacroMode.Uv) Ditto3dHierarchyOps.groupSelected(doc) }
         else -> handleCtrlMeshShortcut(doc, key)

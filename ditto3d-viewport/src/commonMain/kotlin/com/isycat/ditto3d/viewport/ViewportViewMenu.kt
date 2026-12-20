@@ -1,11 +1,16 @@
 package com.isycat.ditto3d.viewport
 
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import com.isycat.ditto3d.core.OrbitAbout
@@ -13,6 +18,9 @@ import com.isycat.ditto3d.core.ProjectionMode
 import com.isycat.ditto3d.core.ShadingMode
 import toolkit.ui.IconButton
 import toolkit.ui.Icons
+import toolkit.ui.Label
+import toolkit.ui.LocalColors
+import toolkit.ui.LocalType
 import toolkit.ui.MenuItem
 
 data class ViewMenuLabels(
@@ -33,6 +41,8 @@ data class ViewMenuLabels(
     val grid: String = "Grid",
     val wireframeOverlay: String = "Wireframe Overlay",
     val bloom: String = "Bloom",
+    val heightDisplacement: String = "Height Displacement",
+    val heightDisplacementDepth: String = "Depth",
     val texture2dView: String = "2D Texture View",
     val channelTitle: String = "Channel",
     val channelLabels: Map<PbrChannelSolo, String> = emptyMap(),
@@ -52,6 +62,8 @@ data class ViewMenuActions(
     val showGrid: Boolean,
     val showWireframeOverlay: Boolean,
     val bloom: Boolean = true,
+    val heightDisplacement: Boolean = true,
+    val heightDisplacementScale: Float = 0.04f,
     val show2dTextureView: Boolean? = null,
     val labels: ViewMenuLabels = ViewMenuLabels(),
     val onSetProjection: (ProjectionMode) -> Unit,
@@ -63,6 +75,8 @@ data class ViewMenuActions(
     val onToggleGrid: () -> Unit,
     val onToggleWireframeOverlay: () -> Unit,
     val onToggleBloom: () -> Unit = {},
+    val onToggleHeightDisplacement: () -> Unit = {},
+    val onSetHeightDisplacementScale: ((Float) -> Unit)? = null,
     val onToggle2dTextureView: (() -> Unit)? = null,
     val onResetLayout: (() -> Unit)? = null,
     val onResetView: () -> Unit,
@@ -195,6 +209,7 @@ fun ViewportViewMenu(actions: ViewMenuActions, modifier: Modifier = Modifier) {
                 add(MenuItem(l.grid, checked = actions.showGrid) { actions.onToggleGrid() })
                 add(MenuItem(l.wireframeOverlay, checked = actions.showWireframeOverlay) { actions.onToggleWireframeOverlay() })
                 add(MenuItem(l.bloom, checked = actions.bloom) { actions.onToggleBloom() })
+                add(MenuItem(l.heightDisplacement, checked = actions.heightDisplacement) { actions.onToggleHeightDisplacement() })
                 val toggle2d = actions.onToggle2dTextureView
                 if (toggle2d != null) {
                     add(MenuItem(l.texture2dView, checked = actions.show2dTextureView == true) { toggle2d() })
@@ -205,7 +220,28 @@ fun ViewportViewMenu(actions: ViewMenuActions, modifier: Modifier = Modifier) {
                 }
                 add(MenuItem(l.resetView, shortcut = l.resetShortcut) { actions.onResetView() })
             }
-            ActionBarPopupMenu(onDismiss = { open = false }, items = items, alignEnd = true)
+            val setDispScale = actions.onSetHeightDisplacementScale
+            val dispFooter: (@Composable () -> Unit)? = if (actions.heightDisplacement && setDispScale != null) {
+                {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Label(l.heightDisplacementDepth, style = LocalType.current.small, color = LocalColors.current.textSecondary)
+                        DittoSliderField(
+                            value = actions.heightDisplacementScale,
+                            range = 0f..0.25f,
+                            onChange = setDispScale,
+                            decimals = 3,
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+                }
+            } else {
+                null
+            }
+            ActionBarPopupMenu(onDismiss = { open = false }, items = items, alignEnd = true, footer = dispFooter)
         }
     }
 }

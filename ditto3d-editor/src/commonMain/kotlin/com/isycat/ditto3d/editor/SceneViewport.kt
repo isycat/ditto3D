@@ -81,6 +81,8 @@ internal fun SceneViewport(
             showGrid = prefs.showGridFor(doc.state.macroMode, doc.state.toolMode),
             showWireframeOverlay = prefs.showWireframeOverlay,
             bloom = prefs.bloom,
+            heightDisplacement = prefs.heightDisplacementEnabled,
+            heightDisplacementScale = prefs.heightDisplacementScale,
             show2dTextureView = if (inPaint) doc.texture2dViewMode != Texture2dViewMode.Hidden else null,
             labels = viewMenuLabels,
             onSetProjection = doc.view::setProjection,
@@ -92,6 +94,8 @@ internal fun SceneViewport(
             onToggleGrid = doc.view::toggleGrid,
             onToggleWireframeOverlay = doc.view::toggleWireframeOverlay,
             onToggleBloom = doc::toggleViewportBloom,
+            onToggleHeightDisplacement = doc::toggleViewportHeightDisplacement,
+            onSetHeightDisplacementScale = doc::setViewportHeightDisplacementScale,
             onToggle2dTextureView = if (inPaint) {
                 {
                     doc.texture2dViewMode = if (doc.texture2dViewMode == Texture2dViewMode.Hidden) {
@@ -208,6 +212,23 @@ internal fun SceneEditorDocument.toggleViewportBloom() {
     state = state.copy(viewportPrefs = state.viewportPrefs.copy(bloom = !state.viewportPrefs.bloom))
     requestFastRender()
 }
+
+internal fun SceneEditorDocument.toggleViewportHeightDisplacement() {
+    setViewportHeightDisplacementEnabled(!state.viewportPrefs.heightDisplacementEnabled)
+}
+
+internal fun SceneEditorDocument.setViewportHeightDisplacementEnabled(enabled: Boolean) {
+    state = state.copy(viewportPrefs = state.viewportPrefs.copy(heightDisplacementEnabled = enabled))
+    requestFastRender()
+}
+
+internal fun SceneEditorDocument.setViewportHeightDisplacementScale(scale: Float) {
+    val clamped = scale.coerceIn(0f, MAX_HEIGHT_DISPLACEMENT_SCALE)
+    state = state.copy(viewportPrefs = state.viewportPrefs.copy(heightDisplacementScale = clamped))
+    requestFastRender()
+}
+
+private const val MAX_HEIGHT_DISPLACEMENT_SCALE = 0.25f
 
 internal fun SceneEditorDocument.viewportCameraInteractions() = ViewportInteractions(
     onViewportResize = this::onViewportResize,

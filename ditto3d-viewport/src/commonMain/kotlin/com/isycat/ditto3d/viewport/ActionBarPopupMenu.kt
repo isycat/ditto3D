@@ -66,7 +66,13 @@ private val SUBMENU_GAP = 4.dp
  * with `10.dp` rounded corners, `4.dp` inner inset, leading icons, and rounded `6.dp` hover pills.
  */
 @Composable
-fun ActionBarPopupMenu(items: List<MenuItem>, onDismiss: () -> Unit, alignEnd: Boolean = false, preferAbove: Boolean = true) {
+fun ActionBarPopupMenu(
+    items: List<MenuItem>,
+    onDismiss: () -> Unit,
+    alignEnd: Boolean = false,
+    preferAbove: Boolean = true,
+    footer: (@Composable () -> Unit)? = null,
+) {
     val gapPx = with(LocalDensity.current) { MENU_GAP.roundToPx() }
     val provider = remember(gapPx, alignEnd, preferAbove) { AboveAnchorPositionProvider(gapPx, alignEnd, preferAbove) }
     Popup(
@@ -83,13 +89,13 @@ fun ActionBarPopupMenu(items: List<MenuItem>, onDismiss: () -> Unit, alignEnd: B
         },
     ) {
         Ditto3dTheme {
-            ActionMenuSurface(items = items, onDismiss = onDismiss)
+            ActionMenuSurface(items = items, onDismiss = onDismiss, footer = footer)
         }
     }
 }
 
 @Composable
-private fun ActionMenuSurface(items: List<MenuItem>, onDismiss: () -> Unit) {
+private fun ActionMenuSurface(items: List<MenuItem>, onDismiss: () -> Unit, footer: (@Composable () -> Unit)? = null) {
     val colors = LocalColors.current
     val shape = RoundedCornerShape(MENU_CORNER)
     var openSubmenuIndex by remember { mutableStateOf<Int?>(null) }
@@ -122,6 +128,16 @@ private fun ActionMenuSurface(items: List<MenuItem>, onDismiss: () -> Unit) {
                     onDismiss = onDismiss,
                 )
             }
+        }
+        if (footer != null) {
+            Box(
+                Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 8.dp, vertical = 4.dp)
+                    .height(1.dp)
+                    .background(colors.borderStrong.copy(alpha = 0.72f)),
+            )
+            footer()
         }
     }
 }

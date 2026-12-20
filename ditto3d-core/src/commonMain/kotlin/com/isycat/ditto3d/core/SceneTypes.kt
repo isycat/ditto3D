@@ -261,10 +261,15 @@ data class ViewportPreferencesState(
     val lengthUnit: LengthUnit = LengthUnit.Centimeters,
     val showFps: Boolean = true,
     val bloom: Boolean = true,
+    val heightDisplacementEnabled: Boolean = true,
+    val heightDisplacementScale: Float = 0.04f,
     val environmentPreset: EnvironmentLookdevPreset = EnvironmentLookdevPreset.StudioNeutral,
     val iblExposure: Float = 1.0f,
     val topMenuPlacement: TopMenuPlacement = TopMenuPlacement.NextToModePill,
 ) {
+    val effectiveHeightDisplacementScale: Float
+        get() = if (heightDisplacementEnabled) heightDisplacementScale else 0f
+
     fun shadingFor(macro: MacroMode, tool: ModelToolMode): ShadingMode = when (macro) {
         MacroMode.Model -> when (tool) {
             ModelToolMode.MeshEdit -> shadingEdit

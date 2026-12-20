@@ -186,6 +186,7 @@ internal actual class SceneRuntime actual constructor(private val doc: Ditto3dDo
             channelSolo = effectiveSolo,
             showMaterialBumps = true,
             bloom = snap.viewportPrefs.bloom,
+            heightDisplacementScale = snap.viewportPrefs.effectiveHeightDisplacementScale,
         )
         val overlays = NativeViewportOverlays(
             editContext = effectiveEditCtx,

@@ -50,6 +50,7 @@ internal class BrowserSceneView(private val doc: SceneEditorDocument, private va
             doc.channelSolo,
             prefs.showGridFor(state.macroMode, state.toolMode),
             vertices,
+            prefs.effectiveHeightDisplacementScale,
         )
         if (textureRevision != doc.textureRevision) {
             for ((id, slots) in doc.texturesByMesh) {

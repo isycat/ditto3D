@@ -3,12 +3,10 @@ package com.isycat.ditto3d.editor
 import com.isycat.ditto3d.core.EditContext
 import com.isycat.ditto3d.core.MacroMode
 import com.isycat.ditto3d.core.ModelToolMode
-import com.isycat.ditto3d.core.UvSelectionBox
+import com.isycat.ditto3d.core.isSubElement
 import com.isycat.ditto3d.kernel.MeshMode
 import com.isycat.ditto3d.kernel.SelectionDomain
-import com.isycat.ditto3d.kernel.SelectionOp
 import kotlinx.coroutines.launch
-import toolkit.ui.model.Edit
 import com.isycat.ditto3d.i18n.Ditto3dStrings as Labels
 
 /** Context-aware Delete: deletes selected Paint layer in Paint Mode, sub-elements in Edit Mode, or objects in Object Mode. */
@@ -66,87 +64,83 @@ fun Ditto3dDocumentActions.dissolveActive() {
 /** Context-aware Select All (`Ctrl+A`). */
 fun Ditto3dDocumentActions.selectAllInContext() {
     val ctx = doc.state.editContext
-    val id = doc.state.activeObjectId
-    if (doc.state.macroMode == MacroMode.Uv && id != null) {
-        val uvCtx = ctx.takeIf { it in setOf(EditContext.Vertex, EditContext.Edge, EditContext.Face) } ?: EditContext.Face
+    val activeMeshId = doc.state.activeObjectId?.takeIf { doc.state.objectById(it)?.isMesh == true }
+    if (doc.state.macroMode == MacroMode.Uv && activeMeshId != null) {
+        val uvCtx = ctx.takeIf { it.isSubElement } ?: EditContext.Edge
+        if (uvCtx != ctx) doc.state = doc.state.withEditContext(uvCtx)
         val domain = editDomainOf(uvCtx)
         doc.context.scope.launch {
-            val snap = run {
-                doc.primitives.setMode(id, MeshMode.Edit)
-                doc.primitives.selectAll(id, domain)
-                doc.primitives.uv.selectBox(
-                    id,
-                    UvSelectionBox(-UV_SELECT_ALL_BOUND, -UV_SELECT_ALL_BOUND, UV_SELECT_ALL_BOUND, UV_SELECT_ALL_BOUND),
-                    SelectionOp.Replace,
-                )
-                doc.platform.readUvOverlay(id)
-            }
-            doc.uvOverlaySnapshot = snap
+            doc.primitives.setMode(activeMeshId, MeshMode.Edit)
+            clearOtherDomains(doc, activeMeshId, domain)
+            doc.primitives.selectAll(activeMeshId, domain)
+            doc.uvOverlaySnapshot = doc.platform.readUvOverlay(activeMeshId)
             doc.requestRender()
         }
         return
     }
-    if (id != null && ctx in setOf(EditContext.Vertex, EditContext.Edge, EditContext.Face)) {
+    if (doc.state.isInMeshSubEdit) {
+        val meshIds = selectedMeshIds(doc)
         val domain = editDomainOf(ctx)
         doc.context.scope.launch {
-            run {
-                doc.primitives.setMode(id, MeshMode.Edit)
-                doc.primitives.selectAll(id, domain)
+            for (meshId in meshIds) {
+                doc.primitives.setMode(meshId, MeshMode.Edit)
+                clearOtherDomains(doc, meshId, domain)
+                doc.primitives.selectAll(meshId, domain)
             }
             doc.requestRender()
         }
-    } else {
-        doc.state = doc.state.withSelection(doc.state.order.toSet())
-        doc.requestRender()
+        return
     }
+    doc.state = doc.state.withSelection(doc.state.order.toSet())
+    doc.requestRender()
 }
 
-fun Ditto3dDocumentActions.invertSelection() {
-    val ctx = doc.state.editContext
-    val id = doc.state.activeObjectId ?: return
-    if (ctx !in setOf(EditContext.Vertex, EditContext.Edge, EditContext.Face)) return
-    val domain = editDomainOf(ctx)
-    doc.context.scope.launch {
-        run {
-            doc.primitives.setMode(id, MeshMode.Edit)
-            doc.input.selectInvert(id, domain)
-        }
-        doc.requestRender()
-    }
+fun Ditto3dDocumentActions.invertSelection() = runSubSelectionOp { id, domain ->
+    clearOtherDomains(doc, id, domain)
+    doc.input.selectInvert(id, domain)
 }
 
-fun Ditto3dDocumentActions.growSelection() {
-    val ctx = doc.state.editContext
-    val id = doc.state.activeObjectId ?: return
-    if (ctx !in setOf(EditContext.Vertex, EditContext.Edge, EditContext.Face)) return
-    val domain = editDomainOf(ctx)
-    doc.context.scope.launch {
-        run {
-            doc.primitives.setMode(id, MeshMode.Edit)
-            doc.input.selectMore(id, domain)
-        }
-        doc.requestRender()
-    }
+fun Ditto3dDocumentActions.growSelection() = runSubSelectionOp { id, domain ->
+    clearOtherDomains(doc, id, domain)
+    doc.input.selectMore(id, domain)
 }
 
-fun Ditto3dDocumentActions.shrinkSelection() {
-    val ctx = doc.state.editContext
-    val id = doc.state.activeObjectId ?: return
-    if (ctx !in setOf(EditContext.Vertex, EditContext.Edge, EditContext.Face)) return
-    val domain = editDomainOf(ctx)
-    doc.context.scope.launch {
-        run {
-            doc.primitives.setMode(id, MeshMode.Edit)
-            doc.input.selectLess(id, domain)
-        }
-        doc.requestRender()
-    }
+fun Ditto3dDocumentActions.shrinkSelection() = runSubSelectionOp { id, domain ->
+    clearOtherDomains(doc, id, domain)
+    doc.input.selectLess(id, domain)
 }
 
 fun Ditto3dDocumentActions.copyActive() = doc.copyActive()
 fun Ditto3dDocumentActions.pasteClipboard() = doc.pasteClipboard()
 
-private const val UV_SELECT_ALL_BOUND = 1e6f
+private fun Ditto3dDocumentActions.runSubSelectionOp(op: suspend (Long, SelectionDomain) -> Unit) {
+    if (!doc.state.isInMeshSubEdit) return
+    val meshIds = selectedMeshIds(doc)
+    if (meshIds.isEmpty()) return
+    val domain = editDomainOf(doc.state.editContext)
+    val inUv = doc.state.macroMode == MacroMode.Uv
+    val activeId = doc.state.activeObjectId
+    doc.context.scope.launch {
+        for (meshId in meshIds) {
+            doc.primitives.setMode(meshId, MeshMode.Edit)
+            op(meshId, domain)
+        }
+        if (inUv && activeId != null && activeId in meshIds) {
+            doc.uvOverlaySnapshot = doc.platform.readUvOverlay(activeId)
+        }
+        doc.requestRender()
+    }
+}
+
+private suspend fun clearOtherDomains(doc: Ditto3dDocument, meshId: Long, activeDomain: SelectionDomain) {
+    for (domain in SelectionDomain.entries) {
+        if (domain != activeDomain) doc.primitives.clearSelection(meshId, domain)
+    }
+}
+
+private fun selectedMeshIds(doc: Ditto3dDocument): List<Long> = doc.state.selectedIds
+    .ifEmpty { setOfNotNull(doc.state.activeObjectId) }
+    .filter { doc.state.objectById(it)?.isMesh == true }
 
 private fun editDomainOf(ctx: EditContext): SelectionDomain = when (ctx) {
     EditContext.Vertex -> SelectionDomain.Vertex

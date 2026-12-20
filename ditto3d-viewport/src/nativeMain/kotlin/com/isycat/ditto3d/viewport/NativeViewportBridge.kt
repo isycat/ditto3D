@@ -66,6 +66,7 @@ data class NativeViewportShading(
     val channelSolo: PbrChannelSolo = PbrChannelSolo.Lit,
     val showMaterialBumps: Boolean = true,
     val bloom: Boolean = true,
+    val heightDisplacementScale: Float = 0f,
 )
 
 data class NativeViewportOverlays(
@@ -373,7 +374,7 @@ class NativeViewportBridge(private val onKernelError: ((String) -> Unit)? = null
                 gridAxisZColor = floatArrayOf(axisZ.red, axisZ.green, axisZ.blue, 1f),
             ),
             flags = GpuRenderFlags(
-                shadingMode = req.style.shading.ordinal,
+                shadingMode = packShadingAndDisplacement(req.style.shading.ordinal, req.style.heightDisplacementScale),
                 channelSolo = req.style.channelSolo.ordinal,
                 showGrid = req.style.showGrid,
                 bloom = req.style.bloom,

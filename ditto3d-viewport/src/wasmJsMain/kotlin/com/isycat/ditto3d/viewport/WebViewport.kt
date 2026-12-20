@@ -52,6 +52,7 @@ private external interface Surface : SceneSurface {
     val drawMs: Float
     var shading: Int
     var solo: Int
+    var displacementScale: Float
     var singleMesh: Boolean
     var showGrid: Boolean
     var dots: Boolean
@@ -222,10 +223,11 @@ class WebViewport private constructor(private val surface: Surface) :
         GpuSceneExtrasOverlayBatch.build(construction, bones, measure).jsNumbers(),
     )
 
-    fun showScene(shading: ShadingMode, solo: PbrChannelSolo, grid: Boolean, vertices: Boolean) {
+    fun showScene(shading: ShadingMode, solo: PbrChannelSolo, grid: Boolean, vertices: Boolean, displacementScale: Float = 0f) {
         surface.singleMesh = false
         surface.shading = shading.ordinal
         surface.solo = solo.ordinal
+        surface.displacementScale = displacementScale
         surface.showGrid = grid
         surface.dots = vertices
         invalidateScene()

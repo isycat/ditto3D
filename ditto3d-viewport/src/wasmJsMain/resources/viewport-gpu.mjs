@@ -184,6 +184,7 @@ export async function createGpu(canvas) {
         alphaMode: "opaque"
     });
     let depthTexture, encoder, pass;
+    let frameCounter = 0;
 
     function bindMaterial(batch) {
         batch.groups = {};
@@ -299,6 +300,7 @@ export async function createGpu(canvas) {
                 if (materialTextures.delete(texture)) texture.destroy();
         },
         begin(frame) {
+            frameCounter++;
             if (depthTexture?.width !== canvas.width || depthTexture?.height !== canvas.height) {
                 depthTexture?.destroy();
                 depthTexture = device.createTexture({
@@ -318,6 +320,7 @@ export async function createGpu(canvas) {
             modes[8] = Number(frame.orthographic);
             modes[9] = frame.shading;
             modes[10] = frame.solo;
+            fragment[18] = frame.displacementScale ?? 0;
             for (const [v, f] of Object.values(uniforms)) {
                 if (!v) continue;
                 device.queue.writeBuffer(v, 0, vertex);
@@ -341,7 +344,8 @@ export async function createGpu(canvas) {
         },
         draw(batch, frame, depth) {
             const key = batch.name + (depth ? "Depth" : "");
-            if (batch.maps && !depth) {
+            if (batch.maps && batch._paramsFrame !== frameCounter) {
+                batch._paramsFrame = frameCounter;
                 const params = new Float32Array(20),
                     modes = new Int32Array(params.buffer);
                 params.set(frame.direction);
@@ -351,6 +355,7 @@ export async function createGpu(canvas) {
                 modes[9] = frame.shading;
                 modes[10] = frame.solo;
                 batch.maps.forEach((tex, i) => modes[11 + i] = Number(materialTextures.has(tex)));
+                params[18] = frame.displacementScale ?? 0;
                 device.queue.writeBuffer(batch.params, 0, params);
             }
             pass.setPipeline(pipelines[key]);
