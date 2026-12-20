@@ -49,30 +49,30 @@ internal fun RigFloatingActionBar(doc: Ditto3dDocument, modifier: Modifier = Mod
         BarDivider()
         BarIcon(Icons.Plus, Ditto3dStrings.rigBarAddChildBone()) { Ditto3dRigWeightOps.addChildBone(doc) }
         BarIcon(Ditto3dActionIcons.subdivide, Ditto3dStrings.rigSubdivideBone(), enabled = hasBone) {
-            Ditto3dBlenderDispatcher.runRigMenuAction(doc, "subdiv-bone")
+            Ditto3dMeshDispatcher.runRigMenuAction(doc, "subdiv-bone")
         }
         BarIcon(Icons.Orbit, Ditto3dStrings.rigSymmetrize(), enabled = hasBone) {
-            Ditto3dBlenderDispatcher.runRigMenuAction(doc, "sym-x")
+            Ditto3dMeshDispatcher.runRigMenuAction(doc, "sym-x")
         }
         BarIcon(Icons.Rotate, Ditto3dStrings.rigRecalcRoll(), enabled = hasBone) {
-            Ditto3dBlenderDispatcher.runRigMenuAction(doc, "recalc-roll")
+            Ditto3dMeshDispatcher.runRigMenuAction(doc, "recalc-roll")
         }
         BarDivider()
         BarIcon(Icons.Link, Ditto3dStrings.skelBindWeights(), enabled = hasActive && hasBone) {
             doc.studio.bindSkinWeights()
         }
         BarIcon(Icons.Layers, Ditto3dStrings.rigEnvWeights(), enabled = hasActive && hasBone) {
-            Ditto3dBlenderDispatcher.runRigMenuAction(doc, "env-weights")
+            Ditto3dMeshDispatcher.runRigMenuAction(doc, "env-weights")
         }
         BarDivider()
         BarIcon(Icons.Smooth, Ditto3dStrings.rigSmoothWeights(), enabled = hasActive) {
-            Ditto3dBlenderDispatcher.runRigMenuAction(doc, "w-smooth")
+            Ditto3dMeshDispatcher.runRigMenuAction(doc, "w-smooth")
         }
         BarIcon(Icons.Filter, Ditto3dStrings.rigNormWeights(), enabled = hasActive) {
-            Ditto3dBlenderDispatcher.runRigMenuAction(doc, "w-norm")
+            Ditto3dMeshDispatcher.runRigMenuAction(doc, "w-norm")
         }
         BarIcon(Icons.Tools, Ditto3dStrings.rigLimitWeights(), enabled = hasActive) {
-            Ditto3dBlenderDispatcher.runRigMenuAction(doc, "w-limit")
+            Ditto3dMeshDispatcher.runRigMenuAction(doc, "w-limit")
         }
     }
 }

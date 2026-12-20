@@ -2,7 +2,7 @@ package com.isycat.ditto3d.kernel
 
 /** Conversion rule for [DittoSceneEdit.convertSelection] matching `SelectConvertMode` in `dittomesh`. */
 enum class SelectConvertMode(val code: Int) {
-    /** Strict Blender mode switch (e.g. Vertex->Face selects a face iff all its corner vertices are selected). */
+    /** Strict domain mode switch (e.g. Vertex->Face selects a face iff all its corner vertices are selected). */
     Contract(0),
 
     /** Expanding mode switch (keeps elements touching any selected source element). */

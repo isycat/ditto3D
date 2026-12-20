@@ -83,10 +83,10 @@ fun Ditto3dStudioActions.runRigOp(label: String, op: suspend (Ditto3dDocument, L
 }
 
 /**
- * Dispatcher for all Blender-parity Edit, Normals, Shading, Clean Up, Topology, Selection,
+ * Dispatcher for all Edit, Normals, Shading, Clean Up, Topology, Selection,
  * Sculpt, UV, and Rig menu operations backed directly by `dittomesh`.
  */
-object Ditto3dBlenderDispatcher {
+object Ditto3dMeshDispatcher {
     fun runNormalAction(doc: Ditto3dDocument, op: String) = when (op) {
         "outside" -> doc.actions.runNormalOp(Labels.meshRecalculateNormalsOutside()) { s, id -> s.recalculateNormalsOutside(id) }
         "inside" -> doc.actions.runNormalOp(Labels.meshRecalculateNormalsInside()) { s, id -> s.recalculateNormalsInside(id) }

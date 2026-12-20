@@ -17,7 +17,7 @@ import kotlin.test.assertTrue
 
 class Ditto3dRound6UxTest {
     @Test
-    fun selectionDomainConversionMatchesBlenderHomogeneousRules() {
+    fun selectionDomainConversionUsesHomogeneousRules() {
         DittoScene.open().use { scene ->
             val cubeId = scene.primitives.createCube(size = 2f)
             scene.setMode(cubeId, MeshMode.Edit)

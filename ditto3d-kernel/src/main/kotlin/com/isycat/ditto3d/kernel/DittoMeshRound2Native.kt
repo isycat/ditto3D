@@ -7,7 +7,7 @@ import java.lang.foreign.ValueLayout
 import java.lang.invoke.MethodHandle
 
 /**
- * Panama FFM downcalls for Round 2 Blender 5, ZBrush, RizomUV, and Substance Painter parity:
+ * Panama FFM downcalls for Extended modeling, sculpting, UV, and material operations:
  * Loop Cut, Edge Slide, Offset Edge Loop, Rip, Bisect, Proportional Edit, Profiled Bevel,
  * Edge Ring / Coplanar / Faces-by-Sides Selection, Sculpt Mask Extract, Alpha Stencils,
  * Sculpt Layers, UV Follow Active Quads, 2D UV Sculpt, Per-Channel Paint Overrides, and HDR EXR Export.

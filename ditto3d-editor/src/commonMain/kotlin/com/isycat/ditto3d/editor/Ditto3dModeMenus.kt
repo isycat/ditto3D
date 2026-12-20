@@ -6,7 +6,7 @@ import toolkit.ui.MenuItem
 import com.isycat.ditto3d.i18n.Ditto3dStrings as Labels
 
 /**
- * Mode-specific Blender-parity submenus for Sculpt, UV, and Rig/Weights modes.
+ * Mode-specific submenus for Sculpt, UV, and Rig/Weights modes.
  */
 internal object Ditto3dModeMenus {
     private fun canEditMesh(doc: Ditto3dDocument): Boolean = doc.state.activeObject()?.let { !it.locked } == true
@@ -29,13 +29,13 @@ internal object Ditto3dModeMenus {
                 MenuItem(Labels.paintMaskClear(), shortcut = "Alt+M", enabled = en) { doc.actions.sculptMaskOp("clear") },
                 MenuItem(Labels.paintMaskInvert(), shortcut = "Ctrl+I", enabled = en) { doc.actions.sculptMaskOp("invert") },
                 MenuItem(Labels.brushMaskSmooth(), enabled = en) { doc.actions.sculptMaskOp("smooth") },
-                MenuItem(Labels.meshSharpenMask(), enabled = en) { Ditto3dBlenderDispatcher.runSculptMenuAction(doc, "mask-sharpen") },
+                MenuItem(Labels.meshSharpenMask(), enabled = en) { Ditto3dMeshDispatcher.runSculptMenuAction(doc, "mask-sharpen") },
                 MenuItem(Labels.sculptMaskGrow(), enabled = en) { doc.actions.sculptMaskOp("grow") },
                 MenuItem(Labels.sculptMaskShrink(), enabled = en) { doc.actions.sculptMaskOp("shrink") },
                 MenuItem.SEPARATOR,
                 MenuItem(Labels.meshMaskByCavity(), enabled = en) { doc.actions.sculptMaskOp("cavity") },
-                MenuItem(Labels.meshMaskByTopNormal(), enabled = en) { Ditto3dBlenderDispatcher.runSculptMenuAction(doc, "mask-normal") },
-                MenuItem(Labels.meshSliceMask(), enabled = en) { Ditto3dBlenderDispatcher.runSculptMenuAction(doc, "mask-slice") },
+                MenuItem(Labels.meshMaskByTopNormal(), enabled = en) { Ditto3dMeshDispatcher.runSculptMenuAction(doc, "mask-normal") },
+                MenuItem(Labels.meshSliceMask(), enabled = en) { Ditto3dMeshDispatcher.runSculptMenuAction(doc, "mask-slice") },
                 MenuItem(Labels.sculptMaskExtract(), enabled = en) { Ditto3dRound2Actions.extractMaskToMesh(doc) },
             ),
         )
@@ -50,20 +50,20 @@ internal object Ditto3dModeMenus {
             enabled = en,
             children = listOf(
                 MenuItem(Labels.meshUnwrapSlim(), enabled = en) { doc.studio.runUvAction("unwrap") },
-                MenuItem(Labels.uvUnwrapLscm(), enabled = en) { Ditto3dBlenderDispatcher.runUvMenuAction(doc, "lscm") },
+                MenuItem(Labels.uvUnwrapLscm(), enabled = en) { Ditto3dMeshDispatcher.runUvMenuAction(doc, "lscm") },
                 MenuItem(Labels.uvFollowQuads(), enabled = en) { Ditto3dRound2Actions.runEditOp(doc, "uv-follow-quads") },
                 MenuItem(Labels.meshSmartUvProject(), enabled = en) { doc.studio.runUvAction("smart") },
-                MenuItem(Labels.meshLightmapPack(), enabled = en) { Ditto3dBlenderDispatcher.runUvMenuAction(doc, "lightmap") },
+                MenuItem(Labels.meshLightmapPack(), enabled = en) { Ditto3dMeshDispatcher.runUvMenuAction(doc, "lightmap") },
                 MenuItem.SEPARATOR,
                 MenuItem(Labels.uvAutoSeams(), enabled = en) { doc.studio.runUvAction("seams") },
-                MenuItem(Labels.meshSeamsFromIslands(), enabled = en) { Ditto3dBlenderDispatcher.runUvMenuAction(doc, "seams-islands") },
+                MenuItem(Labels.meshSeamsFromIslands(), enabled = en) { Ditto3dMeshDispatcher.runUvMenuAction(doc, "seams-islands") },
                 MenuItem.SEPARATOR,
                 MenuItem(Labels.meshPackUdimTiles(), enabled = en) { doc.studio.runUvAction("pack") },
-                MenuItem(Labels.meshAverageIslandsScale(), enabled = en) { Ditto3dBlenderDispatcher.runUvMenuAction(doc, "avg-scale") },
-                MenuItem(Labels.uvRelax(), enabled = en) { Ditto3dBlenderDispatcher.runUvMenuAction(doc, "relax") },
+                MenuItem(Labels.meshAverageIslandsScale(), enabled = en) { Ditto3dMeshDispatcher.runUvMenuAction(doc, "avg-scale") },
+                MenuItem(Labels.uvRelax(), enabled = en) { Ditto3dMeshDispatcher.runUvMenuAction(doc, "relax") },
                 MenuItem(Labels.uvMirrorU(), enabled = en) { Ditto3dRound3Actions.mirrorSelectedUvs(doc, axis = 0) },
                 MenuItem(Labels.uvMirrorV(), enabled = en) { Ditto3dRound3Actions.mirrorSelectedUvs(doc, axis = 1) },
-                MenuItem(Labels.meshRandomizeIslands(), enabled = en) { Ditto3dBlenderDispatcher.runUvMenuAction(doc, "randomize") },
+                MenuItem(Labels.meshRandomizeIslands(), enabled = en) { Ditto3dMeshDispatcher.runUvMenuAction(doc, "randomize") },
             ),
         )
     }
@@ -77,13 +77,13 @@ internal object Ditto3dModeMenus {
                 children = listOf(
                     MenuItem(Labels.skelAddBone()) { doc.studio.addSkeletonBone() },
                     MenuItem(Labels.rigSubdivideBone(), enabled = hasBones) {
-                        Ditto3dBlenderDispatcher.runRigMenuAction(doc, "subdiv-bone")
+                        Ditto3dMeshDispatcher.runRigMenuAction(doc, "subdiv-bone")
                     },
-                    MenuItem(Labels.rigSymmetrize(), enabled = hasBones) { Ditto3dBlenderDispatcher.runRigMenuAction(doc, "sym-x") },
-                    MenuItem(Labels.rigRecalcRoll(), enabled = hasBones) { Ditto3dBlenderDispatcher.runRigMenuAction(doc, "recalc-roll") },
+                    MenuItem(Labels.rigSymmetrize(), enabled = hasBones) { Ditto3dMeshDispatcher.runRigMenuAction(doc, "sym-x") },
+                    MenuItem(Labels.rigRecalcRoll(), enabled = hasBones) { Ditto3dMeshDispatcher.runRigMenuAction(doc, "recalc-roll") },
                     MenuItem(Labels.meshBindHeatWeights(), enabled = canBind) { doc.studio.bindSkinWeights() },
                     MenuItem(Labels.meshBindEnvelopeWeights(), enabled = canBind) {
-                        Ditto3dBlenderDispatcher.runRigMenuAction(doc, "env-weights")
+                        Ditto3dMeshDispatcher.runRigMenuAction(doc, "env-weights")
                     },
                 ),
             ),
@@ -91,9 +91,9 @@ internal object Ditto3dModeMenus {
                 label = Labels.meshWeights(),
                 enabled = canBind,
                 children = listOf(
-                    MenuItem(Labels.meshNormalizeAll(), enabled = canBind) { Ditto3dBlenderDispatcher.runRigMenuAction(doc, "w-norm") },
-                    MenuItem(Labels.rigSmoothWeights(), enabled = canBind) { Ditto3dBlenderDispatcher.runRigMenuAction(doc, "w-smooth") },
-                    MenuItem(Labels.meshLimitTotal(), enabled = canBind) { Ditto3dBlenderDispatcher.runRigMenuAction(doc, "w-limit") },
+                    MenuItem(Labels.meshNormalizeAll(), enabled = canBind) { Ditto3dMeshDispatcher.runRigMenuAction(doc, "w-norm") },
+                    MenuItem(Labels.rigSmoothWeights(), enabled = canBind) { Ditto3dMeshDispatcher.runRigMenuAction(doc, "w-smooth") },
+                    MenuItem(Labels.meshLimitTotal(), enabled = canBind) { Ditto3dMeshDispatcher.runRigMenuAction(doc, "w-limit") },
                 ),
             ),
         )
@@ -105,14 +105,14 @@ internal object Ditto3dModeMenus {
         MacroMode.Nodes -> emptyList()
         MacroMode.Model -> when (doc.state.toolMode) {
             ModelToolMode.MeshEdit -> listOf(
-                Ditto3dBlenderMenus.normalsSubmenu(doc),
-                Ditto3dBlenderMenus.shadingSubmenu(doc),
-                Ditto3dBlenderMenus.vertexSubmenu(doc),
-                Ditto3dBlenderMenus.edgeSubmenu(doc),
-                Ditto3dBlenderMenus.faceSubmenu(doc),
-                Ditto3dBlenderMenus.cleanUpSubmenu(doc),
-                Ditto3dBlenderMenus.meshExtraSubmenu(doc),
-                Ditto3dBlenderMenus.selectSubmenu(doc),
+                Ditto3dMeshMenus.normalsSubmenu(doc),
+                Ditto3dMeshMenus.shadingSubmenu(doc),
+                Ditto3dMeshMenus.vertexSubmenu(doc),
+                Ditto3dMeshMenus.edgeSubmenu(doc),
+                Ditto3dMeshMenus.faceSubmenu(doc),
+                Ditto3dMeshMenus.cleanUpSubmenu(doc),
+                Ditto3dMeshMenus.meshExtraSubmenu(doc),
+                Ditto3dMeshMenus.selectSubmenu(doc),
             )
             ModelToolMode.Sculpt -> sculptMenus(doc)
             ModelToolMode.Paint -> emptyList()

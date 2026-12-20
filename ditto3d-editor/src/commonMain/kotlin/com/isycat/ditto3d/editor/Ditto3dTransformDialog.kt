@@ -73,7 +73,7 @@ private val DIALOG_CORNER = 10.dp
 private val INPUT_WIDTH = 92.dp
 
 /**
- * Compact dittoCAD / Blender-style numeric transform dialog shown immediately when clicking an
+ * Compact dittoCAD / numeric transform dialog shown immediately when clicking an
  * axis handle or after dragging a Move / Rotate / Scale handle. Changes apply live (never a
  * preview); pressing Enter or clicking elsewhere confirms and dismisses it.
  */

@@ -1,6 +1,6 @@
 # ditto3D UX Standards
 
-The binding interface and interaction rules for `ditto3D` and `.dittomat`. Every view, panel, bar, tool, handle, and menu must satisfy these standards and remain visually and behaviourally consistent with `dittoCAD` (`D:\workspace\dittoCAD\docs\ux-standards.md`, `D:\workspace\dittoCAD\docs\interface-design.md`) and `moonshine` (`D:\workspace\moonshine-engine\docs\editor.md`). Any place that breaks a standard is a bug, not an exception.
+The binding interface and interaction rules for `ditto3D` and `.dittomat`. Every view, panel, bar, tool, handle, and menu must satisfy these standards and remain visually and behaviourally consistent with `dittoCAD` (`../dittoCAD/docs/ux-standards.md`, `../dittoCAD/docs/interface-design.md`) and `moonshine` (`../moonshine-engine/docs/editor.md`). Any place that breaks a standard is a bug, not an exception.
 
 ---
 
@@ -50,8 +50,8 @@ The binding interface and interaction rules for `ditto3D` and `.dittomat`. Every
 
 ---
 
-## 4. Feature Parity Contract (Blender Sculpt/Edit & Substance Painter/Designer)
+## 4. Core Feature Contract (Modeling, Sculpting & Materials)
 
 - **Mesh Edit:** Vertex / Edge / Face selection (`1`/`2`/`3`, Shift+Click toggle, Left-drag 16-core box marquee, `Ctrl+A` All, `Ctrl+I` Invert, Grow/Shrink), translucent face + bright gold vertex/edge highlights, Extrude (`E`), Inset (`I`), Bevel (`Ctrl+B`), Shape-Preserving Subdivide (`Ctrl+Shift+S`), Smooth Subdivide, Dissolve (`Ctrl+X`), Delete (`Del`), Copy/Paste (`Ctrl+C`/`Ctrl+V`), Duplicate (`Ctrl+D`), 3D Move/Rotate/Scale handles + Inspector XYZ numeric fields + keyboard numeric entry (`G`/`R`/`S` + `X`/`Y`/`Z` + digits + `Enter`).
-- **Sculpting:** Full Blender-class brush suite (Draw, Clay, Clay Strips, Draw Sharp, Inflate, Smooth, Grab, Elastic, Snake Hook, Crease, Flatten, Scrape, Fill, Pinch, Layer, Blob, Twist, Thumb, Nudge, Slide Relax, Simplify, Mask, Cloth, Pose), Dynamic Detail size + Flood Fill + Surface Fairing, Falloff curves, X/Y/Z Symmetry, Voxel Remesh with configurable voxel size, Mask Clear/Invert/Smooth/By Cavity, smooth clay shading, off-mesh Grab continuation.
+- **Sculpting:** Full sculpting brush suite (Draw, Clay, Clay Strips, Draw Sharp, Inflate, Smooth, Grab, Elastic, Snake Hook, Crease, Flatten, Scrape, Fill, Pinch, Layer, Blob, Twist, Thumb, Nudge, Slide Relax, Simplify, Mask, Cloth, Pose), Dynamic Detail size + Flood Fill + Surface Fairing, Falloff curves, X/Y/Z Symmetry, Voxel Remesh with configurable voxel size, Mask Clear/Invert/Smooth/By Cavity, smooth clay shading, off-mesh Grab continuation.
 - **PBR Texture Painting & `.dittomat` Material Editor:** Non-destructive Substance-grade layer stack (Fill, Paint, Generator, Adjustment, Smart Group), Blend Modes (`Normal`, `Multiply`, `Screen`, `Overlay`, `Add`, `SoftLight`, `Max`, `Min`), per-layer PBR channel toggles (`C/R/M/H/E`), Smart Masks (`Curvature`, `AmbientOcclusion`, `Noise`, `Gradient` + Balance/Contrast/Invert), Baked Mesh Maps, **user-defined Custom Channels** (e.g. `Coat`, `Subsurface`, soloable on the live shader ball), 3D Brush / Eraser / Polygon Fill painting, and seamless Smart Group export between `ditto3D` Paint and `.dittomat`.

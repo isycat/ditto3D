@@ -7,7 +7,7 @@ import java.lang.foreign.ValueLayout
 import java.lang.invoke.MethodHandle
 
 /**
- * Panama FFM bindings for full Blender-parity Edit Selection (`selection.rs`) and
+ * Panama FFM bindings for full Edit Selection (`selection.rs`) and
  * CSG Boolean / Planar Split / Construction Line operations (`booleans.rs`).
  */
 internal class DittoMeshSelectBoolNative(private val linker: Linker, private val lookup: SymbolLookup) {

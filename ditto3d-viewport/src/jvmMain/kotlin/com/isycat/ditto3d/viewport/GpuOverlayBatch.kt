@@ -84,7 +84,7 @@ internal object GpuOverlayBatch {
         val totalEdges = meshes.sumOf { it.overlayView?.edges?.edgeCount ?: 0 }
         if (totalEdges == 0) return FloatArray(0)
         val out = FloatBatch(totalEdges * WIRE_VERTEX_FLOATS * 2)
-        // High-contrast dark charcoal edges over shaded surfaces (like Blender) so lines never fade
+        // High-contrast dark charcoal edges over shaded surfaces so lines never fade
         // into mid-grey highlights; bright lavender wires when viewing pure Wireframe over dark void.
         val (selWire, idleWire) = wireEdgeColors(onSolidMesh)
         val pickedEdge = selectionMagentaRgba(1f)

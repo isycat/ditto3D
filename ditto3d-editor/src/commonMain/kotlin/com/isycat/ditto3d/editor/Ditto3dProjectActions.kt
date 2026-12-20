@@ -84,15 +84,15 @@ internal fun addPrimitivesSubmenu(doc: Ditto3dDocument): MenuItem = MenuItem(
 )
 
 internal fun meshContextSubmenus(doc: Ditto3dDocument): List<MenuItem> = listOf(
-    Ditto3dBlenderMenus.normalsSubmenu(doc),
-    Ditto3dBlenderMenus.shadingSubmenu(doc),
-    Ditto3dBlenderMenus.vertexSubmenu(doc),
-    Ditto3dBlenderMenus.edgeSubmenu(doc),
-    Ditto3dBlenderMenus.faceSubmenu(doc),
-    Ditto3dBlenderMenus.cleanUpSubmenu(doc),
-    Ditto3dBlenderMenus.meshExtraSubmenu(doc),
+    Ditto3dMeshMenus.normalsSubmenu(doc),
+    Ditto3dMeshMenus.shadingSubmenu(doc),
+    Ditto3dMeshMenus.vertexSubmenu(doc),
+    Ditto3dMeshMenus.edgeSubmenu(doc),
+    Ditto3dMeshMenus.faceSubmenu(doc),
+    Ditto3dMeshMenus.cleanUpSubmenu(doc),
+    Ditto3dMeshMenus.meshExtraSubmenu(doc),
     Ditto3dBooleanMenuOps.booleanMenu(doc),
-    Ditto3dBlenderMenus.remeshSubmenu(doc),
-    Ditto3dBlenderMenus.deformSubmenu(doc),
-    Ditto3dBlenderMenus.selectSubmenu(doc),
+    Ditto3dMeshMenus.remeshSubmenu(doc),
+    Ditto3dMeshMenus.deformSubmenu(doc),
+    Ditto3dMeshMenus.selectSubmenu(doc),
 )

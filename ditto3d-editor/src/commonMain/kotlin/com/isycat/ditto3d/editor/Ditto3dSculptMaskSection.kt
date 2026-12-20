@@ -64,7 +64,7 @@ internal fun SculptMaskSection(doc: Ditto3dDocument) {
             leftLabel = Ditto3dStrings.brushMaskSmooth(),
             onLeft = { doc.actions.sculptMaskOp("smooth") },
             rightLabel = Ditto3dStrings.meshSharpenMask(),
-            onRight = { Ditto3dBlenderDispatcher.runSculptMenuAction(doc, "mask-sharpen") },
+            onRight = { Ditto3dMeshDispatcher.runSculptMenuAction(doc, "mask-sharpen") },
             enabled = enabled,
         )
         MaskActionPairRow(
@@ -78,12 +78,12 @@ internal fun SculptMaskSection(doc: Ditto3dDocument) {
             leftLabel = Ditto3dStrings.meshMaskByCavity(),
             onLeft = { doc.actions.sculptMaskOp("cavity") },
             rightLabel = Ditto3dStrings.meshMaskByTopNormal(),
-            onRight = { Ditto3dBlenderDispatcher.runSculptMenuAction(doc, "mask-normal") },
+            onRight = { Ditto3dMeshDispatcher.runSculptMenuAction(doc, "mask-normal") },
             enabled = enabled,
         )
         MaskActionPairRow(
             leftLabel = Ditto3dStrings.meshSliceMask(),
-            onLeft = { Ditto3dBlenderDispatcher.runSculptMenuAction(doc, "mask-slice") },
+            onLeft = { Ditto3dMeshDispatcher.runSculptMenuAction(doc, "mask-slice") },
             rightLabel = Ditto3dStrings.sculptMaskExtract(),
             onRight = { Ditto3dRound2Actions.extractMaskToMesh(doc) },
             enabled = enabled,

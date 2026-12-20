@@ -575,7 +575,7 @@ private object GpuOverlayShaderSources {
         }
     """
 
-    // Blender/moonshine-style crisp anti-aliased silhouette outline around selected objects (zero interior tint).
+    // Crisp crisp anti-aliased silhouette outline around selected objects (zero interior tint).
     // Uses 4-tap bilinear diagonal probes with early-out inside AABB-scissored bounds for ~20x lower fragment cost.
     const val OUTLINE_COMP_FRAG: String = """
         #version 330 core

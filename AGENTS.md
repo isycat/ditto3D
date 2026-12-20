@@ -22,4 +22,4 @@
 - Cross-platform from commit 1 (`./gradlew platformCode`).
 - AI features are strictly opt-in and default OFF.
 - ktlint + detekt with zero `@Suppress` and zero baselines.
-- GitHub Actions is for publishing only — never dispatch, re-run, or wait on Actions runs for development work; build and test locally or in a cloud container. Keep Windows/macOS jobs gated on `vars.ACTIONS_MINUTES == 'true'` (or commented out in matrices) while Actions minutes are unavailable.
+- Keep commits in Conventional Commits style and verify `./gradlew test jvmTest` passes before pushing to `dev`.

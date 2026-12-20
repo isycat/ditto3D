@@ -53,6 +53,6 @@ fun DittoScene.weightPaintDab(meshId: Long, args: WeightPaintDabArgs): Int = nat
     if (args.xMirror) 1 else 0,
 ) as Int
 
-/** Writes Blender-style weight heatmap for [groupId] into `COLOR0`, or clears to white when [groupId] < 0. */
+/** Writes weight heatmap for [groupId] into `COLOR0`, or clears to white when [groupId] < 0. */
 fun DittoScene.setWeightPreview(meshId: Long, groupId: Int): Boolean =
     (native.udimFaceGroup.dmWeightPreviewToColor0.invokeExact(scenePtr, meshId, groupId) as Int) != 0

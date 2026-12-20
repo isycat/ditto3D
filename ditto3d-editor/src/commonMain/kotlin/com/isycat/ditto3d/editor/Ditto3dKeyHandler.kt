@@ -112,7 +112,7 @@ private fun handleCtrlMeshShortcut(doc: Ditto3dDocument, key: Key): Boolean {
         Key.X -> true.also { doc.actions.dissolveActive() }
         Key.B -> true.also { doc.actions.bevelActive() }
         Key.R -> true.also { Ditto3dModelingTool.activate(doc, InteractiveModelingTool.LoopCut) }
-        Key.T -> true.also { Ditto3dBlenderDispatcher.runTopologyAction(doc, "triangulate") }
+        Key.T -> true.also { Ditto3dMeshDispatcher.runTopologyAction(doc, "triangulate") }
         Key.Two -> true.also { doc.actions.subdivideActive() }
         else -> false
     }
@@ -121,8 +121,8 @@ private fun handleCtrlMeshShortcut(doc: Ditto3dDocument, key: Key): Boolean {
 private fun handleCtrlShiftShortcut(doc: Ditto3dDocument, key: Key): Boolean {
     if (doc.state.macroMode != MacroMode.Model || doc.state.toolMode != ModelToolMode.MeshEdit) return false
     return when (key) {
-        Key.B -> true.also { Ditto3dBlenderDispatcher.runTopologyAction(doc, "bevel-verts") }
-        Key.N -> true.also { Ditto3dBlenderDispatcher.runNormalAction(doc, "inside") }
+        Key.B -> true.also { Ditto3dMeshDispatcher.runTopologyAction(doc, "bevel-verts") }
+        Key.N -> true.also { Ditto3dMeshDispatcher.runNormalAction(doc, "inside") }
         Key.S -> true.also { doc.actions.subdivideActive() }
         Key.Two -> true.also { doc.actions.smoothSubdivideActive() }
         else -> false
@@ -134,10 +134,10 @@ private fun handleAltShortcut(doc: Ditto3dDocument, key: Key): Boolean = when (k
     Key.DirectionRight -> true.also { doc.navigation.forward() }
     Key.Z -> true.also { doc.view.toggleXRay() }
     Key.J -> (doc.state.macroMode == MacroMode.Model && doc.state.toolMode == ModelToolMode.MeshEdit).also {
-        if (it) Ditto3dBlenderDispatcher.runTopologyAction(doc, "tris-to-quads")
+        if (it) Ditto3dMeshDispatcher.runTopologyAction(doc, "tris-to-quads")
     }
     Key.S -> (doc.state.macroMode == MacroMode.Model && doc.state.toolMode == ModelToolMode.MeshEdit).also {
-        if (it) Ditto3dBlenderDispatcher.runTopologyAction(doc, "shrink-fatten")
+        if (it) Ditto3dMeshDispatcher.runTopologyAction(doc, "shrink-fatten")
     }
     Key.M -> (doc.state.macroMode == MacroMode.Model && doc.state.toolMode == ModelToolMode.Sculpt).also {
         if (it) doc.actions.sculptMaskOp("clear")
@@ -149,7 +149,7 @@ private fun handleShiftShortcut(doc: Ditto3dDocument, key: Key): Boolean = when 
     Key.Tab -> true.also { Ditto3dModelingTool.toggleSnap(doc) }
     Key.Z -> true.also { doc.view.toggleWireframeOverlay() }
     Key.N -> (doc.state.macroMode == MacroMode.Model && doc.state.toolMode == ModelToolMode.MeshEdit).also {
-        if (it) Ditto3dBlenderDispatcher.runNormalAction(doc, "outside")
+        if (it) Ditto3dMeshDispatcher.runNormalAction(doc, "outside")
     }
     Key.M -> true.also { Ditto3dMeasureTool.toggle(doc) }
     else -> false
@@ -282,7 +282,7 @@ private fun meshEditPlainAction(doc: Ditto3dDocument, key: Key): (() -> Unit)? =
     Key.M -> ({ handleMergeOrLitKey(doc) })
     Key.O -> ({ toggleProportionalEdit(doc) })
     Key.V -> ({ Ditto3dRound2Actions.runEditOp(doc, "rip") })
-    Key.Y -> ({ Ditto3dBlenderDispatcher.runTopologyAction(doc, "split") })
+    Key.Y -> ({ Ditto3dMeshDispatcher.runTopologyAction(doc, "split") })
     else -> null
 }
 
@@ -309,7 +309,7 @@ private fun handleMergeOrLitKey(doc: Ditto3dDocument) {
     if (doc.state.toolMode == ModelToolMode.Paint) {
         doc.view.setChannelSolo(PbrChannelSolo.Lit)
     } else {
-        Ditto3dBlenderDispatcher.runTopologyAction(doc, "merge-center")
+        Ditto3dMeshDispatcher.runTopologyAction(doc, "merge-center")
     }
 }
 

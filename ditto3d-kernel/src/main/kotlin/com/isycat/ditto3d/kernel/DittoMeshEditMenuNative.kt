@@ -7,10 +7,10 @@ import java.lang.foreign.ValueLayout
 import java.lang.invoke.MethodHandle
 
 /**
- * Panama FFM downcalls for the complete Blender 5.3 Edit, Normals, Clean Up, Sculpt, UV, and Rig menu suite
+ * Panama FFM downcalls for the Edit, Normals, Clean Up, Sculpt, UV, and Rig menu suite
  * exported by `dittomesh` (`include/dittomesh.h`).
  */
-class DittoMeshBlenderMenuNative internal constructor(private val linker: Linker, private val lookup: SymbolLookup) {
+class DittoMeshEditMenuNative internal constructor(private val linker: Linker, private val lookup: SymbolLookup) {
     private fun downcall(name: String, descriptor: FunctionDescriptor): MethodHandle = linker.downcallHandle(
         lookup.find(name).orElseThrow { UnsatisfiedLinkError("Missing dittomesh symbol: $name") },
         descriptor,

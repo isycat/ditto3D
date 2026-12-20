@@ -44,7 +44,7 @@ private const val NGON_MIN = 5
 private const val NGON_MAX = 64
 
 /**
- * Full Blender-parity Edit-mode `Select` menu and multi-mesh selection runner backed by `dittomesh::selection`.
+ * Full Edit-mode `Select` menu and multi-mesh selection runner backed by `dittomesh::selection`.
  */
 internal object Ditto3dSelectMenuOps {
     private fun selectedMeshIds(doc: Ditto3dDocument): List<Long> {

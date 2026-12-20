@@ -22,7 +22,7 @@ class DittoMeshNative(libraryPath: Path) : AutoCloseable {
     val creative: DittoMeshCreativeNative = DittoMeshCreativeNative(linker, lookup)
     val surface: DittoMeshSurfaceNative = DittoMeshSurfaceNative(linker, lookup)
     val ops: DittoMeshPaintEditNative = DittoMeshPaintEditNative(linker, lookup)
-    val menus: DittoMeshBlenderMenuNative = DittoMeshBlenderMenuNative(linker, lookup)
+    val menus: DittoMeshEditMenuNative = DittoMeshEditMenuNative(linker, lookup)
     val round2: DittoMeshRound2Native = DittoMeshRound2Native(linker, lookup)
     val round3: DittoMeshRound3Native = DittoMeshRound3Native(linker, lookup)
     val parity: DittoMeshParityNative = DittoMeshParityNative(linker, lookup)
