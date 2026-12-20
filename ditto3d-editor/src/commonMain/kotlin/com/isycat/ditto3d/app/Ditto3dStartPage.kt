@@ -153,8 +153,13 @@ private fun Ditto3dStartPageContent(documents: HostDocuments) {
             } else {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     for (path in documents.recent.take(MAX_RECENT_ITEMS)) {
+                        val recentIcon = if (path.extension.equals("dittomat", ignoreCase = true)) {
+                            Icons.Layers
+                        } else {
+                            Ditto3dActionIcons.organicMesh
+                        }
                         StartChoiceCard(
-                            icon = if (path.extension.equals("dittomat", ignoreCase = true)) Icons.Layers else Ditto3dActionIcons.organicMesh,
+                            icon = recentIcon,
                             title = path.name,
                             detail = recentFileLocation(path),
                             shortcut = null,

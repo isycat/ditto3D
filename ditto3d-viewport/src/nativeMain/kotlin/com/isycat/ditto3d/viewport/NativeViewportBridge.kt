@@ -19,6 +19,7 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import cnames.structs.DmScene
 import com.isycat.ditto3d.core.EditContext
+import com.isycat.ditto3d.core.NativeSceneActor
 import com.isycat.ditto3d.core.OrbitCamera
 import com.isycat.ditto3d.core.ShadingMode
 import com.isycat.ditto3d.core.Vec3
@@ -95,13 +96,14 @@ data class NativeViewportRenderRequest(
  * a recycled 3-slot Skia `Bitmap` ring (`BGRA_8888`, zero per-frame allocation), generation-keyed
  * edit overlay caching, honest GPU frame timing HUD, and draw-phase-only 3D brush cursor rendering.
  */
-class NativeViewportBridge :
+class NativeViewportBridge(private val onKernelError: ((String) -> Unit)? = null) :
     ViewportPresentation,
     AutoCloseable {
     private class RingSlot(val bitmap: Bitmap, val composeBitmap: ImageBitmap, val target: NativePixelTarget)
 
     private var gpu: NativeGpuContext? = null
     private var gpuInitialized: Boolean = false
+    private var lastReportedError: String? = null
     private val ring = arrayOfNulls<RingSlot>(RING_SIZE)
     private var ringWidth: Int = 0
     private var ringHeight: Int = 0
@@ -188,7 +190,11 @@ class NativeViewportBridge :
         val overlays = request.explicitOverlays ?: NativeOverlayBatch.build(scene, request, overlayCache)
         val renderStart = TimeSource.Monotonic.markNow()
         val written = ctx.renderFrameToTarget(scene, spec, draws, overlays, slot.target, pipelined = asyncReadback)
-        if (written < 0) return null
+        if (written < 0) {
+            reportKernelError("Viewport render failed")
+            return null
+        }
+        lastReportedError = null
         if (written < neededBytes) return if (asyncReadback && written == 0) currentBitmap else null
         val gpuMs = renderStart.elapsedNow().toDouble(DurationUnit.MILLISECONDS)
         return publishSlot(slot, ctx.backendName, gpuMs)
@@ -199,10 +205,17 @@ class NativeViewportBridge :
         val ctx = gpu ?: return null
         val slot = ring[ringCursor] ?: return null
         val neededBytes = ringWidth * ringHeight * BYTES_PER_PIXEL
-        if (neededBytes <= 0) return null
-        val written = ctx.flushReadbackToTarget(slot.target)
-        if (written < neededBytes) return null
-        return publishSlot(slot, ctx.backendName, gpuMs = null)
+        val written = if (neededBytes > 0) ctx.flushReadbackToTarget(slot.target) else 0
+        if (written < 0) reportKernelError("Viewport flush failed")
+        return if (neededBytes > 0 && written >= neededBytes) publishSlot(slot, ctx.backendName, gpuMs = null) else null
+    }
+
+    private fun reportKernelError(fallback: String) {
+        val detail = NativeSceneActor.readLastError().ifBlank { fallback }
+        if (detail != lastReportedError) {
+            lastReportedError = detail
+            onKernelError?.invoke(detail)
+        }
     }
 
     private fun publishSlot(slot: RingSlot, backend: String, gpuMs: Double?): ImageBitmap {

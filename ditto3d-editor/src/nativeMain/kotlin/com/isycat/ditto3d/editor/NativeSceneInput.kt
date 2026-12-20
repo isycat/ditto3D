@@ -4,6 +4,7 @@ package com.isycat.ditto3d.editor
 
 import cnames.structs.DmScene
 import com.isycat.ditto3d.core.MeasuredFeature
+import com.isycat.ditto3d.core.NativeSceneActor
 import com.isycat.ditto3d.core.Vec3
 import com.isycat.ditto3d.kernel.BoxSelectQuery
 import com.isycat.ditto3d.kernel.CircleSelectQuery
@@ -78,11 +79,13 @@ import kotlinx.cinterop.ptr
 import kotlinx.cinterop.useContents
 import kotlinx.cinterop.usePinned
 import kotlinx.cinterop.value
+import kotlinx.coroutines.launch
 
 internal actual fun createSceneInput(doc: Ditto3dDocument): SceneInput = NativeSceneInput(doc)
 
 private class NativeSceneInput(private val doc: Ditto3dDocument) : SceneInput {
     private val actor get() = doc.actor
+    private var lastSculptError: String? = null
 
     override suspend fun clearSelection(id: Long, domain: SelectionDomain) {
         actor.runOnKernel { dm_edit_clear_selection(it, id.toULong(), domain.code.toUInt()) }
@@ -361,6 +364,7 @@ private class NativeSceneInput(private val doc: Ditto3dDocument) : SceneInput {
     }
 
     override suspend fun sculpt(id: Long, step: SculptStep) {
+        val snap = doc.state
         actor.runOnKernel { sc ->
             val uid = id.toULong()
             val p = step.point
@@ -395,8 +399,16 @@ private class NativeSceneInput(private val doc: Ditto3dDocument) : SceneInput {
             step.rake?.let { r ->
                 dm_sculpt_topology_rake(sc, uid, r.cx, r.cy, r.cz, r.dx, r.dy, r.dz, r.radius, r.strength)
             }
+            val kernelErr = NativeSceneActor.readLastError()
+            if (kernelErr.isNotBlank() && kernelErr != lastSculptError) {
+                lastSculptError = kernelErr
+                doc.context.scope.launch { doc.announce(kernelErr) }
+            } else if (kernelErr.isBlank()) {
+                lastSculptError = null
+            }
+            doc.platform.renderImmediately(sc, snap)
         }
-        doc.requestFastRender()
+        doc.platform.scheduleIdleFlush()
     }
 
     override suspend fun endStroke(id: Long) {

@@ -64,7 +64,9 @@ import kotlin.math.sin
 
 internal actual class SceneRuntime actual constructor(private val doc: Ditto3dDocument) {
     internal val actor = NativeSceneActor()
-    internal val viewport = NativeViewportBridge()
+    internal val viewport = NativeViewportBridge(
+        onKernelError = { msg -> doc.context.scope.launch { doc.announce(msg) } },
+    )
     private var idleFlushJob: Job? = null
     internal val rigsByObjectId: MutableMap<Long, CPointer<DmSkeleton>> = LinkedHashMap()
     internal val rig: CPointer<DmSkeleton>?
@@ -116,9 +118,16 @@ internal actual class SceneRuntime actual constructor(private val doc: Ditto3dDo
         snap: SceneDocumentState,
         texturesOverride: Map<Long, List<PbrTextureSet>>? = null,
     ) {
-        idleFlushJob?.cancel()
         val req = buildRenderRequest(snap, isSubEdit(snap), texturesOverride)
-        viewport.render(sc, req, asyncReadback = false)
+        viewport.render(sc, req, asyncReadback = true)
+    }
+
+    internal fun scheduleIdleFlush() {
+        idleFlushJob?.cancel()
+        idleFlushJob = doc.context.scope.launch {
+            delay(IDLE_FLUSH_DELAY_MS)
+            actor.runOnKernel { viewport.flushPending() }
+        }
     }
 
     private fun scheduleRender(computeSubSelection: Boolean, asyncReadback: Boolean) {

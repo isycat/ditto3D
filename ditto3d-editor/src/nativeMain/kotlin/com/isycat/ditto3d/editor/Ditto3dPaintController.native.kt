@@ -384,7 +384,7 @@ internal actual class Ditto3dPaintController actual constructor(doc: Ditto3dDocu
         if (doc.texture2dViewMode != Texture2dViewMode.Hidden || doc.state.macroMode == MacroMode.Uv) {
             doc.textureRevision++
         }
-        if (!rendered) doc.requestFastRender()
+        if (rendered) doc.platform.scheduleIdleFlush() else doc.requestFastRender()
     }
 
     fun closeAll() {
