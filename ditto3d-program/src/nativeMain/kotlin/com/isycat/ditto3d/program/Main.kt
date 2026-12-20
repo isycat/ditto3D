@@ -14,6 +14,8 @@ import platform.posix.fclose
 import platform.posix.fopen
 import platform.posix.fputs
 import platform.posix.getenv
+import toolkit.bugs.BugFiling
+import toolkit.bugs.BugSource
 import toolkit.files.FilePath
 import toolkit.files.Preferences
 import toolkit.files.Product
@@ -68,6 +70,11 @@ fun main(args: Array<String>) {
     }
     val abiVersion = dm_abi_version().toInt()
     val program = nativeDitto3dProgram(abiVersion)
+    BugFiling.source = BugSource(
+        app = Ditto3dNativeBrand.ID,
+        version = "native-abi-$abiVersion",
+        name = Ditto3dNativeBrand.NAME,
+    )
     runEditor(
         program = program,
         args = args,

@@ -1,6 +1,5 @@
 package com.isycat.ditto3d.editor
 
-import androidx.compose.ui.unit.dp
 import com.isycat.ditto3d.core.Ditto3dKeys
 import com.isycat.ditto3d.i18n.Ditto3dStrings
 import com.isycat.editormodule.extension.DocumentContext
@@ -8,8 +7,6 @@ import com.isycat.editormodule.extension.EditorExtension
 import com.isycat.editormodule.extension.EditorExtensionHost
 import com.isycat.editormodule.extension.EditorModuleApi
 import com.isycat.editormodule.extension.ShortcutLine
-import toolkit.ui.IconButton
-import toolkit.ui.Icons
 
 /**
  * Host callbacks wired by standalone `ditto3d-app` or host shells (`dittoCAD`, `moonshine`) so
@@ -53,15 +50,5 @@ class Ditto3dExtension : EditorExtension {
         Ditto3dPreferencesPages.all().forEach(host::preferences)
 
         host.service(Ditto3dBridge::class) { docs -> Ditto3dBridge(docs as DocumentContext) }
-
-        host.barItem {
-            IconButton(
-                icon = Icons.Plus,
-                tooltip = "${Ditto3dStrings.startNewScene()}  Ctrl+N",
-                size = 26.dp,
-                iconSize = 15.dp,
-                onClick = { Ditto3dHostHooks.onNewScene?.invoke() },
-            )
-        }
     }
 }

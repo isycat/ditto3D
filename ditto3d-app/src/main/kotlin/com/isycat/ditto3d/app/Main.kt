@@ -17,6 +17,8 @@ import com.isycat.editormodule.frame.rememberHostWindowState
 import com.isycat.editormodule.host.SessionHome
 import com.isycat.editormodule.host.systemHost
 import kotlinx.coroutines.delay
+import toolkit.bugs.BugReports
+import toolkit.bugs.BugSource
 import toolkit.crash.Crashes
 import toolkit.files.Preferences
 import toolkit.files.Product
@@ -193,6 +195,12 @@ private fun launchDesktopApp(cli: HeadlessCliOptions) {
             card.step(Ditto3dStrings.splashOpening())
             val home = SessionHome(appPreferences, null, null)
             app.documents(scope, SystemDialogs, home, systemHost, onQuit = { shutdownDesktopApp(::exitApplication) }).also { docs ->
+                BugReports.source = BugSource(
+                    app = Ditto3dBrand.PRODUCT_ID,
+                    version = appVersion(),
+                    name = PROGRAM_NAME,
+                    project = { docs.front?.file?.text },
+                )
                 initialFile?.let { docs.open(it.filePath) }
             }
         }
@@ -328,3 +336,6 @@ private fun reportCardTiming() {
 private fun startStep(step: String) = println("$PROGRAM_NAME step $step: ${sinceStart()} ms")
 
 private fun sinceStart(): Long = ProcessAge.millis() ?: -1L
+
+private fun appVersion(): String =
+    Ditto3dBrand::class.java.`package`?.implementationVersion?.takeIf { it.isNotBlank() } ?: "dev"

@@ -99,6 +99,7 @@ kotlin {
         }
         nativeMain.dependencies {
             implementation(libs.editor.module.frame)
+            implementation(libs.toolkit.bugs)
         }
     }
 }

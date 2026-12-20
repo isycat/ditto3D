@@ -7,6 +7,11 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import com.isycat.ditto3d.i18n.Ditto3dStrings
 import com.isycat.ditto3d.viewport.Ditto3dTheme
@@ -21,11 +26,26 @@ import toolkit.ui.LocalColors
 import toolkit.ui.LocalType
 import toolkit.ui.PreferencesPageHeader
 
+@Composable
+fun ditto3dTitleWordmark(): AnnotatedString {
+    val colors = LocalColors.current
+    return buildAnnotatedString {
+        withStyle(SpanStyle(color = colors.textSecondary, fontWeight = FontWeight.Bold)) {
+            append("ditto")
+        }
+        withStyle(SpanStyle(color = colors.accent, fontWeight = FontWeight.Bold)) {
+            append("3D")
+        }
+    }
+}
+
 fun buildDitto3dProgram(): EditorProgram = EditorProgram(
     id = "ditto3d",
     newMakesDocument = true,
+    startTab = true,
     name = Ditto3dStrings.appName(),
     accent = Ditto3dTheme.colors.accent,
+    titleBar = { ditto3dTitleWordmark() },
     pages = { state ->
         listOf(
             PreferencesPage(
