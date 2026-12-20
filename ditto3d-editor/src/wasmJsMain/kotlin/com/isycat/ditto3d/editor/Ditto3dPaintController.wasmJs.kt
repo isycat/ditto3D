@@ -5,10 +5,14 @@ package com.isycat.ditto3d.editor
 import com.isycat.ditto3d.core.BrushEmissionMode
 import com.isycat.ditto3d.core.FillLayerConfig
 import com.isycat.ditto3d.core.FillProjectionKind
+import com.isycat.ditto3d.core.MacroMode
 import com.isycat.ditto3d.core.PaintBrushState
 import com.isycat.ditto3d.core.PaintToolKind
+import com.isycat.ditto3d.core.Texture2dViewMode
 import com.isycat.ditto3d.core.Vec3
+import com.isycat.ditto3d.core.WasmSceneActor
 import com.isycat.ditto3d.core.facing
+import com.isycat.ditto3d.core.paintCommandRaw
 import com.isycat.ditto3d.core.toJsBytes
 import com.isycat.ditto3d.core.toJsFloats
 import com.isycat.ditto3d.i18n.Ditto3dStrings
@@ -21,10 +25,14 @@ import com.isycat.dittomat.MaterialWorker
 import kotlinx.coroutines.await
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlin.time.TimeSource
 
 internal actual class Ditto3dPaintController actual constructor(doc: Ditto3dDocument) : ScenePaintLayers(doc) {
     private var evaluator: MaterialWorker? = null
     private var materialCache: Pair<DittoMatData, JsArray<JsAny?>>? = null
+    private var sentStampPreset: Pair<Long, DittoMatData>? = null
+    private var pendingDragTexture: Pair<Long, PbrTextureSet>? = null
+    private var last2dRevMark: TimeSource.Monotonic.ValueTimeMark? = null
     internal val ready = mutableSetOf<Long>()
     internal val changes = Mutex()
 
@@ -48,6 +56,7 @@ internal actual class Ditto3dPaintController actual constructor(doc: Ditto3dDocu
                 },
             )
             ready.add(meshId)
+            if (sentStampPreset?.first == meshId) sentStampPreset = null
         } finally {
             if (meshId !in ready) actor.paintCommand(meshId, "release")
         }
@@ -107,14 +116,172 @@ internal actual class Ditto3dPaintController actual constructor(doc: Ditto3dDocu
     override suspend fun beginPaintStroke(meshId: Long) {
         changes.withLock {
             ensureStack(meshId)
-            doc.actor.paintCommand(meshId, "begin", target(meshId))
+            val mask = if (doc.state.paintBrush.tool == PaintToolKind.MaskPaint) 1 else 0
+            val layerId = asInt(doc.actor.paintCommand(meshId, "beginTarget", doc.activePaintLayerId ?: -1, mask))
+            if (doc.state.activeObjectId == meshId) doc.activePaintLayerId = layerId
         }
     }
 
     override suspend fun endPaintStroke(meshId: Long): Pair<Boolean, Int?> = changes.withLock {
+        val pending = pendingDragTexture
+        if (pending != null && pending.first == meshId) {
+            doc.texturesByMesh = doc.texturesByMesh + (meshId to listOf(pending.second))
+            pendingDragTexture = null
+        }
+        last2dRevMark = null
         if (meshId !in ready) return@withLock false to null
         val recorded = asInt(doc.actor.paintCommand(meshId, "end")) != 0
         recorded to asInt(doc.actor.paintCommand(meshId, "count"))
+    }
+
+    override suspend fun stepPaintDragAndRender(
+        request: PaintDragStepRequest,
+        buildPoints: (Vec3, Vec3, Float) -> List<Vec3>,
+    ): PaintDragStepOutcome? {
+        val brush = doc.state.paintBrush
+        if (brush.tool == PaintToolKind.Eyedropper) return defaultStepPaintDragAndRender(request, buildPoints)
+        return changes.withLock {
+            ensureStack(request.meshId)
+            val spec = ribbonSpec(
+                meshId = request.meshId,
+                points = listOf(request.prevDab),
+                triIndex = 0,
+                layerId = doc.activePaintLayerId ?: -1,
+                recordUndo = false,
+                input = PaintPen(request.pressure, request.isStylus, request.isEraser),
+            )
+            val isStampBrush = (brush.tool == PaintToolKind.Brush || brush.tool == PaintToolKind.Eraser) &&
+                brush.emissionMode != BrushEmissionMode.Particle
+            val stampMaps = if (isStampBrush) materialMapsIfChanged(request.meshId, brush.materialPresetName) else null
+            val hasPreset = isStampBrush && brush.materialPresetName != null
+            val args = buildDragStepArgs(request, spec, brush, hasPreset)
+            val raw = doc.actor.paintCommandRaw(request.meshId, "paintDragStep", args, stampMaps)
+                ?: return@withLock null
+            val res = asDragStepResult(raw)
+            if (doc.state.activeObjectId == request.meshId && doc.activePaintLayerId != res.layerId) {
+                doc.activePaintLayerId = res.layerId
+            }
+            val textures = textureSetFromMaps(res.maps, res.width, res.height, res.columns, res.rows)
+            doc.platform.sceneView.updateMaterialDirty(request.meshId, textures)
+            PaintDragStepOutcome(
+                hitPos = Vec3(res.hitX, res.hitY, res.hitZ),
+                hitNormal = Vec3(res.normX, res.normY, res.normZ),
+                textures = textures,
+                rendered = true,
+            )
+        }
+    }
+
+    override suspend fun paint2dDabsFast(meshId: Long, edit: LayerEdit.Dabs2d): PbrTextureSet = changes.withLock {
+        ensureStack(meshId)
+        val raw = with(edit.brush) {
+            val layer = edit.selected ?: -1
+            val points = FloatArray(edit.points.size * 2) { i ->
+                if (i % 2 == 0) edit.points[i / 2].first else edit.points[i / 2].second
+            }
+            val args = listOf<Number>(
+                layer,
+                if (edit.mask) 1 else 0,
+                emissiveR * edit.emissive,
+                emissiveG * edit.emissive,
+                emissiveB * edit.emissive,
+                channelMask,
+                baseR,
+                baseG,
+                baseB,
+                metallic,
+                roughness,
+                edit.height,
+                edit.radius,
+                edit.strength,
+                edit.falloff.ordinal,
+                if (edit.eraser) 1 else 0,
+                if (edit.mask) 1 else 0,
+                if (maskPaintWhite) 1 else 0,
+            )
+            doc.actor.paintCommandRaw(
+                meshId,
+                "dabs2dAndStream",
+                args,
+                maps = JsArray<JsAny?>().also { it[0] = points.toJsFloats() },
+            )
+        }
+        val snap = asTextureStream(checkNotNull(raw))
+        textureSetFromMaps(snap.maps, snap.width, snap.height, snap.columns, snap.rows)
+    }
+
+    private fun buildDragStepArgs(
+        request: PaintDragStepRequest,
+        spec: PaintRibbonSpec,
+        brush: PaintBrushState,
+        hasPreset: Boolean,
+    ): List<Number> {
+        val eye = doc.camera.facing()
+        val emission = if (brush.paintEmissive) brush.emissiveStrength else 0f
+        val sym = spec.sym
+        val d = spec.baseDab
+        val toolCode = dragToolCode(brush.tool)
+        val isParticle = if (brush.tool == PaintToolKind.Brush && brush.emissionMode == BrushEmissionMode.Particle) 1 else 0
+        return buildList {
+            with(request.ray) { addAll(listOf(ox, oy, oz, dx, dy, dz, tMax)) }
+            with(request.prevDab) { addAll(listOf(x, y, z, request.minDist)) }
+            addAll(listOf(toolCode, doc.activePaintLayerId ?: -1, isParticle))
+            addAll(
+                listOf(
+                    brush.emissiveR * emission, brush.emissiveG * emission, brush.emissiveB * emission,
+                    if (brush.frontFacesOnly) 1 else 0, eye.x, eye.y, eye.z, brush.falloffHardness,
+                    sym.origin.x, sym.origin.y, sym.origin.z, sym.effectiveRadialCount, sym.radialAxis, brush.alignmentCode(),
+                ),
+            )
+            addAll(
+                listOf(
+                    d.channelMask, d.r, d.g, d.b, d.a, d.metallic, d.roughness, d.height,
+                    d.radius, d.strength, d.falloff.code, d.symmetryMask, if (d.eraser) 1 else 0,
+                ),
+            )
+            appendToolExtras(this, brush, spec, eye, hasPreset)
+        }
+    }
+
+    private fun appendToolExtras(out: MutableList<Number>, brush: PaintBrushState, spec: PaintRibbonSpec, eye: Vec3, hasPreset: Boolean) {
+        when (brush.tool) {
+            PaintToolKind.Brush, PaintToolKind.Eraser -> out.addAll(
+                listOf(
+                    brush.scatter,
+                    brush.sizeJitter,
+                    brush.flowJitter,
+                    brush.materialTiling,
+                    if (hasPreset) MAT_MAP_SIZE else 0,
+                    brush.particleKind.code,
+                ),
+            )
+            PaintToolKind.MaskPaint -> out.add(if (brush.maskPaintWhite && !spec.useEraser) 1 else 0)
+            PaintToolKind.Clone -> {
+                val src = brush.cloneSource
+                if (src != null) out.addAll(listOf(1, src.x, src.y, src.z)) else out.addAll(listOf(0, 0f, 0f, 0f))
+            }
+            PaintToolKind.Stencil -> {
+                val (right, up) = stencilCameraAxes(eye)
+                val angleRad = (brush.stencilAngleDeg * kotlin.math.PI / DEG_HALF_TURN).toFloat()
+                out.addAll(
+                    listOf(
+                        right.x, right.y, right.z, up.x, up.y, up.z,
+                        brush.stencilScale, angleRad, brush.stencilPattern.code,
+                    ),
+                )
+            }
+            PaintToolKind.PolygonFill -> out.add(brush.polygonFillMode.code)
+            PaintToolKind.Smudge, PaintToolKind.Eyedropper -> Unit
+        }
+    }
+
+    private suspend fun materialMapsIfChanged(meshId: Long, presetName: String?): JsArray<JsAny?>? = presetName?.let { name ->
+        val data = DittoMatRegistry.findByName(name)
+        if (sentStampPreset?.first == meshId && sentStampPreset?.second == data) {
+            null
+        } else {
+            materialMaps(name)?.also { sentStampPreset = meshId to data }
+        }
     }
 
     override suspend fun paintRibbon(
@@ -265,24 +432,28 @@ internal actual class Ditto3dPaintController actual constructor(doc: Ditto3dDocu
         )
     }
 
-    private suspend fun snapshot(meshId: Long): Pair<List<MaterialLayerItem>, PbrTextureSet> {
-        val snapshot = asSnapshot(doc.actor.paintCommand(meshId, "snapshotRgba"))
-        fun texture(slot: Int): Texture2D = paintTexture(snapshot.width, snapshot.height, checkNotNull(snapshot.maps[slot]))
-        val openPbr = if (snapshot.maps.length > OPENPBR_SLOT) {
-            snapshot.maps[OPENPBR_SLOT]?.let { paintTexture(snapshot.width, snapshot.height, it) }
+    private fun textureSetFromMaps(maps: JsArray<JsAny?>, width: Int, height: Int, columns: Int, rows: Int): PbrTextureSet {
+        fun texture(slot: Int): Texture2D = paintTexture(width, height, checkNotNull(maps[slot]))
+        val openPbr = if (maps.length > OPENPBR_SLOT) {
+            maps[OPENPBR_SLOT]?.let { paintTexture(width, height, it) }
         } else {
             null
         }
+        return PbrTextureSet(
+            baseColor = texture(0),
+            aorm = texture(1),
+            normal = texture(2),
+            emissive = texture(EMISSIVE_SLOT),
+            openPbr = openPbr,
+            udimCols = columns,
+            udimRows = rows,
+        )
+    }
+
+    private suspend fun snapshot(meshId: Long): Pair<List<MaterialLayerItem>, PbrTextureSet> {
+        val snapshot = asSnapshot(doc.actor.paintCommand(meshId, "snapshotRgba"))
         return layerItems(snapshot.layers) to
-            PbrTextureSet(
-                baseColor = texture(0),
-                aorm = texture(1),
-                normal = texture(2),
-                emissive = texture(EMISSIVE_SLOT),
-                openPbr = openPbr,
-                udimCols = snapshot.columns,
-                udimRows = snapshot.rows,
-            )
+            textureSetFromMaps(snapshot.maps, snapshot.width, snapshot.height, snapshot.columns, snapshot.rows)
     }
 
     override suspend fun executeEdit(meshId: Long, edit: LayerEdit, saveUndo: Boolean): LayerEditResult = changes.withLock {
@@ -320,12 +491,12 @@ internal actual class Ditto3dPaintController actual constructor(doc: Ditto3dDocu
             )
             is LayerEdit.ResizeUdim -> actor.paintCommand(meshId, "reproject", edit.tileResolution, edit.cols, edit.rows)
             is LayerEdit.SeamBlend -> actor.paintCommand(meshId, "seamBlend", edit.pixels)
-            is LayerEdit.ConfigureFill -> configureFill(meshId, edit)
+            is LayerEdit.ConfigureFill -> configureFillLayer(actor, meshId, edit) { preset -> materialMaps(preset) }
             is LayerEdit.ActiveFaceGroup -> actor.paintCommand(meshId, "activeFaceGroup", if (edit.id == null) 0 else 1, edit.id ?: 0)
             is LayerEdit.FaceGroupMask -> actor.paintCommand(meshId, "faceGroupMask", edit.layerId, edit.group, edit.featherPx)
-            is LayerEdit.Dabs2d -> paintDabs(meshId, edit)
-            is LayerEdit.Bake -> bakeHighPoly(meshId, edit)
-            is LayerEdit.Effect -> applyMask(meshId, edit)
+            is LayerEdit.Dabs2d -> paintDabs2dLayer(actor, meshId, edit)
+            is LayerEdit.Bake -> bakeHighPolyMaps(actor, meshId, edit)
+            is LayerEdit.Effect -> applyMaskEffect(actor, meshId, edit)
             is LayerEdit.Filter -> actor.paintCommand(meshId, "filter", edit.layerId, edit.kind, edit.a, edit.b, edit.c)
             is LayerEdit.Name -> actor.paintCommand(
                 meshId,
@@ -348,13 +519,6 @@ internal actual class Ditto3dPaintController actual constructor(doc: Ditto3dDocu
         return null
     }
 
-    private suspend fun bakeHighPoly(meshId: Long, edit: LayerEdit.Bake) {
-        doc.actor.paintCommand(
-            meshId, "bakeFromHighPoly", if (edit.force) 1 else 0, edit.highPolyMeshId.toDouble(),
-            edit.cageExtrusion, edit.aoRays, edit.seamDilationPx, edit.mapMask, if (edit.flipGreen) 1 else 0,
-        )
-    }
-
     private suspend fun createLayer(meshId: Long, edit: LayerEdit.Create): Int? {
         val actor = doc.actor
         return when (edit) {
@@ -365,104 +529,10 @@ internal actual class Ditto3dPaintController actual constructor(doc: Ditto3dDocu
             is LayerEdit.ImportMaterialX -> asInt(
                 actor.paintCommand(meshId, "importMtlx", maps = textArgument(edit.xml)),
             ).takeIf { it > 0 }
-            is LayerEdit.Fill -> addFill(meshId, edit.config)
+            is LayerEdit.Fill -> addFillLayer(actor, meshId, edit.config) { preset -> materialMaps(preset) }
             is LayerEdit.Smart -> applySmart(meshId, edit.preset) { changeStack(meshId, it) }
             is LayerEdit.Duplicate -> asInt(actor.paintCommand(meshId, "duplicate", edit.layerId)).takeIf { it > 0 }
         }
-    }
-
-    private suspend fun configureFill(meshId: Long, edit: LayerEdit.ConfigureFill) {
-        val actor = doc.actor
-        with(edit.config) {
-            if (projection != FillProjectionKind.Uv) actor.paintCommand(meshId, "ensureBaked")
-            actor.paintCommand(
-                meshId,
-                "projection",
-                edit.layerId,
-                projection.code,
-                tiling,
-                offsetU,
-                offsetV,
-                edit.angleRad,
-                triplanarHardness,
-                tileEdgeBlend,
-            )
-            if (edit.changeMaps) applyMaps(meshId, edit.layerId, materialPresetName)
-            actor.paintCommand(
-                meshId,
-                "fillValues",
-                edit.layerId,
-                baseR,
-                baseG,
-                baseB,
-                opacity,
-                metallic,
-                roughness,
-                edit.normalizedHeight,
-                edit.emissiveR,
-                edit.emissiveG,
-                edit.emissiveB,
-            )
-            customValues.forEach { (name, value) ->
-                val v = value.coerceIn(0f, 1f)
-                actor.paintCommand(meshId, "fillCustom", edit.layerId, v, v, v, 1f, maps = textArgument(name))
-            }
-        }
-    }
-
-    private suspend fun applyMask(meshId: Long, edit: LayerEdit.Effect) {
-        val actor = doc.actor
-        if (edit.mask !is PaintMask.Noise) actor.paintCommand(meshId, "ensureBaked")
-        when (val mask = edit.mask) {
-            is PaintMask.Curvature -> actor.paintCommand(meshId, "curvature", edit.layerId, mask.balance, mask.contrast)
-            is PaintMask.Occlusion -> actor.paintCommand(meshId, "occlusion", edit.layerId, mask.balance, mask.contrast)
-            is PaintMask.Noise -> actor.paintCommand(meshId, "noise", edit.layerId, mask.scale, mask.balance, mask.contrast, mask.seed)
-            is PaintMask.Position -> actor.paintCommand(
-                meshId,
-                "position",
-                edit.layerId,
-                mask.axis,
-                mask.minVal,
-                mask.maxVal,
-                if (mask.invert) 1 else 0,
-            )
-            is PaintMask.Normal -> actor.paintCommand(
-                meshId,
-                "normal",
-                edit.layerId,
-                mask.dx,
-                mask.dy,
-                mask.dz,
-                mask.balance,
-                mask.contrast,
-            )
-        }
-    }
-
-    private suspend fun paintDabs(meshId: Long, edit: LayerEdit.Dabs2d) {
-        val actor = doc.actor
-        with(edit.brush) {
-            val layer = edit.selected ?: -1
-            val points = FloatArray(edit.points.size * 2) { i -> if (i % 2 == 0) edit.points[i / 2].first else edit.points[i / 2].second }
-            actor.paintCommand(
-                meshId, "dabs2d", layer, if (edit.mask) 1 else 0, emissiveR * edit.emissive,
-                emissiveG * edit.emissive, emissiveB * edit.emissive, channelMask, baseR, baseG, baseB, metallic, roughness,
-                edit.height, edit.radius, edit.strength, edit.falloff.ordinal, if (edit.eraser) 1 else 0,
-                if (edit.mask) 1 else 0, if (maskPaintWhite) 1 else 0, maps = JsArray<JsAny?>().also { it[0] = points.toJsFloats() },
-            )
-        }
-    }
-
-    private suspend fun addFill(meshId: Long, fill: FillLayerConfig): Int {
-        val actor = doc.actor
-        val ht = (fill.height * 0.5f + 0.5f).coerceIn(0f, 1f)
-        val id = asInt(actor.paintCommand(meshId, "fill", fill.baseR, fill.baseG, fill.baseB, 1, fill.metallic, fill.roughness, ht))
-        fill.materialPresetName?.let { applyMaps(meshId, id, it) }
-        fill.customValues.forEach { (name, value) ->
-            val v = value.coerceIn(0f, 1f)
-            actor.paintCommand(meshId, "fillCustom", id, v, v, v, 1f, maps = textArgument(name))
-        }
-        return id
     }
 
     private suspend fun materialMaps(presetName: String?): JsArray<JsAny?>? = presetName?.let { preset ->
@@ -475,29 +545,182 @@ internal actual class Ditto3dPaintController actual constructor(doc: Ditto3dDocu
         copyStampMaps(maps)
     }
 
-    private suspend fun applyMaps(meshId: Long, layerId: Int, presetName: String?) {
-        val actor = doc.actor
-        val maps = materialMaps(presetName)
-        if (maps == null) {
-            actor.paintCommand(meshId, "clearMaps", layerId)
-        } else {
-            actor.paintCommand(meshId, "fillMaps", layerId, MAT_MAP_SIZE, DEFAULT_GREY_ARGB, DEFAULT_AORM_ARGB, OPAQUE_ALPHA, maps = maps)
-        }
-    }
-
     fun closeAll() {
         evaluator?.close()
         evaluator = null
         materialCache = null
+        sentStampPreset = null
+        pendingDragTexture = null
+        last2dRevMark = null
         ready.clear()
     }
 
     override fun attachTexture(meshId: Long, textures: PbrTextureSet) {
+        if (pendingDragTexture?.first == meshId) pendingDragTexture = null
         doc.texturesByMesh = doc.texturesByMesh + (meshId to listOf(textures))
         doc.textureRevision++
         doc.requestFastRender()
     }
+
+    override fun attachTextureAfterDrag(meshId: Long, textures: PbrTextureSet, rendered: Boolean) {
+        if (!rendered) {
+            attachTexture(meshId, textures)
+            return
+        }
+        pendingDragTexture = meshId to textures
+        val needs2dRefresh = doc.texture2dViewMode != Texture2dViewMode.Hidden || doc.state.macroMode == MacroMode.Uv
+        if (needs2dRefresh) {
+            val mark = last2dRevMark
+            if (mark == null || mark.elapsedNow().inWholeMilliseconds >= TEXTURE_2D_DRAG_REFRESH_MS) {
+                last2dRevMark = TimeSource.Monotonic.markNow()
+                doc.texturesByMesh = doc.texturesByMesh + (meshId to listOf(textures))
+                doc.textureRevision++
+            }
+        }
+    }
 }
+
+private suspend fun bakeHighPolyMaps(actor: WasmSceneActor, meshId: Long, edit: LayerEdit.Bake) {
+    actor.paintCommand(
+        meshId, "bakeFromHighPoly", if (edit.force) 1 else 0, edit.highPolyMeshId.toDouble(),
+        edit.cageExtrusion, edit.aoRays, edit.seamDilationPx, edit.mapMask, if (edit.flipGreen) 1 else 0,
+    )
+}
+
+private suspend fun configureFillLayer(
+    actor: WasmSceneActor,
+    meshId: Long,
+    edit: LayerEdit.ConfigureFill,
+    resolveMaps: suspend (String?) -> JsArray<JsAny?>?,
+) {
+    with(edit.config) {
+        if (projection != FillProjectionKind.Uv) actor.paintCommand(meshId, "ensureBaked")
+        actor.paintCommand(
+            meshId,
+            "projection",
+            edit.layerId,
+            projection.code,
+            tiling,
+            offsetU,
+            offsetV,
+            edit.angleRad,
+            triplanarHardness,
+            tileEdgeBlend,
+        )
+        if (edit.changeMaps) applyMaterialMaps(actor, meshId, edit.layerId, resolveMaps(materialPresetName))
+        actor.paintCommand(
+            meshId,
+            "fillValues",
+            edit.layerId,
+            baseR,
+            baseG,
+            baseB,
+            opacity,
+            metallic,
+            roughness,
+            edit.normalizedHeight,
+            edit.emissiveR,
+            edit.emissiveG,
+            edit.emissiveB,
+        )
+        customValues.forEach { (name, value) ->
+            val v = value.coerceIn(0f, 1f)
+            actor.paintCommand(meshId, "fillCustom", edit.layerId, v, v, v, 1f, maps = textArgument(name))
+        }
+    }
+}
+
+private suspend fun applyMaskEffect(actor: WasmSceneActor, meshId: Long, edit: LayerEdit.Effect) {
+    if (edit.mask !is PaintMask.Noise) actor.paintCommand(meshId, "ensureBaked")
+    when (val mask = edit.mask) {
+        is PaintMask.Curvature -> actor.paintCommand(meshId, "curvature", edit.layerId, mask.balance, mask.contrast)
+        is PaintMask.Occlusion -> actor.paintCommand(meshId, "occlusion", edit.layerId, mask.balance, mask.contrast)
+        is PaintMask.Noise -> actor.paintCommand(meshId, "noise", edit.layerId, mask.scale, mask.balance, mask.contrast, mask.seed)
+        is PaintMask.Position -> actor.paintCommand(
+            meshId,
+            "position",
+            edit.layerId,
+            mask.axis,
+            mask.minVal,
+            mask.maxVal,
+            if (mask.invert) 1 else 0,
+        )
+        is PaintMask.Normal -> actor.paintCommand(
+            meshId,
+            "normal",
+            edit.layerId,
+            mask.dx,
+            mask.dy,
+            mask.dz,
+            mask.balance,
+            mask.contrast,
+        )
+    }
+}
+
+private suspend fun paintDabs2dLayer(actor: WasmSceneActor, meshId: Long, edit: LayerEdit.Dabs2d) {
+    with(edit.brush) {
+        val layer = edit.selected ?: -1
+        val points = FloatArray(edit.points.size * 2) { i -> if (i % 2 == 0) edit.points[i / 2].first else edit.points[i / 2].second }
+        actor.paintCommand(
+            meshId, "dabs2d", layer, if (edit.mask) 1 else 0, emissiveR * edit.emissive,
+            emissiveG * edit.emissive, emissiveB * edit.emissive, channelMask, baseR, baseG, baseB, metallic, roughness,
+            edit.height, edit.radius, edit.strength, edit.falloff.ordinal, if (edit.eraser) 1 else 0,
+            if (edit.mask) 1 else 0, if (maskPaintWhite) 1 else 0, maps = JsArray<JsAny?>().also { it[0] = points.toJsFloats() },
+        )
+    }
+}
+
+private suspend fun addFillLayer(
+    actor: WasmSceneActor,
+    meshId: Long,
+    fill: FillLayerConfig,
+    resolveMaps: suspend (String?) -> JsArray<JsAny?>?,
+): Int {
+    val ht = (fill.height * HALF_HEIGHT + HALF_HEIGHT).coerceIn(0f, 1f)
+    val id = asInt(actor.paintCommand(meshId, "fill", fill.baseR, fill.baseG, fill.baseB, 1, fill.metallic, fill.roughness, ht))
+    fill.materialPresetName?.let { applyMaterialMaps(actor, meshId, id, resolveMaps(it)) }
+    fill.customValues.forEach { (name, value) ->
+        val v = value.coerceIn(0f, 1f)
+        actor.paintCommand(meshId, "fillCustom", id, v, v, v, 1f, maps = textArgument(name))
+    }
+    return id
+}
+
+private suspend fun applyMaterialMaps(actor: WasmSceneActor, meshId: Long, layerId: Int, maps: JsArray<JsAny?>?) {
+    if (maps == null) {
+        actor.paintCommand(meshId, "clearMaps", layerId)
+    } else {
+        actor.paintCommand(
+            meshId,
+            "fillMaps",
+            layerId,
+            ScenePaintLayers.MAT_MAP_SIZE,
+            ScenePaintLayers.DEFAULT_GREY_ARGB,
+            ScenePaintLayers.DEFAULT_AORM_ARGB,
+            ScenePaintLayers.OPAQUE_ALPHA,
+            maps = maps,
+        )
+    }
+}
+
+private fun dragToolCode(tool: PaintToolKind): Int = when (tool) {
+    PaintToolKind.Brush, PaintToolKind.Eraser -> TOOL_BRUSH
+    PaintToolKind.MaskPaint -> TOOL_MASK
+    PaintToolKind.Smudge -> TOOL_SMUDGE
+    PaintToolKind.Clone -> TOOL_CLONE
+    PaintToolKind.Stencil -> TOOL_STENCIL
+    PaintToolKind.PolygonFill -> TOOL_POLYGON
+    PaintToolKind.Eyedropper -> TOOL_BRUSH
+}
+
+private const val TOOL_BRUSH = 0
+private const val TOOL_MASK = 1
+private const val TOOL_SMUDGE = 2
+private const val TOOL_CLONE = 3
+private const val TOOL_STENCIL = 4
+private const val TOOL_POLYGON = 5
+private const val TEXTURE_2D_DRAG_REFRESH_MS = 50L
 
 private const val MIN_PICK_ROUGHNESS = 0.02f
 private const val HALF_HEIGHT = 0.5f
@@ -511,13 +734,26 @@ private const val OPENPBR_SLOT = 4
 private const val XYZ_COMPONENTS = 3
 private const val DEG_HALF_TURN = 180.0
 
-private external interface StackSnapshot : JsAny {
-    val layers: JsArray<StackLayer>
+private external interface TextureStreamResult : JsAny {
     val maps: JsArray<JsAny?>
     val width: Int
     val height: Int
     val columns: Int
     val rows: Int
+}
+
+private external interface StackSnapshot : TextureStreamResult {
+    val layers: JsArray<StackLayer>
+}
+
+private external interface PaintDragStepResult : TextureStreamResult {
+    val hitX: Float
+    val hitY: Float
+    val hitZ: Float
+    val normX: Float
+    val normY: Float
+    val normZ: Float
+    val layerId: Int
 }
 
 private external interface StackLayer : JsAny {
@@ -542,6 +778,12 @@ private external fun asInt(value: JsAny): Int
 
 @JsFun("(value) => value")
 private external fun asSnapshot(value: JsAny): StackSnapshot
+
+@JsFun("(value) => value")
+private external fun asTextureStream(value: JsAny): TextureStreamResult
+
+@JsFun("(value) => value")
+private external fun asDragStepResult(value: JsAny): PaintDragStepResult
 
 @JsFun("(value) => value")
 private external fun asLayers(value: JsAny): JsArray<StackLayer>

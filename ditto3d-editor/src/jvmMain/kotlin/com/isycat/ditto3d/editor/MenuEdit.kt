@@ -1,5 +1,8 @@
+@file:JvmName("MenuEditJvmKt")
+
 package com.isycat.ditto3d.editor
 
+import com.isycat.ditto3d.core.SymmetrySettings
 import com.isycat.ditto3d.kernel.applyTransform
 import com.isycat.ditto3d.kernel.convexHull
 import com.isycat.ditto3d.kernel.setOrigin
@@ -21,7 +24,23 @@ internal actual suspend fun Ditto3dDocument.setOrigin(meshId: Long, mode: Int) {
 }
 
 internal actual suspend fun Ditto3dDocument.snapToSymmetry(meshId: Long, axis: Int, threshold: Float) {
-    actor.runOnKernel { it.edit.snapToSymmetry(meshId, axis, threshold) }
+    val mask = 1 shl axis.coerceIn(0, 2)
+    actor.runOnKernel { it.edit.snapToSymmetry(meshId, axisMask = mask, threshold = threshold) }
+}
+
+internal actual suspend fun Ditto3dDocument.snapToSymmetryWithSymmetry(meshId: Long, symmetry: SymmetrySettings, threshold: Float) {
+    actor.runOnKernel {
+        it.edit.snapToSymmetry(
+            meshId = meshId,
+            axisMask = symmetry.axisMask,
+            radialAxis = symmetry.radialAxis,
+            radialCount = symmetry.effectiveRadialCount,
+            originX = symmetry.origin.x,
+            originY = symmetry.origin.y,
+            originZ = symmetry.origin.z,
+            threshold = threshold,
+        )
+    }
 }
 
 internal actual suspend fun Ditto3dDocument.subdivideSimple(meshId: Long, levels: Int) {
@@ -29,7 +48,23 @@ internal actual suspend fun Ditto3dDocument.subdivideSimple(meshId: Long, levels
 }
 
 internal actual suspend fun Ditto3dDocument.symmetrize(meshId: Long, axis: Int, weldThreshold: Float) {
-    actor.runOnKernel { it.edit.symmetrize(meshId, axis, weldThreshold) }
+    val mask = 1 shl axis.coerceIn(0, 2)
+    actor.runOnKernel { it.edit.symmetrize(meshId, axisMask = mask, weldThreshold = weldThreshold) }
+}
+
+internal actual suspend fun Ditto3dDocument.symmetrizeWithSymmetry(meshId: Long, symmetry: SymmetrySettings, weldThreshold: Float) {
+    actor.runOnKernel {
+        it.edit.symmetrize(
+            meshId = meshId,
+            axisMask = symmetry.axisMask,
+            radialAxis = symmetry.radialAxis,
+            radialCount = symmetry.effectiveRadialCount,
+            originX = symmetry.origin.x,
+            originY = symmetry.origin.y,
+            originZ = symmetry.origin.z,
+            weldThreshold = weldThreshold,
+        )
+    }
 }
 
 internal actual suspend fun Ditto3dDocument.unsubdivide(meshId: Long, iterations: Int) {

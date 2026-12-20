@@ -4,6 +4,7 @@ import com.isycat.ditto3d.core.FillLayerConfig
 import com.isycat.ditto3d.core.FillProjectionKind
 import com.isycat.ditto3d.core.MacroMode
 import com.isycat.ditto3d.core.PaintToolKind
+import com.isycat.ditto3d.core.Texture2dViewMode
 import com.isycat.ditto3d.core.Vec3
 import com.isycat.ditto3d.core.facing
 import com.isycat.ditto3d.i18n.Ditto3dStrings
@@ -51,6 +52,7 @@ import java.lang.foreign.MemorySegment
 import java.lang.foreign.ValueLayout
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
+import kotlin.time.TimeSource
 
 /**
  * Substance Painter-grade multi-layer 3D PBR painting controller backed by `dittomesh`'s native
@@ -68,6 +70,7 @@ internal actual class Ditto3dPaintController actual constructor(doc: Ditto3dDocu
     internal val ribbonPointsSeg: MemorySegment = mapArena.allocate(ValueLayout.JAVA_FLOAT, MAX_RIBBON_FLOATS)
     internal val tileRectsSeg: MemorySegment = mapArena.allocate(ValueLayout.JAVA_INT, MAX_DIRTY_TILE_RECTS * RECT_INT_COUNT)
     internal val channelMaskSeg: MemorySegment = mapArena.allocate(ValueLayout.JAVA_INT, 1L)
+    private var last2dRevMark: TimeSource.Monotonic.ValueTimeMark? = null
 
     internal class PackStagingBuffers(
         val width: Int,
@@ -187,8 +190,38 @@ internal actual class Ditto3dPaintController actual constructor(doc: Ditto3dDocu
         beginPaintStrokeSync(scene, meshId)
     }
 
-    override suspend fun endPaintStroke(meshId: Long) = doc.actor.runOnKernel {
-        endPaintStrokeSync(meshId) to stacks[meshId]?.strokeCount()
+    override suspend fun endPaintStroke(meshId: Long): Pair<Boolean, Int?> {
+        last2dRevMark = null
+        return doc.actor.runOnKernel {
+            endPaintStrokeSync(meshId) to stacks[meshId]?.strokeCount()
+        }
+    }
+
+    override suspend fun stepPaintDragAndRender(
+        request: PaintDragStepRequest,
+        buildPoints: (Vec3, Vec3, Float) -> List<Vec3>,
+    ): PaintDragStepOutcome? = doc.actor.runOnKernel { scene ->
+        val hit = scene.views.raycastMesh(request.meshId, request.ray) ?: return@runOnKernel null
+        val hitPos = Vec3(hit.posX, hit.posY, hit.posZ)
+        val dist = (hitPos - request.prevDab).length()
+        if (dist < request.minDist) return@runOnKernel null
+        val pts = buildPoints(request.prevDab, hitPos, dist)
+        val tex = paintRibbonSync(
+            scene = scene,
+            meshId = request.meshId,
+            points = pts,
+            triIndex = hit.triIndex,
+            recordUndo = false,
+            pressure = request.pressure,
+            isStylus = request.isStylus,
+            isEraser = request.isEraser,
+        )
+        PaintDragStepOutcome(
+            hitPos = hitPos,
+            hitNormal = Vec3(hit.normX, hit.normY, hit.normZ),
+            textures = tex,
+            rendered = false,
+        )
     }
 
     override suspend fun paintRibbon(
@@ -358,6 +391,31 @@ internal actual class Ditto3dPaintController actual constructor(doc: Ditto3dDocu
 
     override fun attachTexture(meshId: Long, textures: PbrTextureSet) = doc.attachMeshTexture(meshId, textures)
 
+    override fun attachTextureAfterDrag(meshId: Long, textures: PbrTextureSet, rendered: Boolean) {
+        val existing = doc.texturesByMesh[meshId]
+        val alreadyAttached = existing != null && existing.size == 1 && existing[0] === textures &&
+            doc.directMeshInputs.any { it.id == meshId && it.materialTextures.size == 1 && it.materialTextures[0] === textures }
+        if (!alreadyAttached) {
+            val list = listOf(textures)
+            doc.texturesByMesh = doc.texturesByMesh + (meshId to list)
+            val cur = doc.directMeshInputs
+            if (cur.isNotEmpty()) {
+                doc.directMeshInputs = cur.map { input ->
+                    if (input.id == meshId) input.copy(materialTextures = list) else input
+                }
+            }
+        }
+        val needs2d = doc.texture2dViewMode != Texture2dViewMode.Hidden || doc.state.macroMode == MacroMode.Uv
+        if (needs2d) {
+            val mark = last2dRevMark
+            if (mark == null || mark.elapsedNow().inWholeMilliseconds >= TEXTURE_2D_DRAG_REFRESH_MS) {
+                last2dRevMark = TimeSource.Monotonic.markNow()
+                doc.textureRevision++
+            }
+        }
+        doc.requestFastRender()
+    }
+
     internal fun mutateActiveStack(announceLabel: String, block: (DittoSceneMaterialStack) -> Unit) {
         val meshId = doc.state.activeObjectId ?: return
         doc.context.scope.launch {
@@ -393,6 +451,7 @@ internal actual class Ditto3dPaintController actual constructor(doc: Ditto3dDocu
         packBuffers.clear()
         cachedMaterialMaps.clear()
         registeredCustomChannels.clear()
+        last2dRevMark = null
     }
 
     internal fun resolvePaintableLayerId(stack: DittoSceneMaterialStack): Int {
@@ -416,5 +475,6 @@ internal actual class Ditto3dPaintController actual constructor(doc: Ditto3dDocu
         const val MAX_RIBBON_POINTS = 256
         const val MAX_RIBBON_FLOATS = MAX_RIBBON_POINTS * 3L
         const val MIN_PAINT_STRENGTH = 0.04f
+        const val TEXTURE_2D_DRAG_REFRESH_MS = 50L
     }
 }

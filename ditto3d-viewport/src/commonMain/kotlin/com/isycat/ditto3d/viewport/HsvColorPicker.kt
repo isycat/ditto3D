@@ -114,12 +114,20 @@ fun ChannelToggleChips(items: List<ChannelChipItem>, modifier: Modifier = Modifi
             val hover = rememberHover()
             var menuOpen by remember { mutableStateOf(false) }
             val bg = when {
-                item.enabled -> colors.selection
-                hover.hovered -> colors.hover
+                item.enabled -> item.dotColor.copy(alpha = if (hover.hovered) 0.30f else 0.22f)
+                hover.hovered -> item.dotColor.copy(alpha = 0.12f)
                 else -> colors.field
             }
-            val borderCol = if (item.enabled) colors.accent else colors.border
-            val textCol = if (item.enabled) colors.text else colors.textMuted
+            val borderCol = when {
+                item.enabled -> item.dotColor.copy(alpha = 0.82f)
+                hover.hovered -> item.dotColor.copy(alpha = 0.45f)
+                else -> colors.border
+            }
+            val textCol = when {
+                item.enabled -> colors.text
+                hover.hovered -> colors.textSecondary
+                else -> colors.textMuted
+            }
             val menuMod = if (item.contextMenuItems != null) {
                 Modifier.onSecondaryClick { menuOpen = true }
             } else {
@@ -136,16 +144,10 @@ fun ChannelToggleChips(items: List<ChannelChipItem>, modifier: Modifier = Modifi
                         .then(menuMod)
                         .clickable(hover.source, indication = null, onClick = item.onToggle)
                         .pointerHoverIcon(PointerIcon.Hand)
-                        .padding(start = 7.dp, end = if (item.onRemove != null) 4.dp else 7.dp),
+                        .padding(start = 8.dp, end = if (item.onRemove != null) 4.dp else 8.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
-                    Box(
-                        Modifier
-                            .size(6.dp)
-                            .clip(CircleShape)
-                            .background(if (item.enabled) item.dotColor else colors.textDisabled),
-                    )
                     Label(item.label, style = type.small, color = textCol)
                     val removeAction = item.onRemove
                     if (removeAction != null) {

@@ -1,6 +1,8 @@
 package com.isycat.ditto3d.editor
 
 import com.isycat.ditto3d.core.EditContext
+import com.isycat.ditto3d.core.ModelToolMode
+import com.isycat.ditto3d.core.SymmetrySettings
 import com.isycat.ditto3d.kernel.MeshMode
 import com.isycat.ditto3d.kernel.SelectionDomain
 import kotlinx.coroutines.launch
@@ -8,6 +10,9 @@ import kotlin.math.PI
 import com.isycat.ditto3d.i18n.Ditto3dStrings as Labels
 
 private const val DEG_TO_RAD = (PI / 180.0).toFloat()
+private const val AXIS_X = 0
+private const val AXIS_Z = 2
+private const val SYM_REQUIRED_MSG = "Enable Symmetry (Planar or Radial) first"
 
 private fun Ditto3dDocumentActions.activeDomain(): SelectionDomain = when (doc.state.editContext) {
     EditContext.Vertex -> SelectionDomain.Vertex
@@ -114,8 +119,8 @@ object Ditto3dMeshDispatcher {
         "limited-dissolve" -> doc.actions.runMeshCleanOp(Labels.meshLimitedDissolve()) { s, id -> s.limitedDissolve(id) }
         "fill-holes" -> doc.actions.runMeshCleanOp(Labels.meshFillHoles()) { s, id -> s.fillHoles(id) }
         "split" -> doc.actions.runMeshCleanOp(Labels.meshSplitSelection()) { s, id -> s.splitSelection(id) }
-        "symmetrize" -> doc.actions.runMeshCleanOp(Labels.rigSymmetrize()) { s, id -> s.symmetrize(id, axis = 0) }
-        "snap-sym" -> doc.actions.runMeshCleanOp(Labels.meshSnapToSymmetry()) { s, id -> s.snapToSymmetry(id, axis = 0) }
+        "symmetrize" -> runSymmetrizeActive(doc)
+        "snap-sym" -> runSnapToSymmetryActive(doc)
         "convex-hull" -> doc.actions.runMeshCleanOp(Labels.meshConvexHull()) { s, id -> s.convexHull(id) }
         "origin-geom" -> doc.actions.runMeshCleanOp(Labels.meshOriginToGeometry()) { s, id -> s.setOrigin(id, mode = 1) }
         "origin-world" -> doc.actions.runMeshCleanOp(Labels.meshOriginToWorld()) { s, id -> s.setOrigin(id, mode = 0) }
@@ -203,6 +208,66 @@ object Ditto3dMeshDispatcher {
         "w-smooth" -> doc.studio.runRigOp(Labels.rigSmoothWeights()) { s, id -> s.weightSmooth(id) }
         "w-limit" -> doc.studio.runRigOp(Labels.meshLimitTotalWeights()) { s, id -> s.weightLimitTotal(id) }
         else -> Unit
+    }
+
+    internal fun symmetrizeMenuLabel(doc: Ditto3dDocument): String {
+        val badge = symmetryBadge(activeSymmetrySettings(doc))
+        return if (badge != null) "Symmetrize ($badge)" else "Symmetrize"
+    }
+
+    internal fun snapToSymmetryMenuLabel(doc: Ditto3dDocument): String {
+        val badge = symmetryBadge(activeSymmetrySettings(doc))
+        val base = Labels.meshSnapToSymmetry()
+        return if (badge != null) "$base ($badge)" else base
+    }
+
+    private fun activeSymmetrySettings(doc: Ditto3dDocument): SymmetrySettings = when (doc.state.toolMode) {
+        ModelToolMode.Sculpt -> doc.state.brushPrefs.effectiveSymmetry(doc.state.sceneSymmetry)
+        ModelToolMode.Paint -> doc.state.paintBrush.effectiveSymmetry(doc.state.sceneSymmetry)
+        ModelToolMode.MeshEdit -> doc.state.sceneSymmetry
+    }
+
+    private fun symmetryBadge(sym: SymmetrySettings): String? {
+        if (!sym.anyActive) return null
+        val parts = buildList {
+            if (sym.axisMask != 0) {
+                val axes = buildString {
+                    if (sym.mirrorX) append('X')
+                    if (sym.mirrorY) append('Y')
+                    if (sym.mirrorZ) append('Z')
+                }
+                if (axes.isNotEmpty()) add(axes)
+            }
+            if (sym.effectiveRadialCount > 1) {
+                val axisChar = when (sym.radialAxis) {
+                    AXIS_X -> 'X'
+                    AXIS_Z -> 'Z'
+                    else -> 'Y'
+                }
+                add("${sym.effectiveRadialCount}× $axisChar")
+            }
+        }
+        return parts.takeIf { it.isNotEmpty() }?.joinToString(" + ")
+    }
+
+    private fun runSymmetrizeActive(doc: Ditto3dDocument) {
+        val sym = activeSymmetrySettings(doc)
+        if (!sym.anyActive) {
+            doc.announce(SYM_REQUIRED_MSG)
+            return
+        }
+        val label = symmetrizeMenuLabel(doc)
+        doc.actions.runMeshCleanOp(label) { s, id -> s.symmetrizeWithSymmetry(id, sym) }
+    }
+
+    private fun runSnapToSymmetryActive(doc: Ditto3dDocument) {
+        val sym = activeSymmetrySettings(doc)
+        if (!sym.anyActive) {
+            doc.announce(SYM_REQUIRED_MSG)
+            return
+        }
+        val label = snapToSymmetryMenuLabel(doc)
+        doc.actions.runMeshCleanOp(label) { s, id -> s.snapToSymmetryWithSymmetry(id, sym) }
     }
 
     private const val ANGLE_30 = 30f

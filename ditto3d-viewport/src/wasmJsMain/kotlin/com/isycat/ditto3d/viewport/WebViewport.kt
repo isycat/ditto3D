@@ -72,6 +72,9 @@ class WebViewport private constructor(private val surface: Surface) :
     private var lastCamera: OrbitCamera? = null
     private var lastWidth = 0
     private var lastHeight = 0
+    private var activeMeshKey: String? = null
+    private val slotCache = mutableMapOf<String, Array<Any?>>()
+    private val slotRevisions = mutableMapOf<String, LongArray>()
     var showGrid: Boolean
         get() = surface.showGrid
         set(value) {
@@ -135,11 +138,26 @@ class WebViewport private constructor(private val surface: Surface) :
         surface.grid(parameters.jsNumbers(), camera.isOrthographic)
     }
 
-    fun select(id: Long?) = surface.select(id?.toString())
-    fun remove(id: Long) = surface.remove(id.toString())
+    fun select(id: Long?) {
+        val key = id?.toString()
+        activeMeshKey = key
+        surface.select(key)
+    }
+
+    fun remove(id: Long) {
+        val key = id.toString()
+        slotCache.remove(key)
+        slotRevisions.remove(key)
+        if (activeMeshKey == key) activeMeshKey = null
+        surface.remove(key)
+    }
+
     fun setVisible(id: Long, visible: Boolean) = surface.visible(id.toString(), visible)
 
-    fun add(mesh: JsAny) = surface.add(mesh)
+    fun add(mesh: JsAny) {
+        activeMeshKey = meshIdString(mesh)
+        surface.add(mesh)
+    }
     fun meshVersion(id: Long) = surface.meshVersion(id.toString())
 
     fun showMaterialChannel(channel: PbrChannelSolo) {
@@ -149,24 +167,45 @@ class WebViewport private constructor(private val surface: Surface) :
     }
 
     fun setMaterialTextures(textures: PbrTextureSet?) {
-        val slots = listOf(
-            textures?.baseColor,
-            textures?.aorm,
-            textures?.emissive,
-            textures?.normal,
-            textures?.openPbr,
-        )
-        slots.forEachIndexed { slot, texture ->
-            if (texture == null) {
+        val key = activeMeshKey
+        val cache = key?.let { slotCache.getOrPut(it) { arrayOfNulls(MATERIAL_SLOT_COUNT) } }
+        val revs = key?.let { slotRevisions.getOrPut(it) { LongArray(MATERIAL_SLOT_COUNT) { NO_REVISION } } }
+        syncMaterialSlot(SLOT_BASE, textures?.baseColor, cache, revs)
+        syncMaterialSlot(SLOT_AORM, textures?.aorm, cache, revs)
+        syncMaterialSlot(SLOT_EMISSIVE, textures?.emissive, cache, revs)
+        syncMaterialSlot(SLOT_NORMAL, textures?.normal, cache, revs)
+        syncMaterialSlot(SLOT_OPENPBR, textures?.openPbr, cache, revs)
+    }
+
+    private fun syncMaterialSlot(slot: Int, texture: Texture2D?, cache: Array<Any?>?, revs: LongArray?) {
+        val source = texture?.pixelSource
+        when {
+            texture == null -> if (cache == null || cache[slot] != null) {
                 surface.texture(slot, 0, 0, null)
-            } else if (texture.pixelSource is PackedPaintPixels) {
-                surface.texture(slot, texture.width, texture.height, texture.pixelSource.rgba)
-            } else {
-                val bytes = viewport.rgbaView(texture.pixels.size * Int.SIZE_BYTES)
-                texture.pixels.forEachIndexed { index, color ->
-                    bytes.setInt32(index * Int.SIZE_BYTES, color.rotateLeft(Byte.SIZE_BITS), false)
+                cache?.set(slot, null)
+                revs?.set(slot, NO_REVISION)
+            }
+            source is PackedPaintPixels -> {
+                val rgba = source.rgba
+                if (cache == null || cache[slot] !== rgba) {
+                    surface.texture(slot, texture.width, texture.height, rgba)
+                    cache?.set(slot, rgba)
+                    revs?.set(slot, NO_REVISION)
                 }
-                surface.texture(slot, texture.width, texture.height, bytes)
+            }
+            else -> {
+                val rev = texture.revision
+                val textureChanged = cache == null || cache[slot] !== texture
+                val revChanged = revs == null || revs[slot] != rev
+                if (textureChanged || revChanged) {
+                    val bytes = viewport.rgbaView(texture.pixels.size * Int.SIZE_BYTES)
+                    texture.pixels.forEachIndexed { index, color ->
+                        bytes.setInt32(index * Int.SIZE_BYTES, color.rotateLeft(Byte.SIZE_BITS), false)
+                    }
+                    surface.texture(slot, texture.width, texture.height, bytes)
+                    cache?.set(slot, texture)
+                    revs?.set(slot, rev)
+                }
             }
         }
     }
@@ -214,6 +253,17 @@ private class PackedPaintPixels(val rgba: JsAny) : TexturePixelSource {
 
 @JsFun("(rgba, index) => rgba.argbAt(index)")
 private external fun argb(rgba: JsAny, index: Int): Int
+
+@JsFun("(mesh) => String(mesh.id)")
+private external fun meshIdString(mesh: JsAny): String
+
+private const val SLOT_BASE = 0
+private const val SLOT_AORM = 1
+private const val SLOT_EMISSIVE = 2
+private const val SLOT_NORMAL = 3
+private const val SLOT_OPENPBR = 4
+private const val MATERIAL_SLOT_COUNT = 5
+private const val NO_REVISION = -1L
 
 private external interface RgbaView : JsAny {
     fun setInt32(index: Int, rgba: Int, littleEndian: Boolean)

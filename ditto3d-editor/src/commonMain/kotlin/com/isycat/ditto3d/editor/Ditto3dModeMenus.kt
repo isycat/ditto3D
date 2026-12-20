@@ -99,7 +99,9 @@ internal object Ditto3dModeMenus {
             MenuItem(Labels.meshDecimateTool(), enabled = en) { doc.openActionTool(ActionToolKind.Decimate) },
             MenuItem(Labels.meshDetailFloodFill(), enabled = en) { doc.actions.dyntopoFloodFill() },
             MenuItem.SEPARATOR,
-            MenuItem(Labels.meshSymmetrizeX(), enabled = en) { Ditto3dMeshDispatcher.runTopologyAction(doc, "symmetrize") },
+            MenuItem(Ditto3dMeshDispatcher.symmetrizeMenuLabel(doc), enabled = en) {
+                Ditto3dMeshDispatcher.runTopologyAction(doc, "symmetrize")
+            },
             Ditto3dMeshMenus.shadingSubmenu(doc),
             MenuItem(Labels.meshRecalculateOutside(), shortcut = "Shift+N", enabled = en) {
                 Ditto3dMeshDispatcher.runNormalAction(doc, "outside")

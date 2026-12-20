@@ -61,6 +61,7 @@ internal object Ditto3dContextMenu {
                     Ditto3dMeshDispatcher.runTopologyAction(doc, "shrink-fatten")
                 },
             )
+            addSubEditMeshSubmenus(doc)
             addSubEditFooter(doc, Labels.meshDissolveVertices(), canEdit, hasSelection = v >= 1)
         }
     }
@@ -133,6 +134,7 @@ internal object Ditto3dContextMenu {
                 },
             )
             add(MenuItem(Labels.meshMarkSharp(), enabled = canEdit) { Ditto3dMeshDispatcher.runNormalAction(doc, "sharp-45") })
+            addSubEditMeshSubmenus(doc)
             addSubEditFooter(doc, Labels.meshDissolveEdges(), canEdit, hasSelection = e >= 1)
         }
     }
@@ -191,7 +193,6 @@ internal object Ditto3dContextMenu {
                 },
             )
             add(MenuItem(Labels.meshFlipNormals(), enabled = canEdit) { Ditto3dMeshDispatcher.runNormalAction(doc, "flip") })
-            add(Ditto3dMeshMenus.normalsSubmenu(doc))
             add(
                 MenuItem(Labels.meshMakePlanarFaces(), enabled = canEdit && f >= 1) {
                     Ditto3dMeshDispatcher.runTopologyAction(doc, "make-planar")
@@ -203,6 +204,7 @@ internal object Ditto3dContextMenu {
                 },
             )
             add(convertFacesSubmenu(doc, canEdit))
+            addSubEditMeshSubmenus(doc)
             addSubEditFooter(doc, Labels.inputDissolveFaces(), canEdit, hasSelection = f >= 1)
         }
     }
@@ -289,14 +291,35 @@ internal object Ditto3dContextMenu {
         }
     }
 
+    private fun MutableList<MenuItem>.addSubEditMeshSubmenus(doc: Ditto3dDocument) {
+        add(MenuItem.SEPARATOR)
+        add(normalsSubmenuWithShortcut(doc))
+        add(Ditto3dMeshMenus.shadingSubmenu(doc))
+        add(Ditto3dMeshMenus.cleanUpSubmenu(doc))
+        add(Ditto3dMeshMenus.meshExtraSubmenu(doc))
+        add(Ditto3dMeshMenus.remeshSubmenu(doc))
+    }
+
     private fun MutableList<MenuItem>.addObjectMeshSubmenus(doc: Ditto3dDocument) {
         add(MenuItem.SEPARATOR)
         add(Ditto3dMeshMenus.shadingSubmenu(doc))
-        add(Ditto3dMeshMenus.normalsSubmenu(doc))
+        add(normalsSubmenuWithShortcut(doc))
         add(originAndTransformSubmenu(doc))
         add(Ditto3dMeshMenus.cleanUpSubmenu(doc))
+        add(Ditto3dMeshMenus.meshExtraSubmenu(doc))
         add(Ditto3dMeshMenus.remeshSubmenu(doc))
         add(Ditto3dMeshMenus.deformSubmenu(doc))
+    }
+
+    private fun normalsSubmenuWithShortcut(doc: Ditto3dDocument): MenuItem {
+        val base = Ditto3dMeshMenus.normalsSubmenu(doc)
+        return MenuItem(
+            label = base.label,
+            shortcut = doc.shortcutHint(Ditto3dKeys.openNormalsMenu),
+            icon = base.icon,
+            enabled = base.enabled,
+            children = base.children,
+        )
     }
 
     private fun originAndTransformSubmenu(doc: Ditto3dDocument): MenuItem {

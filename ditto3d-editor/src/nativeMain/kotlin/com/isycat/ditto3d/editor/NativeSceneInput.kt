@@ -5,6 +5,7 @@ package com.isycat.ditto3d.editor
 import cnames.structs.DmScene
 import com.isycat.ditto3d.core.MeasuredFeature
 import com.isycat.ditto3d.core.NativeSceneActor
+import com.isycat.ditto3d.core.SceneDocumentState
 import com.isycat.ditto3d.core.Vec3
 import com.isycat.ditto3d.kernel.BoxSelectQuery
 import com.isycat.ditto3d.kernel.CircleSelectQuery
@@ -365,50 +366,72 @@ private class NativeSceneInput(private val doc: Ditto3dDocument) : SceneInput {
 
     override suspend fun sculpt(id: Long, step: SculptStep) {
         val snap = doc.state
-        actor.runOnKernel { sc ->
-            val uid = id.toULong()
-            val p = step.point
-            if (step.initialHardness != null) dm_mesh_set_mode(sc, uid, MeshMode.Sculpt.code.toUInt())
-            dm_sculpt_set_symmetry_origin(sc, uid, step.origin.x, step.origin.y, step.origin.z)
-            step.initialHardness?.let {
-                dm_sculpt_set_falloff_hardness(sc, uid, it)
-                dm_sculpt_begin_stroke(sc, uid, step.params.kind.code.toUInt(), p.cx, p.cy, p.cz)
-            }
-            for ((pt, radius, detail) in step.refine) {
-                dm_mesh_dyntopo_refine(sc, uid, pt.cx, pt.cy, pt.cz, radius, detail)
-            }
-            memScoped {
-                val bp = alloc<DmBrushParams>().apply {
-                    kind = step.params.kind.code.toUInt()
-                    falloff = step.params.falloff.code.toUInt()
-                    radius = step.params.radius
-                    strength = step.params.strength
-                    secondary = step.params.secondary
-                    invert = if (step.params.invert) 1u else 0u
-                    symmetry = step.params.symmetryMask.toUInt()
-                    radial_x = step.params.radialX.toUInt()
-                    radial_y = step.params.radialY.toUInt()
-                    radial_z = step.params.radialZ.toUInt()
-                }
-                if (step.initialHardness != null) {
-                    dm_sculpt_dab(sc, uid, p.cx, p.cy, p.cz, p.nx, p.ny, p.nz, bp.ptr)
-                } else {
-                    dm_sculpt_stroke_to(sc, uid, p.cx, p.cy, p.cz, p.nx, p.ny, p.nz, bp.ptr, step.spacing)
-                }
-            }
-            step.rake?.let { r ->
-                dm_sculpt_topology_rake(sc, uid, r.cx, r.cy, r.cz, r.dx, r.dy, r.dz, r.radius, r.strength)
-            }
-            val kernelErr = NativeSceneActor.readLastError()
-            if (kernelErr.isNotBlank() && kernelErr != lastSculptError) {
-                lastSculptError = kernelErr
-                doc.context.scope.launch { doc.announce(kernelErr) }
-            } else if (kernelErr.isBlank()) {
-                lastSculptError = null
-            }
-            doc.platform.renderImmediately(sc, snap)
-        }
+        actor.runOnKernel { sc -> applySculptStepSync(sc, id, step, snap) }
         doc.platform.scheduleIdleFlush()
+    }
+
+    override suspend fun sculptDragStep(request: SculptDragRequest): SculptDragOutcome? {
+        val snap = doc.state
+        val motion = request.motion
+        return actor.runOnKernel { sc ->
+            val (targetPos, nextNorm) = if (motion.grabTarget != null) {
+                motion.grabTarget to motion.prevNorm
+            } else {
+                val q = motion.ray
+                val hit = dm_mesh_raycast(sc, request.meshId.toULong(), q.ox, q.oy, q.oz, q.dx, q.dy, q.dz, q.tMax).useContents {
+                    if (hit == 0u) null else Vec3(pos_x, pos_y, pos_z) to Vec3(norm_x, norm_y, norm_z)
+                } ?: return@runOnKernel null
+                hit.first to smoothSculptNormal(motion.prevNorm, hit.second)
+            }
+            if ((targetPos - motion.prevDab).length() < motion.minStep) return@runOnKernel null
+            val (step, nextDyn) = buildFusedSculptStep(request, targetPos, nextNorm)
+            applySculptStepSync(sc, request.meshId, step, snap)
+            SculptDragOutcome(targetPos, nextNorm, nextDyn)
+        }?.also { doc.platform.scheduleIdleFlush() }
+    }
+
+    private fun applySculptStepSync(sc: CPointer<DmScene>, id: Long, step: SculptStep, snap: SceneDocumentState) {
+        val uid = id.toULong()
+        val p = step.point
+        if (step.initialHardness != null) dm_mesh_set_mode(sc, uid, MeshMode.Sculpt.code.toUInt())
+        dm_sculpt_set_symmetry_origin(sc, uid, step.origin.x, step.origin.y, step.origin.z)
+        step.initialHardness?.let {
+            dm_sculpt_set_falloff_hardness(sc, uid, it)
+            dm_sculpt_begin_stroke(sc, uid, step.params.kind.code.toUInt(), p.cx, p.cy, p.cz)
+        }
+        for ((pt, radius, detail) in step.refine) {
+            dm_mesh_dyntopo_refine(sc, uid, pt.cx, pt.cy, pt.cz, radius, detail)
+        }
+        memScoped {
+            val bp = alloc<DmBrushParams>().apply {
+                kind = step.params.kind.code.toUInt()
+                falloff = step.params.falloff.code.toUInt()
+                radius = step.params.radius
+                strength = step.params.strength
+                secondary = step.params.secondary
+                invert = if (step.params.invert) 1u else 0u
+                symmetry = step.params.symmetryMask.toUInt()
+                radial_x = step.params.radialX.toUInt()
+                radial_y = step.params.radialY.toUInt()
+                radial_z = step.params.radialZ.toUInt()
+            }
+            if (step.initialHardness != null) {
+                dm_sculpt_dab(sc, uid, p.cx, p.cy, p.cz, p.nx, p.ny, p.nz, bp.ptr)
+            } else {
+                dm_sculpt_stroke_to(sc, uid, p.cx, p.cy, p.cz, p.nx, p.ny, p.nz, bp.ptr, step.spacing)
+            }
+        }
+        step.rake?.let { r ->
+            dm_sculpt_topology_rake(sc, uid, r.cx, r.cy, r.cz, r.dx, r.dy, r.dz, r.radius, r.strength)
+        }
+        val kernelErr = NativeSceneActor.readLastError()
+        if (kernelErr.isNotBlank() && kernelErr != lastSculptError) {
+            lastSculptError = kernelErr
+            doc.context.scope.launch { doc.announce(kernelErr) }
+        } else if (kernelErr.isBlank()) {
+            lastSculptError = null
+        }
+        doc.platform.renderImmediately(sc, snap)
     }
 
     override suspend fun endStroke(id: Long) {

@@ -61,10 +61,12 @@ export function sceneMenu(k, scene, { op, id, other, args }) {
         case "shrinkFatten": return k.dm_edit_shrink_fatten(scene, id, ...args);
         case "smoothNormals": return k.dm_normals_smooth(scene, id, ...args);
         case "snapToSymmetry": return k.dm_mesh_snap_to_symmetry(scene, id, ...args);
+        case "snapToSymmetryEx": return k.dm_mesh_snap_to_symmetry_ex(scene, id, ...args);
         case "spherizeNormals": return k.dm_normals_spherize(scene, id, ...args);
         case "splitSelection": return edit(k.dm_mesh_split_selection);
         case "subdivideSimple": return edit(k.dm_edit_subdivide_simple);
         case "symmetrize": return edit(k.dm_edit_symmetrize);
+        case "symmetrizeEx": return edit(k.dm_edit_symmetrize_ex);
         case "triangulateFaces": return edit(k.dm_edit_triangulate_faces);
         case "trisToQuads": return edit(k.dm_edit_tris_to_quads);
         case "unsubdivide": return edit(k.dm_edge_unsubdivide);

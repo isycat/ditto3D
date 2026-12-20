@@ -157,6 +157,11 @@ class Ditto3dDocument(context: DocumentContext, initialFile: FilePath, isUntitle
                 add(KeyAction(Ditto3dKeys.subdivide) { actions.subdivideActive() })
                 add(KeyAction(Ditto3dKeys.smoothSubdivide) { actions.smoothSubdivideActive() })
                 add(KeyAction(Ditto3dKeys.openAddMenu) { cursorPopupMenu = addMenuItems() })
+                add(
+                    KeyAction(Ditto3dKeys.openNormalsMenu) {
+                        cursorPopupMenu = Ditto3dMeshMenus.normalsSubmenu(this@Ditto3dDocument).children
+                    },
+                )
             }
             if (state.macroMode == MacroMode.Model && state.toolMode == ModelToolMode.Sculpt) {
                 Ditto3dKeys.sculptBrushSlots.forEachIndexed { slot, decl ->

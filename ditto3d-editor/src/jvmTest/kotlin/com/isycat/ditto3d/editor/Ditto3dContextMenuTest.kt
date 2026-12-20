@@ -1,6 +1,7 @@
 package com.isycat.ditto3d.editor
 
 import com.isycat.ditto3d.core.ConstructionData
+import com.isycat.ditto3d.core.Ditto3dKeys
 import com.isycat.ditto3d.core.EditContext
 import com.isycat.ditto3d.core.MacroMode
 import com.isycat.ditto3d.core.ModelToolMode
@@ -13,11 +14,14 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import toolkit.appshell.keys.KeyChord
+import toolkit.appshell.keys.KeyCodes
 import toolkit.ui.MenuItem
 import java.lang.reflect.Proxy
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 
 class Ditto3dContextMenuTest {
@@ -109,7 +113,18 @@ class Ditto3dContextMenuTest {
         assertTrue("Duplicate" in labels)
         assertTrue("Copy" in labels)
         assertTrue("Add" in labels)
-        for (forbidden in listOf("Shading", "Normals", "Origin & Transform", "Clean Up", "Vertex", "Edge", "Face")) {
+        val excluded = listOf(
+            "Shading",
+            "Normals",
+            "Origin & Transform",
+            "Clean Up",
+            "Topology",
+            "Remesh and Subdivision",
+            "Vertex",
+            "Edge",
+            "Face",
+        )
+        for (forbidden in excluded) {
             assertFalse(forbidden in labels, "Plane-only object menu must exclude '$forbidden' (got=$labels)")
         }
         assertFalse(Ditto3dMeshMenus.shadingSubmenu(doc).enabled)
@@ -152,9 +167,65 @@ class Ditto3dContextMenuTest {
         assertTrue("Normals" in meshLabels)
         assertTrue("Origin & Transform" in meshLabels)
         assertTrue("Clean Up" in meshLabels)
+        assertTrue("Topology" in meshLabels)
+        assertTrue("Remesh and Subdivision" in meshLabels)
         for (forbidden in listOf("Vertex", "Edge", "Face")) {
             assertFalse(forbidden in meshLabels, "Object menu must exclude '$forbidden' (got=$meshLabels)")
         }
+    }
+
+    @Test
+    fun allFourModesIncludeMeshSubmenusWithNonEmptyChildrenAndNormalsShortcut() = withTestDoc { doc ->
+        val mesh = SceneObjectInfo(id = 1L, name = "Cube", kind = SceneObjectKind.Mesh)
+        val requiredSubmenus = listOf("Normals", "Shading", "Clean Up", "Topology", "Remesh and Subdivision")
+        val modes = listOf(EditContext.Vertex, EditContext.Edge, EditContext.Face, EditContext.Object)
+
+        for (mode in modes) {
+            doc.state = meshEditState(mode, listOf(mesh), setOf(mesh.id), mesh.id)
+            doc.subSelectionCounts = SubSelectionCounts(vertices = 1, edges = 1, faces = 1)
+
+            val menu = Ditto3dContextMenu.meshEditMenu(doc)
+            for (submenuLabel in requiredSubmenus) {
+                val matches = menu.filter { it.label == submenuLabel }
+                assertEquals(
+                    1,
+                    matches.size,
+                    "Expected '$submenuLabel' exactly once in $mode right-click menu (got=${menu.labels()})",
+                )
+                assertFalse(
+                    matches.single().children.isNullOrEmpty(),
+                    "Expected '$submenuLabel' submenu in $mode to have non-empty children",
+                )
+            }
+            val normalsItem = menu.single { it.label == "Normals" }
+            assertEquals("N", normalsItem.shortcut, "Normals submenu in $mode must display the N shortcut hint")
+        }
+    }
+
+    @Test
+    fun openNormalsMenuKeyIsRegisteredOnNWithoutConflictsAndOpensCursorPopup() = withTestDoc { doc ->
+        val decl = Ditto3dKeys.openNormalsMenu
+        assertTrue(decl in Ditto3dKeys.declarations, "openNormalsMenu must be registered in Ditto3dKeys.declarations")
+        assertEquals("ditto3d.edit.open_normals_menu", decl.id)
+        assertEquals(Ditto3dKeys.editContext, decl.context)
+        assertEquals(listOf(KeyChord(KeyCodes.N)), decl.defaults)
+
+        val sharedContextDecls = Ditto3dKeys.declarations.filter {
+            it.context == Ditto3dKeys.editContext || it.context == Ditto3dKeys.viewportContext
+        }
+        val allChords = sharedContextDecls.flatMap { d -> d.defaults.map { it to d.id } }
+        val duplicates = allChords.groupBy({ it.first }, { it.second }).filterValues { it.size > 1 }
+        assertTrue(duplicates.isEmpty(), "Duplicate key chords in edit/viewport contexts: $duplicates")
+
+        val mesh = SceneObjectInfo(id = 1L, name = "Cube", kind = SceneObjectKind.Mesh)
+        doc.state = meshEditState(EditContext.Face, listOf(mesh), setOf(mesh.id), mesh.id)
+        val normalsAction = doc.keyActions.singleOrNull { it.id == decl.id }
+        assertNotNull(normalsAction, "MeshEdit keyActions must include openNormalsMenu")
+
+        normalsAction.run()
+        val popup = doc.cursorPopupMenu
+        assertNotNull(popup, "Triggering openNormalsMenu must populate cursorPopupMenu")
+        assertTrue("Flip Normals" in popup.labels(), "Normals cursor popup must contain normals actions (got=${popup.labels()})")
     }
 
     private fun meshEditState(

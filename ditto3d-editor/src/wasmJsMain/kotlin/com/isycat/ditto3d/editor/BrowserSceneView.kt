@@ -62,6 +62,25 @@ internal class BrowserSceneView(private val doc: SceneEditorDocument, private va
         surface.invalidateScene()
     }
 
+    fun meshVersion(id: Long): Int = (presentation as? WebViewport)?.meshVersion(id) ?: 0
+
+    fun currentRevision(): Long = requested
+
+    fun applyMeshSnapshot(id: Long, snapshot: JsAny, revision: Long) {
+        val surface = presentation as? WebViewport ?: return
+        if (closed || id !in uploaded || revision != requested) return
+        surface.add(snapshot)
+        surface.select(doc.state.activeObjectId)
+    }
+
+    fun updateMaterialDirty(id: Long, texture: PbrTextureSet) {
+        val surface = presentation as? WebViewport ?: return
+        if (closed || id !in uploaded) return
+        syncMaterial(surface, id, texture)
+        surface.select(doc.state.activeObjectId)
+        surface.invalidateScene()
+    }
+
     // The controller coalesces motion while this mesh is in flight. A hierarchy refresh
     // supersedes any older snapshot, including one for an object removed during a drag.
     suspend fun refreshMesh(id: Long) {

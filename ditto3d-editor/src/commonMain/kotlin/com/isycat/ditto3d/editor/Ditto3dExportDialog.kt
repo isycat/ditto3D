@@ -8,7 +8,6 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
@@ -27,10 +26,8 @@ import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.unit.dp
 import com.isycat.ditto3d.kernel.MeshExportFormat
 import com.isycat.ditto3d.viewport.DittoPillSegmented
-import com.isycat.ditto3d.viewport.TippedFieldRow
+import com.isycat.ditto3d.viewport.DittoSettingRow
 import com.isycat.ditto3d.viewport.trackFocusedInput
-import toolkit.ui.IconButton
-import toolkit.ui.Icons
 import toolkit.ui.Label
 import toolkit.ui.LocalColors
 import toolkit.ui.LocalType
@@ -38,8 +35,7 @@ import toolkit.ui.Separator
 import toolkit.ui.TextInput
 import toolkit.ui.rememberHover
 
-private val EXPORT_DIALOG_WIDTH = 460.dp
-private val EXPORT_DIALOG_CORNER = 12.dp
+private val EXPORT_DIALOG_WIDTH = 520.dp
 private val COLOR_PRESET_COUNTS = listOf(2, 4, 8, 16)
 private val BOUNDARY_DETAIL_LABELS = listOf("Off", "Low", "Medium", "High")
 private const val MIN_BAMBU_COLORS = 1
@@ -84,67 +80,45 @@ data class ExportDialogState(
 internal fun Ditto3dExportDialog(doc: Ditto3dDocument, initial: ExportDialogState) {
     val colors = LocalColors.current
     val type = LocalType.current
-    val shape = RoundedCornerShape(EXPORT_DIALOG_CORNER)
     var form by remember(initial) { mutableStateOf(initial.clamped()) }
     val activeMeshId = doc.state.activeObjectId ?: doc.state.order.firstOrNull()
     val activeName = activeMeshId?.let { doc.state.objectById(it)?.name?.takeIf(String::isNotBlank) } ?: doc.title
 
-    ModalBackdrop(onDismiss = { doc.exportDialog = null }) {
-        Column(
-            modifier = Modifier
-                .width(EXPORT_DIALOG_WIDTH)
-                .clip(shape)
-                .background(colors.panel)
-                .border(1.dp, colors.borderStrong, shape),
-        ) {
-            ExportDialogHeader(onClose = { doc.exportDialog = null })
-            Separator()
-            Column(
-                modifier = Modifier.fillMaxWidth().padding(14.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                Label("Target: $activeName", style = type.small, color = colors.textSecondary)
-                ExportFormatSection(form.format) { next -> form = form.copy(format = next) }
-                if (form.format == MeshExportFormat.ThreeMf) {
-                    Separator()
-                    ThreeMfOptionsSection(form) { next -> form = next.clamped() }
+    Ditto3dModalFrame(
+        title = "Export",
+        width = EXPORT_DIALOG_WIDTH,
+        onClose = { doc.exportDialog = null },
+        footer = {
+            DialogFooterBar {
+                DialogActionButton("Cancel", primary = false) { doc.exportDialog = null }
+                DialogActionButton("Export\u2026", primary = true, enabled = activeMeshId != null) {
+                    val finalConfig = form.clamped()
+                    doc.lastExportSettings = finalConfig
+                    doc.exportDialog = null
+                    doc.exportWithDialogConfig(finalConfig)
                 }
+            }
+        },
+    ) {
+        Column(
+            modifier = Modifier.fillMaxWidth().padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            DittoSettingRow(label = "Target", description = "Active mesh object written to the exported file.") {
+                Label(activeName, style = type.label, color = colors.text)
+            }
+            Separator()
+            ExportFormatSection(form.format) { next -> form = form.copy(format = next) }
+            if (form.format == MeshExportFormat.ThreeMf) {
                 Separator()
-                ExportDialogFooter(
-                    enabled = activeMeshId != null,
-                    onCancel = { doc.exportDialog = null },
-                    onExport = {
-                        val finalConfig = form.clamped()
-                        doc.lastExportSettings = finalConfig
-                        doc.exportDialog = null
-                        doc.exportWithDialogConfig(finalConfig)
-                    },
-                )
+                ThreeMfOptionsSection(form) { next -> form = next.clamped() }
             }
         }
     }
 }
 
 @Composable
-private fun ExportDialogHeader(onClose: () -> Unit) {
-    val colors = LocalColors.current
-    val type = LocalType.current
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .background(colors.panelRaised)
-            .padding(horizontal = 14.dp, vertical = 10.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Label("Export", style = type.heading, color = colors.accent, modifier = Modifier.weight(1f))
-        IconButton(Icons.Close, "Close", size = 22.dp, iconSize = 12.dp, onClick = onClose)
-    }
-}
-
-@Composable
 private fun ExportFormatSection(selected: MeshExportFormat, onSelect: (MeshExportFormat) -> Unit) {
-    val colors = LocalColors.current
-    val type = LocalType.current
     val formats = listOf(
         MeshExportFormat.ThreeMf,
         MeshExportFormat.Glb,
@@ -152,16 +126,13 @@ private fun ExportFormatSection(selected: MeshExportFormat, onSelect: (MeshExpor
         MeshExportFormat.Stl,
         MeshExportFormat.Usda,
     )
-    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        TippedFieldRow("Format", "Output file format written to disk.") {
-            DittoPillSegmented(
-                selected = selected,
-                options = formats,
-                label = { it.shortLabel() },
-                onSelect = onSelect,
-            )
-        }
-        Label(selected.formatDescription(), style = type.small, color = colors.textMuted)
+    DittoSettingRow(label = "Format", description = selected.formatDescription()) {
+        DittoPillSegmented(
+            selected = selected,
+            options = formats,
+            label = { it.shortLabel() },
+            onSelect = onSelect,
+        )
     }
 }
 
@@ -170,7 +141,7 @@ private fun ThreeMfOptionsSection(form: ExportDialogState, onChange: (ExportDial
     val colors = LocalColors.current
     val type = LocalType.current
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Label("3MF Paint Export Method", style = type.body, color = colors.text)
+        Label("3MF Paint Export Method", style = type.heading, color = colors.text)
         ThreeMfPaintMethod.entries.forEach { method ->
             PaintMethodCard(
                 method = method,
@@ -193,7 +164,7 @@ private fun PaintMethodCard(method: ThreeMfPaintMethod, selected: Boolean, onCli
     val bg = when {
         selected -> colors.selection
         hover.hovered -> colors.hover
-        else -> colors.field.copy(alpha = 0.55f)
+        else -> colors.header
     }
     Column(
         modifier = Modifier
@@ -204,10 +175,10 @@ private fun PaintMethodCard(method: ThreeMfPaintMethod, selected: Boolean, onCli
             .hoverable(hover.source)
             .clickable(hover.source, indication = null, onClick = onClick)
             .pointerHoverIcon(PointerIcon.Hand)
-            .padding(horizontal = 10.dp, vertical = 7.dp),
+            .padding(horizontal = 10.dp, vertical = 8.dp),
         verticalArrangement = Arrangement.spacedBy(2.dp),
     ) {
-        Label(method.label, style = type.body, color = if (selected) colors.text else colors.textSecondary)
+        Label(method.label, style = type.label, color = if (selected) colors.accent else colors.text)
         Label(method.summary, style = type.small, color = colors.textMuted)
     }
 }
@@ -216,9 +187,9 @@ private fun PaintMethodCard(method: ThreeMfPaintMethod, selected: Boolean, onCli
 private fun BambuPaintOptions(form: ExportDialogState, onChange: (ExportDialogState) -> Unit) {
     var colorText by remember(form.bambuColorCount) { mutableStateOf(form.bambuColorCount.toString()) }
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        TippedFieldRow(
-            "Filament Colors",
-            "Maximum number of quantized filament slots exported for Bambu Studio / OrcaSlicer (1 to 16).",
+        DittoSettingRow(
+            label = "Filament Colors",
+            description = "Maximum quantized filament slots for Bambu Studio / OrcaSlicer (1 to 16).",
         ) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                 DialogActionButton("-", primary = false, enabled = form.bambuColorCount > MIN_BAMBU_COLORS) {
@@ -254,9 +225,9 @@ private fun BambuPaintOptions(form: ExportDialogState, onChange: (ExportDialogSt
                 )
             }
         }
-        TippedFieldRow(
-            "Boundary Detail",
-            "Adaptive watertight edge subdivision along painted color boundaries.",
+        DittoSettingRow(
+            label = "Boundary Detail",
+            description = "Adaptive watertight edge subdivision along painted color boundaries.",
         ) {
             val detailLevels = listOf(0, 1, 2, MAX_BOUNDARY_DETAIL)
             DittoPillSegmented(
@@ -290,16 +261,7 @@ private fun ColorCountPill(count: Int, selected: Boolean, onClick: () -> Unit) {
             .pointerHoverIcon(PointerIcon.Hand)
             .padding(horizontal = 8.dp, vertical = 3.dp),
     ) {
-        Label("$count", style = type.small, color = if (selected) colors.text else colors.textSecondary)
-    }
-}
-
-@Composable
-private fun ExportDialogFooter(enabled: Boolean, onCancel: () -> Unit, onExport: () -> Unit) {
-    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-        DialogActionButton("Cancel", primary = false, onClick = onCancel)
-        Spacer(Modifier.width(8.dp))
-        DialogActionButton("Export\u2026", primary = true, enabled = enabled, onClick = onExport)
+        Label("$count", style = type.small, color = if (selected) colors.accent else colors.textSecondary)
     }
 }
 

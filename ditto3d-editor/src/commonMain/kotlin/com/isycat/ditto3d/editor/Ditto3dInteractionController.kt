@@ -677,59 +677,39 @@ internal class Ditto3dInteractionController(internal val doc: Ditto3dDocument) {
     }
 
     private suspend fun stepSculptDrag(spec: SculptSpec) {
-        val prevDab = lastDabPos
-        val prevDyn = lastDyntopoPos
         val b = spec.brush
-        val (targetPos, nextNorm) = resolveSculptTarget(spec.activeId, spec.ray, b.grabTarget, strokeNormal)
-            ?: return
-        if ((targetPos - prevDab).length() < b.minStep) return
-        val dabIdx = sculptDabIndex++
-        val dyn = applySculptBrushDynamics(
-            SculptDabInput(targetPos, nextNorm, b.effectiveRadius, b.params.strength, dabIdx),
-            spec.prefs,
+        val request = SculptDragRequest(
+            meshId = spec.activeId,
+            motion = SculptDragMotion(
+                ray = spec.ray.query(),
+                grabTarget = b.grabTarget,
+                prevDab = lastDabPos,
+                prevNorm = strokeNormal,
+                prevDyntopo = lastDyntopoPos,
+                minStep = b.minStep,
+            ),
+            brush = SculptDragBrush(
+                dabIndex = sculptDabIndex,
+                effectiveRadius = b.effectiveRadius,
+                grabLike = b.grabLike,
+                prefs = spec.prefs,
+                sym = b.sym,
+                params = b.params,
+            ),
         )
-        val dabPt = DabPoint(dyn.pos.x, dyn.pos.y, dyn.pos.z, nextNorm.x, nextNorm.y, nextNorm.z)
-        val dabParams = b.params.copy(radius = dyn.radius, strength = dyn.strength)
-        val allowDyntopo = spec.prefs.dyntopoEnabled && allowsDynamicDetail(dabParams.kind)
-        val dynStep = max(b.effectiveRadius * DYNTOPO_STEP_RATIO, spec.prefs.dyntopoDetailSize)
-        val refine = allowDyntopo && (targetPos - prevDyn).length() >= dynStep
-        val nextDyn = if (refine) targetPos else prevDyn
-        val detail = if (refine) DyntopoRefineSpec(dabPt, dyn.radius, spec.prefs.dyntopoDetailSize, b.sym) else null
-        val rake = if (b.grabLike || dabParams.kind == BrushKind.Mask) {
-            null
-        } else {
-            topologyRake(spec.prefs.topologyRake, RakeStrokeSpec(prevDab, targetPos, b.effectiveRadius))
-        }
-        doc.input.sculpt(
-            spec.activeId,
-            SculptStep(dabPt, dabParams, b.sym.origin, null, spec.prefs.strokeSpacing, detail?.refinements().orEmpty(), rake),
-        )
-        lastDabPos = targetPos
-        lastDyntopoPos = nextDyn
-        strokeNormal = nextNorm
+        val outcome = doc.input.sculptDragStep(request) ?: return
+        sculptDabIndex++
+        lastDabPos = outcome.targetPos
+        lastDyntopoPos = outcome.nextDyntopo
+        strokeNormal = outcome.nextNorm
         doc.sculptCursor = SculptCursorState(
-            targetPos,
-            nextNorm,
+            outcome.targetPos,
+            outcome.nextNorm,
             b.effectiveRadius,
             stroking = true,
             inverted = spec.step.ctrl,
             innerRatio = spec.prefs.falloffHardness,
         )
-    }
-
-    private suspend fun resolveSculptTarget(activeId: Long, ray: Ray3, grabTarget: Vec3?, prevNorm: Vec3): Pair<Vec3, Vec3>? {
-        if (grabTarget != null) return grabTarget to prevNorm
-        val hit = doc.input.raycastMesh(
-            activeId,
-            ray.query(),
-        ) ?: return null
-        val rawNorm = Vec3(hit.normX, hit.normY, hit.normZ).normalized()
-        val nextNorm = if (rawNorm.length() > NORM_EPS) {
-            (prevNorm * NORM_SMOOTH_OLD + rawNorm * NORM_SMOOTH_NEW).normalized()
-        } else {
-            prevNorm
-        }
-        return Vec3(hit.posX, hit.posY, hit.posZ) to nextNorm
     }
 
     private fun finishBrushStroke() {
@@ -908,6 +888,38 @@ private fun domainForEditCtx(ctx: EditContext): SelectionDomain = when (ctx) {
     EditContext.Vertex -> SelectionDomain.Vertex
     EditContext.Edge -> SelectionDomain.Edge
     else -> SelectionDomain.Face
+}
+
+internal fun smoothSculptNormal(prevNorm: Vec3, rawHitNormal: Vec3): Vec3 {
+    val rawNorm = rawHitNormal.normalized()
+    return if (rawNorm.length() > Ditto3dInteractionController.NORM_EPS) {
+        (prevNorm * Ditto3dInteractionController.NORM_SMOOTH_OLD + rawNorm * Ditto3dInteractionController.NORM_SMOOTH_NEW).normalized()
+    } else {
+        prevNorm
+    }
+}
+
+internal fun buildFusedSculptStep(request: SculptDragRequest, targetPos: Vec3, nextNorm: Vec3): Pair<SculptStep, Vec3> {
+    val motion = request.motion
+    val b = request.brush
+    val dyn = applySculptBrushDynamics(
+        SculptDabInput(targetPos, nextNorm, b.effectiveRadius, b.params.strength, b.dabIndex),
+        b.prefs,
+    )
+    val dabPt = DabPoint(dyn.pos.x, dyn.pos.y, dyn.pos.z, nextNorm.x, nextNorm.y, nextNorm.z)
+    val dabParams = b.params.copy(radius = dyn.radius, strength = dyn.strength)
+    val allowDyntopo = b.prefs.dyntopoEnabled && allowsDynamicDetail(dabParams.kind)
+    val dynStep = max(b.effectiveRadius * Ditto3dInteractionController.DYNTOPO_STEP_RATIO, b.prefs.dyntopoDetailSize)
+    val refine = allowDyntopo && (targetPos - motion.prevDyntopo).length() >= dynStep
+    val nextDyn = if (refine) targetPos else motion.prevDyntopo
+    val detail = if (refine) DyntopoRefineSpec(dabPt, dyn.radius, b.prefs.dyntopoDetailSize, b.sym) else null
+    val rake = if (b.grabLike || dabParams.kind == BrushKind.Mask) {
+        null
+    } else {
+        topologyRake(b.prefs.topologyRake, RakeStrokeSpec(motion.prevDab, targetPos, b.effectiveRadius))
+    }
+    val step = SculptStep(dabPt, dabParams, b.sym.origin, null, b.prefs.strokeSpacing, detail?.refinements().orEmpty(), rake)
+    return step to nextDyn
 }
 
 private fun allowsDynamicDetail(brush: BrushKind): Boolean =

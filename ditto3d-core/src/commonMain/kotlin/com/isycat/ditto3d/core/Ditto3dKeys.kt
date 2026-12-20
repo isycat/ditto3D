@@ -198,6 +198,14 @@ object Ditto3dKeys {
         defaults = listOf(KeyChord(KeyCodes.A)),
     )
 
+    val openNormalsMenu: KeyDeclaration = KeyDeclaration(
+        id = "ditto3d.edit.open_normals_menu",
+        title = "Normals menu",
+        explains = "Open the Normals menu at the cursor",
+        context = editContext,
+        defaults = listOf(KeyChord(KeyCodes.N)),
+    )
+
     val sculptToggle: KeyDeclaration = KeyDeclaration(
         id = "ditto3d.sculpt.toggle",
         title = "Sculpt brush",
@@ -344,6 +352,7 @@ object Ditto3dKeys {
         subdivide,
         smoothSubdivide,
         openAddMenu,
+        openNormalsMenu,
         sculptToggle,
         paintToggle,
         selectionBack,

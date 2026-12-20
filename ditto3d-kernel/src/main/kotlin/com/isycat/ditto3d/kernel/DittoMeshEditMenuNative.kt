@@ -112,6 +112,21 @@ class DittoMeshEditMenuNative internal constructor(private val linker: Linker, p
             ValueLayout.JAVA_FLOAT,
         ),
     )
+    val dmEditSymmetrizeEx: MethodHandle = downcall(
+        "dm_edit_symmetrize_ex",
+        FunctionDescriptor.of(
+            DittoMeshNative.EDIT_RESULT_LAYOUT,
+            ValueLayout.ADDRESS,
+            ValueLayout.JAVA_LONG,
+            ValueLayout.JAVA_INT,
+            ValueLayout.JAVA_INT,
+            ValueLayout.JAVA_INT,
+            ValueLayout.JAVA_FLOAT,
+            ValueLayout.JAVA_FLOAT,
+            ValueLayout.JAVA_FLOAT,
+            ValueLayout.JAVA_FLOAT,
+        ),
+    )
     val dmMeshSnapToSymmetry: MethodHandle = downcall(
         "dm_mesh_snap_to_symmetry",
         FunctionDescriptor.of(
@@ -119,6 +134,23 @@ class DittoMeshEditMenuNative internal constructor(private val linker: Linker, p
             ValueLayout.ADDRESS,
             ValueLayout.JAVA_LONG,
             ValueLayout.JAVA_INT,
+            ValueLayout.JAVA_FLOAT,
+            ValueLayout.JAVA_FLOAT,
+            ValueLayout.JAVA_INT,
+        ),
+    )
+    val dmMeshSnapToSymmetryEx: MethodHandle = downcall(
+        "dm_mesh_snap_to_symmetry_ex",
+        FunctionDescriptor.of(
+            ValueLayout.JAVA_INT,
+            ValueLayout.ADDRESS,
+            ValueLayout.JAVA_LONG,
+            ValueLayout.JAVA_INT,
+            ValueLayout.JAVA_INT,
+            ValueLayout.JAVA_INT,
+            ValueLayout.JAVA_FLOAT,
+            ValueLayout.JAVA_FLOAT,
+            ValueLayout.JAVA_FLOAT,
             ValueLayout.JAVA_FLOAT,
             ValueLayout.JAVA_FLOAT,
             ValueLayout.JAVA_INT,

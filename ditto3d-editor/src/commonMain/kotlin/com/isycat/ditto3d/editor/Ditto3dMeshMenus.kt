@@ -201,8 +201,12 @@ internal object Ditto3dMeshMenus {
                 MenuItem(Labels.editBooleanCut(), enabled = boolEn) { Ditto3dRound3Actions.booleanWithOther(doc, op = 1) },
                 MenuItem(Labels.editBooleanUnion(), enabled = boolEn) { Ditto3dRound3Actions.booleanWithOther(doc, op = 0) },
                 MenuItem(Labels.editBooleanIntersect(), enabled = boolEn) { Ditto3dRound3Actions.booleanWithOther(doc, op = 2) },
-                MenuItem(Labels.meshSymmetrizeX(), enabled = en) { Ditto3dMeshDispatcher.runTopologyAction(doc, "symmetrize") },
-                MenuItem(Labels.meshSnapToSymmetryX(), enabled = en) { Ditto3dMeshDispatcher.runTopologyAction(doc, "snap-sym") },
+                MenuItem(Ditto3dMeshDispatcher.symmetrizeMenuLabel(doc), enabled = en) {
+                    Ditto3dMeshDispatcher.runTopologyAction(doc, "symmetrize")
+                },
+                MenuItem(Ditto3dMeshDispatcher.snapToSymmetryMenuLabel(doc), enabled = en) {
+                    Ditto3dMeshDispatcher.runTopologyAction(doc, "snap-sym")
+                },
                 MenuItem(Labels.meshConvexHull(), enabled = en) { Ditto3dMeshDispatcher.runTopologyAction(doc, "convex-hull") },
                 MenuItem.SEPARATOR,
                 MenuItem(Labels.meshOriginToGeometry(), enabled = en) { Ditto3dMeshDispatcher.runTopologyAction(doc, "origin-geom") },
@@ -244,7 +248,9 @@ internal object Ditto3dMeshMenus {
                 MenuItem(Labels.meshLaplacianSmooth(), enabled = en) {
                     Ditto3dMeshDispatcher.runTopologyAction(doc, "laplacian-smooth")
                 },
-                MenuItem(Labels.meshSymmetrizeX(), enabled = en) { Ditto3dMeshDispatcher.runTopologyAction(doc, "symmetrize") },
+                MenuItem(Ditto3dMeshDispatcher.symmetrizeMenuLabel(doc), enabled = en) {
+                    Ditto3dMeshDispatcher.runTopologyAction(doc, "symmetrize")
+                },
             ),
         )
     }

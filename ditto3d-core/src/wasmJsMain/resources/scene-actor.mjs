@@ -47,7 +47,24 @@ export class WorkerScene extends RequestWorker {
                 return update;
             });
         }
+        if (command === "paintDragStep" || command === "dabs2dAndStream") {
+            return this.command(
+                "paintCommand",
+                {mesh: BigInt(id), command, args, maps},
+                maps?.filter(Boolean).map(array => array.buffer) ?? [],
+            ).then(update => {
+                if (!update) return null;
+                if (update.maps) {
+                    update.maps = applyPaintUpdate(this.paintMaps.get(id), update);
+                    this.paintMaps.set(id, update.maps);
+                }
+                return update;
+            });
+        }
         return this.command("paintCommand", {mesh: BigInt(id), command, args, maps}, maps?.filter(Boolean).map(array => array.buffer) ?? []);
+    }
+    inputRaw(op, id, args) {
+        return this.command("input", {op, id: BigInt(id), args});
     }
     setVertexColors(id, rgba) {
         return this.command("setVertexColors", {id: BigInt(id), rgba}, [rgba.buffer]);

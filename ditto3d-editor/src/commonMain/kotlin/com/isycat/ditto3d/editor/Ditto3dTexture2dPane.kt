@@ -54,6 +54,7 @@ import com.isycat.ditto3d.viewport.canvasPointerDrag
 import com.isycat.ditto3d.viewport.channelPreviewBitmap
 import com.isycat.ditto3d.viewport.previewBitmap
 import com.isycat.ditto3d.viewport.viewportPointerSteps
+import kotlinx.coroutines.delay
 import toolkit.ui.IconButton
 import toolkit.ui.Icons
 import toolkit.ui.Label
@@ -63,6 +64,7 @@ import toolkit.ui.rememberHover
 import kotlin.math.min
 import kotlin.math.pow
 import kotlin.math.roundToInt
+import kotlin.time.TimeSource
 
 private enum class Texture2dChannelKind { BaseColor, Roughness, Metallic, Height, Ao, Opacity, Normal, Emissive, Custom }
 
@@ -94,6 +96,7 @@ private val CURSOR_OUTER_COLOR = Color(0xEEFFFFFF)
 private val CURSOR_INNER_COLOR = Color(0xAA000000)
 private val CURSOR_HARDNESS_COLOR = Color(0xAAFFFFFF)
 private const val CURSOR_HARDNESS_EPS = 0.01f
+private const val DRAG_PREVIEW_INTERVAL_MS = 50L
 
 private fun builtInChannels(): List<Texture2dChannel> = listOf(
     Texture2dChannel(Texture2dChannelKind.BaseColor, Ditto3dStrings.channelBaseColor()),
@@ -129,12 +132,22 @@ internal fun Texture2dFloatingPane(
     val cols = (texSet?.udimCols ?: 1).coerceAtLeast(1)
     val rows = (texSet?.udimRows ?: 1).coerceAtLeast(1)
     var bmp by remember { mutableStateOf<ImageBitmap?>(null) }
+    var lastPreviewMark by remember { mutableStateOf<TimeSource.Monotonic.ValueTimeMark?>(null) }
+    var lastPreviewKey by remember { mutableStateOf<Pair<Texture2dChannel, Long?>?>(null) }
     LaunchedEffect(activeId, showUvWire) {
         if (showUvWire && activeId != null && doc.uvOverlaySnapshot == null) {
             doc.refreshUvPreview()
         }
     }
     LaunchedEffect(channel, activeId, texSet, doc.textureRevision) {
+        val currentKey = channel to activeId
+        val mark = lastPreviewMark
+        val throttleDrag = bmp != null && doc.interaction.isInteractiveDragActive
+        val sameTarget = lastPreviewKey == currentKey && mark != null
+        if (throttleDrag && sameTarget) {
+            val elapsed = mark.elapsedNow().inWholeMilliseconds
+            if (elapsed < DRAG_PREVIEW_INTERVAL_MS) delay(DRAG_PREVIEW_INTERVAL_MS - elapsed)
+        }
         withFrameNanos { }
         val name = channel.customName
         val refreshedCustom = if (name != null && activeId != null) doc.paint.customChannelPreview(activeId, name) else null
@@ -149,6 +162,8 @@ internal fun Texture2dFloatingPane(
             Texture2dChannelKind.Emissive -> texSet?.emissive?.previewBitmap()
             Texture2dChannelKind.Custom -> refreshedCustom?.channelPreviewBitmap { (it ushr SHIFT_R) and BYTE_MASK }
         }
+        lastPreviewMark = TimeSource.Monotonic.markNow()
+        lastPreviewKey = currentKey
     }
     val tileSummary = if (cols * rows > 1) "${cols}x$rows UDIM" else null
 

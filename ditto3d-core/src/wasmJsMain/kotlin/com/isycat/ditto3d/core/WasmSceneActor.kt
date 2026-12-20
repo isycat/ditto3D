@@ -30,7 +30,8 @@ internal external class WorkerScene {
     fun uvOverlay(meshId: String): Promise<WorkerUvOverlay>
     fun raycast(ray: JsArray<JsNumber>): Promise<WorkerRayHit?>
     fun readSceneFile(extension: String, contents: JsAny): Promise<JsArray<WorkerFileMesh>>
-    fun paintCommand(id: String, command: String, args: JsArray<JsNumber>, maps: JsArray<JsAny?>?): Promise<JsAny>
+    fun paintCommand(id: String, command: String, args: JsArray<JsNumber>, maps: JsArray<JsAny?>?): Promise<JsAny?>
+    fun inputRaw(op: String, id: String, args: JsArray<JsNumber>): Promise<JsAny?>
     fun setVertexColors(id: String, rgba: JsAny): Promise<JsBoolean>
     fun exportMesh(id: String, format: String): Promise<JsAny>
     fun exportThreeMf(id: String, name: String, maxColors: Int, scaleToMm: Float, maxSubdiv: Int): Promise<JsAny>
@@ -256,7 +257,7 @@ class WasmSceneActor :
     suspend fun paintCommand(meshId: Long, command: String, vararg arguments: Number, maps: JsArray<JsAny?>? = null): JsAny {
         val args = JsArray<JsNumber>()
         arguments.forEachIndexed { index, value -> args[index] = value.toDouble().toJsNumber() }
-        return worker.paintCommand(meshId.toString(), command, args, maps).await()
+        return checkNotNull(worker.paintCommand(meshId.toString(), command, args, maps).await<JsAny?>())
     }
 
     override suspend fun readSceneFile(extension: String, bytes: ByteArray): List<SceneFileMesh> {
@@ -272,6 +273,18 @@ class WasmSceneActor :
         worker.setVertexColors(meshId.toString(), rgba.toJsFloats()).await<JsBoolean>().toBoolean()
 
     fun close() = worker.close()
+}
+
+suspend fun WasmSceneActor.paintCommandRaw(meshId: Long, command: String, arguments: List<Number>, maps: JsArray<JsAny?>? = null): JsAny? {
+    val args = JsArray<JsNumber>()
+    arguments.forEachIndexed { index, value -> args[index] = value.toDouble().toJsNumber() }
+    return worker.paintCommand(meshId.toString(), command, args, maps).await<JsAny?>()
+}
+
+suspend fun WasmSceneActor.inputCommandRaw(op: String, meshId: Long, arguments: List<Number>): JsAny? {
+    val args = JsArray<JsNumber>()
+    arguments.forEachIndexed { index, value -> args[index] = value.toDouble().toJsNumber() }
+    return worker.inputRaw(op, meshId.toString(), args).await<JsAny?>()
 }
 
 private const val MOD_PREFIX_ARGS = 3

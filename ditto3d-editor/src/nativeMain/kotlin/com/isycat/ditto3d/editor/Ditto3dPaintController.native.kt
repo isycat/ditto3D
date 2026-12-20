@@ -82,6 +82,7 @@ import kotlinx.cinterop.usePinned
 import kotlinx.cinterop.value
 import platform.posix.size_t
 import platform.posix.size_tVar
+import kotlin.time.TimeSource
 
 internal class NativeMaterialStackHandle(
     val ptr: CPointer<DmMaterialStack>,
@@ -123,8 +124,10 @@ internal actual class Ditto3dPaintController actual constructor(doc: Ditto3dDocu
     internal val cachedMaterialMaps = HashMap<String, Pair<DittoMatData, NativeMaterialMaps>>()
     internal val bakedMeshes = HashSet<Long>()
     internal val registeredCustomChannels = HashSet<Pair<Long, String>>()
+    internal val openPbrInactiveMeshes = HashSet<Long>()
     internal val ribbonPoints = FloatArray(MAX_RIBBON_FLOATS)
     internal val tileRects = IntArray(MAX_DIRTY_TILE_RECTS * RECT_STRIDE)
+    private var last2dRevMark: TimeSource.Monotonic.ValueTimeMark? = null
 
     override suspend fun resizeStack(meshId: Long, resolution: Int): Pair<Int, PbrTextureSet> = doc.actor.runOnKernel { sc ->
         val stack = ensureStackSync(sc, meshId)
@@ -143,6 +146,7 @@ internal actual class Ditto3dPaintController actual constructor(doc: Ditto3dDocu
         stack.refreshDimensions()
         bakedMeshes.remove(meshId)
         reusableTextures.remove(meshId)
+        openPbrInactiveMeshes.remove(meshId)
         replayed to packStackTextures(meshId, stack)
     }
 
@@ -184,6 +188,7 @@ internal actual class Ditto3dPaintController actual constructor(doc: Ditto3dDocu
         stack.udimRows = 1
         stack.refreshDimensions()
         reusableTextures.remove(meshId)
+        openPbrInactiveMeshes.remove(meshId)
         packStackTextures(meshId, stack)
     }
 
@@ -245,6 +250,7 @@ internal actual class Ditto3dPaintController actual constructor(doc: Ditto3dDocu
         dm_mat_stack_evaluate_dirty(ptr)
         handle.refreshDimensions()
         stacks[meshId] = handle
+        openPbrInactiveMeshes.remove(meshId)
         return handle
     }
 
@@ -271,10 +277,13 @@ internal actual class Ditto3dPaintController actual constructor(doc: Ditto3dDocu
         }
     }
 
-    override suspend fun endPaintStroke(meshId: Long): Pair<Boolean, Int?> = doc.actor.runOnKernel {
-        val stack = stacks[meshId] ?: return@runOnKernel (false to null)
-        val recorded = dm_mat_stack_end_paint_stroke(stack.ptr) != 0
-        recorded to dm_mat_stack_stroke_count(stack.ptr).toInt()
+    override suspend fun endPaintStroke(meshId: Long): Pair<Boolean, Int?> {
+        last2dRevMark = null
+        return doc.actor.runOnKernel {
+            val stack = stacks[meshId] ?: return@runOnKernel (false to null)
+            val recorded = dm_mat_stack_end_paint_stroke(stack.ptr) != 0
+            recorded to dm_mat_stack_stroke_count(stack.ptr).toInt()
+        }
     }
 
     private class NativeRibbonCall(val meshId: Long, val points: List<Vec3>, val triIndex: Int, val recordUndo: Boolean, val pen: PaintPen)
@@ -366,6 +375,7 @@ internal actual class Ditto3dPaintController actual constructor(doc: Ditto3dDocu
         val stack = ensureStackSync(sc, meshId)
         if (saveUndo) dm_mat_stack_push_undo_snapshot(stack.ptr)
         val id = editNativeStack(sc, meshId, stack, edit)
+        openPbrInactiveMeshes.remove(meshId)
         dm_mat_stack_evaluate_dirty(stack.ptr)
         LayerEditResult(id, readMaterialLayers(stack), packStackTextures(meshId, stack))
     }
@@ -437,8 +447,13 @@ internal actual class Ditto3dPaintController actual constructor(doc: Ditto3dDocu
         if (doc.texturesByMesh[meshId]?.firstOrNull() !== textures) {
             doc.texturesByMesh = doc.texturesByMesh + (meshId to listOf(textures))
         }
-        if (doc.texture2dViewMode != Texture2dViewMode.Hidden || doc.state.macroMode == MacroMode.Uv) {
-            doc.textureRevision++
+        val needs2d = doc.texture2dViewMode != Texture2dViewMode.Hidden || doc.state.macroMode == MacroMode.Uv
+        if (needs2d) {
+            val mark = last2dRevMark
+            if (!rendered || mark == null || mark.elapsedNow().inWholeMilliseconds >= TEXTURE_2D_DRAG_REFRESH_MS) {
+                last2dRevMark = if (rendered) TimeSource.Monotonic.markNow() else null
+                doc.textureRevision++
+            }
         }
         if (rendered) doc.platform.scheduleIdleFlush() else doc.requestFastRender()
     }
@@ -450,6 +465,8 @@ internal actual class Ditto3dPaintController actual constructor(doc: Ditto3dDocu
         cachedMaterialMaps.clear()
         bakedMeshes.clear()
         registeredCustomChannels.clear()
+        openPbrInactiveMeshes.clear()
+        last2dRevMark = null
     }
 
     internal fun resolveMaterialMaps(presetName: String): NativeMaterialMaps {
@@ -565,12 +582,38 @@ internal actual class Ditto3dPaintController actual constructor(doc: Ditto3dDocu
             if (doc.paintStrokeCount != strokes) doc.paintStrokeCount = strokes
         }
         val (set, needsRecreate) = resolveOrCreateTextureSet(meshId, stack, w, h, count)
+        val (rectCount, chMask) = packDirtyPbrTiles(stack, set, count, needsRecreate)
+        if (rectCount <= 0) return set
+        val mergedCount = coalesceTileRects(tileRects, rectCount)
+        val fullCover = mergedCount == 1 && tileRects[0] == 0 && tileRects[1] == 0 && tileRects[2] == w && tileRects[RECT_H_IDX] == h
+        val isFullRect = needsRecreate || fullCover
+        val ch = if (isFullRect) -1 else chMask
+        val outSet = packOpenPbrLobes(meshId, stack, set, mergedCount, isFullRect)
+        notifyDirty((ch and PACK_CH_BASE) != 0, requireNotNull(set.baseColor), mergedCount, isFullRect)
+        notifyDirty((ch and PACK_CH_AORM) != 0, requireNotNull(set.aorm), mergedCount, isFullRect)
+        notifyDirty((ch and PACK_CH_NORMAL) != 0, requireNotNull(set.normal), mergedCount, isFullRect)
+        notifyDirty((ch and PACK_CH_EMISSIVE) != 0, requireNotNull(set.emissive), mergedCount, isFullRect)
+        doc.customChannelSolo?.let { chName ->
+            packCustomSoloSync(meshId, stack, chName)?.let { soloTex ->
+                if (doc.customSoloTextures[meshId] !== soloTex) {
+                    doc.customSoloTextures = doc.customSoloTextures + (meshId to soloTex)
+                }
+            }
+        }
+        return outSet
+    }
+
+    private fun packDirtyPbrTiles(
+        stack: NativeMaterialStackHandle,
+        set: PbrTextureSet,
+        count: Int,
+        needsRecreate: Boolean,
+    ): Pair<Int, Int> {
         val baseTex = requireNotNull(set.baseColor)
         val aormTex = requireNotNull(set.aorm)
         val normalTex = requireNotNull(set.normal)
         val emTex = requireNotNull(set.emissive)
-        var chMask = 0
-        val rectCount = memScoped {
+        return memScoped {
             val outChMask = alloc<IntVar>()
             val cnt = baseTex.pixels.usePinned { basePin ->
                 aormTex.pixels.usePinned { aormPin ->
@@ -594,25 +637,8 @@ internal actual class Ditto3dPaintController actual constructor(doc: Ditto3dDocu
                     }
                 }
             }
-            chMask = outChMask.value
-            cnt
+            cnt to outChMask.value
         }
-        if (rectCount <= 0) return set
-        val isFullRect = needsRecreate || (rectCount == 1 && tileRects[2] == w && tileRects[RECT_H_IDX] == h)
-        val ch = if (isFullRect) -1 else chMask
-        val outSet = packOpenPbrLobes(meshId, stack, set, rectCount, isFullRect)
-        notifyDirty((ch and PACK_CH_BASE) != 0, baseTex, rectCount, isFullRect)
-        notifyDirty((ch and PACK_CH_AORM) != 0, aormTex, rectCount, isFullRect)
-        notifyDirty((ch and PACK_CH_NORMAL) != 0, normalTex, rectCount, isFullRect)
-        notifyDirty((ch and PACK_CH_EMISSIVE) != 0, emTex, rectCount, isFullRect)
-        doc.customChannelSolo?.let { chName ->
-            packCustomSoloSync(meshId, stack, chName)?.let { soloTex ->
-                if (doc.customSoloTextures[meshId] !== soloTex) {
-                    doc.customSoloTextures = doc.customSoloTextures + (meshId to soloTex)
-                }
-            }
-        }
-        return outSet
     }
 
     private fun resolveOrCreateTextureSet(
@@ -667,6 +693,7 @@ internal actual class Ditto3dPaintController actual constructor(doc: Ditto3dDocu
         const val MIN_PICK_ROUGHNESS = 0.02f
         const val HALF_HEIGHT = 0.5f
         const val HEIGHT_UNPACK_SCALE = 2f
+        const val TEXTURE_2D_DRAG_REFRESH_MS = 50L
 
         fun detectUdimGridSync(sc: CPointer<DmScene>, meshId: Long): Pair<Int, Int> = memScoped {
             val cols = alloc<UIntVar>()
@@ -815,6 +842,7 @@ private fun Ditto3dPaintController.dispatchCustomChannelRibbon(
 ) {
     val active = resolveActiveCustomChannels(d.channelMask)
     if (active.isEmpty()) return
+    openPbrInactiveMeshes.remove(spec.meshId)
     ensureCustomChannelsSync(spec.meshId, stack)
     for ((name, defVal) in active) {
         val v = if (d.eraser) defVal else (customBrushValues[name] ?: defVal).coerceIn(0f, 1f)
@@ -983,11 +1011,13 @@ private fun Ditto3dPaintController.packOpenPbrLobes(
     rectCount: Int,
     isFullRect: Boolean,
 ): PbrTextureSet {
-    val hasCustom = doc.paint.customChannels.isNotEmpty() || doc.state.projectSettings.customChannels().isNotEmpty()
-    if (!hasCustom && set.openPbr == null) return set
+    val existing = set.openPbr
+    if (existing == null) {
+        val hasCustom = doc.paint.customChannels.isNotEmpty() || doc.state.projectSettings.customChannels().isNotEmpty()
+        if (!hasCustom || meshId in openPbrInactiveMeshes) return set
+    }
     val baseTex = requireNotNull(set.baseColor)
     val count = stack.width * stack.height
-    val existing = set.openPbr
     val lobeTex = existing ?: Texture2D(stack.width, stack.height, IntArray(count))
     val active = lobeTex.pixels.usePinned { lobePin ->
         baseTex.pixels.usePinned { basePin ->
@@ -1003,9 +1033,118 @@ private fun Ditto3dPaintController.packOpenPbrLobes(
             }
         }
     }
-    if (!active) return set
+    if (!active) {
+        if (existing == null) openPbrInactiveMeshes.add(meshId)
+        return set
+    }
     notifyDirty(true, lobeTex, rectCount, isFullRect || existing == null)
     return if (existing != null) set else set.copy(openPbr = lobeTex).also { reusableTextures[meshId] = it }
+}
+
+private fun coalesceTileRects(rects: IntArray, count: Int): Int {
+    if (count <= 1) return count
+    sortRectsByYX(rects, count)
+    val horizCount = mergeHorizontalRects(rects, count)
+    if (horizCount <= 1) return horizCount
+    sortRectsByXWY(rects, horizCount)
+    return mergeVerticalRects(rects, horizCount)
+}
+
+private fun sortRectsByYX(rects: IntArray, count: Int) {
+    val stride = Ditto3dPaintController.RECT_STRIDE
+    val hOff = Ditto3dPaintController.RECT_H_IDX
+    for (i in 1 until count) {
+        val x = rects[i * stride]
+        val y = rects[i * stride + 1]
+        val w = rects[i * stride + 2]
+        val h = rects[i * stride + hOff]
+        var j = i - 1
+        while (j >= 0) {
+            val jb = j * stride
+            val jy = rects[jb + 1]
+            if (jy < y || (jy == y && rects[jb] <= x)) break
+            copyRectSlot(rects, jb, jb + stride)
+            j--
+        }
+        val dst = (j + 1) * stride
+        rects[dst] = x
+        rects[dst + 1] = y
+        rects[dst + 2] = w
+        rects[dst + hOff] = h
+    }
+}
+
+private fun sortRectsByXWY(rects: IntArray, count: Int) {
+    val stride = Ditto3dPaintController.RECT_STRIDE
+    val hOff = Ditto3dPaintController.RECT_H_IDX
+    for (i in 1 until count) {
+        val x = rects[i * stride]
+        val y = rects[i * stride + 1]
+        val w = rects[i * stride + 2]
+        val h = rects[i * stride + hOff]
+        var j = i - 1
+        while (j >= 0) {
+            val jb = j * stride
+            val jx = rects[jb]
+            val jw = rects[jb + 2]
+            val ordered = jx < x || (jx == x && (jw < w || (jw == w && rects[jb + 1] <= y)))
+            if (ordered) break
+            copyRectSlot(rects, jb, jb + stride)
+            j--
+        }
+        val dst = (j + 1) * stride
+        rects[dst] = x
+        rects[dst + 1] = y
+        rects[dst + 2] = w
+        rects[dst + hOff] = h
+    }
+}
+
+private fun mergeHorizontalRects(rects: IntArray, count: Int): Int {
+    val stride = Ditto3dPaintController.RECT_STRIDE
+    val hOff = Ditto3dPaintController.RECT_H_IDX
+    var out = 0
+    for (i in 1 until count) {
+        val ob = out * stride
+        val ib = i * stride
+        val ox = rects[ob]
+        val ow = rects[ob + 2]
+        val ix = rects[ib]
+        if (rects[ob + 1] == rects[ib + 1] && rects[ob + hOff] == rects[ib + hOff] && ix <= ox + ow) {
+            rects[ob + 2] = maxOf(ox + ow, ix + rects[ib + 2]) - ox
+        } else {
+            out++
+            if (out != i) copyRectSlot(rects, ib, out * stride)
+        }
+    }
+    return out + 1
+}
+
+private fun mergeVerticalRects(rects: IntArray, count: Int): Int {
+    val stride = Ditto3dPaintController.RECT_STRIDE
+    val hOff = Ditto3dPaintController.RECT_H_IDX
+    var out = 0
+    for (i in 1 until count) {
+        val ob = out * stride
+        val ib = i * stride
+        val oy = rects[ob + 1]
+        val oh = rects[ob + hOff]
+        val iy = rects[ib + 1]
+        if (rects[ob] == rects[ib] && rects[ob + 2] == rects[ib + 2] && iy <= oy + oh) {
+            rects[ob + hOff] = maxOf(oy + oh, iy + rects[ib + hOff]) - oy
+        } else {
+            out++
+            if (out != i) copyRectSlot(rects, ib, out * stride)
+        }
+    }
+    return out + 1
+}
+
+private fun copyRectSlot(rects: IntArray, src: Int, dst: Int) {
+    rects[dst] = rects[src]
+    rects[dst + 1] = rects[src + 1]
+    rects[dst + 2] = rects[src + 2]
+    rects[dst + Ditto3dPaintController.RECT_H_IDX] = rects[src + Ditto3dPaintController.RECT_H_IDX]
 }
 
 private fun Ditto3dPaintController.notifyDirty(dirty: Boolean, tex: Texture2D, rectCount: Int, isFullRect: Boolean) {

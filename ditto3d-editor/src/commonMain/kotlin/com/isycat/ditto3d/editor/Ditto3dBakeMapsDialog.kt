@@ -1,18 +1,13 @@
 package com.isycat.ditto3d.editor
 
-import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -20,35 +15,34 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.unit.dp
 import com.isycat.ditto3d.core.NormalMapFormat
 import com.isycat.ditto3d.core.SceneObjectInfo
 import com.isycat.ditto3d.i18n.Ditto3dStrings
 import com.isycat.ditto3d.kernel.BakeHighPolyParams
 import com.isycat.ditto3d.kernel.BakeMapFlags
-import com.isycat.ditto3d.viewport.DittoDropdown
+import com.isycat.ditto3d.viewport.DittoCapsuleSlider
+import com.isycat.ditto3d.viewport.DittoPillDropdown
 import com.isycat.ditto3d.viewport.DittoPillSegmented
+import com.isycat.ditto3d.viewport.DittoSettingRow
 import com.isycat.ditto3d.viewport.HintedScrollColumn
-import com.isycat.ditto3d.viewport.TippedFieldRow
 import toolkit.ui.Checkbox
-import toolkit.ui.IconButton
-import toolkit.ui.Icons
 import toolkit.ui.Label
 import toolkit.ui.LocalColors
 import toolkit.ui.LocalType
 import toolkit.ui.Separator
+import kotlin.math.roundToInt
 
-private val BAKE_DIALOG_WIDTH = 520.dp
-private val BAKE_DIALOG_MAX_HEIGHT = 560.dp
-private val BAKE_DIALOG_CORNER = 12.dp
+private val BAKE_DIALOG_WIDTH = 580.dp
+private val BAKE_DIALOG_MAX_HEIGHT = 580.dp
 private val BAKE_RESOLUTIONS = listOf(512, 1024, 2048, 4096)
 private val BAKE_AO_RAYS = listOf(8, 16, 32, 64)
 private val BAKE_DILATION_PX = listOf(2, 4, 8, 16)
-private const val MIN_CAGE_DIST = 0.005
-private const val MAX_CAGE_DIST = 1.0
+private const val MIN_CAGE_DIST = 0.005f
+private const val MAX_CAGE_DIST = 1.0f
 private const val CAGE_DECIMALS = 3
-private val MAP_ITEM_MIN_WIDTH = 148.dp
+private const val CAGE_MILLI_SCALE = 1000
+private val MAP_ITEM_MIN_WIDTH = 160.dp
 
 private data class BakeDialogDraft(
     val highPolyMeshId: Long,
@@ -82,28 +76,12 @@ internal fun BakeMeshMapsDialog(doc: Ditto3dDocument) {
         )
     }
 
-    val colors = LocalColors.current
-    val shape = RoundedCornerShape(BAKE_DIALOG_CORNER)
-    ModalBackdrop(onDismiss = { doc.bakeMapsDialogOpen = false }) {
-        Column(
-            modifier = Modifier
-                .width(BAKE_DIALOG_WIDTH)
-                .heightIn(max = BAKE_DIALOG_MAX_HEIGHT)
-                .clip(shape)
-                .background(colors.panel)
-                .border(1.dp, colors.borderStrong, shape),
-        ) {
-            BakeDialogHeader { doc.bakeMapsDialogOpen = false }
-            Separator()
-            HintedScrollColumn(Modifier.weight(1f, fill = false).fillMaxWidth(), Modifier.padding(14.dp)) {
-                BakeDialogOptions(
-                    targetName = active?.name ?: "-",
-                    otherMeshes = otherMeshes,
-                    draft = draft,
-                    onChange = { draft = it },
-                )
-            }
-            Separator()
+    Ditto3dModalFrame(
+        title = Ditto3dStrings.bakeDialogTitle(),
+        width = BAKE_DIALOG_WIDTH,
+        maxHeight = BAKE_DIALOG_MAX_HEIGHT,
+        onClose = { doc.bakeMapsDialogOpen = false },
+        footer = {
             BakeDialogFooter(
                 canBake = targetId != null && draft.mapMask != 0,
                 onCancel = { doc.bakeMapsDialogOpen = false },
@@ -122,23 +100,16 @@ internal fun BakeMeshMapsDialog(doc: Ditto3dDocument) {
                     )
                 },
             )
-        }
-    }
-}
-
-@Composable
-private fun BakeDialogHeader(onClose: () -> Unit) {
-    val colors = LocalColors.current
-    val type = LocalType.current
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .background(colors.panelRaised)
-            .padding(horizontal = 14.dp, vertical = 10.dp),
-        verticalAlignment = Alignment.CenterVertically,
+        },
     ) {
-        Label(Ditto3dStrings.bakeDialogTitle(), style = type.heading, color = colors.accent, modifier = Modifier.weight(1f))
-        IconButton(Icons.Close, Ditto3dStrings.bakeClose(), size = 22.dp, iconSize = 12.dp, onClick = onClose)
+        HintedScrollColumn(Modifier.weight(1f, fill = false).fillMaxWidth(), Modifier.padding(16.dp)) {
+            BakeDialogOptions(
+                targetName = active?.name ?: "-",
+                otherMeshes = otherMeshes,
+                draft = draft,
+                onChange = { draft = it },
+            )
+        }
     }
 }
 
@@ -154,28 +125,27 @@ private fun BakeDialogOptions(
     val sourceOptions: List<Long> = listOf(0L) + otherMeshes.map { it.id }
     val nameById = remember(otherMeshes) { otherMeshes.associate { it.id to it.name } }
 
-    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        TippedFieldRow(Ditto3dStrings.bakeTargetLabel(), Ditto3dStrings.bakeTargetTip()) {
-            Label(targetName, style = type.body, color = colors.text, modifier = Modifier.weight(1f))
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        DittoSettingRow(label = Ditto3dStrings.bakeTargetLabel(), description = Ditto3dStrings.bakeTargetTip()) {
+            Label(targetName, style = type.label, color = colors.text)
         }
-        TippedFieldRow(Ditto3dStrings.bakeHighpolyLabel(), Ditto3dStrings.bakeHighpolyTip()) {
-            DittoDropdown(
+        DittoSettingRow(label = Ditto3dStrings.bakeHighpolyLabel(), description = Ditto3dStrings.bakeHighpolyTip()) {
+            DittoPillDropdown(
                 selected = draft.highPolyMeshId,
                 options = sourceOptions,
                 label = { id -> if (id == 0L) Ditto3dStrings.bakeSelfOption() else (nameById[id] ?: "#$id") },
                 onSelect = { id -> onChange(draft.copy(highPolyMeshId = id)) },
-                modifier = Modifier.weight(1f),
             )
         }
-        TippedFieldRow(Ditto3dStrings.bakeResolutionLabel(), Ditto3dStrings.bakeResolutionTip()) {
+        DittoSettingRow(label = Ditto3dStrings.bakeResolutionLabel(), description = Ditto3dStrings.bakeResolutionTip()) {
             DittoPillSegmented(
                 selected = draft.resolution,
                 options = BAKE_RESOLUTIONS,
                 label = { "${it}px" },
                 onSelect = { res -> onChange(draft.copy(resolution = res)) },
-                modifier = Modifier.weight(1f),
             )
         }
+        Separator()
         BakeDialogRaySettings(draft, onChange)
         Separator()
         BakeMapCheckboxes(
@@ -187,40 +157,36 @@ private fun BakeDialogOptions(
 
 @Composable
 private fun BakeDialogRaySettings(draft: BakeDialogDraft, onChange: (BakeDialogDraft) -> Unit) {
-    TippedFieldRow(Ditto3dStrings.bakeCageLabel(), Ditto3dStrings.bakeCageTip()) {
-        DpiMatchedSlider(
+    DittoSettingRow(label = Ditto3dStrings.bakeCageLabel(), description = Ditto3dStrings.bakeCageTip()) {
+        DittoCapsuleSlider(
             value = draft.cageExtrusion,
             range = MIN_CAGE_DIST..MAX_CAGE_DIST,
             onChange = { v -> onChange(draft.copy(cageExtrusion = v)) },
-            modifier = Modifier.weight(1f),
-            decimals = CAGE_DECIMALS,
+            formatValue = ::formatCageDistance,
         )
     }
-    TippedFieldRow(Ditto3dStrings.bakeAoRaysLabel(), Ditto3dStrings.bakeAoRaysTip()) {
+    DittoSettingRow(label = Ditto3dStrings.bakeAoRaysLabel(), description = Ditto3dStrings.bakeAoRaysTip()) {
         DittoPillSegmented(
             selected = draft.aoRays,
             options = BAKE_AO_RAYS,
             label = { it.toString() },
             onSelect = { rays -> onChange(draft.copy(aoRays = rays)) },
-            modifier = Modifier.weight(1f),
         )
     }
-    TippedFieldRow(Ditto3dStrings.bakeDilationLabel(), Ditto3dStrings.bakeDilationTip()) {
+    DittoSettingRow(label = Ditto3dStrings.bakeDilationLabel(), description = Ditto3dStrings.bakeDilationTip()) {
         DittoPillSegmented(
             selected = draft.seamDilationPx,
             options = BAKE_DILATION_PX,
             label = { "${it}px" },
             onSelect = { px -> onChange(draft.copy(seamDilationPx = px)) },
-            modifier = Modifier.weight(1f),
         )
     }
-    TippedFieldRow(Ditto3dStrings.bakeNormalFormatLabel(), Ditto3dStrings.bakeNormalFormatTip()) {
+    DittoSettingRow(label = Ditto3dStrings.bakeNormalFormatLabel(), description = Ditto3dStrings.bakeNormalFormatTip()) {
         DittoPillSegmented(
             selected = draft.normalFormat,
             options = NormalMapFormat.entries,
             label = { it.label },
             onSelect = { fmt -> onChange(draft.copy(normalFormat = fmt)) },
-            modifier = Modifier.weight(1f),
         )
     }
 }
@@ -240,8 +206,8 @@ private fun BakeMapCheckboxes(mapMask: Int, onToggle: (Int) -> Unit) {
         BakeMapFlags.POSITION to Ditto3dStrings.bakeMapPosition(),
         BakeMapFlags.ID_MAP to Ditto3dStrings.bakeMapId(),
     )
-    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        Label(Ditto3dStrings.bakeMapsSection(), style = type.small, color = colors.textSecondary)
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Label(Ditto3dStrings.bakeMapsSection(), style = type.heading, color = colors.text)
         FlowRow(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -264,12 +230,15 @@ private fun BakeMapCheckboxes(mapMask: Int, onToggle: (Int) -> Unit) {
 
 @Composable
 private fun BakeDialogFooter(canBake: Boolean, onCancel: () -> Unit, onBake: () -> Unit) {
-    Row(
-        modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp),
-        horizontalArrangement = Arrangement.End,
-    ) {
+    DialogFooterBar {
         DialogActionButton(Ditto3dStrings.bakeActionCancel(), primary = false, onClick = onCancel)
-        Spacer(Modifier.width(8.dp))
         DialogActionButton(Ditto3dStrings.bakeActionBake(), primary = true, enabled = canBake, onClick = onBake)
     }
+}
+
+private fun formatCageDistance(value: Float): String {
+    val scaled = (value.coerceAtLeast(0f) * CAGE_MILLI_SCALE).roundToInt()
+    val whole = scaled / CAGE_MILLI_SCALE
+    val frac = (scaled % CAGE_MILLI_SCALE).toString().padStart(CAGE_DECIMALS, '0')
+    return "$whole.$frac"
 }

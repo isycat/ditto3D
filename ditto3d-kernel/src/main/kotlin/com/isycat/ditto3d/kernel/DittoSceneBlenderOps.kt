@@ -50,21 +50,56 @@ fun DittoSceneEdit.splitSelection(meshId: Long): EditResult = Arena.ofConfined()
     readEditResult(scene.native.menus.dmMeshSplitSelection.invokeExact(arena as SegmentAllocator, scene.scenePtr, meshId) as MemorySegment)
 }
 
-fun DittoSceneEdit.symmetrize(meshId: Long, axis: Int = 0, weldThreshold: Float = DEFAULT_MERGE_DIST): EditResult =
-    Arena.ofConfined().use { arena ->
-        readEditResult(
-            scene.native.menus.dmEditSymmetrize.invokeExact(
-                arena as SegmentAllocator,
-                scene.scenePtr,
-                meshId,
-                axis,
-                weldThreshold,
-            ) as MemorySegment,
-        )
-    }
+fun DittoSceneEdit.symmetrize(
+    meshId: Long,
+    axisMask: Int = 1,
+    radialAxis: Int = 1,
+    radialCount: Int = 1,
+    originX: Float = 0f,
+    originY: Float = 0f,
+    originZ: Float = 0f,
+    weldThreshold: Float = DEFAULT_MERGE_DIST,
+): EditResult = Arena.ofConfined().use { arena ->
+    readEditResult(
+        scene.native.menus.dmEditSymmetrizeEx.invokeExact(
+            arena as SegmentAllocator,
+            scene.scenePtr,
+            meshId,
+            axisMask,
+            radialAxis,
+            radialCount,
+            originX,
+            originY,
+            originZ,
+            weldThreshold,
+        ) as MemorySegment,
+    )
+}
 
-fun DittoSceneEdit.snapToSymmetry(meshId: Long, axis: Int = 0, threshold: Float = DEFAULT_SYMMETRY_THRESH): Int =
-    scene.native.menus.dmMeshSnapToSymmetry.invokeExact(scene.scenePtr, meshId, axis, threshold, 1.0f, 1) as Int
+fun DittoSceneEdit.snapToSymmetry(
+    meshId: Long,
+    axisMask: Int = 1,
+    radialAxis: Int = 1,
+    radialCount: Int = 1,
+    originX: Float = 0f,
+    originY: Float = 0f,
+    originZ: Float = 0f,
+    threshold: Float = DEFAULT_SYMMETRY_THRESH,
+    factor: Float = 1.0f,
+    positiveToNegative: Boolean = true,
+): Int = scene.native.menus.dmMeshSnapToSymmetryEx.invokeExact(
+    scene.scenePtr,
+    meshId,
+    axisMask,
+    radialAxis,
+    radialCount,
+    originX,
+    originY,
+    originZ,
+    threshold,
+    factor,
+    if (positiveToNegative) 1 else 0,
+) as Int
 
 fun DittoSceneEdit.convexHull(meshId: Long): EditResult = Arena.ofConfined().use { arena ->
     readEditResult(scene.native.menus.dmEditConvexHull.invokeExact(arena as SegmentAllocator, scene.scenePtr, meshId) as MemorySegment)

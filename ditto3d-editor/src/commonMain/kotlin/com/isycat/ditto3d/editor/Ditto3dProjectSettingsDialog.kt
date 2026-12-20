@@ -7,16 +7,18 @@ import androidx.compose.foundation.hoverable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
@@ -29,8 +31,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.PointerIcon
 import androidx.compose.ui.input.pointer.pointerHoverIcon
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
 import com.isycat.ditto3d.core.BrushPreset
@@ -40,12 +44,13 @@ import com.isycat.ditto3d.core.ChannelSettings
 import com.isycat.ditto3d.core.LengthUnit
 import com.isycat.ditto3d.core.NormalMapFormat
 import com.isycat.ditto3d.core.NormalMixingMode
-import com.isycat.ditto3d.viewport.DittoDropdown
+import com.isycat.ditto3d.viewport.DittoCapsuleSlider
+import com.isycat.ditto3d.viewport.DittoPillDropdown
 import com.isycat.ditto3d.viewport.DittoPillSegmented
+import com.isycat.ditto3d.viewport.DittoSettingRow
+import com.isycat.ditto3d.viewport.DittoSwitch
 import com.isycat.ditto3d.viewport.HintedScrollColumn
-import com.isycat.ditto3d.viewport.TippedFieldRow
 import com.isycat.ditto3d.viewport.trackFocusedInput
-import toolkit.ui.Checkbox
 import toolkit.ui.Icon
 import toolkit.ui.IconButton
 import toolkit.ui.Icons
@@ -56,9 +61,9 @@ import toolkit.ui.Separator
 import toolkit.ui.TextInput
 import toolkit.ui.rememberHover
 
-internal enum class ProjectSettingsSection(val label: String) {
-    General("General"),
-    Channels("Channels"),
+internal enum class ProjectSettingsSection(val label: String, val icon: ImageVector) {
+    General("General", Icons.Settings),
+    Channels("Channels", Icons.Layers),
 }
 
 internal data class ProjectSettingsDialogState(
@@ -68,15 +73,19 @@ internal data class ProjectSettingsDialogState(
 
 private const val MODAL_Z = 30f
 private const val SCRIM_ALPHA = 0.56f
-private val MODAL_CORNER = 12.dp
-private val PROJECT_DIALOG_WIDTH = 620.dp
-private val PROJECT_DIALOG_HEIGHT = 460.dp
-private val SMALL_DIALOG_WIDTH = 360.dp
-private val SIDEBAR_WIDTH = 136.dp
+private val MODAL_CORNER = 10.dp
+private val PROJECT_DIALOG_WIDTH = 740.dp
+private val PROJECT_DIALOG_HEIGHT = 540.dp
+private val MEDIUM_DIALOG_WIDTH = 460.dp
+private val SMALL_DIALOG_WIDTH = 420.dp
+private val RAIL_WIDTH = 168.dp
+private val RAIL_ROW_HEIGHT = 32.dp
+private val DIALOG_INPUT_WIDTH = 196.dp
 private val PRESET_CHANNELS = listOf("Opacity", "Subsurface", "Coat", "Anisotropy", "Sheen")
 private val RESOLUTION_OPTIONS = listOf(512, 1024, 2048, 4096)
 private val UDIM_OPTIONS = listOf(1, 2, 3, 4)
-private const val MAX_SEAM_BLEND_PX = 8.0
+private const val MAX_SEAM_BLEND_PX = 8f
+private const val PERCENT_SCALE = 100f
 
 @Composable
 internal fun Ditto3dModalDialogsOverlay(doc: Ditto3dDocument) {
@@ -123,16 +132,26 @@ internal fun ModalBackdrop(onDismiss: () -> Unit, content: @Composable () -> Uni
 }
 
 @Composable
-private fun ProjectSettingsDialog(doc: Ditto3dDocument, dialogState: ProjectSettingsDialogState) {
+internal fun Ditto3dModalFrame(
+    title: String,
+    width: Dp,
+    onClose: () -> Unit,
+    height: Dp? = null,
+    maxHeight: Dp? = null,
+    footer: (@Composable () -> Unit)? = null,
+    content: @Composable ColumnScope.() -> Unit,
+) {
     val colors = LocalColors.current
     val type = LocalType.current
     val shape = RoundedCornerShape(MODAL_CORNER)
+    val sized = Modifier
+        .width(width)
+        .let { if (height != null) it.height(height) else it }
+        .let { if (maxHeight != null) it.heightIn(max = maxHeight) else it }
 
-    ModalBackdrop(onDismiss = { doc.projectSettingsDialog = null }) {
+    ModalBackdrop(onDismiss = onClose) {
         Column(
-            modifier = Modifier
-                .width(PROJECT_DIALOG_WIDTH)
-                .height(PROJECT_DIALOG_HEIGHT)
+            modifier = sized
                 .clip(shape)
                 .background(colors.panel)
                 .border(1.dp, colors.borderStrong, shape),
@@ -140,58 +159,112 @@ private fun ProjectSettingsDialog(doc: Ditto3dDocument, dialogState: ProjectSett
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .background(colors.panelRaised)
-                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                    .background(colors.header)
+                    .padding(start = 12.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Label("Project Settings", style = type.heading, color = colors.accent, modifier = Modifier.weight(1f))
-                IconButton(Icons.Close, "Close", size = 22.dp, iconSize = 12.dp) {
-                    doc.projectSettingsDialog = null
-                }
+                Label(title, style = type.label, color = colors.text, modifier = Modifier.weight(1f))
+                IconButton(Icons.Close, "Close", onClick = onClose)
             }
             Separator()
-            Row(Modifier.weight(1f).fillMaxWidth()) {
-                Column(
-                    modifier = Modifier
-                        .width(SIDEBAR_WIDTH)
-                        .fillMaxHeight()
-                        .background(colors.window.copy(alpha = 0.55f))
-                        .padding(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp),
-                ) {
-                    for (sec in ProjectSettingsSection.entries) {
-                        val selected = dialogState.section == sec
-                        val hover = rememberHover()
-                        val itemShape = RoundedCornerShape(6.dp)
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(itemShape)
-                                .background(
-                                    when {
-                                        selected -> colors.selection
-                                        hover.hovered -> colors.hover
-                                        else -> Color.Transparent
-                                    },
-                                )
-                                .hoverable(hover.source)
-                                .clickable(hover.source, indication = null) {
-                                    doc.projectSettingsDialog = dialogState.copy(section = sec)
-                                }
-                                .pointerHoverIcon(PointerIcon.Hand)
-                                .padding(horizontal = 10.dp, vertical = 7.dp),
-                        ) {
-                            Label(sec.label, style = type.body, color = if (selected) colors.text else colors.textSecondary)
-                        }
-                    }
-                }
-                Separator(vertical = true)
-                HintedScrollColumn(Modifier.weight(1f).fillMaxHeight(), Modifier.padding(14.dp)) {
+            content()
+            if (footer != null) {
+                Separator()
+                footer()
+            }
+        }
+    }
+}
+
+@Composable
+internal fun DialogFooterBar(content: @Composable RowScope.() -> Unit) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 10.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
+        verticalAlignment = Alignment.CenterVertically,
+        content = content,
+    )
+}
+
+@Composable
+private fun ProjectSettingsDialog(doc: Ditto3dDocument, dialogState: ProjectSettingsDialogState) {
+    val colors = LocalColors.current
+    val type = LocalType.current
+
+    Ditto3dModalFrame(
+        title = "Project Settings",
+        width = PROJECT_DIALOG_WIDTH,
+        height = PROJECT_DIALOG_HEIGHT,
+        onClose = { doc.projectSettingsDialog = null },
+    ) {
+        Row(Modifier.weight(1f).fillMaxWidth().background(colors.panel)) {
+            ProjectSettingsRail(
+                selected = dialogState.section,
+                onSelect = { sec -> doc.projectSettingsDialog = dialogState.copy(section = sec) },
+            )
+            Separator(vertical = true)
+            Column(Modifier.weight(1f).fillMaxHeight()) {
+                HintedScrollColumn(Modifier.weight(1f).fillMaxWidth(), Modifier.padding(16.dp)) {
                     when (dialogState.section) {
                         ProjectSettingsSection.General -> ProjectGeneralSection(doc)
                         ProjectSettingsSection.Channels -> ProjectChannelsSection(doc, dialogState.focusedChannelId)
                     }
                 }
+                Separator()
+                Label(
+                    "Saved with this project document.",
+                    Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                    style = type.small,
+                    color = colors.textMuted,
+                    maxLines = 2,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun ProjectSettingsRail(selected: ProjectSettingsSection, onSelect: (ProjectSettingsSection) -> Unit) {
+    val colors = LocalColors.current
+    val itemShape = RoundedCornerShape(6.dp)
+    Column(
+        modifier = Modifier
+            .width(RAIL_WIDTH)
+            .fillMaxHeight()
+            .background(colors.header)
+            .padding(horizontal = 6.dp, vertical = 8.dp),
+        verticalArrangement = Arrangement.spacedBy(2.dp),
+    ) {
+        for (sec in ProjectSettingsSection.entries) {
+            val isSelected = selected == sec
+            val hover = rememberHover()
+            val tint = when {
+                isSelected -> colors.accent
+                hover.hovered -> colors.text
+                else -> colors.textSecondary
+            }
+            val bg = when {
+                isSelected -> colors.selection
+                hover.hovered -> colors.hover
+                else -> Color.Transparent
+            }
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(RAIL_ROW_HEIGHT)
+                    .clip(itemShape)
+                    .background(bg)
+                    .hoverable(hover.source)
+                    .clickable(hover.source, indication = null) { onSelect(sec) }
+                    .pointerHoverIcon(PointerIcon.Hand)
+                    .padding(horizontal = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Icon(sec.icon, tint = tint)
+                Label(sec.label, color = if (isSelected) colors.accent else colors.text, maxLines = 1)
             }
         }
     }
@@ -199,63 +272,80 @@ private fun ProjectSettingsDialog(doc: Ditto3dDocument, dialogState: ProjectSett
 
 @Composable
 private fun ProjectGeneralSection(doc: Ditto3dDocument) {
+    val colors = LocalColors.current
+    val type = LocalType.current
     val ps = doc.state.projectSettings
     val brush = doc.state.paintBrush
     val unitOptions: List<LengthUnit?> = listOf(null) + LengthUnit.METRIC_OPTIONS
-    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        TippedFieldRow("Document Units", "Per-document display unit override (Default inherits your app Preferences unit).") {
+
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Label("General", style = type.heading, color = colors.text)
+        DittoSettingRow(
+            label = "Document Units",
+            description = "Per-document display unit override (Default inherits Preferences).",
+        ) {
             DittoPillSegmented(
                 selected = ps.lengthUnitOverride,
                 options = unitOptions,
                 label = { it?.suffix ?: "Default" },
                 onSelect = { unit -> doc.updateProjectSettings { it.copy(lengthUnitOverride = unit) } },
-                modifier = Modifier.weight(1f),
             )
         }
-        TippedFieldRow("Normal Format", "Tangent-space green channel polarity for baked and exported normal maps.") {
-            DittoDropdown(
+        Separator()
+        DittoSettingRow(
+            label = "Normal Format",
+            description = "Tangent-space green channel polarity for baked and exported normal maps.",
+        ) {
+            DittoPillSegmented(
                 selected = ps.normalMapFormat,
                 options = NormalMapFormat.entries,
                 label = { it.label },
                 onSelect = { fmt -> doc.updateProjectSettings { it.copy(normalMapFormat = fmt) } },
-                modifier = Modifier.weight(1f),
             )
         }
-        TippedFieldRow("Normal Mixing", "How height-to-normal details combine with underlying normal layers.") {
-            DittoDropdown(
+        DittoSettingRow(
+            label = "Normal Mixing",
+            description = "How height-to-normal details combine with underlying normal layers.",
+        ) {
+            DittoPillSegmented(
                 selected = ps.normalMixing,
                 options = NormalMixingMode.entries,
                 label = { it.label },
                 onSelect = { mode -> doc.updateProjectSettings { it.copy(normalMixing = mode) } },
-                modifier = Modifier.weight(1f),
             )
         }
-        TippedFieldRow("Texture Size", "Working pixel resolution per texture tile for painted material layers.") {
-            DittoDropdown(
+        Separator()
+        DittoSettingRow(
+            label = "Texture Size",
+            description = "Working pixel resolution per texture tile for painted material layers.",
+        ) {
+            DittoPillDropdown(
                 selected = brush.textureResolution,
                 options = RESOLUTION_OPTIONS,
-                label = { "$it×$it px" },
+                label = { "$it\u00D7$it px" },
                 onSelect = { res -> doc.paint.reprojectActiveResolution(res) },
-                modifier = Modifier.weight(1f),
             )
         }
-        TippedFieldRow("UDIM Tiles", "Maximum number of UDIM texture tiles allowed for this document.") {
-            DittoDropdown(
+        DittoSettingRow(
+            label = "UDIM Tiles",
+            description = "Maximum number of UDIM texture tiles allowed for this document.",
+        ) {
+            DittoPillDropdown(
                 selected = doc.state.uvPrefs.udimTiles,
                 options = UDIM_OPTIONS,
                 label = { if (it == 1) "1 Tile (Standard)" else "$it Tiles" },
                 onSelect = { tiles -> doc.state = doc.state.copy(uvPrefs = doc.state.uvPrefs.copy(udimTiles = tiles)) },
-                modifier = Modifier.weight(1f),
             )
         }
-        TippedFieldRow("Seam Blend", "Cross-seam feathering radius in texels applied along UV island edges.") {
-            DpiMatchedSlider(
+        DittoSettingRow(
+            label = "Seam Blend",
+            description = "Cross-seam feathering radius in texels applied along UV island edges.",
+        ) {
+            DittoCapsuleSlider(
                 value = brush.seamBlendPx.toFloat(),
-                range = 0.0..MAX_SEAM_BLEND_PX,
+                range = 0f..MAX_SEAM_BLEND_PX,
                 onChange = { v -> doc.paint.setSeamBlendPx(v.toInt()) },
-                modifier = Modifier.weight(1f),
-                decimals = 0,
-                suffix = " px",
+                formatValue = { "${it.toInt()} px" },
             )
         }
     }
@@ -267,7 +357,7 @@ private fun ProjectChannelsSection(doc: Ditto3dDocument, focusedChannelId: Strin
     val type = LocalType.current
     val channels = doc.state.projectSettings.channels
 
-    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Label("Document Channels", style = type.heading, color = colors.text, modifier = Modifier.weight(1f))
             DialogActionButton("+ Add Channel", primary = true) { doc.addChannelDialogOpen = true }
@@ -298,7 +388,7 @@ private fun ChannelSettingsCard(
     val type = LocalType.current
     val shape = RoundedCornerShape(8.dp)
     val borderCol = if (highlighted) colors.accent else colors.border
-    val bgCol = if (highlighted) colors.selection.copy(alpha = 0.45f) else colors.panelRaised.copy(alpha = 0.7f)
+    val bgCol = if (highlighted) colors.selection.copy(alpha = 0.40f) else colors.header
 
     Column(
         modifier = Modifier
@@ -306,11 +396,11 @@ private fun ChannelSettingsCard(
             .clip(shape)
             .background(bgCol)
             .border(1.dp, borderCol, shape)
-            .padding(10.dp),
-        verticalArrangement = Arrangement.spacedBy(6.dp),
+            .padding(12.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Label(channel.name, style = type.body, color = colors.text, modifier = Modifier.weight(1f))
+            Label(channel.name, style = type.heading, color = colors.text, modifier = Modifier.weight(1f))
             Label(
                 if (channel.builtIn) "Built-in" else "Custom",
                 style = type.small,
@@ -321,8 +411,12 @@ private fun ChannelSettingsCard(
                 IconButton(Icons.Close, "Delete Channel", size = 20.dp, iconSize = 10.dp, onClick = onRequestDelete)
             }
         }
-        TippedFieldRow("Data Format", "Bit depth and scalar/RGB layout stored for this channel.") {
-            DittoDropdown(
+        Separator()
+        DittoSettingRow(
+            label = "Data Format",
+            description = "Bit depth and scalar/RGB layout stored for this channel.",
+        ) {
+            DittoPillDropdown(
                 selected = channel.format,
                 options = ChannelDataFormat.entries,
                 label = { it.label },
@@ -330,24 +424,28 @@ private fun ChannelSettingsCard(
                     val cs = if (fmt == ChannelDataFormat.Srgb8) ChannelColorSpace.Srgb else ChannelColorSpace.Linear
                     onUpdate(channel.copy(format = fmt, colorSpace = cs))
                 },
-                modifier = Modifier.weight(1f),
             )
         }
-        TippedFieldRow("Color Space", "Encoding used when reading and exporting this channel.") {
-            DittoDropdown(
+        DittoSettingRow(
+            label = "Color Space",
+            description = "Encoding used when reading and exporting this channel.",
+        ) {
+            DittoPillSegmented(
                 selected = channel.colorSpace,
                 options = ChannelColorSpace.entries,
                 label = { it.label },
                 onSelect = { cs -> onUpdate(channel.copy(colorSpace = cs)) },
-                modifier = Modifier.weight(1f),
             )
         }
-        TippedFieldRow("Default Value", "Initial neutral value for unpainted areas of this channel.") {
-            DpiMatchedSlider(
+        DittoSettingRow(
+            label = "Default Value",
+            description = "Initial neutral value for unpainted areas of this channel.",
+        ) {
+            DittoCapsuleSlider(
                 value = channel.defaultValue,
-                range = 0.0..1.0,
+                range = 0f..1f,
                 onChange = { v -> onUpdate(channel.copy(defaultValue = v)) },
-                modifier = Modifier.weight(1f),
+                formatValue = { "${(it * PERCENT_SCALE).toInt()}%" },
             )
         }
     }
@@ -358,7 +456,6 @@ private fun ChannelSettingsCard(
 private fun AddCustomChannelDialog(doc: Ditto3dDocument) {
     val colors = LocalColors.current
     val type = LocalType.current
-    val shape = RoundedCornerShape(MODAL_CORNER)
     var name by remember { mutableStateOf("") }
     var format by remember { mutableStateOf(ChannelDataFormat.L16F) }
     var defaultVal by remember { mutableFloatStateOf(0f) }
@@ -370,22 +467,28 @@ private fun AddCustomChannelDialog(doc: Ditto3dDocument) {
         doc.addChannelDialogOpen = false
     }
 
-    ModalBackdrop(onDismiss = { doc.addChannelDialogOpen = false }) {
+    Ditto3dModalFrame(
+        title = "Add Channel",
+        width = MEDIUM_DIALOG_WIDTH,
+        onClose = { doc.addChannelDialogOpen = false },
+        footer = {
+            DialogFooterBar {
+                DialogActionButton("Cancel", primary = false) { doc.addChannelDialogOpen = false }
+                DialogActionButton("Add Channel", primary = true, enabled = name.isNotBlank(), onClick = ::submit)
+            }
+        },
+    ) {
         Column(
-            modifier = Modifier
-                .width(SMALL_DIALOG_WIDTH)
-                .clip(shape)
-                .background(colors.panel)
-                .border(1.dp, colors.borderStrong, shape)
-                .padding(14.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
+            modifier = Modifier.fillMaxWidth().padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            Label("Add Channel", style = type.heading, color = colors.accent)
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                val chipShape = RoundedCornerShape(5.dp)
-                for (preset in PRESET_CHANNELS) {
-                    val already = doc.state.projectSettings.channels.any { it.name.equals(preset, ignoreCase = true) }
-                    if (!already) {
+            val availablePresets = PRESET_CHANNELS.filter { preset ->
+                doc.state.projectSettings.channels.none { it.name.equals(preset, ignoreCase = true) }
+            }
+            if (availablePresets.isNotEmpty()) {
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    val chipShape = RoundedCornerShape(5.dp)
+                    for (preset in availablePresets) {
                         val hover = rememberHover()
                         Box(
                             modifier = Modifier
@@ -395,37 +498,36 @@ private fun AddCustomChannelDialog(doc: Ditto3dDocument) {
                                 .hoverable(hover.source)
                                 .clickable(hover.source, indication = null) { name = preset }
                                 .pointerHoverIcon(PointerIcon.Hand)
-                                .padding(horizontal = 7.dp, vertical = 3.dp),
+                                .padding(horizontal = 8.dp, vertical = 4.dp),
                         ) {
                             Label(preset, style = type.small, color = colors.text)
                         }
                     }
                 }
             }
-            TippedFieldRow("Name", "Unique name for the new custom channel.") {
+            DittoSettingRow(label = "Name", description = "Unique name for the new custom channel.") {
                 TextInput(
                     value = name,
                     onCommit = { name = it },
                     placeholder = "Subsurface, Coat, Opacity...",
-                    modifier = Modifier.weight(1f).trackFocusedInput(),
+                    modifier = Modifier.width(DIALOG_INPUT_WIDTH).trackFocusedInput(),
                 )
             }
-            TippedFieldRow("Format", "Bit depth and layout for this channel.") {
-                DittoDropdown(
+            DittoSettingRow(label = "Format", description = "Bit depth and layout for this channel.") {
+                DittoPillDropdown(
                     selected = format,
                     options = ChannelDataFormat.entries,
                     label = { it.label },
                     onSelect = { format = it },
-                    modifier = Modifier.weight(1f),
                 )
             }
-            TippedFieldRow("Default", "Default scalar value for unpainted texels.") {
-                DpiMatchedSlider(defaultVal, 0.0..1.0, { defaultVal = it }, Modifier.weight(1f))
-            }
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                DialogActionButton("Cancel", primary = false) { doc.addChannelDialogOpen = false }
-                Spacer(Modifier.width(8.dp))
-                DialogActionButton("Add Channel", primary = true, enabled = name.isNotBlank(), onClick = ::submit)
+            DittoSettingRow(label = "Default", description = "Default scalar value for unpainted texels.") {
+                DittoCapsuleSlider(
+                    value = defaultVal,
+                    range = 0f..1f,
+                    onChange = { defaultVal = it },
+                    formatValue = { "${(it * PERCENT_SCALE).toInt()}%" },
+                )
             }
         }
     }
@@ -435,33 +537,28 @@ private fun AddCustomChannelDialog(doc: Ditto3dDocument) {
 private fun DeleteChannelConfirmDialog(doc: Ditto3dDocument, channelName: String) {
     val colors = LocalColors.current
     val type = LocalType.current
-    val shape = RoundedCornerShape(MODAL_CORNER)
 
-    ModalBackdrop(onDismiss = { doc.pendingDeleteChannel = null }) {
-        Column(
-            modifier = Modifier
-                .width(SMALL_DIALOG_WIDTH)
-                .clip(shape)
-                .background(colors.panel)
-                .border(1.dp, colors.borderStrong, shape)
-                .padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            Label("Delete Custom Channel", style = type.heading, color = colors.error)
+    Ditto3dModalFrame(
+        title = "Delete Custom Channel",
+        width = SMALL_DIALOG_WIDTH,
+        onClose = { doc.pendingDeleteChannel = null },
+        footer = {
+            DialogFooterBar {
+                DialogActionButton("Cancel", primary = false) { doc.pendingDeleteChannel = null }
+                DialogActionButton("Delete", primary = true, danger = true) {
+                    doc.deleteDocumentCustomChannel(channelName)
+                    doc.pendingDeleteChannel = null
+                }
+            }
+        },
+    ) {
+        Column(modifier = Modifier.fillMaxWidth().padding(16.dp)) {
             Label(
                 "Delete custom channel \"$channelName\" from this document? Any paint stored on this channel will be removed.",
                 style = type.body,
                 color = colors.textSecondary,
                 maxLines = 4,
             )
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                DialogActionButton("Cancel", primary = false) { doc.pendingDeleteChannel = null }
-                Spacer(Modifier.width(8.dp))
-                DialogActionButton("Delete", primary = true, danger = true) {
-                    doc.deleteDocumentCustomChannel(channelName)
-                    doc.pendingDeleteChannel = null
-                }
-            }
         }
     }
 }
@@ -470,38 +567,16 @@ private fun DeleteChannelConfirmDialog(doc: Ditto3dDocument, channelName: String
 private fun SaveBrushPresetDialog(doc: Ditto3dDocument) {
     val colors = LocalColors.current
     val type = LocalType.current
-    val shape = RoundedCornerShape(MODAL_CORNER)
     var name by remember { mutableStateOf(doc.activeBrushPresetName ?: "Custom Brush") }
     var includeChannels by remember { mutableStateOf(true) }
 
-    ModalBackdrop(onDismiss = { doc.saveBrushDialogOpen = false }) {
-        Column(
-            modifier = Modifier
-                .width(SMALL_DIALOG_WIDTH)
-                .clip(shape)
-                .background(colors.panel)
-                .border(1.dp, colors.borderStrong, shape)
-                .padding(14.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-            Label("Save Brush Preset", style = type.heading, color = colors.accent)
-            TippedFieldRow("Name", "Preset name saved to your brush library.") {
-                TextInput(
-                    value = name,
-                    onCommit = { name = it },
-                    placeholder = "My Brush",
-                    modifier = Modifier.weight(1f).trackFocusedInput(),
-                )
-            }
-            TippedFieldRow("Save Channels", "Also store the current PBR channel values and active material link.") {
-                Checkbox(includeChannels, onChange = { includeChannels = it })
-            }
-            doc.state.paintBrush.materialPresetName?.let { matRef ->
-                Label("Linked Material: $matRef", style = type.small, color = colors.textMuted)
-            }
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+    Ditto3dModalFrame(
+        title = "Save Brush Preset",
+        width = SMALL_DIALOG_WIDTH,
+        onClose = { doc.saveBrushDialogOpen = false },
+        footer = {
+            DialogFooterBar {
                 DialogActionButton("Cancel", primary = false) { doc.saveBrushDialogOpen = false }
-                Spacer(Modifier.width(8.dp))
                 DialogActionButton("Save Brush", primary = true, enabled = name.isNotBlank()) {
                     val preset = BrushPreset.fromBrushState(name, doc.state.paintBrush, includeChannels)
                     doc.brushPresets.savePreset(preset)
@@ -510,15 +585,35 @@ private fun SaveBrushPresetDialog(doc: Ditto3dDocument) {
                     doc.announce("Saved brush \"${preset.name}\"")
                 }
             }
+        },
+    ) {
+        Column(
+            modifier = Modifier.fillMaxWidth().padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            DittoSettingRow(label = "Name", description = "Preset name saved to your brush library.") {
+                TextInput(
+                    value = name,
+                    onCommit = { name = it },
+                    placeholder = "My Brush",
+                    modifier = Modifier.width(DIALOG_INPUT_WIDTH).trackFocusedInput(),
+                )
+            }
+            DittoSettingRow(
+                label = "Save Channels",
+                description = "Also store the current PBR channel values and active material link.",
+            ) {
+                DittoSwitch(checked = includeChannels, onCheckedChange = { includeChannels = it })
+            }
+            doc.state.paintBrush.materialPresetName?.let { matRef ->
+                Label("Linked Material: $matRef", style = type.small, color = colors.textMuted)
+            }
         }
     }
 }
 
 @Composable
 private fun SaveMaterialPresetDialog(doc: Ditto3dDocument) {
-    val colors = LocalColors.current
-    val type = LocalType.current
-    val shape = RoundedCornerShape(MODAL_CORNER)
     val selectedLayer = doc.materialLayers.firstOrNull { it.id == doc.activePaintLayerId }
     val fillLayerId = selectedLayer?.takeIf { it.kind == "Fill" }?.id
     val fillCfg = fillLayerId?.let { doc.paint.fillConfigFor(it) }
@@ -526,28 +621,13 @@ private fun SaveMaterialPresetDialog(doc: Ditto3dDocument) {
     val initialName = fillCfg?.materialPresetName ?: b.materialPresetName ?: "Custom Material"
     var name by remember { mutableStateOf(initialName) }
 
-    ModalBackdrop(onDismiss = { doc.saveMaterialDialogOpen = false }) {
-        Column(
-            modifier = Modifier
-                .width(SMALL_DIALOG_WIDTH)
-                .clip(shape)
-                .background(colors.panel)
-                .border(1.dp, colors.borderStrong, shape)
-                .padding(14.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-            Label("Save Material Preset", style = type.heading, color = colors.accent)
-            TippedFieldRow("Name", "Preset name saved to the Material Shelf.") {
-                TextInput(
-                    value = name,
-                    onCommit = { name = it },
-                    placeholder = "My Material",
-                    modifier = Modifier.weight(1f).trackFocusedInput(),
-                )
-            }
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+    Ditto3dModalFrame(
+        title = "Save Material Preset",
+        width = SMALL_DIALOG_WIDTH,
+        onClose = { doc.saveMaterialDialogOpen = false },
+        footer = {
+            DialogFooterBar {
                 DialogActionButton("Cancel", primary = false) { doc.saveMaterialDialogOpen = false }
-                Spacer(Modifier.width(8.dp))
                 DialogActionButton("Save Material", primary = true, enabled = name.isNotBlank()) {
                     val spec = if (fillCfg != null) {
                         MatSwatchSpec(fillCfg.baseR, fillCfg.baseG, fillCfg.baseB, fillCfg.metallic, fillCfg.roughness, fillCfg.height)
@@ -563,6 +643,17 @@ private fun SaveMaterialPresetDialog(doc: Ditto3dDocument) {
                     doc.saveMaterialDialogOpen = false
                     doc.announce("Saved material \"${created.name}\"")
                 }
+            }
+        },
+    ) {
+        Column(modifier = Modifier.fillMaxWidth().padding(16.dp)) {
+            DittoSettingRow(label = "Name", description = "Preset name saved to the Material Shelf.") {
+                TextInput(
+                    value = name,
+                    onCommit = { name = it },
+                    placeholder = "My Material",
+                    modifier = Modifier.width(DIALOG_INPUT_WIDTH).trackFocusedInput(),
+                )
             }
         }
     }

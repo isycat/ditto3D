@@ -82,12 +82,59 @@ function readTextures(kernel, stack, rgba) {
 // dm_wasm_alloc zeroes memory. Reuse the strided output planes across dabs so
 // even a one-tile edit never clears or copies a whole atlas.
 const maxRects = 256;
+const STAMP_DEFAULTS = [-4671297, -2130740736, -16777216];
+
 function freeScratch(kernel, stack) {
     if (stack.scratch) kernel.dm_wasm_free(stack.scratch, stack.capacity);
     stack.scratch = 0;
 }
 
-function streamTextures(kernel, stack) {
+function coalesceRects(rects) {
+    if (rects.length <= 1) return rects;
+    rects.sort((a, b) => (a.y - b.y) || (a.x - b.x));
+    const horiz = [];
+    for (const r of rects) {
+        const prev = horiz[horiz.length - 1];
+        if (prev && prev.y === r.y && prev.height === r.height && r.x <= prev.x + prev.width) {
+            prev.width = Math.max(prev.x + prev.width, r.x + r.width) - prev.x;
+        } else {
+            horiz.push({x: r.x, y: r.y, width: r.width, height: r.height});
+        }
+    }
+    if (horiz.length <= 1) return horiz;
+    horiz.sort((a, b) => (a.x - b.x) || (a.width - b.width) || (a.y - b.y));
+    const merged = [];
+    for (const r of horiz) {
+        const prev = merged[merged.length - 1];
+        if (prev && prev.x === r.x && prev.width === r.width && r.y <= prev.y + prev.height) {
+            prev.height = Math.max(prev.y + prev.height, r.y + r.height) - prev.y;
+        } else {
+            merged.push(r);
+        }
+    }
+    return merged;
+}
+
+function resolveTargetLayerId(kernel, ptr, selected, mask) {
+    const count = kernel.dm_mat_stack_layer_count(ptr);
+    if (!count) return kernel.dm_mat_stack_add_paint_layer(ptr);
+    return withAllocation(kernel, 24, buf => {
+        let lastValid = -1;
+        for (let index = 0; index < count; index++) {
+            kernel.dm_mat_stack_layer_info(ptr, index, buf, buf + 4, buf + 8, buf + 12, buf + 16, buf + 20, 0, 0);
+            const view = new DataView(kernel.memory.buffer, buf, 8);
+            const id = view.getUint32(0, true);
+            const kind = view.getUint32(4, true);
+            if (mask || kind === 1) {
+                if (id === selected) return id;
+                lastValid = id;
+            }
+        }
+        return lastValid >= 0 ? lastValid : kernel.dm_mat_stack_add_paint_layer(ptr);
+    });
+}
+
+function streamTextures(kernel, stack, skipLayers = false) {
     const {width, height, ptr} = stack;
     const pixels = width * height;
     const stride = pixels * 4;
@@ -114,15 +161,15 @@ function streamTextures(kernel, stack) {
     const memory = kernel.memory.buffer;
     const mask = new Uint32Array(memory, channels, 1)[0];
     const bounds = new Uint32Array(memory, out, count * 4);
-    const rects = [];
-    let length = 0;
+    const rawRects = [];
     for (let i = 0; i < bounds.length; i += 4) {
-        const rect = {x: bounds[i], y: bounds[i + 1], width: bounds[i + 2], height: bounds[i + 3]};
-        rects.push(rect);
-        length += rect.width * rect.height;
+        rawRects.push({x: bounds[i], y: bounds[i + 1], width: bounds[i + 2], height: bounds[i + 3]});
     }
+    const rects = coalesceRects(rawRects);
+    let length = 0;
+    for (const rect of rects) length += rect.width * rect.height;
     const maps = Array.from({length: stack.lobes ? 5 : 4}, (_, slot) => {
-        if (!count || (slot !== 4 && !(mask & (1 << slot)))) return null;
+        if (!rects.length || (slot !== 4 && !(mask & (1 << slot)))) return null;
         const source = new Int32Array(memory, base + slot * stride, pixels);
         const data = new Int32Array(length);
         let cursor = 0;
@@ -139,7 +186,140 @@ function streamTextures(kernel, stack) {
         return data;
     });
     stack.full = false;
-    return {maps, rects, width, height, columns: stack.columns, rows: stack.rows, layers: layerInfo(kernel, ptr)};
+    const result = {maps, rects, width, height, columns: stack.columns, rows: stack.rows};
+    if (!skipLayers) result.layers = layerInfo(kernel, ptr);
+    return result;
+}
+
+function applyScatterInPlace(pts, radius, scatter) {
+    if (scatter <= 1e-4) return;
+    const amp = radius * scatter;
+    for (let i = 0, idx = 0; i < pts.length; i += 3, idx++) {
+        const px = pts[i], py = pts[i + 1], pz = pts[i + 2];
+        const h = ((Math.trunc(px * 997 + py * 577 + pz * 313) | 0) ^ Math.imul(idx, 1103515245)) | 0;
+        const ux = ((((Math.imul(h, 1103515245) + 12345) | 0) >>> 16) & 0x7fff) / 32767 * 2 - 1;
+        const uy = ((((Math.imul(h, 1664525) + 1013904223) | 0) >>> 16) & 0x7fff) / 32767 * 2 - 1;
+        const uz = ((((Math.imul(h ^ 1013904223, 1103515245) + 12345) | 0) >>> 16) & 0x7fff) / 32767 * 2 - 1;
+        pts[i] = px + ux * amp;
+        pts[i + 1] = py + uy * amp;
+        pts[i + 2] = pz + uz * amp;
+    }
+}
+
+function paintDragStep(kernel, scene, mesh, stack, args, maps) {
+    const ptr = stack.ptr;
+    const matMapSize = args[45] | 0;
+    if (maps && maps.length >= 3 && matMapSize > 0) {
+        stack.stamp = {size: matMapSize, maps: maps.slice(0, 3)};
+    }
+    const hit = withAllocation(kernel, 48, out => {
+        kernel.dm_mesh_raycast(out, scene, mesh, args[0], args[1], args[2], args[3], args[4], args[5], args[6]);
+        const view = new DataView(kernel.memory.buffer, out, 48);
+        if (!view.getUint32(20, true)) return null;
+        const vals = new Float32Array(kernel.memory.buffer, out + 24, 6);
+        return {
+            triIndex: view.getInt32(12, true),
+            hx: vals[0], hy: vals[1], hz: vals[2],
+            nx: vals[3], ny: vals[4], nz: vals[5],
+        };
+    });
+    if (!hit) return null;
+    const prevX = args[7], prevY = args[8], prevZ = args[9], minDist = args[10];
+    const ddx = hit.hx - prevX, ddy = hit.hy - prevY, ddz = hit.hz - prevZ;
+    const dist = Math.hypot(ddx, ddy, ddz);
+    if (dist < minDist) return null;
+    const toolCode = args[11] | 0;
+    const layerId = resolveTargetLayerId(kernel, ptr, args[12] | 0, toolCode === 1 ? 1 : 0);
+    const isParticle = args[13] | 0;
+    kernel.dm_mat_stack_set_brush_emissive(ptr, args[14], args[15], args[16]);
+    kernel.dm_mat_stack_set_brush_front_face(ptr, args[17], args[18], args[19], args[20]);
+    kernel.dm_mat_stack_set_brush_hardness(ptr, args[21]);
+    kernel.dm_mat_stack_set_brush_symmetry_frame(ptr, args[22], args[23], args[24], args[25], args[26]);
+    kernel.dm_mat_stack_set_brush_alignment(ptr, args[27]);
+    const chMask = args[28], r = args[29], g = args[30], b = args[31], a = args[32];
+    const mt = args[33], rg = args[34], ht = args[35];
+    let radius = args[36], strength = args[37];
+    const falloff = args[38], symMask = args[39], eraser = args[40];
+    const steps = toolCode <= 4 ? Math.max(1, Math.min(128, Math.trunc(dist / minDist))) : 1;
+    const pts = new Float32Array(steps * 3);
+    for (let s = 1; s <= steps; s++) {
+        const t = s / steps;
+        const o = (s - 1) * 3;
+        pts[o] = prevX + ddx * t;
+        pts[o + 1] = prevY + ddy * t;
+        pts[o + 2] = prevZ + ddz * t;
+    }
+    if (toolCode === 0) {
+        if (isParticle) {
+            const pKind = args[46];
+            for (let i = 0; i < pts.length; i += 3) {
+                const px = pts[i], py = pts[i + 1], pz = pts[i + 2];
+                const seed = Math.trunc(px * 997 + py * 577 + pz * 313) | 0;
+                kernel.dm_mat_stack_paint_particle_brush(
+                    ptr, scene, mesh, layerId, px, py, pz, pKind, 12, 14, 0, -0.35, 0,
+                    r, g, b, 1, mt, rg, ht, radius, strength, seed);
+            }
+        } else {
+            const sizeJitter = args[42], flowJitter = args[43];
+            if (sizeJitter > 1e-4 || flowJitter > 1e-4) {
+                const h = Math.trunc(pts[0] * 997 + pts[1] * 577 + pts[2] * 313) | 0;
+                const u1 = ((((Math.imul(h, 1103515245) + 12345) | 0) >>> 16) & 0x7fff) / 32767;
+                const u2 = ((((Math.imul(h, 1664525) + 1013904223) | 0) >>> 16) & 0x7fff) / 32767;
+                radius *= Math.min(1.5, Math.max(0.15, 1 - sizeJitter * u1));
+                strength = Math.min(1, Math.max(0.01, strength * Math.min(1, Math.max(0.15, 1 - flowJitter * u2))));
+            }
+            applyScatterInPlace(pts, args[36], args[41]);
+            const tiling = args[44];
+            const stamp = matMapSize > 0 ? stack.stamp : null;
+            const effSize = stamp ? stamp.size : 0;
+            withAllocation(kernel, pts.byteLength, xyz => {
+                new Float32Array(kernel.memory.buffer, xyz, pts.length).set(pts);
+                const draw = (...textures) => kernel.dm_mat_stack_paint_3d_material_ribbon(
+                    ptr, scene, mesh, layerId, xyz, steps, chMask, r, g, b, a, mt, rg, ht,
+                    radius, strength, falloff, symMask, args[22], args[23], args[24], args[25], args[26],
+                    eraser, tiling, effSize, effSize, ...textures);
+                return effSize ? withMaterialMaps(kernel, effSize, STAMP_DEFAULTS, stamp.maps, draw) : draw(0, 0, 0);
+            });
+        }
+    } else if (toolCode === 1) {
+        withAllocation(kernel, pts.byteLength, xyz => {
+            new Float32Array(kernel.memory.buffer, xyz, pts.length).set(pts);
+            return kernel.dm_mat_stack_paint_mask_3d_ribbon(
+                ptr, scene, mesh, layerId, xyz, steps, args[41], radius, strength, falloff, symMask);
+        });
+    } else if (toolCode === 2) {
+        for (let i = 0; i < pts.length; i += 3) {
+            const p = Math.max(0, i - 3);
+            kernel.dm_mat_stack_paint_3d_smudge(
+                ptr, scene, mesh, layerId, pts[p], pts[p + 1], pts[p + 2], pts[i], pts[i + 1], pts[i + 2],
+                radius, strength, falloff);
+        }
+    } else if (toolCode === 3) {
+        const sx = args[41] ? args[42] : pts[0], sy = args[41] ? args[43] : pts[1], sz = args[41] ? args[44] : pts[2];
+        const ox = sx - pts[0], oy = sy - pts[1], oz = sz - pts[2];
+        for (let i = 0; i < pts.length; i += 3) {
+            const dx = pts[i], dy = pts[i + 1], dz = pts[i + 2];
+            kernel.dm_mat_stack_paint_3d_clone(
+                ptr, scene, mesh, layerId, dx + ox, dy + oy, dz + oz, dx, dy, dz, radius, strength, falloff, symMask);
+        }
+    } else if (toolCode === 4) {
+        for (let i = 0; i < pts.length; i += 3) {
+            kernel.dm_mat_stack_paint_3d_stencil(
+                ptr, scene, mesh, layerId, pts[i], pts[i + 1], pts[i + 2],
+                args[41], args[42], args[43], args[44], args[45], args[46], args[47], args[48], args[49],
+                0, 0, 0, chMask, r, g, b, mt, rg, ht, radius, strength, falloff, symMask);
+        }
+    } else if (toolCode === 5) {
+        kernel.dm_mat_stack_polygon_fill_3d(
+            ptr, scene, mesh, layerId, hit.triIndex, args[41], 0, chMask, r, g, b, a, mt, rg, ht, 1);
+    }
+    const tex = streamTextures(kernel, stack, true);
+    return {
+        ...tex,
+        hitX: hit.hx, hitY: hit.hy, hitZ: hit.hz,
+        normX: hit.nx, normY: hit.ny, normZ: hit.nz,
+        layerId,
+    };
 }
 
 function withMaterialMaps(kernel, size, defaults, maps, action) {
@@ -242,13 +422,15 @@ export function paintCommand(kernel, scene, {mesh, command, args, maps}) {
         case "grid": return {columns: stack.columns, rows: stack.rows};
         case "exportChannel": case "exportExr": case "exportPacked": case "exportTile": case "exportMtlx":
             return exportMap(kernel, ptr, command, args, maps);
-        case "target": {
-            const [selected, mask] = args;
-            const layers = layerInfo(kernel, ptr);
-            const valid = layer => mask || layer.kind === 1;
-            return layers.find(layer => layer.id === selected && valid(layer))?.id
-                ?? layers.findLast(valid)?.id ?? kernel.dm_mat_stack_add_paint_layer(ptr);
+        case "target":
+            return resolveTargetLayerId(kernel, ptr, args[0] | 0, args[1] | 0);
+        case "beginTarget": {
+            const layerId = resolveTargetLayerId(kernel, ptr, args[0] | 0, args[1] | 0);
+            kernel.dm_mat_stack_begin_paint_stroke(ptr, layerId);
+            return layerId;
         }
+        case "paintDragStep":
+            return paintDragStep(kernel, scene, mesh, stack, args, maps);
         case "begin": return kernel.dm_mat_stack_begin_paint_stroke(ptr, ...args);
         case "end": return kernel.dm_mat_stack_end_paint_stroke(ptr);
         case "count": return kernel.dm_mat_stack_stroke_count(ptr);
@@ -378,17 +560,15 @@ export function paintCommand(kernel, scene, {mesh, command, args, maps}) {
         case "faceGroupMask":
             kernel.dm_mat_stack_bake_mesh_maps(ptr, scene, mesh, 16, 4);
             return kernel.dm_mat_stack_add_mask_face_group(ptr, ...args);
-        case "dabs2d": {
+        case "dabs2d":
+        case "dabs2dAndStream": {
             const [selected, mask, red, green, blue, ...properties] = args;
-            const layers = layerInfo(kernel, ptr);
-            const target = layers.find(layer => layer.id === selected && (mask || layer.kind === 1))
-                ?? layers.findLast(layer => layer.kind === 1);
-            const layer = target?.id ?? kernel.dm_mat_stack_add_paint_layer(ptr);
+            const layer = resolveTargetLayerId(kernel, ptr, selected | 0, mask | 0);
             kernel.dm_mat_stack_set_brush_emissive(ptr, red, green, blue);
             const [points] = maps;
             for (let i = 0; i < points.length; i += 2)
                 kernel.dm_mat_stack_paint_2d_udim(ptr, layer, points[i], points[i + 1], ...properties);
-            return layer;
+            return command === "dabs2dAndStream" ? streamTextures(kernel, stack, true) : layer;
         }
         case "curvature": return kernel.dm_mat_stack_add_mask_curvature(ptr, ...args, 0, .25, 4, 1, 0, 1);
         case "occlusion": return kernel.dm_mat_stack_add_mask_ao(ptr, ...args, 1, .2, 4, 2, 0, 1);
