@@ -58,7 +58,11 @@ class StandaloneAppSmokeTest {
 
     @Test
     fun sceneWindowActivatesDirectZeroReadbackGlAndSkips3dOnHover() {
-        OffScreen.install()
+        if (System.getProperty("os.name").orEmpty().lowercase().contains("linux")) {
+            OffScreen.start()
+        } else {
+            OffScreen.install()
+        }
         DittoScene.open().use { scene ->
             val id = scene.primitives.createCube(2.0f)
             scene.edit.subdivideCatmullClark(id, levels = 4)
@@ -105,9 +109,13 @@ class StandaloneAppSmokeTest {
         }
         assertTrue(bridge.isDirectGlAvailable(), "DirectGlTextureHost must activate on live SceneWindow OpenGL context")
         assertTrue(bridge.hasFrame, "DirectGlViewport must report a rendered frame")
+        val centerRgb = firstPic.getRGB(firstPic.width / 2, firstPic.height / 2)
+        val cornerRgb = firstPic.getRGB(CORNER_PX, CORNER_PX)
         assertTrue(
-            firstPic.getRGB(firstPic.width / 2, firstPic.height / 2) != firstPic.getRGB(CORNER_PX, CORNER_PX),
-            "Direct GL viewport must render shaded 3D geometry in center (not flat backdrop)",
+            centerRgb != cornerRgb,
+            "Direct GL viewport must render shaded 3D geometry in center (not flat backdrop): " +
+                "center=0x${centerRgb.toUInt().toString(HEX_RADIX)}, corner=0x${cornerRgb.toUInt().toString(HEX_RADIX)}, " +
+                "size=${firstPic.width}x${firstPic.height}, hud=${bridge.hudText}, renders=${bridge.directRenderCount}",
         )
 
         val rendersBeforeHover = bridge.directRenderCount
@@ -146,6 +154,7 @@ class StandaloneAppSmokeTest {
         const val ORBIT_STEPS = 12
         const val ORBIT_STEP_RAD = 0.05f
         const val CAPTURE_TIMEOUT_SEC = 10L
+        const val HEX_RADIX = 16
         const val NANOS_PER_MS = 1_000_000.0
     }
 }

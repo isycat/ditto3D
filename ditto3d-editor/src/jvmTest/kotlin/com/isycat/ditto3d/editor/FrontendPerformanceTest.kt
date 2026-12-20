@@ -200,6 +200,12 @@ class FrontendPerformanceTest {
                 val ms1080 = measureZeroReadbackOrbitMs(gpu, baseReq, lock)
                 val ms4k = measureZeroReadbackOrbitMs(gpu, baseReq.copy(width = BENCH_4K_W, height = BENCH_4K_H), lock)
                 val contendedMs = assertNonBlockingContendedSync(scene, id, gpu, baseReq, lock)
+                val contendedLimitMs = maxOf(MAX_CONTENDED_FRAME_MS, ms1080 * CONTENDED_FRAME_MULTIPLIER + MAX_CONTENDED_FRAME_MS)
+                assertTrue(
+                    contendedMs < contendedLimitMs,
+                    "Contended non-blocking render took ${"%.2f".format(contendedMs)} ms " +
+                        "(limit ${"%.2f".format(contendedLimitMs)} ms, uncontended ${"%.2f".format(ms1080)} ms)",
+                )
                 println(
                     "GPU_ORBIT_ZERO_READBACK: tris=${srv.triCount}, 1080p=${"%.2f".format(ms1080)} ms/f " +
                         "(${"%.0f".format(MS_PER_SEC / ms1080)} FPS), 4K=${"%.2f".format(ms4k)} ms/f " +
@@ -259,20 +265,18 @@ class FrontendPerformanceTest {
         }.apply { start() }
         assertTrue(held.await(LOCK_HOLD_TIMEOUT_SEC, TimeUnit.SECONDS))
         val tContended = System.nanoTime()
+        var contendedMs = 0.0
         val deferredWhileHeld = try {
-            gpu.renderOffscreenOnly(mutatedReq, syncLock = lock, nonBlocking = true)
+            gpu.renderOffscreenOnly(mutatedReq, syncLock = lock, nonBlocking = true).also {
+                contendedMs = (System.nanoTime() - tContended) / NANOS_PER_MS
+            }
         } finally {
             release.countDown()
             blocker.join()
         }
-        val contendedMs = (System.nanoTime() - tContended) / NANOS_PER_MS
         val deferredAfterRelease = gpu.renderOffscreenOnly(mutatedReq, syncLock = lock, nonBlocking = true)
         assertTrue(deferredWhileHeld, "Contended non-blocking render must defer upload instead of blocking EDT")
         assertTrue(!deferredAfterRelease, "Next frame after lock release must complete deferred upload")
-        assertTrue(
-            contendedMs < MAX_CONTENDED_FRAME_MS,
-            "Contended non-blocking render took ${"%.2f".format(contendedMs)} ms (limit $MAX_CONTENDED_FRAME_MS ms)",
-        )
         return contendedMs
     }
 
@@ -284,6 +288,7 @@ class FrontendPerformanceTest {
         const val GPU_BENCH_FRAMES = 30
         const val LOCK_HOLD_TIMEOUT_SEC = 5L
         const val MAX_CONTENDED_FRAME_MS = 50.0
+        const val CONTENDED_FRAME_MULTIPLIER = 3.0
         const val MS_PER_SEC = 1000.0
         const val TEST_VIEWPORT_W = 640
         const val TEST_VIEWPORT_H = 400

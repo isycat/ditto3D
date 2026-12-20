@@ -8,9 +8,12 @@ import org.jetbrains.skia.Image
 import org.jetbrains.skia.Surface
 import org.jetbrains.skia.SurfaceOrigin
 import org.lwjgl.opengl.GL
+import org.lwjgl.opengl.GL11.GL_CCW
 import org.lwjgl.opengl.GL11.GL_COLOR_BUFFER_BIT
 import org.lwjgl.opengl.GL11.GL_CULL_FACE
 import org.lwjgl.opengl.GL11.GL_DEPTH_BUFFER_BIT
+import org.lwjgl.opengl.GL11.GL_DEPTH_TEST
+import org.lwjgl.opengl.GL11.GL_LESS
 import org.lwjgl.opengl.GL11.GL_LINEAR
 import org.lwjgl.opengl.GL11.GL_NEAREST
 import org.lwjgl.opengl.GL11.GL_RENDERER
@@ -29,10 +32,15 @@ import org.lwjgl.opengl.GL11.GL_UNSIGNED_BYTE
 import org.lwjgl.opengl.GL11.GL_VIEWPORT
 import org.lwjgl.opengl.GL11.glBindTexture
 import org.lwjgl.opengl.GL11.glClear
+import org.lwjgl.opengl.GL11.glClearDepth
 import org.lwjgl.opengl.GL11.glColorMask
+import org.lwjgl.opengl.GL11.glDepthFunc
 import org.lwjgl.opengl.GL11.glDepthMask
+import org.lwjgl.opengl.GL11.glDepthRange
 import org.lwjgl.opengl.GL11.glDisable
 import org.lwjgl.opengl.GL11.glEnable
+import org.lwjgl.opengl.GL11.glFlush
+import org.lwjgl.opengl.GL11.glFrontFace
 import org.lwjgl.opengl.GL11.glGenTextures
 import org.lwjgl.opengl.GL11.glGetInteger
 import org.lwjgl.opengl.GL11.glGetIntegerv
@@ -43,12 +51,18 @@ import org.lwjgl.opengl.GL11.glTexParameteri
 import org.lwjgl.opengl.GL11.glViewport
 import org.lwjgl.opengl.GL12.GL_CLAMP_TO_EDGE
 import org.lwjgl.opengl.GL13.GL_MULTISAMPLE
+import org.lwjgl.opengl.GL13.GL_TEXTURE0
+import org.lwjgl.opengl.GL13.glActiveTexture
+import org.lwjgl.opengl.GL15.GL_ARRAY_BUFFER
+import org.lwjgl.opengl.GL15.GL_ELEMENT_ARRAY_BUFFER
 import org.lwjgl.opengl.GL15.GL_QUERY_RESULT
 import org.lwjgl.opengl.GL15.GL_QUERY_RESULT_AVAILABLE
 import org.lwjgl.opengl.GL15.glBeginQuery
+import org.lwjgl.opengl.GL15.glBindBuffer
 import org.lwjgl.opengl.GL15.glEndQuery
 import org.lwjgl.opengl.GL15.glGenQueries
 import org.lwjgl.opengl.GL15.glGetQueryObjecti
+import org.lwjgl.opengl.GL20.glUseProgram
 import org.lwjgl.opengl.GL30.GL_COLOR_ATTACHMENT0
 import org.lwjgl.opengl.GL30.GL_DEPTH24_STENCIL8
 import org.lwjgl.opengl.GL30.GL_DEPTH_STENCIL_ATTACHMENT
@@ -56,11 +70,13 @@ import org.lwjgl.opengl.GL30.GL_DRAW_FRAMEBUFFER
 import org.lwjgl.opengl.GL30.GL_FRAMEBUFFER
 import org.lwjgl.opengl.GL30.GL_FRAMEBUFFER_BINDING
 import org.lwjgl.opengl.GL30.GL_FRAMEBUFFER_COMPLETE
+import org.lwjgl.opengl.GL30.GL_FRAMEBUFFER_SRGB
 import org.lwjgl.opengl.GL30.GL_MAX_SAMPLES
 import org.lwjgl.opengl.GL30.GL_READ_FRAMEBUFFER
 import org.lwjgl.opengl.GL30.GL_RENDERBUFFER
 import org.lwjgl.opengl.GL30.glBindFramebuffer
 import org.lwjgl.opengl.GL30.glBindRenderbuffer
+import org.lwjgl.opengl.GL30.glBindVertexArray
 import org.lwjgl.opengl.GL30.glBlitFramebuffer
 import org.lwjgl.opengl.GL30.glCheckFramebufferStatus
 import org.lwjgl.opengl.GL30.glDeleteFramebuffers
@@ -72,6 +88,7 @@ import org.lwjgl.opengl.GL30.glGenRenderbuffers
 import org.lwjgl.opengl.GL30.glRenderbufferStorage
 import org.lwjgl.opengl.GL30.glRenderbufferStorageMultisample
 import org.lwjgl.opengl.GL33.GL_TIME_ELAPSED
+import org.lwjgl.opengl.GL33.glBindSampler
 import org.lwjgl.opengl.GL33.glGetQueryObjectui64
 import java.lang.reflect.Method
 import java.util.concurrent.ConcurrentLinkedQueue
@@ -183,8 +200,17 @@ internal class DirectGlTextureHost {
             }
             endGpuTimer(qSlot)
         } finally {
+            glDisable(GL_MULTISAMPLE)
+            glDisable(GL_DEPTH_TEST)
+            glBindVertexArray(0)
+            glUseProgram(0)
+            glBindBuffer(GL_ARRAY_BUFFER, 0)
+            glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, 0)
+            glActiveTexture(GL_TEXTURE0)
+            glBindTexture(GL_TEXTURE_2D, 0)
             glBindFramebuffer(GL_FRAMEBUFFER, prevFbo)
             glViewport(savedViewport[VP_X], savedViewport[VP_Y], savedViewport[VP_W], savedViewport[VP_H])
+            glFlush()
             skia.resetGLAll()
         }
     }
@@ -220,8 +246,17 @@ internal class DirectGlTextureHost {
         glDisable(GL_SCISSOR_TEST)
         glDisable(GL_STENCIL_TEST)
         glDisable(GL_CULL_FACE)
+        glDisable(GL_FRAMEBUFFER_SRGB)
         glColorMask(true, true, true, true)
         glDepthMask(true)
+        glClearDepth(1.0)
+        glDepthFunc(GL_LESS)
+        glDepthRange(0.0, 1.0)
+        glFrontFace(GL_CCW)
+        for (unit in 0 until SAMPLER_UNITS_TO_CLEAR) {
+            glBindSampler(unit, 0)
+        }
+        glActiveTexture(GL_TEXTURE0)
         glPixelStorei(GL_UNPACK_ALIGNMENT, DEFAULT_PACK_ALIGNMENT)
         glPixelStorei(GL_UNPACK_ROW_LENGTH, 0)
     }
@@ -306,6 +341,7 @@ internal class DirectGlTextureHost {
         const val VP_H = 3
         const val DEFAULT_PACK_ALIGNMENT = 4
         const val TARGET_MSAA_SAMPLES = 4
+        const val SAMPLER_UNITS_TO_CLEAR = 8
 
         private val retiredTargets = ConcurrentLinkedQueue<DirectTargets>()
         private val retiredRenderers = ConcurrentLinkedQueue<GpuViewportRenderer>()

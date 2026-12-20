@@ -31,9 +31,16 @@ jobs:
 
       - uses: gradle/actions/setup-gradle@v4
 
+      - name: Install headless graphics libraries
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends xvfb libgl1 libglx-mesa0 libegl1 libegl-mesa0 mesa-vulkan-drivers libfontconfig1
+
       - name: Compile and run headless tests
         env:
           ISYCAT_REPO_MASTER_TOKEN: ${{ secrets.ISYCAT_REPO_MASTER_TOKEN }}
+          XDG_RUNTIME_DIR: /tmp/xdg-runtime
         run: |
+          mkdir -p "$XDG_RUNTIME_DIR"
           chmod +x gradlew
-          ./gradlew test jvmTest --parallel
+          xvfb-run -a -s "-screen 0 1920x1080x24" ./gradlew test jvmTest --parallel
