@@ -36,6 +36,25 @@ fun main(args: Array<String>) {
     if ("--off-screen" !in args && "--smoke" !in args) {
         ensureNativeFileAssociations()
     }
+    installNativeFilePickers()
+    val abiVersion = dm_abi_version().toInt()
+    val program = nativeDitto3dProgram(abiVersion)
+    BugFiling.source = BugSource(
+        app = Ditto3dNativeBrand.ID,
+        version = "native-abi-$abiVersion",
+        name = Ditto3dNativeBrand.NAME,
+    )
+    runEditor(
+        program = program,
+        args = args,
+        modules = listOf(Ditto3dExtension(), DittoMatExtension()),
+        icon = BesideWindowIcon.loadOrFallback(),
+        titleBarIcon = BesideWindowIcon.loadTitleBarOrFallback(),
+        settings = nativeDitto3dSettings(program, Preferences.shared()),
+    )
+}
+
+private fun installNativeFilePickers() {
     Ditto3dHostHooks.onPickImportFile = {
         SystemDialogs.openFile(
             title = Ditto3dStrings.actionImportMeshFile(),
@@ -60,6 +79,14 @@ fun main(args: Array<String>) {
             description = "Materials (.dittomat, .mtlx)",
         )
     }
+    Ditto3dHostHooks.onPickExportFile = { title, suggested, patterns, description ->
+        SystemDialogs.saveFile(
+            title = title,
+            suggested = FilePath.of(suggested),
+            patterns = patterns,
+            description = description,
+        )
+    }
     Ditto3dHostHooks.onPickExport3mfFile = { suggested ->
         SystemDialogs.saveFile(
             title = Ditto3dStrings.export3mfTitle(),
@@ -68,21 +95,6 @@ fun main(args: Array<String>) {
             description = Ditto3dStrings.export3mfFilter(),
         )
     }
-    val abiVersion = dm_abi_version().toInt()
-    val program = nativeDitto3dProgram(abiVersion)
-    BugFiling.source = BugSource(
-        app = Ditto3dNativeBrand.ID,
-        version = "native-abi-$abiVersion",
-        name = Ditto3dNativeBrand.NAME,
-    )
-    runEditor(
-        program = program,
-        args = args,
-        modules = listOf(Ditto3dExtension(), DittoMatExtension()),
-        icon = BesideWindowIcon.loadOrFallback(),
-        titleBarIcon = BesideWindowIcon.loadTitleBarOrFallback(),
-        settings = nativeDitto3dSettings(program, Preferences.shared()),
-    )
 }
 
 private fun installNativeCrashLogHook() {

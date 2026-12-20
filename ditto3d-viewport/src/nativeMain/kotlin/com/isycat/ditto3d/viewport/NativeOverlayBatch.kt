@@ -21,6 +21,10 @@ import kotlinx.cinterop.get
 import kotlinx.cinterop.memScoped
 import kotlinx.cinterop.ptr
 import kotlinx.cinterop.value
+import kotlin.math.PI
+import kotlin.math.abs
+import kotlin.math.cos
+import kotlin.math.sin
 
 internal class NativeOverlayCache {
     var key: Long = Long.MIN_VALUE
@@ -80,6 +84,53 @@ internal object NativeOverlayBatch {
     private const val FLAG_WIRE = 1L
     private const val FLAG_SOLID = 2L
     private const val FLAG_SUBEDIT = 4L
+    private const val BONE_LEN_EPS = 1e-5f
+    private const val BONE_ORTHO_THRESH = 0.9f
+    private const val BONE_SHOULDER_T = 0.22f
+    private const val BONE_SEL_WIDTH_RATIO = 0.135f
+    private const val BONE_IDLE_WIDTH_RATIO = 0.095f
+    private const val BONE_CHEVRON_T1 = 0.56f
+    private const val BONE_CHEVRON_T2 = 0.78f
+    private const val BONE_CHEVRON_BACK = 0.10f
+    private const val BONE_CHEVRON_WING = 0.55f
+    private const val BONE_HEAD_SPHERE_RATIO = 0.72f
+    private const val BONE_TAIL_SPHERE_RATIO = 0.44f
+    private const val BONE_RING_SEGS = 10
+    private const val BONE_OCT_SIDES = 4
+    private const val BONE_HEAD_DOT_SEL_PX = 11.5f
+    private const val BONE_TAIL_DOT_SEL_PX = 8.5f
+    private const val BONE_HEAD_DOT_IDLE_PX = 6.0f
+    private const val BONE_TAIL_DOT_IDLE_PX = 4.5f
+    private const val BONE_FLOATS_PER_SEG_EST = 512
+    private const val BONE_SEL_EDGE_G = 0.80f
+    private const val BONE_SEL_EDGE_B = 0.16f
+    private const val BONE_SEL_SPINE_G = 0.96f
+    private const val BONE_SEL_SPINE_B = 0.74f
+    private const val BONE_SEL_HEAD_G = 0.95f
+    private const val BONE_SEL_HEAD_B = 0.66f
+    private const val BONE_SEL_TAIL_G = 0.60f
+    private const val BONE_SEL_TAIL_B = 0.14f
+    private const val BONE_IDLE_EDGE_R = 0.46f
+    private const val BONE_IDLE_EDGE_G = 0.78f
+    private const val BONE_IDLE_EDGE_B = 0.98f
+    private const val BONE_IDLE_EDGE_A = 0.74f
+    private const val BONE_IDLE_SPINE_R = 0.76f
+    private const val BONE_IDLE_SPINE_G = 0.90f
+    private const val BONE_IDLE_SPINE_A = 0.84f
+    private const val BONE_IDLE_TAIL_R = 0.52f
+    private const val BONE_IDLE_TAIL_A = 0.78f
+    private val boneTwoPi = (2.0 * PI).toFloat()
+
+    private val boneSelEdgeCol = Rgba(1f, BONE_SEL_EDGE_G, BONE_SEL_EDGE_B, 1f)
+    private val boneSelSpineCol = Rgba(1f, BONE_SEL_SPINE_G, BONE_SEL_SPINE_B, 1f)
+    private val boneSelHeadCol = Rgba(1f, BONE_SEL_HEAD_G, BONE_SEL_HEAD_B, 1f)
+    private val boneSelTailCol = Rgba(1f, BONE_SEL_TAIL_G, BONE_SEL_TAIL_B, 1f)
+    private val boneIdleEdgeCol = Rgba(BONE_IDLE_EDGE_R, BONE_IDLE_EDGE_G, BONE_IDLE_EDGE_B, BONE_IDLE_EDGE_A)
+    private val boneIdleSpineCol = Rgba(BONE_IDLE_SPINE_R, BONE_IDLE_SPINE_G, 1f, BONE_IDLE_SPINE_A)
+    private val boneIdleTailCol = Rgba(BONE_IDLE_TAIL_R, BONE_IDLE_EDGE_G, BONE_IDLE_EDGE_B, BONE_IDLE_TAIL_A)
+    private val boneRingAngles = FloatArray(BONE_RING_SEGS) { i -> (i.toFloat() / BONE_RING_SEGS) * boneTwoPi }
+    private val boneRingCos = FloatArray(BONE_RING_SEGS) { i -> cos(boneRingAngles[i]) }
+    private val boneRingSin = FloatArray(BONE_RING_SEGS) { i -> sin(boneRingAngles[i]) }
 
     private val emptyFloats = FloatArray(0)
     private val quadCorners = floatArrayOf(-1f, -1f, 1f, -1f, 1f, 1f, -1f, -1f, 1f, 1f, -1f, 1f)
@@ -108,25 +159,39 @@ internal object NativeOverlayBatch {
         }
         val symPlanes = scOv.symmetryOverlay?.let(GpuSymmetryPlaneBatch::buildTriangles) ?: emptyFloats
         val overlayLines = buildDynamicOverlayLines(req)
-        val gen = when {
-            !needStatic -> 0L
-            staticKey == 0L -> 1L
-            else -> staticKey
-        }
-        val gens = GpuOverlayGenerations(
-            depthLines = if (batches.depthLines.isNotEmpty()) gen else 0L,
-            depthPoints = if (batches.depthPts.isNotEmpty()) gen else 0L,
-            overlayPoints = if (batches.selPts.isNotEmpty()) gen else 0L,
-            depthTris = if (batches.depthTris.isNotEmpty()) gen else 0L,
-        )
+        val bonePoints = buildBoneJointPoints(scOv.boneSegments)
+        val overlayPoints = concat(batches.selPts, bonePoints)
+        val boneKey = if (bonePoints.isNotEmpty()) computeBoneOverlayKey(scOv.boneSegments) else 0L
+        val gens = computeOverlayGenerations(needStatic, staticKey, batches, boneKey, overlayPoints.isNotEmpty())
         return GpuOverlayVerts(
             depthLineVerts = batches.depthLines,
             overlayLineVerts = overlayLines,
             depthPointVerts = batches.depthPts,
-            overlayPointVerts = batches.selPts,
+            overlayPointVerts = overlayPoints,
             symPlaneVerts = symPlanes,
             depthTriVerts = batches.depthTris,
             generations = gens,
+        )
+    }
+
+    private fun computeOverlayGenerations(
+        needStatic: Boolean,
+        staticKey: Long,
+        batches: StaticBatches,
+        boneKey: Long,
+        hasOverlayPoints: Boolean,
+    ): GpuOverlayGenerations {
+        val gen = if (!needStatic) 0L else staticKey.takeIf { it != 0L } ?: 1L
+        val overlayPtsGen = when {
+            !hasOverlayPoints -> 0L
+            boneKey != 0L -> (gen * CACHE_PRIME + boneKey).takeIf { it != 0L } ?: 1L
+            else -> gen
+        }
+        return GpuOverlayGenerations(
+            depthLines = if (batches.depthLines.isNotEmpty()) gen else 0L,
+            depthPoints = if (batches.depthPts.isNotEmpty()) gen else 0L,
+            overlayPoints = overlayPtsGen,
+            depthTris = if (batches.depthTris.isNotEmpty()) gen else 0L,
         )
     }
 
@@ -156,13 +221,118 @@ internal object NativeOverlayBatch {
     private fun buildDynamicOverlayLines(req: NativeViewportRenderRequest): FloatArray {
         val scOv = req.sceneOverlays
         val fgCursor = scOv.sculptCursor?.let(::brushCursorVertices) ?: emptyFloats
-        val hasExtras = scOv.constructionOverlays.isNotEmpty() || scOv.boneSegments.isNotEmpty() || req.measureOverlay != null
+        val hasExtras = scOv.constructionOverlays.isNotEmpty() || req.measureOverlay != null
         val fgExtras = if (hasExtras) {
-            GpuSceneExtrasOverlayBatch.build(scOv.constructionOverlays, scOv.boneSegments, req.measureOverlay)
+            GpuSceneExtrasOverlayBatch.build(scOv.constructionOverlays, emptyList(), req.measureOverlay)
         } else {
             emptyFloats
         }
-        return concat(fgCursor, fgExtras)
+        val fgBones = buildBoneOverlayLines(scOv.boneSegments)
+        return concat(concat(fgCursor, fgExtras), fgBones)
+    }
+
+    private fun computeBoneOverlayKey(bones: List<BoneOverlaySegment>): Long {
+        var h = CACHE_SEED
+        for (bone in bones) {
+            h = h * CACHE_PRIME + bone.head.x.toBits().toLong()
+            h = h * CACHE_PRIME + bone.head.y.toBits().toLong()
+            h = h * CACHE_PRIME + bone.head.z.toBits().toLong()
+            h = h * CACHE_PRIME + bone.tail.x.toBits().toLong()
+            h = h * CACHE_PRIME + bone.tail.y.toBits().toLong()
+            h = h * CACHE_PRIME + bone.tail.z.toBits().toLong()
+            h = h * CACHE_PRIME + if (bone.selected) 1L else 0L
+        }
+        return if (h == 0L) 1L else h
+    }
+
+    private fun buildBoneOverlayLines(bones: List<BoneOverlaySegment>): FloatArray {
+        if (bones.isEmpty()) return emptyFloats
+        val out = FloatBatch(bones.size * BONE_FLOATS_PER_SEG_EST)
+        // Draw unselected bones first, then selected bones on top for crisp visual priority.
+        for (bone in bones) if (!bone.selected) appendBoneLines(out, bone)
+        for (bone in bones) if (bone.selected) appendBoneLines(out, bone)
+        return out.toArray()
+    }
+
+    private class BoneFrame(val head: Vec3, val dir: Vec3, val u: Vec3, val v: Vec3, val len: Float, val width: Float)
+
+    private fun appendBoneLines(out: FloatBatch, bone: BoneOverlaySegment) {
+        val delta = bone.tail - bone.head
+        val len = delta.length()
+        if (len <= BONE_LEN_EPS) return
+        val dir = delta * (1f / len)
+        val (u, v) = boneBasis(dir)
+        val w = len * if (bone.selected) BONE_SEL_WIDTH_RATIO else BONE_IDLE_WIDTH_RATIO
+        val frame = BoneFrame(bone.head, dir, u, v, len, w)
+        val shoulder = bone.head + dir * (len * BONE_SHOULDER_T)
+        val edgeCol = if (bone.selected) boneSelEdgeCol else boneIdleEdgeCol
+        val spineCol = if (bone.selected) boneSelSpineCol else boneIdleSpineCol
+        val corners = arrayOf(shoulder + u * w, shoulder + v * w, shoulder - u * w, shoulder - v * w)
+        for (i in 0 until BONE_OCT_SIDES) {
+            val cur = corners[i]
+            val nxt = corners[(i + 1) % BONE_OCT_SIDES]
+            pushLine(out, bone.head, cur, edgeCol)
+            pushLine(out, cur, bone.tail, edgeCol)
+            pushLine(out, cur, nxt, edgeCol)
+        }
+        pushLine(out, bone.head, bone.tail, spineCol)
+        appendDirectionChevron(out, frame, BONE_CHEVRON_T1, spineCol)
+        if (bone.selected) {
+            appendDirectionChevron(out, frame, BONE_CHEVRON_T2, boneSelHeadCol)
+            appendJointSphere(out, bone.head, w * BONE_HEAD_SPHERE_RATIO, frame, boneSelHeadCol)
+            appendJointSphere(out, bone.tail, w * BONE_TAIL_SPHERE_RATIO, frame, boneSelTailCol)
+        } else {
+            appendJointRing(out, bone.head, w * BONE_TAIL_SPHERE_RATIO, u to v, boneIdleSpineCol)
+        }
+    }
+
+    private fun appendDirectionChevron(out: FloatBatch, f: BoneFrame, tPos: Float, col: Rgba) {
+        val tip = f.head + f.dir * (f.len * tPos)
+        val back = tip - f.dir * (f.len * BONE_CHEVRON_BACK)
+        val wing = f.width * BONE_CHEVRON_WING
+        pushLine(out, tip, back + f.u * wing, col)
+        pushLine(out, tip, back - f.u * wing, col)
+        pushLine(out, tip, back + f.v * wing, col)
+        pushLine(out, tip, back - f.v * wing, col)
+    }
+
+    private fun appendJointSphere(out: FloatBatch, center: Vec3, radius: Float, f: BoneFrame, col: Rgba) {
+        appendJointRing(out, center, radius, f.u to f.v, col)
+        appendJointRing(out, center, radius, f.u to f.dir, col)
+        appendJointRing(out, center, radius, f.v to f.dir, col)
+    }
+
+    private fun appendJointRing(out: FloatBatch, center: Vec3, radius: Float, axes: Pair<Vec3, Vec3>, col: Rgba) {
+        val (axA, axB) = axes
+        for (i in 0 until BONE_RING_SEGS) {
+            val j = (i + 1) % BONE_RING_SEGS
+            val p0 = center + axA * (boneRingCos[i] * radius) + axB * (boneRingSin[i] * radius)
+            val p1 = center + axA * (boneRingCos[j] * radius) + axB * (boneRingSin[j] * radius)
+            pushLine(out, p0, p1, col)
+        }
+    }
+
+    private fun buildBoneJointPoints(bones: List<BoneOverlaySegment>): FloatArray {
+        if (bones.isEmpty()) return emptyFloats
+        val out = FloatBatch(bones.size * 2 * QUAD_VERTS_PER_POINT * POINT_VERTEX_FLOATS)
+        for (bone in bones) {
+            if (bone.selected) continue
+            pushPointQuad(out, bone.head, boneIdleSpineCol, BONE_HEAD_DOT_IDLE_PX)
+            pushPointQuad(out, bone.tail, boneIdleTailCol, BONE_TAIL_DOT_IDLE_PX)
+        }
+        for (bone in bones) {
+            if (!bone.selected) continue
+            pushPointQuad(out, bone.head, boneSelHeadCol, BONE_HEAD_DOT_SEL_PX)
+            pushPointQuad(out, bone.tail, boneSelTailCol, BONE_TAIL_DOT_SEL_PX)
+        }
+        return out.toArray()
+    }
+
+    private fun boneBasis(n: Vec3): Pair<Vec3, Vec3> {
+        val ref = if (abs(n.y) < BONE_ORTHO_THRESH) Vec3.UNIT_Y else Vec3.UNIT_X
+        val u = ref.cross(n).normalized()
+        val v = n.cross(u).normalized()
+        return u to v
     }
 
     private class StaticBatches(val depthLines: FloatArray, val depthTris: FloatArray, val depthPts: FloatArray, val selPts: FloatArray)

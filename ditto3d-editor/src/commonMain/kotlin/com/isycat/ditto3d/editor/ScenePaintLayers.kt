@@ -42,6 +42,8 @@ internal interface PaintStrokes {
         request: PaintDragStepRequest,
         buildPoints: (Vec3, Vec3, Float) -> List<Vec3>,
     ): PaintDragStepOutcome?
+
+    suspend fun paint2dDabsFast(meshId: Long, edit: LayerEdit.Dabs2d): PbrTextureSet
 }
 
 internal interface PaintStackReader {
@@ -54,6 +56,8 @@ internal abstract class ScenePaintLayers(internal val doc: Ditto3dDocument) :
     PaintStackReader {
     internal val fillConfigs = mutableStateMapOf<Pair<Long, Int>, FillLayerConfig>()
     internal val customChannels = mutableStateListOf<String>()
+    internal val customBrushEnabled = mutableStateMapOf<String, Boolean>()
+    internal val customBrushValues = mutableStateMapOf<String, Float>()
 
     internal abstract suspend fun resizeStack(meshId: Long, resolution: Int): Pair<Int, PbrTextureSet>
     internal abstract suspend fun displace(meshId: Long, strength: Float, midlevel: Float): Int
@@ -68,6 +72,7 @@ internal abstract class ScenePaintLayers(internal val doc: Ditto3dDocument) :
         maxColors: Int = DEFAULT_3MF_MAX_COLORS,
         scaleToMm: Float = DEFAULT_3MF_SCALE_MM,
         maxSubdiv: Int = DEFAULT_3MF_MAX_SUBDIV,
+        paintMode: Int = DEFAULT_3MF_PAINT_MODE,
     ): ByteArray
     internal abstract fun attachTexture(meshId: Long, textures: PbrTextureSet)
     override fun attachTextureAfterDrag(meshId: Long, textures: PbrTextureSet, rendered: Boolean) = attachTexture(meshId, textures)
@@ -76,10 +81,14 @@ internal abstract class ScenePaintLayers(internal val doc: Ditto3dDocument) :
         buildPoints: (Vec3, Vec3, Float) -> List<Vec3>,
     ): PaintDragStepOutcome? = defaultStepPaintDragAndRender(request, buildPoints)
     internal abstract suspend fun executeEdit(meshId: Long, edit: LayerEdit, saveUndo: Boolean): LayerEditResult
+    override suspend fun paint2dDabsFast(meshId: Long, edit: LayerEdit.Dabs2d): PbrTextureSet =
+        executeEdit(meshId, edit, saveUndo = false).textures
     internal open suspend fun refreshCustomSoloTexture(meshId: Long, channelName: String?) = Unit
 
     /** A fresh grayscale texture of one custom channel's composite, for the 2D view; null where the platform cannot pack it. */
     internal open suspend fun customChannelPreview(meshId: Long, channelName: String): com.isycat.ditto3d.viewport.Texture2D? = null
+
+    internal val stroke2d = Paint2dStrokeQueue(this)
 
     private val pending = mutableMapOf<Pair<Long, Int>, LayerEdit>()
     private var draining = false
@@ -142,6 +151,76 @@ internal abstract class ScenePaintLayers(internal val doc: Ditto3dDocument) :
         const val DEFAULT_3MF_MAX_COLORS = 8
         const val DEFAULT_3MF_SCALE_MM = 1000f
         const val DEFAULT_3MF_MAX_SUBDIV = 2
+        const val DEFAULT_3MF_PAINT_MODE = 2
+    }
+}
+
+internal class Paint2dStrokeQueue(private val layers: ScenePaintLayers) {
+    private sealed interface Op {
+        data class Begin(val meshId: Long) : Op
+        data class Dabs(val meshId: Long, val edit: LayerEdit.Dabs2d) : Op
+        data class End(val meshId: Long, val label: String) : Op
+    }
+
+    private val ops = ArrayDeque<Op>()
+    private var draining = false
+
+    fun begin(meshId: Long) {
+        ops.addLast(Op.Begin(meshId))
+        drain()
+    }
+
+    private fun Op.canMergeDabs(meshId: Long, edit: LayerEdit.Dabs2d): Boolean {
+        if (this !is Op.Dabs || this.meshId != meshId) return false
+        return this.edit.selected == edit.selected && this.edit.mask == edit.mask
+    }
+
+    fun queueDabs(meshId: Long, edit: LayerEdit.Dabs2d) {
+        val last = ops.lastOrNull()
+        if (last != null && last.canMergeDabs(meshId, edit)) {
+            val prev = (ops.removeLast() as Op.Dabs).edit
+            ops.addLast(Op.Dabs(meshId, edit.copy(points = prev.points + edit.points)))
+        } else {
+            ops.addLast(Op.Dabs(meshId, edit))
+        }
+        drain()
+    }
+
+    fun end(meshId: Long, label: String) {
+        ops.addLast(Op.End(meshId, label))
+        drain()
+    }
+
+    private fun drain() {
+        if (draining) return
+        draining = true
+        val doc = layers.doc
+        doc.context.scope.launch {
+            try {
+                while (ops.isNotEmpty()) {
+                    when (val op = ops.removeFirst()) {
+                        is Op.Begin -> layers.beginPaintStroke(op.meshId)
+                        is Op.Dabs -> layers.attachTexture(op.meshId, layers.paint2dDabsFast(op.meshId, op.edit))
+                        is Op.End -> finishStroke(op.meshId, op.label)
+                    }
+                }
+            } finally {
+                draining = false
+            }
+        }
+    }
+
+    private suspend fun finishStroke(meshId: Long, label: String) {
+        val doc = layers.doc
+        val (recorded, strokes) = layers.endPaintStroke(meshId)
+        if (recorded) {
+            doc.textureRevision++
+            layers.recordPaintEdit(meshId, label)
+        }
+        if (strokes != null && doc.paintStrokeCount != strokes) {
+            doc.paintStrokeCount = strokes
+        }
+        if (doc.state.macroMode == MacroMode.Uv) doc.refreshUvPreview()
     }
 }
 

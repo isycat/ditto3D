@@ -125,6 +125,10 @@ internal fun ScenePaintLayers.addFillLayer() {
         roughness = brush.roughness,
         height = brush.height,
         opacity = brush.opacity,
+        emissiveR = if (brush.paintEmissive) brush.emissiveR else 0f,
+        emissiveG = if (brush.paintEmissive) brush.emissiveG else 0f,
+        emissiveB = if (brush.paintEmissive) brush.emissiveB else 0f,
+        emissiveStrength = if (brush.paintEmissive) brush.emissiveStrength else 0f,
     )
     editActive(LayerEdit.Fill(config), Ditto3dStrings.paintAddFill())
 }

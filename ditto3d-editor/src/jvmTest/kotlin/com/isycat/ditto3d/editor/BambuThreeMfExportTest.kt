@@ -11,6 +11,7 @@ import java.io.ByteArrayInputStream
 import java.util.zip.ZipInputStream
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 
@@ -18,20 +19,39 @@ class BambuThreeMfExportTest {
     @Test
     fun paintedMeshExportsValidBambuStudio3mfAndRoundTripsColors() {
         assertEquals(MeshExportFormat.ThreeMf, MeshExportFormat.fromExtension("3mf"))
-        val bytes = exportTwoToneSphere3mf()
+        val bytes = exportTwoToneSphere3mf(paintMode = ThreeMfPaintMethod.BambuPaint.code)
         assertTrue(bytes.size > 1024, "Exported Bambu 3MF must be non-empty")
         assertBambuArchiveStructure(readZipEntries(bytes))
         assertRoundTripPreservesPaintedColors(bytes)
     }
 
-    private fun exportTwoToneSphere3mf(): ByteArray = DittoScene.open().use { scene ->
+    @Test
+    fun geometryOnlyAndStandard3mfOmitBambuMetadata() {
+        val geomEntries = readZipEntries(exportTwoToneSphere3mf(paintMode = ThreeMfPaintMethod.GeometryOnly.code))
+        assertFalse("Metadata/project_settings.config" in geomEntries)
+        assertFalse("3D/Objects/object_1.model" in geomEntries)
+        val geomModel = geomEntries.getValue("3D/3dmodel.model")
+        assertFalse("BambuStudio:3mfVersion" in geomModel)
+        assertFalse("paint_color=" in geomModel)
+        assertFalse("<m:colorgroup" in geomModel)
+
+        val stdEntries = readZipEntries(exportTwoToneSphere3mf(paintMode = ThreeMfPaintMethod.StandardMaterials.code))
+        assertFalse("Metadata/project_settings.config" in stdEntries)
+        assertFalse("3D/Objects/object_1.model" in stdEntries)
+        val stdModel = stdEntries.getValue("3D/3dmodel.model")
+        assertFalse("BambuStudio:3mfVersion" in stdModel)
+        assertFalse("paint_color=" in stdModel)
+        assertTrue("<m:colorgroup id=\"1\">" in stdModel)
+    }
+
+    private fun exportTwoToneSphere3mf(paintMode: Int = ThreeMfPaintMethod.BambuPaint.code): ByteArray = DittoScene.open().use { scene ->
         val meshId = scene.primitives.createUvSphere(0.05f, 16, 12)
         val stack = scene.studio.createMaterialStack(256, 256)
         try {
             stack.addFillLayer(0.85f, 0.85f, 0.85f, metallic = 0f, roughness = 0.5f)
             val paintLayer = stack.addPaintLayer()
-            paintPole(stack, meshId, paintLayer, cy = 0.05f, rgb = floatArrayOf(0.90f, 0.12f, 0.12f))
-            paintPole(stack, meshId, paintLayer, cy = -0.05f, rgb = floatArrayOf(0.10f, 0.28f, 0.92f))
+            paintPole(stack, meshId, paintLayer, cy = 0.05f, rgb = floatArrayOf(0.85f, 0.02f, 0.02f))
+            paintPole(stack, meshId, paintLayer, cy = -0.05f, rgb = floatArrayOf(0.02f, 0.06f, 0.85f))
             stack.evaluateDirty()
             scene.interchange.exportThreeMf(
                 meshId = meshId,
@@ -40,6 +60,7 @@ class BambuThreeMfExportTest {
                 maxColors = 4,
                 scaleToMm = 1000f,
                 maxSubdiv = 1,
+                paintMode = paintMode,
             )
         } finally {
             stack.close()

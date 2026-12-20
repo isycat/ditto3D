@@ -24,20 +24,34 @@ internal fun ScenePaintLayers.pickAndImportMaterialFile() {
     }
 }
 
-/** Adds a Fill layer driven by the named Material Shelf material. */
-internal fun ScenePaintLayers.addMaterialLayer(materialName: String) {
-    val mat = DittoMatRegistry.findByName(materialName)
-    val first = mat.layers.flatMap { if (it.children.isNotEmpty()) it.children else listOf(it) }.firstOrNull { it.visible }
-    val config = FillLayerConfig(
-        materialPresetName = mat.name,
+private const val PRESET_EMISSIVE_EPS = 0.001f
+
+/** Builds a [FillLayerConfig] from a material preset, resetting any channels the preset leaves unused. */
+internal fun fillConfigFromPreset(material: DittoMatData, previous: FillLayerConfig = FillLayerConfig()): FillLayerConfig {
+    val flatLayers = material.layers.flatMap { layer -> layer.children.ifEmpty { listOf(layer) } }
+    val visibleLayers = flatLayers.filter { it.visible }
+    val first = visibleLayers.firstOrNull() ?: flatLayers.firstOrNull()
+    val firstEmissive = visibleLayers.firstOrNull { it.enableEmissive && it.emissive > PRESET_EMISSIVE_EPS }
+    return previous.copy(
+        materialPresetName = material.name,
         baseR = first?.baseR ?: ScenePaintLayers.DEFAULT_BASE_R,
         baseG = first?.baseG ?: ScenePaintLayers.DEFAULT_BASE_G,
         baseB = first?.baseB ?: ScenePaintLayers.DEFAULT_BASE_B,
         metallic = first?.metallic ?: 0f,
         roughness = first?.roughness ?: ScenePaintLayers.DEFAULT_ROUGH,
         height = first?.height ?: 0f,
+        opacity = first?.opacity ?: 1f,
+        emissiveR = firstEmissive?.baseR ?: 0f,
+        emissiveG = firstEmissive?.baseG ?: 0f,
+        emissiveB = firstEmissive?.baseB ?: 0f,
+        emissiveStrength = firstEmissive?.emissive ?: 0f,
     )
-    editActive(LayerEdit.Fill(config), mat.name)
+}
+
+/** Adds a Fill layer driven by the named Material Shelf material. */
+internal fun ScenePaintLayers.addMaterialLayer(materialName: String) {
+    val mat = DittoMatRegistry.findByName(materialName)
+    editActive(LayerEdit.Fill(fillConfigFromPreset(mat)), mat.name)
 }
 
 /** Wraps every selected layer in one new group, as one undo step. */

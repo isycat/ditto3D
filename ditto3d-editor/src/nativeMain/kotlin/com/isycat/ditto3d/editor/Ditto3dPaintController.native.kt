@@ -12,6 +12,7 @@ import com.isycat.ditto3d.core.Texture2dViewMode
 import com.isycat.ditto3d.core.Vec3
 import com.isycat.ditto3d.core.facing
 import com.isycat.ditto3d.i18n.Ditto3dStrings
+import com.isycat.ditto3d.kernel.PaintDab3dParams
 import com.isycat.ditto3d.kernel.RayHit
 import com.isycat.ditto3d.kernel.cinterop.DmUvOverlayView
 import com.isycat.ditto3d.kernel.cinterop.dm_mat_stack_add_fill_layer
@@ -32,12 +33,15 @@ import com.isycat.ditto3d.kernel.cinterop.dm_mat_stack_layer_info
 import com.isycat.ditto3d.kernel.cinterop.dm_mat_stack_pack_custom_channel_argb_flipped
 import com.isycat.ditto3d.kernel.cinterop.dm_mat_stack_pack_dirty_pbr_tiles_argb_flipped
 import com.isycat.ditto3d.kernel.cinterop.dm_mat_stack_pack_openpbr_lobes_argb_flipped
+import com.isycat.ditto3d.kernel.cinterop.dm_mat_stack_paint_2d_udim
 import com.isycat.ditto3d.kernel.cinterop.dm_mat_stack_paint_3d_material_ribbon
 import com.isycat.ditto3d.kernel.cinterop.dm_mat_stack_paint_3d_smudge
+import com.isycat.ditto3d.kernel.cinterop.dm_mat_stack_paint_custom_3d_dab
 import com.isycat.ditto3d.kernel.cinterop.dm_mat_stack_paint_mask_3d_ribbon
 import com.isycat.ditto3d.kernel.cinterop.dm_mat_stack_paint_particle_brush
 import com.isycat.ditto3d.kernel.cinterop.dm_mat_stack_polygon_fill_3d
 import com.isycat.ditto3d.kernel.cinterop.dm_mat_stack_push_undo_snapshot
+import com.isycat.ditto3d.kernel.cinterop.dm_mat_stack_register_custom_channel
 import com.isycat.ditto3d.kernel.cinterop.dm_mat_stack_rename_layer
 import com.isycat.ditto3d.kernel.cinterop.dm_mat_stack_reproject_strokes
 import com.isycat.ditto3d.kernel.cinterop.dm_mat_stack_sample_pbr_at_world
@@ -52,7 +56,7 @@ import com.isycat.ditto3d.kernel.cinterop.dm_mat_stack_set_seam_blend
 import com.isycat.ditto3d.kernel.cinterop.dm_mat_stack_stroke_count
 import com.isycat.ditto3d.kernel.cinterop.dm_mat_stack_sync_uv_gutter
 import com.isycat.ditto3d.kernel.cinterop.dm_mesh_detect_udim_grid
-import com.isycat.ditto3d.kernel.cinterop.dm_mesh_export_3mf
+import com.isycat.ditto3d.kernel.cinterop.dm_mesh_export_3mf_with_mode
 import com.isycat.ditto3d.kernel.cinterop.dm_mesh_has_uvs
 import com.isycat.ditto3d.kernel.cinterop.dm_mesh_raycast
 import com.isycat.ditto3d.kernel.cinterop.dm_mesh_sync_uv_overlay
@@ -118,6 +122,7 @@ internal actual class Ditto3dPaintController actual constructor(doc: Ditto3dDocu
     internal val reusableTextures = HashMap<Long, PbrTextureSet>()
     internal val cachedMaterialMaps = HashMap<String, Pair<DittoMatData, NativeMaterialMaps>>()
     internal val bakedMeshes = HashSet<Long>()
+    internal val registeredCustomChannels = HashSet<Pair<Long, String>>()
     internal val ribbonPoints = FloatArray(MAX_RIBBON_FLOATS)
     internal val tileRects = IntArray(MAX_DIRTY_TILE_RECTS * RECT_STRIDE)
 
@@ -188,7 +193,10 @@ internal actual class Ditto3dPaintController actual constructor(doc: Ditto3dDocu
         maxColors: Int,
         scaleToMm: Float,
         maxSubdiv: Int,
-    ): ByteArray = exportNativePaintedThreeMf(meshId, modelName, maxColors, scaleToMm, maxSubdiv)
+        paintMode: Int,
+    ): ByteArray = exportNativePaintedThreeMf(
+        NativeThreeMfRequest(meshId, modelName, maxColors, scaleToMm, maxSubdiv, paintMode),
+    )
 
     internal fun ensureStackSync(sc: CPointer<DmScene>, meshId: Long): NativeMaterialStackHandle {
         stacks[meshId]?.let { return it }
@@ -197,15 +205,16 @@ internal actual class Ditto3dPaintController actual constructor(doc: Ditto3dDocu
         if (!hasUvs) {
             dm_uv_smart_project(sc, uid, SMART_ANGLE_RAD, SMART_MARGIN)
         }
-        val shape = paintTileShape(detectUdimGridSync(sc, meshId).first)
-        val ptr = requireNotNull(dm_mat_stack_create_udim(shape.tileSize.toUInt(), shape.tileSize.toUInt(), shape.columns.toUInt(), 1u))
-        val handle = NativeMaterialStackHandle(ptr, shape.tileSize * shape.columns, shape.tileSize, shape.columns, 1)
-        dm_mat_stack_set_seam_blend(ptr, doc.state.paintBrush.seamBlendPx.toUInt())
         val importedMaps = if (meshId !in reusableTextures) {
             doc.texturesByMesh[meshId]?.firstOrNull()?.takeIf { it.hasAny }?.let(::prepareImportedFillMaps)
         } else {
             null
         }
+        val shape = paintTileShape(detectUdimGridSync(sc, meshId).first)
+        val tileSize = resolveInitialTileSize(shape.tileSize, shape.columns, importedMaps, meshId)
+        val ptr = requireNotNull(dm_mat_stack_create_udim(tileSize.toUInt(), tileSize.toUInt(), shape.columns.toUInt(), 1u))
+        val handle = NativeMaterialStackHandle(ptr, tileSize * shape.columns, tileSize, shape.columns, 1)
+        dm_mat_stack_set_seam_blend(ptr, doc.state.paintBrush.seamBlendPx.toUInt())
         val paintId = initializePaintLayers(
             meshId,
             { fill ->
@@ -228,13 +237,24 @@ internal actual class Ditto3dPaintController actual constructor(doc: Ditto3dDocu
             { dm_mat_stack_add_paint_layer(ptr).toInt() },
         )
         dm_mat_stack_sync_uv_gutter(ptr, sc, uid)
-        if (importedMaps == null) {
-            dm_mat_stack_bake_vertex_colors(ptr, sc, uid, paintId.toUInt())
+        if (importedMaps == null && dm_mat_stack_bake_vertex_colors(ptr, sc, uid, paintId.toUInt()) != 0) {
+            val topPaintId = dm_mat_stack_add_paint_layer(ptr).toInt()
+            if (doc.state.activeObjectId == meshId) doc.activePaintLayerId = topPaintId
         }
+        ensureCustomChannelsSync(meshId, handle)
         dm_mat_stack_evaluate_dirty(ptr)
         handle.refreshDimensions()
         stacks[meshId] = handle
         return handle
+    }
+
+    private fun resolveInitialTileSize(baseTileSize: Int, columns: Int, importedMaps: ImportedFillMaps?, meshId: Long): Int {
+        if (columns > 1) return baseTileSize
+        if (importedMaps != null) {
+            return maxOf(baseTileSize, importedMaps.width, importedMaps.height).coerceIn(MIN_TILE_RES, MAX_AUTO_TILE_SIZE)
+        }
+        val tris = doc.state.objectById(meshId)?.triangleCount ?: 0
+        return if (tris > DENSE_MESH_TRI_THRESHOLD) maxOf(baseTileSize, MAX_AUTO_TILE_SIZE) else baseTileSize
     }
 
     internal fun ensureBakedSync(sc: CPointer<DmScene>, stack: NativeMaterialStackHandle, meshId: Long) {
@@ -350,6 +370,42 @@ internal actual class Ditto3dPaintController actual constructor(doc: Ditto3dDocu
         LayerEditResult(id, readMaterialLayers(stack), packStackTextures(meshId, stack))
     }
 
+    override suspend fun paint2dDabsFast(meshId: Long, edit: LayerEdit.Dabs2d): PbrTextureSet = doc.actor.runOnKernel { sc ->
+        val stack = ensureStackSync(sc, meshId)
+        apply2dDabsSync(stack, edit)
+        packStackTextures(meshId, stack, updateStrokeCount = false)
+    }
+
+    private fun apply2dDabsSync(stack: NativeMaterialStackHandle, edit: LayerEdit.Dabs2d) {
+        with(edit.brush) {
+            val layerId = edit.selected.takeIf { edit.mask } ?: resolvePaintableLayerId(stack)
+            dm_mat_stack_set_brush_hardness(stack.ptr, falloffHardness)
+            dm_mat_stack_set_brush_emissive(stack.ptr, emissiveR * edit.emissive, emissiveG * edit.emissive, emissiveB * edit.emissive)
+            val maskVal = if (maskPaintWhite) 1f else 0f
+            for ((u, v) in edit.points) {
+                dm_mat_stack_paint_2d_udim(
+                    stack.ptr,
+                    layerId.toUInt(),
+                    u,
+                    v,
+                    channelMask.toUInt(),
+                    baseR,
+                    baseG,
+                    baseB,
+                    metallic,
+                    roughness,
+                    edit.height,
+                    edit.radius,
+                    edit.strength,
+                    edit.falloff.code.toUInt(),
+                    if (edit.eraser) 1u else 0u,
+                    if (edit.mask) 1u else 0u,
+                    maskVal,
+                )
+            }
+        }
+    }
+
     override suspend fun refreshCustomSoloTexture(meshId: Long, channelName: String?) {
         if (channelName == null) {
             doc.customSoloTextures = doc.customSoloTextures - meshId
@@ -393,6 +449,7 @@ internal actual class Ditto3dPaintController actual constructor(doc: Ditto3dDocu
         reusableTextures.clear()
         cachedMaterialMaps.clear()
         bakedMeshes.clear()
+        registeredCustomChannels.clear()
     }
 
     internal fun resolveMaterialMaps(presetName: String): NativeMaterialMaps {
@@ -586,6 +643,8 @@ internal actual class Ditto3dPaintController actual constructor(doc: Ditto3dDocu
 
     internal companion object {
         const val NAME_BUF_CAP = 256
+        const val MAX_AUTO_TILE_SIZE = 2048
+        const val DENSE_MESH_TRI_THRESHOLD = 250_000
         const val MAX_DIRTY_TILE_RECTS = 64
         const val RECT_STRIDE = 4
         const val RECT_H_IDX = 3
@@ -662,13 +721,41 @@ private fun Ditto3dPaintController.dispatchPaintRibbonSync(
     }
 }
 
+private fun Ditto3dPaintController.ensureCustomChannelsSync(meshId: Long, stack: NativeMaterialStackHandle) {
+    for (ch in doc.state.projectSettings.customChannels()) {
+        if (registeredCustomChannels.add(meshId to ch.name)) {
+            val d = ch.defaultValue
+            dm_mat_stack_register_custom_channel(stack.ptr, ch.name, d, d, d, 1f, 0u, 0u, 0u)
+        }
+    }
+    for (name in customChannels) {
+        if (registeredCustomChannels.add(meshId to name)) {
+            dm_mat_stack_register_custom_channel(stack.ptr, name, 0f, 0f, 0f, 1f, 0u, 0u, 0u)
+        }
+    }
+}
+
 private fun Ditto3dPaintController.dispatchBrushRibbon(sc: CPointer<DmScene>, stack: NativeMaterialStackHandle, spec: PaintRibbonSpec) {
     val brush = doc.state.paintBrush
     val scattered = applyBrushScatter(spec.points, spec.baseDab.radius, brush.scatter)
     val count = copyRibbonPoints(scattered)
-    val maps = brush.materialPresetName?.let(::resolveMaterialMaps)
     dm_mat_stack_set_brush_alignment(stack.ptr, brush.alignmentCode().toUInt())
     val d = applyBrushJitter(spec.baseDab, brush.sizeJitter, brush.flowJitter)
+    if (d.channelMask != 0 || d.eraser) {
+        dispatchStandardBrushRibbon(sc, stack, spec, count, d)
+    }
+    dispatchCustomChannelRibbon(sc, stack, spec, scattered, d)
+}
+
+private fun Ditto3dPaintController.dispatchStandardBrushRibbon(
+    sc: CPointer<DmScene>,
+    stack: NativeMaterialStackHandle,
+    spec: PaintRibbonSpec,
+    count: Int,
+    d: PaintDab3dParams,
+) {
+    val brush = doc.state.paintBrush
+    val maps = brush.materialPresetName?.let(::resolveMaterialMaps)
     val sym = spec.sym
     ribbonPoints.usePinned { ptPin ->
         val call = { w: UInt, h: UInt, bPtr: CPointer<IntVar>?, aPtr: CPointer<IntVar>?, ePtr: CPointer<IntVar>? ->
@@ -715,6 +802,58 @@ private fun Ditto3dPaintController.dispatchBrushRibbon(sc: CPointer<DmScene>, st
             }
         } else {
             call(0u, 0u, null, null, null)
+        }
+    }
+}
+
+private fun Ditto3dPaintController.dispatchCustomChannelRibbon(
+    sc: CPointer<DmScene>,
+    stack: NativeMaterialStackHandle,
+    spec: PaintRibbonSpec,
+    points: List<Vec3>,
+    d: PaintDab3dParams,
+) {
+    val active = resolveActiveCustomChannels(d.channelMask)
+    if (active.isEmpty()) return
+    ensureCustomChannelsSync(spec.meshId, stack)
+    for ((name, defVal) in active) {
+        val v = if (d.eraser) defVal else (customBrushValues[name] ?: defVal).coerceIn(0f, 1f)
+        for (pt in points) {
+            dm_mat_stack_paint_custom_3d_dab(
+                stack.ptr,
+                sc,
+                spec.meshId.toULong(),
+                d.layerId.toUInt(),
+                name,
+                pt.x,
+                pt.y,
+                pt.z,
+                v,
+                v,
+                v,
+                1f,
+                d.radius,
+                d.strength,
+                d.falloff.code.toUInt(),
+                d.symmetryMask.toUInt(),
+            )
+        }
+    }
+}
+
+private fun Ditto3dPaintController.resolveActiveCustomChannels(stdChannelMask: Int): List<Pair<String, Float>> {
+    val projectChannels = doc.state.projectSettings.customChannels()
+    return buildList {
+        for (ch in projectChannels) {
+            if (customBrushEnabled[ch.name] == true) add(ch.name to ch.defaultValue)
+        }
+        for (name in customChannels) {
+            if (customBrushEnabled[name] == true && none { it.first == name }) add(name to 0f)
+        }
+        val solo = doc.customChannelSolo
+        if (isEmpty() && solo != null && stdChannelMask == 0) {
+            val def = projectChannels.firstOrNull { it.name == solo }?.defaultValue ?: 0f
+            add(solo to def)
         }
     }
 }
@@ -926,24 +1065,28 @@ private fun flipPixelsY(pixels: IntArray?, w: Int, h: Int, fallback: Int): IntAr
     return out
 }
 
-private suspend fun Ditto3dPaintController.exportNativePaintedThreeMf(
-    meshId: Long,
-    modelName: String,
-    maxColors: Int,
-    scaleToMm: Float,
-    maxSubdiv: Int,
-): ByteArray = doc.actor.runOnKernel { sc ->
-    val stack = stacks[meshId]?.also { dm_mat_stack_evaluate_dirty(it.ptr) }
+private data class NativeThreeMfRequest(
+    val meshId: Long,
+    val modelName: String,
+    val maxColors: Int,
+    val scaleToMm: Float,
+    val maxSubdiv: Int,
+    val paintMode: Int,
+)
+
+private suspend fun Ditto3dPaintController.exportNativePaintedThreeMf(req: NativeThreeMfRequest): ByteArray = doc.actor.runOnKernel { sc ->
+    val stack = stacks[req.meshId]?.also { dm_mat_stack_evaluate_dirty(it.ptr) }
     memScoped {
         val lenVar = alloc<size_tVar>()
-        val ptr = dm_mesh_export_3mf(
+        val ptr = dm_mesh_export_3mf_with_mode(
             sc,
-            meshId.toULong(),
+            req.meshId.toULong(),
             stack?.ptr,
-            modelName.takeIf { it.isNotBlank() },
-            maxColors.toUInt(),
-            scaleToMm,
-            maxSubdiv.toUInt(),
+            req.modelName.takeIf { it.isNotBlank() },
+            req.maxColors.toUInt(),
+            req.scaleToMm,
+            req.maxSubdiv.toUInt(),
+            req.paintMode.toUInt(),
             lenVar.ptr,
         )
         NativeSceneActor.copyAndFreeBytes(ptr, lenVar.value.toLong())

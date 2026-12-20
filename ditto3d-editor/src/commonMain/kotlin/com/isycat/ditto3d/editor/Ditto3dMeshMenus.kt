@@ -77,7 +77,10 @@ internal object Ditto3dMeshMenus {
                 MenuItem(Labels.meshDeleteLoose(), enabled = en) { Ditto3dMeshDispatcher.runTopologyAction(doc, "delete-loose") },
                 MenuItem(Labels.meshMakePlanarFaces(), enabled = en) { Ditto3dMeshDispatcher.runTopologyAction(doc, "make-planar") },
                 MenuItem(Labels.meshFillHoles(), enabled = en) { Ditto3dMeshDispatcher.runTopologyAction(doc, "fill-holes") },
-                MenuItem(Labels.meshMergeByDistanceTool(), enabled = en) { doc.openActionTool(ActionToolKind.CleanUp) },
+                MenuItem(Labels.meshMergeByDistanceTool(), enabled = en) {
+                    doc.openActionTool(ActionToolKind.CleanUp)
+                    doc.activeActionTool = doc.activeActionTool?.copy(cleanMergeByDist = true, cleanLimitedDissolve = false)
+                },
                 MenuItem(Labels.meshLimitedDissolveTool(), enabled = en) {
                     doc.openActionTool(ActionToolKind.CleanUp)
                     doc.activeActionTool = doc.activeActionTool?.copy(cleanLimitedDissolve = true, cleanMergeByDist = false)
@@ -217,13 +220,10 @@ internal object Ditto3dMeshMenus {
             children = listOf(
                 MenuItem(Labels.meshVoxelRemeshTool(), enabled = en) { doc.openActionTool(ActionToolKind.VoxelRemesh) },
                 MenuItem(Labels.meshDecimateTool(), enabled = en) { doc.openActionTool(ActionToolKind.Decimate) },
-                MenuItem(Labels.meshDetailFloodFill(), enabled = en) { doc.actions.dyntopoFloodFill() },
                 MenuItem.SEPARATOR,
-                MenuItem(Labels.meshAddMultiresLevel(), enabled = en) { Ditto3dMeshDispatcher.runSculptMenuAction(doc, "multires-add") },
-                MenuItem(Labels.multiresBtnRebuild(), enabled = en) { Ditto3dMeshDispatcher.runSculptMenuAction(doc, "multires-rebuild") },
-                MenuItem(Labels.meshSwitchToBaseLevel(), enabled = en) {
-                    Ditto3dMeshDispatcher.runSculptMenuAction(doc, "multires-base")
-                },
+                MenuItem(Labels.meshSubdivideExact(), shortcut = "Ctrl+Shift+S", enabled = en) { doc.actions.subdivideActive() },
+                MenuItem(Labels.actionSmoothSubdivide(), enabled = en) { doc.actions.smoothSubdivideActive() },
+                MenuItem(Labels.meshUnSubdivide(), enabled = en) { Ditto3dMeshDispatcher.runTopologyAction(doc, "unsubdivide") },
             ),
         )
     }
@@ -238,15 +238,13 @@ internal object Ditto3dMeshMenus {
                 MenuItem(Labels.meshMirrorTool(), enabled = en) { doc.openActionTool(ActionToolKind.Mirror) },
                 MenuItem(Labels.meshSmoothTool(), enabled = en) { doc.openActionTool(ActionToolKind.SmoothMesh) },
                 MenuItem.SEPARATOR,
-                MenuItem(Labels.meshPolishSurface(), enabled = en) { Ditto3dMeshDispatcher.runSculptMenuAction(doc, "filter-smooth") },
-                MenuItem(Labels.brushInflate(), enabled = en) { Ditto3dMeshDispatcher.runSculptMenuAction(doc, "filter-inflate") },
-                MenuItem(Labels.paintFilterSharpen(), enabled = en) { Ditto3dMeshDispatcher.runSculptMenuAction(doc, "filter-sharpen") },
-                MenuItem(Labels.meshSpherize(), enabled = en) { Ditto3dMeshDispatcher.runSculptMenuAction(doc, "filter-sphere") },
-                MenuItem(Labels.meshRelaxFaceGroups(), enabled = en) { Ditto3dMeshDispatcher.runSculptMenuAction(doc, "filter-relax") },
-                MenuItem(Labels.brushFairSurface(), enabled = en) { doc.actions.sculptFairSurface() },
-                MenuItem.SEPARATOR,
-                MenuItem(Labels.meshClothDrop(), enabled = en) { Ditto3dRound3Actions.clothFilter(doc, forceKind = 0) },
-                MenuItem(Labels.sculptClothInflate(), enabled = en) { Ditto3dRound3Actions.clothFilter(doc, forceKind = 1) },
+                MenuItem(Labels.meshShrinkFatten(), shortcut = "Alt+S", enabled = en) {
+                    Ditto3dMeshDispatcher.runTopologyAction(doc, "shrink-fatten")
+                },
+                MenuItem(Labels.meshLaplacianSmooth(), enabled = en) {
+                    Ditto3dMeshDispatcher.runTopologyAction(doc, "laplacian-smooth")
+                },
+                MenuItem(Labels.meshSymmetrizeX(), enabled = en) { Ditto3dMeshDispatcher.runTopologyAction(doc, "symmetrize") },
             ),
         )
     }

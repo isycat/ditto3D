@@ -47,6 +47,14 @@ private fun bindDitto3dDocuments(documents: HostDocuments, dialogs: HostDialogs)
     Ditto3dHostHooks.onPickImportFile = { pick(Ditto3dStrings.pickImportMesh(), scenes.extensions + scenes.imports) }
     Ditto3dHostHooks.onPickImageFile = { pick(Ditto3dStrings.pickAlphaImage(), listOf("png", "webp", "tga", "jpg", "jpeg", "bmp")) }
     Ditto3dHostHooks.onPickMaterialFile = { pick("Import Material", listOf("dittomat", "mtlx")) }
+    Ditto3dHostHooks.onPickExportFile = { title, suggested, patterns, description ->
+        dialogs.saveFile(
+            title = title,
+            suggested = FilePath.of(suggested),
+            patterns = patterns,
+            description = description,
+        )
+    }
     Ditto3dHostHooks.onPickExport3mfFile = { suggested ->
         dialogs.saveFile(
             title = Ditto3dStrings.export3mfTitle(),

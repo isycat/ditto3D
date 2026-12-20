@@ -7,8 +7,13 @@ import com.isycat.ditto3d.kernel.EditOverlayView
 import com.isycat.ditto3d.kernel.ZeroCopyRenderView
 import java.lang.foreign.MemorySegment
 import java.lang.foreign.ValueLayout
+import kotlin.math.PI
 import kotlin.math.abs
+import kotlin.math.cos
+import kotlin.math.sin
 import kotlin.math.sqrt
+
+internal class BoneOverlayBatches(val lines: FloatArray, val jointPoints: FloatArray)
 
 /**
  * Builds packed GPU overlay batches:
@@ -67,6 +72,54 @@ internal object GpuOverlayBatch {
     private const val MAX_IDLE_VERTEX_MARKERS = 16384
     private const val WORD_SHIFT = 6
     private const val WORD_MASK = 63
+    private const val BONE_LEN_EPS = 1e-5f
+    private const val BONE_ORTHO_THRESH = 0.9f
+    private const val BONE_SHOULDER_T = 0.22f
+    private const val BONE_SEL_WIDTH_RATIO = 0.135f
+    private const val BONE_IDLE_WIDTH_RATIO = 0.095f
+    private const val BONE_CHEVRON_T1 = 0.56f
+    private const val BONE_CHEVRON_T2 = 0.78f
+    private const val BONE_CHEVRON_BACK = 0.10f
+    private const val BONE_CHEVRON_WING = 0.55f
+    private const val BONE_HEAD_SPHERE_RATIO = 0.72f
+    private const val BONE_TAIL_SPHERE_RATIO = 0.44f
+    private const val BONE_RING_SEGS = 10
+    private const val BONE_OCT_SIDES = 4
+    private const val BONE_HEAD_DOT_SEL_PX = 11.5f
+    private const val BONE_TAIL_DOT_SEL_PX = 8.5f
+    private const val BONE_HEAD_DOT_IDLE_PX = 6.0f
+    private const val BONE_TAIL_DOT_IDLE_PX = 4.5f
+    private const val BONE_FLOATS_PER_SEG_EST = 512
+    private const val BONE_SEL_EDGE_G = 0.80f
+    private const val BONE_SEL_EDGE_B = 0.16f
+    private const val BONE_SEL_SPINE_G = 0.96f
+    private const val BONE_SEL_SPINE_B = 0.74f
+    private const val BONE_SEL_HEAD_G = 0.95f
+    private const val BONE_SEL_HEAD_B = 0.66f
+    private const val BONE_SEL_TAIL_G = 0.60f
+    private const val BONE_SEL_TAIL_B = 0.14f
+    private const val BONE_IDLE_EDGE_R = 0.46f
+    private const val BONE_IDLE_EDGE_G = 0.78f
+    private const val BONE_IDLE_EDGE_B = 0.98f
+    private const val BONE_IDLE_EDGE_A = 0.74f
+    private const val BONE_IDLE_SPINE_R = 0.76f
+    private const val BONE_IDLE_SPINE_G = 0.90f
+    private const val BONE_IDLE_SPINE_A = 0.84f
+    private const val BONE_IDLE_TAIL_R = 0.52f
+    private const val BONE_IDLE_TAIL_A = 0.78f
+
+    private val boneSelEdgeCol = Rgba(1f, BONE_SEL_EDGE_G, BONE_SEL_EDGE_B, 1f)
+    private val boneSelSpineCol = Rgba(1f, BONE_SEL_SPINE_G, BONE_SEL_SPINE_B, 1f)
+    private val boneSelHeadCol = Rgba(1f, BONE_SEL_HEAD_G, BONE_SEL_HEAD_B, 1f)
+    private val boneSelTailCol = Rgba(1f, BONE_SEL_TAIL_G, BONE_SEL_TAIL_B, 1f)
+    private val boneIdleEdgeCol = Rgba(BONE_IDLE_EDGE_R, BONE_IDLE_EDGE_G, BONE_IDLE_EDGE_B, BONE_IDLE_EDGE_A)
+    private val boneIdleSpineCol = Rgba(BONE_IDLE_SPINE_R, BONE_IDLE_SPINE_G, 1f, BONE_IDLE_SPINE_A)
+    private val boneIdleTailCol = Rgba(BONE_IDLE_TAIL_R, BONE_IDLE_EDGE_G, BONE_IDLE_EDGE_B, BONE_IDLE_TAIL_A)
+    private val boneTwoPi = (2.0 * PI).toFloat()
+    private val boneRingCos = FloatArray(BONE_RING_SEGS) { i -> cos((i.toFloat() / BONE_RING_SEGS) * boneTwoPi) }
+    private val boneRingSin = FloatArray(BONE_RING_SEGS) { i -> sin((i.toFloat() / BONE_RING_SEGS) * boneTwoPi) }
+
+    private class BoneFrame(val head: Vec3, val dir: Vec3, val u: Vec3, val v: Vec3, val len: Float, val width: Float)
 
     private fun selectionMagentaRgba(alpha: Float = 1f): Rgba = Rgba(SELECTION_MAGENTA_R, SELECTION_MAGENTA_G, SELECTION_MAGENTA_B, alpha)
     private fun wireDefaultRgba(): Rgba = Ditto3dTheme.colors.textMuted.let { Rgba(it.red, it.green, it.blue, WIRE_UNSEL_ALPHA) }
@@ -423,6 +476,103 @@ internal object GpuOverlayBatch {
         out.put(col.g)
         out.put(col.b)
         out.put(col.a)
+    }
+
+    /**
+     * Builds polished bone overlay batches: 7-float octahedral bone lines with selected-bone gold
+     * highlight, head-to-tail direction chevrons, 3D wireframe joint spheres, and circular joint dots.
+     */
+    fun buildBoneOverlays(bones: List<BoneOverlaySegment>): BoneOverlayBatches {
+        if (bones.isEmpty()) return BoneOverlayBatches(FloatArray(0), FloatArray(0))
+        return BoneOverlayBatches(
+            lines = buildBoneLines(bones),
+            jointPoints = buildBoneJointPoints(bones),
+        )
+    }
+
+    private fun buildBoneLines(bones: List<BoneOverlaySegment>): FloatArray {
+        val out = FloatBatch(bones.size * BONE_FLOATS_PER_SEG_EST)
+        for (bone in bones) if (!bone.selected) appendBoneLines(out, bone)
+        for (bone in bones) if (bone.selected) appendBoneLines(out, bone)
+        return out.toArray()
+    }
+
+    private fun buildBoneJointPoints(bones: List<BoneOverlaySegment>): FloatArray {
+        val out = FloatBatch(bones.size * 2 * QUAD_VERTS_PER_POINT * POINT_VERTEX_FLOATS)
+        for (bone in bones) {
+            if (bone.selected) continue
+            pushPointQuad(out, bone.head, boneIdleSpineCol, BONE_HEAD_DOT_IDLE_PX)
+            pushPointQuad(out, bone.tail, boneIdleTailCol, BONE_TAIL_DOT_IDLE_PX)
+        }
+        for (bone in bones) {
+            if (!bone.selected) continue
+            pushPointQuad(out, bone.head, boneSelHeadCol, BONE_HEAD_DOT_SEL_PX)
+            pushPointQuad(out, bone.tail, boneSelTailCol, BONE_TAIL_DOT_SEL_PX)
+        }
+        return out.toArray()
+    }
+
+    private fun appendBoneLines(out: FloatBatch, bone: BoneOverlaySegment) {
+        val delta = bone.tail - bone.head
+        val len = delta.length()
+        if (len <= BONE_LEN_EPS) return
+        val dir = delta * (1f / len)
+        val (u, v) = boneBasis(dir)
+        val w = len * if (bone.selected) BONE_SEL_WIDTH_RATIO else BONE_IDLE_WIDTH_RATIO
+        val frame = BoneFrame(bone.head, dir, u, v, len, w)
+        val shoulder = bone.head + dir * (len * BONE_SHOULDER_T)
+        val edgeCol = if (bone.selected) boneSelEdgeCol else boneIdleEdgeCol
+        val spineCol = if (bone.selected) boneSelSpineCol else boneIdleSpineCol
+        val corners = arrayOf(shoulder + u * w, shoulder + v * w, shoulder - u * w, shoulder - v * w)
+        for (i in 0 until BONE_OCT_SIDES) {
+            val cur = corners[i]
+            val nxt = corners[(i + 1) % BONE_OCT_SIDES]
+            pushLine(out, bone.head, cur, edgeCol)
+            pushLine(out, cur, bone.tail, edgeCol)
+            pushLine(out, cur, nxt, edgeCol)
+        }
+        pushLine(out, bone.head, bone.tail, spineCol)
+        appendBoneChevron(out, frame, BONE_CHEVRON_T1, spineCol)
+        if (bone.selected) {
+            appendBoneChevron(out, frame, BONE_CHEVRON_T2, boneSelHeadCol)
+            appendBoneJointSphere(out, bone.head, w * BONE_HEAD_SPHERE_RATIO, frame, boneSelHeadCol)
+            appendBoneJointSphere(out, bone.tail, w * BONE_TAIL_SPHERE_RATIO, frame, boneSelTailCol)
+        } else {
+            appendBoneJointRing(out, bone.head, w * BONE_TAIL_SPHERE_RATIO, u to v, boneIdleSpineCol)
+        }
+    }
+
+    private fun appendBoneChevron(out: FloatBatch, f: BoneFrame, tPos: Float, col: Rgba) {
+        val tip = f.head + f.dir * (f.len * tPos)
+        val back = tip - f.dir * (f.len * BONE_CHEVRON_BACK)
+        val wing = f.width * BONE_CHEVRON_WING
+        pushLine(out, tip, back + f.u * wing, col)
+        pushLine(out, tip, back - f.u * wing, col)
+        pushLine(out, tip, back + f.v * wing, col)
+        pushLine(out, tip, back - f.v * wing, col)
+    }
+
+    private fun appendBoneJointSphere(out: FloatBatch, center: Vec3, radius: Float, f: BoneFrame, col: Rgba) {
+        appendBoneJointRing(out, center, radius, f.u to f.v, col)
+        appendBoneJointRing(out, center, radius, f.u to f.dir, col)
+        appendBoneJointRing(out, center, radius, f.v to f.dir, col)
+    }
+
+    private fun appendBoneJointRing(out: FloatBatch, center: Vec3, radius: Float, axes: Pair<Vec3, Vec3>, col: Rgba) {
+        val (axA, axB) = axes
+        for (i in 0 until BONE_RING_SEGS) {
+            val j = (i + 1) % BONE_RING_SEGS
+            val p0 = center + axA * (boneRingCos[i] * radius) + axB * (boneRingSin[i] * radius)
+            val p1 = center + axA * (boneRingCos[j] * radius) + axB * (boneRingSin[j] * radius)
+            pushLine(out, p0, p1, col)
+        }
+    }
+
+    private fun boneBasis(n: Vec3): Pair<Vec3, Vec3> {
+        val ref = if (abs(n.y) < BONE_ORTHO_THRESH) Vec3.UNIT_Y else Vec3.UNIT_X
+        val u = ref.cross(n).normalized()
+        val v = n.cross(u).normalized()
+        return u to v
     }
 
     private fun pushPointQuad(out: FloatBatch, p: Vec3, col: Rgba, sizePx: Float) {

@@ -74,6 +74,8 @@ internal fun Ditto3dDocument.runUvUnwrap(method: UvUnwrapMethod = state.uvPrefs.
     }
 }
 
+private val NO_PAINT_SYNC_ACTIONS = setOf("seams", "mark-seam")
+
 internal fun Ditto3dDocument.runUvAction(action: String) {
     val id = state.activeObjectId ?: return
     val prefs = state.uvPrefs
@@ -102,7 +104,7 @@ internal fun Ditto3dDocument.runUvAction(action: String) {
             "relax" -> primitives.uv.relaxUvs(id, iterations = prefs.relaxIterations)
             "pack" -> primitives.uv.packUdim(id, tileCount = prefs.udimTiles, margin = prefs.islandMargin)
         }
-        val syncedPaint = if (action !in setOf("seams", "mark-seam")) syncPaintAfterUvChange(id) else false
+        val syncedPaint = if (action !in NO_PAINT_SYNC_ACTIONS) syncPaintAfterUvChange(id) else false
         recordGeometryEdit(id, label, coupledPaint = syncedPaint)
         announce(label)
         refreshUvPreview()

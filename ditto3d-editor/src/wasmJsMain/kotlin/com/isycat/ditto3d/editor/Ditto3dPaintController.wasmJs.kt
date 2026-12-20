@@ -38,7 +38,8 @@ internal actual class Ditto3dPaintController actual constructor(doc: Ditto3dDocu
             initializePaintLayers(
                 meshId,
                 { fill ->
-                    asInt(actor.paintCommand(meshId, "fill", fill.baseR, fill.baseG, fill.baseB, 1, fill.metallic, fill.roughness, 0))
+                    val ht = (fill.height * HALF_HEIGHT + HALF_HEIGHT).coerceIn(0f, 1f)
+                    asInt(actor.paintCommand(meshId, "fill", fill.baseR, fill.baseG, fill.baseB, 1, fill.metallic, fill.roughness, ht))
                 },
                 {
                     val paintLayer = asInt(actor.paintCommand(meshId, "paint"))
@@ -91,6 +92,7 @@ internal actual class Ditto3dPaintController actual constructor(doc: Ditto3dDocu
         maxColors: Int,
         scaleToMm: Float,
         maxSubdiv: Int,
+        paintMode: Int,
     ): ByteArray = changes.withLock {
         doc.actor.exportPaintedThreeMf(meshId, modelName, maxColors, scaleToMm, maxSubdiv)
     }
@@ -148,7 +150,7 @@ internal actual class Ditto3dPaintController actual constructor(doc: Ditto3dDocu
                 baseB = values[2],
                 metallic = values[3],
                 roughness = values[4].coerceAtLeast(MIN_PICK_ROUGHNESS),
-                height = values[5],
+                height = (values[SAMPLE_HEIGHT_IDX] * HEIGHT_UNPACK_SCALE - 1f).coerceIn(-1f, 1f),
             ),
         )
         doc.announce(Ditto3dStrings.paintPickedMaterial())
@@ -223,7 +225,7 @@ internal actual class Ditto3dPaintController actual constructor(doc: Ditto3dDocu
             for (pt in spec.points) {
                 doc.actor.paintCommand(
                     id, "particle", layer, pt.x, pt.y, pt.z, brush.particleKind.code, PARTICLES, PARTICLE_STEPS, 0, GRAVITY, 0,
-                    d.r, d.g, d.b, 1, d.metallic, d.roughness, brush.height, d.radius, d.strength, pt.particleSeed(),
+                    d.r, d.g, d.b, 1, d.metallic, d.roughness, d.height, d.radius, d.strength, pt.particleSeed(),
                 )
             }
             return
@@ -498,6 +500,9 @@ internal actual class Ditto3dPaintController actual constructor(doc: Ditto3dDocu
 }
 
 private const val MIN_PICK_ROUGHNESS = 0.02f
+private const val HALF_HEIGHT = 0.5f
+private const val HEIGHT_UNPACK_SCALE = 2f
+private const val SAMPLE_HEIGHT_IDX = 5
 private const val PARTICLES = 12
 private const val PARTICLE_STEPS = 14
 private const val GRAVITY = -0.35f

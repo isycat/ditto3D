@@ -17,6 +17,14 @@ object Ditto3dHostHooks {
     var onPickImportFile: (suspend () -> toolkit.files.FilePath?)? = null
     var onPickImageFile: (suspend () -> toolkit.files.FilePath?)? = null
     var onPickMaterialFile: (suspend () -> toolkit.files.FilePath?)? = null
+    var onPickExportFile: (
+        suspend (
+            title: String,
+            suggestedName: String,
+            patterns: List<String>,
+            description: String,
+        ) -> toolkit.files.FilePath?
+    )? = null
     var onPickExport3mfFile: (suspend (suggestedName: String) -> toolkit.files.FilePath?)? = null
 }
 

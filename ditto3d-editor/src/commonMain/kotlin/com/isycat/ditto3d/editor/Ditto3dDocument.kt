@@ -32,6 +32,7 @@ class Ditto3dDocument(context: DocumentContext, initialFile: FilePath, isUntitle
     val studio = Ditto3dStudioActions(this)
     val hasRenderedFrame get() = platform.hasRenderedFrame
     override val viewportPresentation get() = platform.viewportPresentation
+    override val canAutoSave: Boolean get() = !interaction.isInteractiveDragActive && !Ditto3dRigWeightOps.isStrokeActive
     override val primitives get() = platform.primitives
     override val projectLayers: Ditto3dPaintController get() = paint
     override val sceneFiles get() = platform.sceneFiles
@@ -53,6 +54,8 @@ class Ditto3dDocument(context: DocumentContext, initialFile: FilePath, isUntitle
 
     internal val brushPresets: Ditto3dBrushPresetStore = Ditto3dBrushPresetStore
     internal var projectSettingsDialog: ProjectSettingsDialogState? by mutableStateOf(null)
+    internal var exportDialog: ExportDialogState? by mutableStateOf(null)
+    internal var lastExportSettings: ExportDialogState = ExportDialogState()
     internal var addChannelDialogOpen: Boolean by mutableStateOf(false)
     internal var pendingDeleteChannel: String? by mutableStateOf(null)
     internal var saveBrushDialogOpen: Boolean by mutableStateOf(false)

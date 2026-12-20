@@ -42,8 +42,8 @@ class NativeBambuThreeMfExportTest {
             val meshId = dm_mesh_create_uv_sphere(sc, 0.05f, 16u, 12u)
             dm_mat_stack_add_fill_layer(stack, 0.85f, 0.85f, 0.85f, 1f, 0f, 0.5f, 0f)
             val paintId = dm_mat_stack_add_paint_layer(stack)
-            paintNativePole(stack, sc, meshId, paintId, cy = 0.05f, rgb = floatArrayOf(0.92f, 0.10f, 0.12f))
-            paintNativePole(stack, sc, meshId, paintId, cy = -0.05f, rgb = floatArrayOf(0.10f, 0.30f, 0.92f))
+            paintNativePole(stack, sc, meshId, paintId, cy = 0.05f, rgb = floatArrayOf(0.85f, 0.02f, 0.02f))
+            paintNativePole(stack, sc, meshId, paintId, cy = -0.05f, rgb = floatArrayOf(0.02f, 0.06f, 0.85f))
             dm_mat_stack_evaluate_dirty(stack)
             return memScoped {
                 val lenVar = alloc<size_tVar>()

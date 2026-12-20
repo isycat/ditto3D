@@ -22,6 +22,7 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -48,13 +49,11 @@ import com.isycat.ditto3d.core.Texture2dViewMode
 import com.isycat.ditto3d.i18n.Ditto3dStrings
 import com.isycat.ditto3d.viewport.DittoDropdown
 import com.isycat.ditto3d.viewport.PointerSteps
-import com.isycat.ditto3d.viewport.Texture2D
 import com.isycat.ditto3d.viewport.UvOverlaySnapshot
 import com.isycat.ditto3d.viewport.canvasPointerDrag
 import com.isycat.ditto3d.viewport.channelPreviewBitmap
 import com.isycat.ditto3d.viewport.previewBitmap
 import com.isycat.ditto3d.viewport.viewportPointerSteps
-import kotlinx.coroutines.launch
 import toolkit.ui.IconButton
 import toolkit.ui.Icons
 import toolkit.ui.Label
@@ -93,6 +92,8 @@ private val UV_WIRE_COLOR = Color(0x88DCD6FF)
 private val TILE_BORDER_COLOR = Color(0xFF6B6592)
 private val CURSOR_OUTER_COLOR = Color(0xEEFFFFFF)
 private val CURSOR_INNER_COLOR = Color(0xAA000000)
+private val CURSOR_HARDNESS_COLOR = Color(0xAAFFFFFF)
+private const val CURSOR_HARDNESS_EPS = 0.01f
 
 private fun builtInChannels(): List<Texture2dChannel> = listOf(
     Texture2dChannel(Texture2dChannelKind.BaseColor, Ditto3dStrings.channelBaseColor()),
@@ -127,18 +128,17 @@ internal fun Texture2dFloatingPane(
     val texSet = activeId?.let { doc.texturesByMesh[it]?.firstOrNull() }
     val cols = (texSet?.udimCols ?: 1).coerceAtLeast(1)
     val rows = (texSet?.udimRows ?: 1).coerceAtLeast(1)
-    var customTex by remember { mutableStateOf<Texture2D?>(null) }
+    var bmp by remember { mutableStateOf<ImageBitmap?>(null) }
     LaunchedEffect(activeId, showUvWire) {
         if (showUvWire && activeId != null && doc.uvOverlaySnapshot == null) {
             doc.refreshUvPreview()
         }
     }
-    LaunchedEffect(channel, activeId, doc.textureRevision) {
+    LaunchedEffect(channel, activeId, texSet, doc.textureRevision) {
+        withFrameNanos { }
         val name = channel.customName
-        customTex = if (name != null && activeId != null) doc.paint.customChannelPreview(activeId, name) else null
-    }
-    val bmp: ImageBitmap? = remember(channel, texSet, customTex, doc.textureRevision) {
-        when (channel.kind) {
+        val refreshedCustom = if (name != null && activeId != null) doc.paint.customChannelPreview(activeId, name) else null
+        bmp = when (channel.kind) {
             Texture2dChannelKind.BaseColor -> texSet?.baseColor?.previewBitmap()
             Texture2dChannelKind.Roughness -> texSet?.aorm?.channelPreviewBitmap { (it ushr SHIFT_G) and BYTE_MASK }
             Texture2dChannelKind.Metallic -> texSet?.aorm?.channelPreviewBitmap { it and BYTE_MASK }
@@ -147,7 +147,7 @@ internal fun Texture2dFloatingPane(
             Texture2dChannelKind.Opacity -> texSet?.baseColor?.channelPreviewBitmap { it ushr SHIFT_A }
             Texture2dChannelKind.Normal -> texSet?.normal?.previewBitmap()
             Texture2dChannelKind.Emissive -> texSet?.emissive?.previewBitmap()
-            Texture2dChannelKind.Custom -> customTex?.channelPreviewBitmap { (it ushr SHIFT_R) and BYTE_MASK }
+            Texture2dChannelKind.Custom -> refreshedCustom?.channelPreviewBitmap { (it ushr SHIFT_R) and BYTE_MASK }
         }
     }
     val tileSummary = if (cols * rows > 1) "${cols}x$rows UDIM" else null
@@ -373,10 +373,7 @@ private fun Texture2dInteractiveCanvas(
         lastPaintV = -1f
         val meshId = strokeMeshId ?: return
         strokeMeshId = null
-        doc.context.scope.launch {
-            val (recorded, _) = doc.paint.endPaintStroke(meshId)
-            if (recorded) doc.paint.recordPaintEdit(meshId, Ditto3dStrings.paintToolBrush())
-        }
+        doc.paint.stroke2d.end(meshId, Ditto3dStrings.paintToolBrush())
     }
 
     Box(
@@ -397,7 +394,7 @@ private fun Texture2dInteractiveCanvas(
                     }
                     val meshId = doc.state.activeObjectId ?: return@viewportPointerSteps
                     strokeMeshId = meshId
-                    doc.context.scope.launch { doc.paint.beginPaintStroke(meshId) }
+                    doc.paint.stroke2d.begin(meshId)
                     paintSegmentTo(info.x, info.y, isPress = true, PaintPen(info.pressure, info.isStylus, info.isEraser))
                 },
                 onPrimaryRelease = { _, _, _, _ ->
@@ -406,6 +403,20 @@ private fun Texture2dInteractiveCanvas(
                         Ditto3dBrushGesture.endDrag(doc)
                     } else {
                         endStroke()
+                    }
+                },
+                onButtonPress = { info ->
+                    val secondary = (info.buttons and PointerSteps.SECONDARY) != 0
+                    if (secondary && Ditto3dBrushGesture.matches(doc, BrushGestureInput(false, true, info.ctrl, info.alt, info.shift))) {
+                        hoverX = info.x
+                        hoverY = info.y
+                        adjustingBrush = true
+                    }
+                },
+                onButtonRelease = { _, _, button, _, _, _ ->
+                    if (adjustingBrush && button == PointerSteps.SECONDARY) {
+                        adjustingBrush = false
+                        Ditto3dBrushGesture.endDrag(doc)
                     }
                 },
                 onExit = {
@@ -429,12 +440,14 @@ private fun Texture2dInteractiveCanvas(
                     val moved = step.deltaX != 0f || step.deltaY != 0f
                     val panButtons = (step.buttons and (PointerSteps.MIDDLE or PointerSteps.SECONDARY)) != 0
                     val primary = (step.buttons and PointerSteps.PRIMARY) != 0
+                    val secondary = (step.buttons and PointerSteps.SECONDARY) != 0
                     when {
+                        adjustingBrush && moved && (primary || secondary) ->
+                            Ditto3dBrushGesture.applyDrag(doc, step.deltaX, step.deltaY)
                         panButtons && moved -> {
                             panX += step.deltaX
                             panY += step.deltaY
                         }
-                        primary && moved && adjustingBrush -> Ditto3dBrushGesture.applyDrag(doc, step.deltaX, step.deltaY)
                         primary && moved -> paintSegmentTo(
                             step.x,
                             step.y,
@@ -483,6 +496,15 @@ private fun Texture2dInteractiveCanvas(
                 val center = Offset(hoverX, hoverY)
                 drawCircle(CURSOR_INNER_COLOR, radius = cursorR + 1f, center = center, style = Stroke(width = 1.5f))
                 drawCircle(CURSOR_OUTER_COLOR, radius = cursorR, center = center, style = Stroke(width = 1.2f))
+                val hardness = doc.state.paintBrush.falloffHardness.coerceIn(0f, 1f)
+                if (hardness > CURSOR_HARDNESS_EPS || adjustingBrush) {
+                    drawCircle(
+                        CURSOR_HARDNESS_COLOR,
+                        radius = (cursorR * hardness).coerceAtLeast(1f),
+                        center = center,
+                        style = Stroke(width = 1f),
+                    )
+                }
             }
         }
     }
@@ -503,7 +525,7 @@ private fun build2dUvWirePath(snapshot: UvOverlaySnapshot): Path = Path().apply 
 private fun paint2dDabsOnActiveMesh(doc: Ditto3dDocument, uvPoints: List<Pair<Float, Float>>, radiusUv: Float, pen: PaintPen) {
     val meshId = doc.state.activeObjectId ?: return
     val brush = doc.state.paintBrush
-    doc.paint.editLayer(meshId, LayerEdit.Dabs2d(uvPoints, radiusUv, brush, doc.activePaintLayerId, pen))
+    doc.paint.stroke2d.queueDabs(meshId, LayerEdit.Dabs2d(uvPoints, radiusUv, brush, doc.activePaintLayerId, pen))
 }
 
 internal expect val textureMoveCursor: PointerIcon

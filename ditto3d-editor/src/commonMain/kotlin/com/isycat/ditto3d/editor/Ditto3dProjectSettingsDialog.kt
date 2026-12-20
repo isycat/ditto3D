@@ -100,6 +100,10 @@ internal fun Ditto3dModalDialogsOverlay(doc: Ditto3dDocument) {
     if (doc.bakeMapsDialogOpen) {
         BakeMeshMapsDialog(doc)
     }
+    val exportDlg = doc.exportDialog
+    if (exportDlg != null) {
+        Ditto3dExportDialog(doc, exportDlg)
+    }
 }
 
 @Composable

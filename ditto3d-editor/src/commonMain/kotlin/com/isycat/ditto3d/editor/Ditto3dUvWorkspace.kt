@@ -153,6 +153,9 @@ private fun uvCanvasContextMenu(doc: Ditto3dDocument): List<MenuItem> = listOf(
     MenuItem(Ditto3dStrings.uvRelax()) { doc.runUvAction("relax") },
 )
 
+private val UV_SCULPT_TOOLS = setOf(UvToolKind.SculptGrab, UvToolKind.SculptRelax, UvToolKind.SculptPinch)
+private val UV_EDIT_DOMAINS = setOf(EditContext.Vertex, EditContext.Edge, EditContext.Face)
+
 @Composable
 private fun UvFloatingActionBar(doc: Ditto3dDocument, modifier: Modifier = Modifier) {
     val prefs = doc.state.uvPrefs
@@ -171,7 +174,7 @@ private fun UvFloatingActionBar(doc: Ditto3dDocument, modifier: Modifier = Modif
         BarIcon(Icons.Scale, Ditto3dStrings.uvToolScale(), prefs.activeTool == UvToolKind.Scale) {
             doc.updateUvPrefs { it.copy(activeTool = UvToolKind.Scale) }
         }
-        val uvSculptActive = prefs.activeTool in setOf(UvToolKind.SculptGrab, UvToolKind.SculptRelax, UvToolKind.SculptPinch)
+        val uvSculptActive = prefs.activeTool in UV_SCULPT_TOOLS
         HoldMenuBarButton(
             icon = Icons.Pen,
             tooltip = Ditto3dStrings.uvToolSculptRelax(),
@@ -192,9 +195,7 @@ private fun UvFloatingActionBar(doc: Ditto3dDocument, modifier: Modifier = Modif
             },
         )
         BarDivider()
-        val uvDomain = doc.state.editContext.takeIf {
-            it in setOf(EditContext.Vertex, EditContext.Edge, EditContext.Face)
-        } ?: EditContext.Edge
+        val uvDomain = doc.state.editContext.takeIf { it in UV_EDIT_DOMAINS } ?: EditContext.Edge
         BarIcon(Ditto3dActionIcons.domainVertex, Ditto3dStrings.editDomainVertex(), selected = uvDomain == EditContext.Vertex) {
             doc.view.setEditContext(EditContext.Vertex)
         }

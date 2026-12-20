@@ -33,6 +33,7 @@ import com.isycat.ditto3d.viewport.ViewportHandles
 import kotlinx.coroutines.launch
 import kotlin.math.max
 import kotlin.math.min
+import kotlin.math.round
 import com.isycat.ditto3d.i18n.Ditto3dStrings as Labels
 
 internal data class BoxSelectRect(
@@ -87,6 +88,16 @@ private class SculptSpec(
     val brush: SculptStepParams,
 )
 
+private class BonePoseDragState(
+    val skelId: Long,
+    val boneId: Int,
+    val boneName: String,
+    val startAngles: Vec3,
+    var accumAngles: Vec3 = startAngles,
+    var appliedAngles: Vec3 = startAngles,
+    var didDrag: Boolean = false,
+)
+
 /**
  * Coordinates 3D viewport interactions: coalesced sculpt strokes (with Grab/Elastic off-mesh
  * camera-plane drag), real 3D Substance layer painting, void deselect, Shift-toggle multi-select,
@@ -123,6 +134,10 @@ internal class Ditto3dInteractionController(internal val doc: Ditto3dDocument) {
     private var pendingHover: Pair<Float, Float>? = null
     private var releasePending = false
     private var cancelPending = false
+    private var bonePoseDrag: BonePoseDragState? = null
+
+    internal val isInteractiveDragActive: Boolean
+        get() = isStrokeOrPoseActive() || strokeInFlight
 
     internal var lastSubPickAnchor: SubPickAnchor?
         get() = doc.lastSubPickAnchor
@@ -137,11 +152,18 @@ internal class Ditto3dInteractionController(internal val doc: Ditto3dDocument) {
         doc.gizmoLitPart = null
     }
 
-    fun isPrimaryToolDragActive(): Boolean = strokeClaimed || sculptMeshId != null || gizmo.isActive
+    fun isPrimaryToolDragActive(): Boolean = strokeClaimed || sculptMeshId != null || gizmo.isActive || bonePoseDrag != null
 
     fun onHover(normX: Float, normY: Float) {
-        if (doc.state.macroMode != MacroMode.Model) return
-        if (sculptMeshId != null || strokeClaimed) return
+        if (sculptMeshId != null || strokeClaimed || bonePoseDrag != null) return
+        when (doc.state.macroMode) {
+            MacroMode.Rig -> handleRigHover(normX, normY)
+            MacroMode.Model -> handleModelHover(normX, normY)
+            else -> Unit
+        }
+    }
+
+    private fun handleModelHover(normX: Float, normY: Float) {
         val toolMode = doc.state.toolMode
         val showRing = toolMode == ModelToolMode.Sculpt || toolMode == ModelToolMode.Paint
         if (!showRing) {
@@ -149,8 +171,22 @@ internal class Ditto3dInteractionController(internal val doc: Ditto3dDocument) {
             gizmo.updateHover(normX, normY)
             return
         }
-        val singleId = singleEditableBrushMeshId(doc)
-        if (singleId == NO_EDITABLE_MESH) {
+        if (singleEditableBrushMeshId(doc) == NO_EDITABLE_MESH) {
+            if (doc.sculptCursor != null) doc.sculptCursor = null
+            return
+        }
+        if (doc.gizmoLitPart != null) doc.gizmoLitPart = null
+        pendingHover = normX to normY
+        drainHoverRaycast()
+    }
+
+    private fun handleRigHover(normX: Float, normY: Float) {
+        if (doc.rigSubMode != RigSubMode.WeightPaint) {
+            if (doc.sculptCursor != null) doc.sculptCursor = null
+            return
+        }
+        val skelId = Ditto3dHierarchyOps.activeSkeletonId(doc)
+        if (Ditto3dHierarchyOps.boundMeshIds(doc, skelId).isEmpty()) {
             if (doc.sculptCursor != null) doc.sculptCursor = null
             return
         }
@@ -166,20 +202,29 @@ internal class Ditto3dInteractionController(internal val doc: Ditto3dDocument) {
         hoverInFlight = true
         val (normX, normY) = next
         val gen = hoverGen
+        val isWeightPaint = doc.state.macroMode == MacroMode.Rig && doc.rigSubMode == RigSubMode.WeightPaint
         val toolMode = doc.state.toolMode
-        val radius = if (toolMode == ModelToolMode.Paint) doc.state.paintBrush.radius else doc.state.brushPrefs.radius
-        val innerRatio = if (toolMode == ModelToolMode.Paint) {
-            doc.state.paintBrush.falloffHardness
-        } else {
-            doc.state.brushPrefs.falloffHardness
+        val radius = when {
+            isWeightPaint -> doc.weightBrush.radius
+            toolMode == ModelToolMode.Paint -> doc.state.paintBrush.radius
+            else -> doc.state.brushPrefs.radius
         }
-        val allowedIds = editableBrushMeshIds(doc)
+        val innerRatio = when {
+            isWeightPaint -> 0f
+            toolMode == ModelToolMode.Paint -> doc.state.paintBrush.falloffHardness
+            else -> doc.state.brushPrefs.falloffHardness
+        }
+        val allowedIds = if (isWeightPaint) {
+            Ditto3dHierarchyOps.boundMeshIds(doc, Ditto3dHierarchyOps.activeSkeletonId(doc)).toSet()
+        } else {
+            editableBrushMeshIds(doc)
+        }
         val singleId = allowedIds.singleOrNull()
         val ray = doc.camera.screenRay(normX, normY, doc.viewportAspect())
         val query = ray.query()
         doc.context.scope.launch {
             try {
-                if (sculptMeshId == null && !strokeClaimed && gen == hoverGen) {
+                if (canUpdateHover(gen)) {
                     applyHoverRaycast(HoverRaySpec(gen, singleId, allowedIds, radius, innerRatio, query))
                 }
             } finally {
@@ -189,15 +234,22 @@ internal class Ditto3dInteractionController(internal val doc: Ditto3dDocument) {
         }
     }
 
+    private fun isStrokeOrPoseActive(): Boolean = sculptMeshId != null || strokeClaimed || bonePoseDrag != null
+
+    private fun canUpdateHover(gen: Long): Boolean = !isStrokeOrPoseActive() && gen == hoverGen
+
     private suspend fun applyHoverRaycast(spec: HoverRaySpec) {
         val hit = if (spec.singleId != null) {
             doc.input.raycastMesh(spec.singleId, spec.query)
         } else {
             doc.raycaster.raycastScene(spec.query)?.takeIf { it.meshId in spec.allowedIds }?.hit
         }
-        if (sculptMeshId != null || strokeClaimed || spec.gen != hoverGen) return
+        if (!canUpdateHover(spec.gen)) return
         val snap = doc.state
-        if (snap.macroMode != MacroMode.Model || (snap.toolMode != ModelToolMode.Sculpt && snap.toolMode != ModelToolMode.Paint)) {
+        val validModelBrush = snap.macroMode == MacroMode.Model &&
+            (snap.toolMode == ModelToolMode.Sculpt || snap.toolMode == ModelToolMode.Paint)
+        val validWeightBrush = snap.macroMode == MacroMode.Rig && doc.rigSubMode == RigSubMode.WeightPaint
+        if (!validModelBrush && !validWeightBrush) {
             doc.sculptCursor = null
             return
         }
@@ -225,9 +277,8 @@ internal class Ditto3dInteractionController(internal val doc: Ditto3dDocument) {
 
     fun onPrimaryPress(normX: Float, normY: Float, shift: Boolean, ctrl: Boolean, alt: Boolean) {
         if (alt) return
-        if (doc.state.macroMode == MacroMode.Rig && doc.rigSubMode == RigSubMode.WeightPaint) {
-            strokeClaimed = true
-            Ditto3dRigWeightOps.paintWeightAtScreen(doc, normX, normY, invert = ctrl)
+        if (doc.state.macroMode == MacroMode.Rig) {
+            handleRigPrimaryPress(normX, normY, shift, ctrl)
             return
         }
         if (doc.state.macroMode != MacroMode.Model) return
@@ -241,8 +292,8 @@ internal class Ditto3dInteractionController(internal val doc: Ditto3dDocument) {
     }
 
     fun onPrimaryDrag(event: ViewportDragEvent) {
-        if (doc.state.macroMode == MacroMode.Rig && doc.rigSubMode == RigSubMode.WeightPaint) {
-            Ditto3dRigWeightOps.paintWeightAtScreen(doc, event.normX, event.normY, invert = event.ctrl)
+        if (doc.state.macroMode == MacroMode.Rig) {
+            handleRigPrimaryDrag(event)
             return
         }
         if (doc.state.macroMode != MacroMode.Model) return
@@ -257,8 +308,14 @@ internal class Ditto3dInteractionController(internal val doc: Ditto3dDocument) {
 
     fun onPrimaryRelease(wasDrag: Boolean) {
         strokeClaimed = false
+        if (bonePoseDrag != null) {
+            finishBonePoseDrag(commit = true, wasDrag = wasDrag)
+            return
+        }
         if (doc.state.macroMode == MacroMode.Rig && doc.rigSubMode == RigSubMode.WeightPaint) {
+            Ditto3dRigWeightOps.endWeightStroke()
             doc.sculptCursor = doc.sculptCursor?.copy(stroking = false)
+            doc.requestRender()
             return
         }
         if (strokeInFlight) {
@@ -270,11 +327,13 @@ internal class Ditto3dInteractionController(internal val doc: Ditto3dDocument) {
     }
 
     fun cancelActiveDrag(): Boolean = when {
+        bonePoseDrag != null -> true.also { finishBonePoseDrag(commit = false, wasDrag = true) }
         gizmo.isActive -> true.also { gizmo.finishDrag(commit = false, cancelled = true) }
         sculptMeshId != null || strokeClaimed -> true.also {
             strokeClaimed = false
             pendingStroke = null
             cancelPending = true
+            Ditto3dRigWeightOps.endWeightStroke()
             if (strokeInFlight) releasePending = true else finishBrushStroke()
         }
         else -> false
@@ -295,7 +354,7 @@ internal class Ditto3dInteractionController(internal val doc: Ditto3dDocument) {
             return
         }
         if (doc.state.macroMode == MacroMode.Rig) {
-            if (doc.rigSubMode == RigSubMode.Skeleton) {
+            if (doc.rigSubMode == RigSubMode.Skeleton || shift) {
                 Ditto3dRigWeightOps.pickBoneAtRay(doc, normX, normY)
             }
             return
@@ -315,6 +374,72 @@ internal class Ditto3dInteractionController(internal val doc: Ditto3dDocument) {
             return
         }
         doc.pickObjectByRay(normX, normY, shift, ctrl)
+    }
+
+    private fun handleRigPrimaryPress(normX: Float, normY: Float, shift: Boolean, ctrl: Boolean) {
+        if (doc.rigSubMode == RigSubMode.WeightPaint) {
+            if (!shift || !Ditto3dRigWeightOps.pickBoneAtRay(doc, normX, normY)) {
+                strokeClaimed = true
+                Ditto3dRigWeightOps.paintWeightAtScreen(doc, normX, normY, invert = ctrl)
+            }
+            return
+        }
+        val hitIdx = Ditto3dRigWeightOps.findBoneAtRay(doc, normX, normY)
+        if (hitIdx < 0) return
+        val skelId = Ditto3dHierarchyOps.activeSkeletonId(doc) ?: return
+        val bone = doc.skeletonBones.getOrNull(hitIdx) ?: return
+        Ditto3dRigWeightOps.selectBone(doc, hitIdx)
+        val pose = Ditto3dRigBoneOps.boneState(skelId, bone.id)
+        val start = Vec3(pose.pitchDeg, pose.yawDeg, pose.rollDeg)
+        bonePoseDrag = BonePoseDragState(skelId = skelId, boneId = bone.id, boneName = bone.name, startAngles = start)
+    }
+
+    private fun handleRigPrimaryDrag(event: ViewportDragEvent) {
+        if (doc.rigSubMode == RigSubMode.WeightPaint) {
+            Ditto3dRigWeightOps.paintWeightAtScreen(doc, event.normX, event.normY, invert = event.ctrl)
+            return
+        }
+        val drag = bonePoseDrag ?: return
+        val scale = BONE_POSE_DEG_PER_PX * if (event.shift) BONE_POSE_FINE_SCALE else 1f
+        val dxDeg = event.dxPx * scale
+        val dyDeg = event.dyPx * scale
+        val viewDir = doc.camera.facing()
+        val viewRight = Vec3.UNIT_Y.cross(viewDir).normalized().takeIf { it.length() > NORM_EPS } ?: Vec3.UNIT_X
+        val rotDelta = viewDir * (-dxDeg) + viewRight * dyDeg
+        val raw = Vec3(
+            clampPoseDeg(drag.accumAngles.x + rotDelta.x),
+            clampPoseDeg(drag.accumAngles.y + rotDelta.y),
+            clampPoseDeg(drag.accumAngles.z + rotDelta.z),
+        )
+        drag.accumAngles = raw
+        val next = if (event.ctrl) {
+            Vec3(snapPoseDeg(raw.x), snapPoseDeg(raw.y), snapPoseDeg(raw.z))
+        } else {
+            raw
+        }
+        drag.appliedAngles = next
+        drag.didDrag = true
+        doc.liveHeadsUp = formatBonePoseHud(drag.boneName, next)
+        doc.liveHeadsUpNote = BONE_POSE_HUD_NOTE
+        doc.poseBoneCoalesced(drag.skelId, drag.boneId, next, fastRender = true)
+    }
+
+    private fun finishBonePoseDrag(commit: Boolean, wasDrag: Boolean) {
+        val drag = bonePoseDrag ?: return
+        bonePoseDrag = null
+        doc.liveHeadsUp = ""
+        doc.liveHeadsUpNote = null
+        if (!commit) {
+            doc.poseBoneCoalesced(drag.skelId, drag.boneId, drag.startAngles, fastRender = false)
+            doc.announce("Cancelled Pose (${drag.boneName})")
+            return
+        }
+        if (wasDrag && drag.didDrag) {
+            doc.poseBoneCoalesced(drag.skelId, drag.boneId, drag.appliedAngles, fastRender = false)
+            doc.announce("Posed ${drag.boneName}")
+        } else {
+            doc.announce("Selected ${drag.boneName}")
+        }
     }
 
     private fun handleUvPrimaryClick(normX: Float, normY: Float, shift: Boolean, ctrl: Boolean) {
@@ -633,8 +758,26 @@ internal class Ditto3dInteractionController(internal val doc: Ditto3dDocument) {
         const val DYNTOPO_STEP_RATIO = 0.25f
         const val MAX_STROKE_SMOOTH = 0.85f
         const val MIN_SMOOTH_THRESHOLD = 0.01f
+        const val BONE_POSE_DEG_PER_PX = 0.45f
+        const val BONE_POSE_FINE_SCALE = 0.25f
+        const val BONE_POSE_SNAP_DEG = 15f
+        const val BONE_POSE_MAX_DEG = 180f
+        const val BONE_POSE_HUD_NOTE = "Ctrl: 15° snap · Shift: fine · Esc: cancel"
     }
 }
+
+private fun clampPoseDeg(deg: Float): Float = deg.coerceIn(
+    -Ditto3dInteractionController.BONE_POSE_MAX_DEG,
+    Ditto3dInteractionController.BONE_POSE_MAX_DEG,
+)
+
+private fun snapPoseDeg(deg: Float): Float {
+    val step = Ditto3dInteractionController.BONE_POSE_SNAP_DEG
+    return clampPoseDeg(round(deg / step) * step)
+}
+
+private fun formatBonePoseHud(boneName: String, angles: Vec3): String =
+    "Pose $boneName  P ${round(angles.x).toInt()}°  Y ${round(angles.y).toInt()}°  R ${round(angles.z).toInt()}°"
 
 private data class InitialSculptDabSpec(
     val targetId: Long,

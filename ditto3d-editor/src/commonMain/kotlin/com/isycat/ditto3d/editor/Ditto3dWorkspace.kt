@@ -3,6 +3,7 @@ package com.isycat.ditto3d.editor
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusable
+import androidx.compose.foundation.hoverable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -25,8 +26,10 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.layout.onSizeChanged
@@ -47,6 +50,7 @@ import com.isycat.ditto3d.core.flown
 import com.isycat.ditto3d.core.lookFrom
 import com.isycat.ditto3d.core.spinQuarter
 import com.isycat.ditto3d.i18n.Ditto3dStrings
+import com.isycat.ditto3d.viewport.ActionBarPopupMenu
 import com.isycat.ditto3d.viewport.Ditto3dViewport
 import com.isycat.ditto3d.viewport.FLOATING_PANEL_GAP
 import com.isycat.ditto3d.viewport.FloatingPanelSide
@@ -64,15 +68,20 @@ import com.isycat.ditto3d.viewport.ViewportHudInsets
 import com.isycat.ditto3d.viewport.ViewportInteractions
 import com.isycat.ditto3d.viewport.onInitialPress
 import com.isycat.ditto3d.viewport.onNavigationSideButtons
+import com.isycat.ditto3d.viewport.onSecondaryClick
+import com.isycat.ditto3d.viewport.trackFocusedInput
 import toolkit.ui.Button
 import toolkit.ui.EmptyMessage
 import toolkit.ui.Icon
+import toolkit.ui.IconButton
 import toolkit.ui.Icons
 import toolkit.ui.Label
 import toolkit.ui.LocalColors
 import toolkit.ui.MenuItem
 import toolkit.ui.Metrics
 import toolkit.ui.Separator
+import toolkit.ui.TextInput
+import toolkit.ui.rememberHover
 
 private val HEADS_UP_BELOW_PILL = 54.dp
 
@@ -315,10 +324,45 @@ private fun LeftSceneBody(doc: Ditto3dDocument, modifier: Modifier) {
     SceneHierarchyContent(doc, modifier)
 }
 
+private val BONE_TREE_BASE_INDENT = 6.dp
+private val BONE_TREE_DEPTH_STEP = 14.dp
+private val BONE_TREE_CHEVRON_SLOT = 14.dp
+
+private data class BoneTreeRow(val index: Int, val bone: SkeletonBoneItem, val depth: Int, val hasChildren: Boolean)
+
+private fun buildBoneTreeRows(bones: List<SkeletonBoneItem>, collapsedIds: Set<Int>): List<BoneTreeRow> {
+    if (bones.isEmpty()) return emptyList()
+    val byId = bones.associateBy { it.id }
+    val childrenByParent = LinkedHashMap<Int, MutableList<Int>>()
+    val roots = mutableListOf<Int>()
+    for ((idx, bone) in bones.withIndex()) {
+        if (bone.parentId < 0 || bone.parentId == bone.id || bone.parentId !in byId) {
+            roots.add(idx)
+        } else {
+            childrenByParent.getOrPut(bone.parentId) { mutableListOf() }.add(idx)
+        }
+    }
+    val visited = HashSet<Int>(bones.size)
+    val out = ArrayList<BoneTreeRow>(bones.size)
+    fun visit(idx: Int, depth: Int) {
+        if (!visited.add(idx)) return
+        val bone = bones[idx]
+        val kids = childrenByParent[bone.id].orEmpty()
+        out.add(BoneTreeRow(idx, bone, depth, kids.isNotEmpty()))
+        if (bone.id !in collapsedIds) {
+            for (k in kids) visit(k, depth + 1)
+        }
+    }
+    for (r in roots) visit(r, 0)
+    for (idx in bones.indices) visit(idx, 0)
+    return out
+}
+
 @Composable
 private fun SkeletonBonesPanel(doc: Ditto3dDocument, modifier: Modifier) {
-    val colors = LocalColors.current
     val bones = doc.skeletonBones
+    var collapsedIds by remember { mutableStateOf(emptySet<Int>()) }
+    val rows = buildBoneTreeRows(bones, collapsedIds)
     Column(modifier) {
         if (bones.isEmpty()) {
             Column(
@@ -330,30 +374,140 @@ private fun SkeletonBonesPanel(doc: Ditto3dDocument, modifier: Modifier) {
                 Button(Ditto3dStrings.skelAddBone(), primary = true) { doc.studio.addSkeletonBone() }
             }
         } else {
-            HintedScrollColumn(Modifier.weight(1f).fillMaxWidth(), Modifier.padding(horizontal = 6.dp, vertical = 6.dp)) {
-                for ((idx, bone) in bones.withIndex()) {
-                    val selected = idx == doc.selectedBoneIndex
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(Metrics.rowHeight)
-                            .background(if (selected) colors.selection else androidx.compose.ui.graphics.Color.Transparent)
-                            .clickable { Ditto3dRigWeightOps.selectBone(doc, idx) }
-                            .padding(horizontal = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Icon(Icons.Animation, size = 13.dp, tint = if (selected) colors.accent else colors.textMuted)
-                        Spacer(Modifier.width(8.dp))
-                        Label(bone.name, color = if (selected) colors.text else colors.textSecondary)
-                    }
+            HintedScrollColumn(Modifier.weight(1f).fillMaxWidth(), Modifier.padding(horizontal = 4.dp, vertical = 4.dp)) {
+                for (entry in rows) {
+                    SkeletonBoneTreeRow(
+                        doc = doc,
+                        entry = entry,
+                        collapsed = entry.bone.id in collapsedIds,
+                        onToggleCollapse = {
+                            val id = entry.bone.id
+                            collapsedIds = if (id in collapsedIds) collapsedIds - id else collapsedIds + id
+                        },
+                    )
                 }
             }
-            Box(Modifier.fillMaxWidth().padding(8.dp)) {
-                Button(Ditto3dStrings.skelAddBone(), modifier = Modifier.fillMaxWidth()) { doc.studio.addSkeletonBone() }
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(6.dp),
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                Button(Ditto3dStrings.rigBarAddChildBone(), modifier = Modifier.weight(1f)) {
+                    Ditto3dRigWeightOps.addChildBone(doc)
+                }
+                Button(Ditto3dStrings.rigSymmetrize(), modifier = Modifier.weight(1f)) {
+                    Ditto3dMeshDispatcher.runRigMenuAction(doc, "sym-x")
+                }
             }
         }
     }
 }
+
+@Composable
+private fun SkeletonBoneTreeRow(doc: Ditto3dDocument, entry: BoneTreeRow, collapsed: Boolean, onToggleCollapse: () -> Unit) {
+    val colors = LocalColors.current
+    val bone = entry.bone
+    val selected = entry.index == doc.selectedBoneIndex
+    val hover = rememberHover()
+    var menuOpen by remember { mutableStateOf(false) }
+    var renaming by remember { mutableStateOf(false) }
+    val bg = when {
+        selected -> colors.selection
+        hover.hovered -> colors.hover
+        else -> Color.Transparent
+    }
+    Box {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(Metrics.rowHeight + 2.dp)
+                .background(bg)
+                .hoverable(hover.source)
+                .onSecondaryClick {
+                    Ditto3dRigWeightOps.selectBone(doc, entry.index)
+                    menuOpen = true
+                }
+                .clickable { Ditto3dRigWeightOps.selectBone(doc, entry.index) }
+                .padding(start = BONE_TREE_BASE_INDENT + BONE_TREE_DEPTH_STEP * entry.depth, end = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            if (entry.hasChildren) {
+                Box(
+                    modifier = Modifier.size(BONE_TREE_CHEVRON_SLOT).clickable { onToggleCollapse() },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        Icons.ChevronDown,
+                        size = 11.dp,
+                        tint = colors.textMuted,
+                        modifier = Modifier.rotate(if (collapsed) -90f else 0f),
+                    )
+                }
+            } else {
+                Spacer(Modifier.width(BONE_TREE_CHEVRON_SLOT))
+            }
+            Icon(Icons.Animation, size = 13.dp, tint = if (selected) colors.accent else colors.textMuted)
+            Spacer(Modifier.width(6.dp))
+            if (renaming) {
+                TextInput(
+                    value = bone.name,
+                    onCommit = { next ->
+                        Ditto3dRigBoneOps.renameBone(doc, entry.index, next)
+                        renaming = false
+                    },
+                    selectOnFocus = true,
+                    onEscape = { renaming = false },
+                    modifier = Modifier.weight(1f).trackFocusedInput(),
+                )
+            } else {
+                Label(
+                    text = bone.name,
+                    color = if (selected) colors.text else colors.textSecondary,
+                    modifier = Modifier.weight(1f),
+                )
+            }
+            if ((selected || hover.hovered) && !renaming) {
+                IconButton(
+                    icon = Icons.Plus,
+                    tooltip = Ditto3dStrings.rigBarAddChildBone(),
+                    tint = colors.textSecondary,
+                    size = 20.dp,
+                    iconSize = 11.dp,
+                    onClick = { Ditto3dRigWeightOps.addChildBone(doc, entry.index) },
+                )
+                IconButton(
+                    icon = Icons.Trash,
+                    tooltip = Ditto3dDocument.stripMnemonic(Ditto3dStrings.actionDelete()),
+                    tint = colors.textMuted,
+                    size = 20.dp,
+                    iconSize = 11.dp,
+                    onClick = { Ditto3dRigBoneOps.deleteBone(doc, entry.index) },
+                )
+            }
+        }
+        if (menuOpen) {
+            ActionBarPopupMenu(
+                onDismiss = { menuOpen = false },
+                preferAbove = false,
+                items = boneRowContextMenu(doc, entry.index, onRename = { renaming = true }),
+            )
+        }
+    }
+}
+
+private fun boneRowContextMenu(doc: Ditto3dDocument, boneIndex: Int, onRename: () -> Unit): List<MenuItem> = listOf(
+    MenuItem(Ditto3dStrings.rigBarAddChildBone()) { Ditto3dRigWeightOps.addChildBone(doc, boneIndex) },
+    MenuItem(Ditto3dStrings.rigSubdivideBone()) {
+        Ditto3dRigWeightOps.selectBone(doc, boneIndex)
+        Ditto3dMeshDispatcher.runRigMenuAction(doc, "subdiv-bone")
+    },
+    MenuItem(Ditto3dStrings.actionRename(), shortcut = "F2") { onRename() },
+    MenuItem(Ditto3dStrings.rigSymmetrize()) { Ditto3dMeshDispatcher.runRigMenuAction(doc, "sym-x") },
+    MenuItem(Ditto3dStrings.rigPoseReset()) { Ditto3dRigBoneOps.resetPose(doc, boneIndex) },
+    MenuItem.SEPARATOR,
+    MenuItem(Ditto3dDocument.stripMnemonic(Ditto3dStrings.actionDelete()), shortcut = "Del") {
+        Ditto3dRigBoneOps.deleteBone(doc, boneIndex)
+    },
+)
 
 @Composable
 private fun NodesSplitContent(doc: Ditto3dDocument, leftClearance: androidx.compose.ui.unit.Dp, hudInsets: ViewportHudInsets) {
@@ -426,22 +580,82 @@ internal fun SharedViewportArea(
     }
 }
 
-private fun viewportContextMenu(doc: Ditto3dDocument): List<MenuItem> {
-    val basic = Ditto3dPreferencesPages.accessibilityPrefs.contextMenu
-    if (doc.state.macroMode != MacroMode.Model) {
+private fun viewportContextMenu(doc: Ditto3dDocument): List<MenuItem> = when (doc.state.macroMode) {
+    MacroMode.Rig -> rigContextMenu(doc)
+    MacroMode.Model -> when (doc.state.toolMode) {
+        ModelToolMode.Sculpt -> sculptContextMenu(doc)
+        ModelToolMode.Paint -> paintContextMenu(doc)
+        ModelToolMode.MeshEdit -> Ditto3dContextMenu.meshEditMenu(doc)
+    }
+    else -> {
+        val basic = Ditto3dPreferencesPages.accessibilityPrefs.contextMenu
         val extras = Ditto3dModeMenus.contextMenuExtras(doc)
         val resetItem = MenuItem(Ditto3dStrings.viewReset(), shortcut = doc.shortcutHint(Ditto3dKeys.frameSelection)) {
             doc.view.frameSelection()
         }.takeIf { basic.isEnabled(BasicQuickAction.ResetView) }
-        return extras + listOfNotNull(
+        extras + listOfNotNull(
             MenuItem.SEPARATOR.takeIf { extras.isNotEmpty() && resetItem != null },
             resetItem,
         )
     }
-    return when (doc.state.toolMode) {
-        ModelToolMode.Sculpt -> sculptContextMenu(doc)
-        ModelToolMode.Paint -> paintContextMenu(doc)
-        ModelToolMode.MeshEdit -> Ditto3dContextMenu.meshEditMenu(doc)
+}
+
+private fun rigContextMenu(doc: Ditto3dDocument): List<MenuItem> {
+    val skelId = Ditto3dHierarchyOps.activeSkeletonId(doc)
+    val hasBones = doc.skeletonBones.isNotEmpty()
+    val canBind = hasBones && Ditto3dHierarchyOps.boundMeshIds(doc, skelId).isNotEmpty()
+    val isWeight = doc.rigSubMode == RigSubMode.WeightPaint
+    val basic = Ditto3dPreferencesPages.accessibilityPrefs.contextMenu
+    return buildList {
+        add(
+            MenuItem(
+                label = Ditto3dStrings.rigBarWeightPaint(),
+                checked = isWeight,
+                enabled = hasBones,
+            ) {
+                Ditto3dRigWeightOps.setSubMode(doc, if (isWeight) RigSubMode.Skeleton else RigSubMode.WeightPaint)
+            },
+        )
+        add(MenuItem.SEPARATOR)
+        add(MenuItem(Ditto3dStrings.rigBarAddChildBone()) { Ditto3dRigWeightOps.addChildBone(doc) })
+        add(
+            MenuItem(Ditto3dStrings.rigSubdivideBone(), enabled = hasBones) {
+                Ditto3dMeshDispatcher.runRigMenuAction(doc, "subdiv-bone")
+            },
+        )
+        add(
+            MenuItem(Ditto3dStrings.rigSymmetrize(), enabled = hasBones) {
+                Ditto3dMeshDispatcher.runRigMenuAction(doc, "sym-x")
+            },
+        )
+        add(
+            MenuItem(Ditto3dStrings.rigRecalcRoll(), enabled = hasBones) {
+                Ditto3dMeshDispatcher.runRigMenuAction(doc, "recalc-roll")
+            },
+        )
+        add(MenuItem.SEPARATOR)
+        add(MenuItem(Ditto3dStrings.meshBindHeatWeights(), enabled = canBind) { doc.studio.bindSkinWeights() })
+        add(
+            MenuItem(Ditto3dStrings.meshBindEnvelopeWeights(), enabled = canBind) {
+                Ditto3dMeshDispatcher.runRigMenuAction(doc, "env-weights")
+            },
+        )
+        add(MenuItem(Ditto3dStrings.rigPoseReset(), enabled = hasBones) { Ditto3dRigBoneOps.resetPose(doc) })
+        if (isWeight && canBind) {
+            add(MenuItem.SEPARATOR)
+            add(MenuItem(Ditto3dStrings.rigSmoothWeights()) { Ditto3dRigWeightOps.runWeightTool(doc, "smooth") })
+            add(MenuItem(Ditto3dStrings.meshNormalizeAll()) { Ditto3dRigWeightOps.runWeightTool(doc, "normalize") })
+            add(MenuItem(Ditto3dStrings.meshLimitTotal()) { Ditto3dRigWeightOps.runWeightTool(doc, "limit4") })
+            add(MenuItem("Clear Bone Weights") { Ditto3dRigWeightOps.runWeightTool(doc, "clear") })
+        }
+        if (basic.isEnabled(BasicQuickAction.ResetView)) {
+            add(MenuItem.SEPARATOR)
+            add(
+                MenuItem(Ditto3dStrings.viewReset(), shortcut = doc.shortcutHint(Ditto3dKeys.frameSelection)) {
+                    doc.view.frameSelection()
+                },
+            )
+        }
     }
 }
 

@@ -192,31 +192,52 @@ internal object Ditto3dModeMenus {
     )
 
     fun rigMenus(doc: Ditto3dDocument): List<MenuItem> {
+        val skelId = Ditto3dHierarchyOps.activeSkeletonId(doc)
         val hasBones = doc.skeletonBones.isNotEmpty()
-        val canBind = canEditMesh(doc) && hasBones
+        val hasBoundMesh = Ditto3dHierarchyOps.boundMeshIds(doc, skelId).isNotEmpty()
+        val canBind = hasBoundMesh && hasBones
+        val isWeight = doc.rigSubMode == RigSubMode.WeightPaint
         return listOf(
             MenuItem(
                 label = Labels.meshSkeleton(),
                 children = listOf(
                     MenuItem(Labels.skelAddBone()) { doc.studio.addSkeletonBone() },
+                    MenuItem(Labels.rigBarAddChildBone()) { Ditto3dRigWeightOps.addChildBone(doc) },
                     MenuItem(Labels.rigSubdivideBone(), enabled = hasBones) {
                         Ditto3dMeshDispatcher.runRigMenuAction(doc, "subdiv-bone")
                     },
                     MenuItem(Labels.rigSymmetrize(), enabled = hasBones) { Ditto3dMeshDispatcher.runRigMenuAction(doc, "sym-x") },
                     MenuItem(Labels.rigRecalcRoll(), enabled = hasBones) { Ditto3dMeshDispatcher.runRigMenuAction(doc, "recalc-roll") },
+                    MenuItem(Ditto3dDocument.stripMnemonic(Labels.actionDelete()), enabled = hasBones) {
+                        Ditto3dRigBoneOps.deleteBone(doc, doc.selectedBoneIndex)
+                    },
+                    MenuItem.SEPARATOR,
                     MenuItem(Labels.meshBindHeatWeights(), enabled = canBind) { doc.studio.bindSkinWeights() },
                     MenuItem(Labels.meshBindEnvelopeWeights(), enabled = canBind) {
                         Ditto3dMeshDispatcher.runRigMenuAction(doc, "env-weights")
                     },
+                    MenuItem.SEPARATOR,
+                    MenuItem(Labels.rigPoseReset(), enabled = hasBones) { Ditto3dRigBoneOps.resetPose(doc) },
+                    MenuItem("Apply Pose", enabled = hasBones) { Ditto3dRigBoneOps.applyPose(doc) },
                 ),
             ),
             MenuItem(
                 label = Labels.meshWeights(),
-                enabled = canBind,
+                enabled = hasBones,
                 children = listOf(
-                    MenuItem(Labels.meshNormalizeAll(), enabled = canBind) { Ditto3dMeshDispatcher.runRigMenuAction(doc, "w-norm") },
-                    MenuItem(Labels.rigSmoothWeights(), enabled = canBind) { Ditto3dMeshDispatcher.runRigMenuAction(doc, "w-smooth") },
-                    MenuItem(Labels.meshLimitTotal(), enabled = canBind) { Ditto3dMeshDispatcher.runRigMenuAction(doc, "w-limit") },
+                    MenuItem(
+                        label = Labels.rigBarWeightPaint(),
+                        checked = isWeight,
+                        enabled = hasBones,
+                    ) {
+                        Ditto3dRigWeightOps.setSubMode(doc, if (isWeight) RigSubMode.Skeleton else RigSubMode.WeightPaint)
+                    },
+                    MenuItem.SEPARATOR,
+                    MenuItem(Labels.meshNormalizeAll(), enabled = canBind) { Ditto3dRigWeightOps.runWeightTool(doc, "normalize") },
+                    MenuItem(Labels.rigSmoothWeights(), enabled = canBind) { Ditto3dRigWeightOps.runWeightTool(doc, "smooth") },
+                    MenuItem(Labels.meshLimitTotal(), enabled = canBind) { Ditto3dRigWeightOps.runWeightTool(doc, "limit4") },
+                    MenuItem(Labels.rigGameMirror(), enabled = canBind) { Ditto3dRigWeightOps.runWeightTool(doc, "mirror") },
+                    MenuItem("Clear Bone Weights", enabled = canBind) { Ditto3dRigWeightOps.runWeightTool(doc, "clear") },
                 ),
             ),
         )

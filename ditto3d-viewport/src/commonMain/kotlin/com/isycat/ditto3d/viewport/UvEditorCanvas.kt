@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -33,12 +34,14 @@ import com.isycat.ditto3d.kernel.EditOverlayFlags
 import toolkit.ui.LocalColors
 import toolkit.ui.MenuItem
 import kotlin.math.PI
+import kotlin.math.abs
 import kotlin.math.atan2
 import kotlin.math.hypot
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.pow
 import kotlin.math.roundToInt
+import kotlin.math.sqrt
 
 /**
  * Immutable CPU-side snapshot of a mesh's 2D UV edges for zero-race rendering in [UvEditorCanvas].
@@ -73,6 +76,10 @@ private val UV_EDGE_COLOR = Color(0xFF9C95C9)
 private val UV_SELECTED_EDGE_COLOR = Color(0xFFFF38D6)
 private val UV_SEAM_EDGE_COLOR = Color(0xFFFF3838)
 private val UV_CUT_EDGE_COLOR = Color(0xFFFF8C3B)
+private val UV_SEAM_LINK_AMBIENT_COLOR = Color(0x2B67E8F9)
+private val UV_SEAM_LINK_SELECTED_COLOR = Color(0x9938E8FF)
+private val UV_SEAM_LINK_HOVER_COLOR = Color(0xB338E8FF)
+private val UV_SEAM_CHAIN_HOVER_COLOR = Color(0xCC5CEEFF)
 private val UV_MARQUEE_FILL = Color(0x30BCB1F1)
 private val UV_MARQUEE_BORDER = Color(0xFFBCB1F1)
 private val UV_STRETCH_LOW_COLOR = Color(0xFF3B82F6)
@@ -114,12 +121,81 @@ private const val STRETCH_EDGE_STROKE_PX = 1.5f
 private const val CUT_EDGE_STROKE_PX = 1.7f
 private const val SELECTED_EDGE_STROKE_PX = 2.0f
 private const val SEAM_EDGE_STROKE_PX = 2.1f
+private const val SEAM_LINK_AMBIENT_STROKE_PX = 1.0f
+private const val SEAM_LINK_ACTIVE_STROKE_PX = 1.5f
+private const val SEAM_HOVER_EDGE_STROKE_PX = 2.3f
+private const val SEAM_HOVER_DOT_RADIUS_PX = 2.6f
+private const val SEAM_HOVER_HIT_PX = 10f
+private const val SEAM_QUANT_SCALE = 2000f
+private const val SEAM_CORNER_COS_LIMIT = 0.788f
+private const val SEAM_MIN_LINK_DIST = 0.004f
+private const val SEAM_CROSS_LEN_RATIO = 0.72f
+private const val SEAM_SAME_LEN_RATIO = 0.78f
+private const val SEAM_PAIR_WINDOW = 32
+private const val MAX_AMBIENT_SEAM_LINKS = 96
+private const val MAX_HOVER_LINK_SAMPLES = 5
+private const val MAX_HOVER_ANCHOR_FLOATS = MAX_HOVER_LINK_SAMPLES * 4
+private const val SEAM_BEZIER_BOW_FRAC = 0.14f
+private const val SEAM_BEZIER_BOW_MAX = 0.045f
+private const val SEAM_BEZIER_T1 = 0.33f
+private const val SEAM_BEZIER_T2 = 0.67f
+private const val SEAM_LINK_LEN_WEIGHT = 2.5f
+private const val SEAM_LINK_DIST_WEIGHT = 0.35f
+private const val SEAM_LONG_CHAIN_THRESHOLD = 0.28f
+private const val SEAM_MAX_SPLIT_EDGES = 12000
+private const val UV_KEY_MASK = 0xFFFFFFFFL
+private const val UV_KEY_SHIFT = 32
+private const val COORDS_PER_PT = 2
+private const val MIN_CHAIN_FLOATS = 4
+private const val MIN_PAIR_EDGES = 2
+private const val JUNCTION_DEGREE = 2
+private const val INIT_CHAIN_FLOATS = 16
+private const val MIN_CLOSED_SEGS = 3
+private const val MIN_SPLIT_LOOP_SEGS = 4
+private const val EDGE_HASH_MIX = -7046029254386353131L
+private const val SEAM_CHAIN_FLAG_SELECTED = 1
+private const val SEAM_CHAIN_FLAG_CLOSED = 2
+
+private val UV_TRANSFORM_TOOLS = setOf(UvToolKind.Move, UvToolKind.Rotate, UvToolKind.Scale)
+
+private class SeamBounds(val minX: Float, val minY: Float, val maxX: Float, val maxY: Float, val midX: Float, val midY: Float)
+
+private class SeamChain(
+    val loopId: Int,
+    val pts: FloatArray,
+    val segCount: Int,
+    val arcLength: Float,
+    val bounds: SeamBounds,
+    val flags: Int,
+) {
+    val selected: Boolean get() = (flags and SEAM_CHAIN_FLAG_SELECTED) != 0
+    val closed: Boolean get() = (flags and SEAM_CHAIN_FLAG_CLOSED) != 0
+}
+
+private class SeamPairIndex(
+    val chains: List<SeamChain>,
+    val pairOfChain: IntArray,
+    val reversedPair: BooleanArray,
+    val ambientPath: Path?,
+    val selectedPath: Path?,
+)
+
+private class UvSeamHoverState {
+    var hoveredChain by mutableIntStateOf(-1)
+    var builtForPaths: CachedUvPaths? = null
+    var builtChain: Int = -2
+    val edgePath = Path()
+    val linkPath = Path()
+    val anchorCoords = FloatArray(MAX_HOVER_ANCHOR_FLOATS)
+    var anchorCount: Int = 0
+}
+
+private class UvSeamPaths(val cut: Path?, val seam: Path?, val pairs: SeamPairIndex?)
 
 private class CachedUvPaths(
     val normalPath: Path?,
     val stretchPaths: Array<Path?>,
-    val cutPath: Path?,
-    val seamPath: Path?,
+    val seams: UvSeamPaths,
     val selectedPath: Path?,
     val selectedPivotUv: Offset?,
 )
@@ -166,6 +242,7 @@ fun UvEditorCanvas(
     var gizmoDragging by remember { mutableStateOf(false) }
     var lastRotateAngle by remember { mutableStateOf<Float?>(null) }
     var contextMenuPos by remember { mutableStateOf<Offset?>(null) }
+    val seamHover = remember { UvSeamHoverState() }
 
     val backdropBitmap = remember(backdropMode, backdropTexture, textureRevision) {
         if (backdropMode == UvBackdropMode.Texture) backdropTexture?.previewBitmap() else null
@@ -270,6 +347,7 @@ fun UvEditorCanvas(
                         interactions.onTransformFinish()
                     }
                 },
+                onExit = { seamHover.hoveredChain = -1 },
                 onStep = { step ->
                     val sc = effectiveScale()
                     if (step.wheelDeltaY != 0f) {
@@ -287,6 +365,7 @@ fun UvEditorCanvas(
                         panX += step.deltaX
                         panY += step.deltaY
                     } else if ((step.buttons and PointerSteps.PRIMARY) != 0 && (step.deltaX != 0f || step.deltaY != 0f)) {
+                        seamHover.hoveredChain = -1
                         when (activeTool) {
                             UvToolKind.Select, UvToolKind.CutSeam, UvToolKind.WeldSeam -> {
                                 marqueeEnd = Offset(step.x, step.y)
@@ -336,6 +415,15 @@ fun UvEditorCanvas(
                                 interactions.onUvSculptDab(kind, uv.x, uv.y, step.deltaX / sc, -step.deltaY / sc)
                             }
                         }
+                    } else if (step.buttons == 0 && step.wheelDeltaY == 0f) {
+                        val pairIndex = cachedPaths?.seams?.pairs
+                        seamHover.hoveredChain = if (pairIndex != null) {
+                            val cx = (step.x - originX(sc)) / sc
+                            val cy = (step.y - originY(sc)) / sc
+                            hitTestSeamChain(pairIndex, cx, cy, SEAM_HOVER_HIT_PX / sc)
+                        } else {
+                            -1
+                        }
                     }
                 },
             ),
@@ -362,8 +450,8 @@ fun UvEditorCanvas(
             }
 
             if (cachedPaths != null) {
-                drawCachedUvPaths(cachedPaths, ox, oy, sc, stretchOverlay)
-                if (activeTool in setOf(UvToolKind.Move, UvToolKind.Rotate, UvToolKind.Scale)) {
+                drawCachedUvPaths(cachedPaths, seamHover, Offset(ox, oy), sc, stretchOverlay)
+                if (activeTool in UV_TRANSFORM_TOOLS) {
                     cachedPaths.selectedPivotUv?.let { p ->
                         val pivot = Offset(ox + p.x * sc, oy + p.y * sc)
                         drawUvTransformGizmo(pivot, activeTool, if (gizmoDragging) activeGizmoAxis else null, lastRotateAngle)
@@ -510,11 +598,10 @@ private class UvPathBuilder(private val stretchOverlay: Boolean, private val avg
         else -> normal ?: Path().also { normal = it }
     }
 
-    fun build(): CachedUvPaths = CachedUvPaths(
+    fun build(seamPairs: SeamPairIndex?): CachedUvPaths = CachedUvPaths(
         normalPath = normal,
         stretchPaths = stretch,
-        cutPath = cut,
-        seamPath = seam,
+        seams = UvSeamPaths(cut = cut, seam = seam, pairs = seamPairs),
         selectedPath = selected,
         selectedPivotUv = if (selected != null) Offset(UV_PIVOT_HALF * (minU + maxU), 1f - UV_PIVOT_HALF * (minV + maxV)) else null,
     )
@@ -530,17 +617,33 @@ private fun buildCachedUvPaths(snapshot: UvOverlaySnapshot, stretchOverlay: Bool
         val o = e * UV_EDGE_FLOATS
         builder.addEdge(pairs[o], pairs[o + EDGE_IDX_V0], pairs[o + EDGE_IDX_U1], pairs[o + EDGE_IDX_V1], flags[e].toInt())
     }
-    return builder.build()
+    val seamPairs = buildSeamPairIndex(pairs, flags, count)
+    return builder.build(seamPairs)
 }
 
 private val UV_STRETCH_COLORS = arrayOf(UV_STRETCH_LOW_COLOR, UV_STRETCH_MID_COLOR, UV_STRETCH_HIGH_COLOR)
 
-private fun DrawScope.drawCachedUvPaths(cached: CachedUvPaths, ox: Float, oy: Float, sc: Float, stretchOverlay: Boolean) {
+private fun DrawScope.drawCachedUvPaths(
+    cached: CachedUvPaths,
+    seamHover: UvSeamHoverState,
+    origin: Offset,
+    sc: Float,
+    stretchOverlay: Boolean,
+) {
     val invSc = 1f / sc.coerceAtLeast(1f)
+    val hoveredIdx = seamHover.hoveredChain
+    val pairIndex = cached.seams.pairs
     withTransform({
-        translate(left = ox, top = oy)
+        translate(left = origin.x, top = origin.y)
         scale(scaleX = sc, scaleY = sc, pivot = Offset.Zero)
     }) {
+        pairIndex?.ambientPath?.let {
+            drawPath(
+                it,
+                UV_SEAM_LINK_AMBIENT_COLOR,
+                style = Stroke(width = (SEAM_LINK_AMBIENT_STROKE_PX * invSc).coerceAtLeast(MIN_UV_STROKE)),
+            )
+        }
         if (stretchOverlay) {
             val sw = Stroke(width = (STRETCH_EDGE_STROKE_PX * invSc).coerceAtLeast(MIN_UV_STROKE))
             for (i in cached.stretchPaths.indices) {
@@ -551,16 +654,544 @@ private fun DrawScope.drawCachedUvPaths(cached: CachedUvPaths, ox: Float, oy: Fl
                 drawPath(it, UV_EDGE_COLOR, style = Stroke(width = (NORMAL_EDGE_STROKE_PX * invSc).coerceAtLeast(MIN_UV_STROKE)))
             }
         }
-        cached.cutPath?.let {
+        cached.seams.cut?.let {
             drawPath(it, UV_CUT_EDGE_COLOR, style = Stroke(width = (CUT_EDGE_STROKE_PX * invSc).coerceAtLeast(MIN_UV_STROKE)))
         }
-        cached.seamPath?.let {
+        cached.seams.seam?.let {
             drawPath(it, UV_SEAM_EDGE_COLOR, style = Stroke(width = (SEAM_EDGE_STROKE_PX * invSc).coerceAtLeast(MIN_UV_STROKE)))
         }
         cached.selectedPath?.let {
             drawPath(it, UV_SELECTED_EDGE_COLOR, style = Stroke(width = (SELECTED_EDGE_STROKE_PX * invSc).coerceAtLeast(MIN_UV_STROKE)))
         }
+        pairIndex?.selectedPath?.let {
+            drawPath(
+                it,
+                UV_SEAM_LINK_SELECTED_COLOR,
+                style = Stroke(width = (SEAM_LINK_ACTIVE_STROKE_PX * invSc).coerceAtLeast(MIN_UV_STROKE)),
+            )
+        }
+        if (pairIndex != null && hoveredIdx in pairIndex.chains.indices) {
+            drawHoveredSeamPair(cached, pairIndex, seamHover, hoveredIdx, invSc)
+        }
     }
+}
+
+private fun DrawScope.drawHoveredSeamPair(
+    cached: CachedUvPaths,
+    pairIndex: SeamPairIndex,
+    hover: UvSeamHoverState,
+    hoveredIdx: Int,
+    invSc: Float,
+) {
+    val twinIdx = pairIndex.pairOfChain[hoveredIdx]
+    if (twinIdx < 0) return
+    if (hover.builtForPaths !== cached || hover.builtChain != hoveredIdx) {
+        rebuildHoveredSeamPaths(pairIndex, hover, hoveredIdx, twinIdx)
+        hover.builtForPaths = cached
+        hover.builtChain = hoveredIdx
+    }
+    drawPath(
+        hover.edgePath,
+        UV_SEAM_CHAIN_HOVER_COLOR,
+        style = Stroke(width = (SEAM_HOVER_EDGE_STROKE_PX * invSc).coerceAtLeast(MIN_UV_STROKE)),
+    )
+    drawPath(
+        hover.linkPath,
+        UV_SEAM_LINK_HOVER_COLOR,
+        style = Stroke(width = (SEAM_LINK_ACTIVE_STROKE_PX * invSc).coerceAtLeast(MIN_UV_STROKE)),
+    )
+    val dotR = (SEAM_HOVER_DOT_RADIUS_PX * invSc).coerceAtLeast(MIN_UV_STROKE)
+    val coords = hover.anchorCoords
+    var idx = 0
+    while (idx + 1 < hover.anchorCount) {
+        drawCircle(UV_SEAM_CHAIN_HOVER_COLOR, radius = dotR, center = Offset(coords[idx], coords[idx + 1]))
+        idx += COORDS_PER_PT
+    }
+}
+
+private fun rebuildHoveredSeamPaths(pairIndex: SeamPairIndex, hover: UvSeamHoverState, idxA: Int, idxB: Int) {
+    hover.edgePath.reset()
+    hover.linkPath.reset()
+    val chainA = pairIndex.chains[idxA]
+    val chainB = pairIndex.chains[idxB]
+    appendChainToPath(hover.edgePath, chainA)
+    appendChainToPath(hover.edgePath, chainB)
+    val reversed = pairIndex.reversedPair[idxA]
+    val samples = if (chainA.arcLength >= SEAM_LONG_CHAIN_THRESHOLD) MAX_HOVER_LINK_SAMPLES else 1
+    var anchorOut = 0
+    for (s in 0 until samples) {
+        val t = (s + UV_PIVOT_HALF) / samples
+        val tB = if (reversed) 1f - t else t
+        val ax = sampleChainCoord(chainA, t, isY = false)
+        val ay = sampleChainCoord(chainA, t, isY = true)
+        val bx = sampleChainCoord(chainB, tB, isY = false)
+        val by = sampleChainCoord(chainB, tB, isY = true)
+        appendSeamLinkCurve(hover.linkPath, ax, ay, bx, by)
+        if (anchorOut + EDGE_IDX_V1 < hover.anchorCoords.size) {
+            hover.anchorCoords[anchorOut] = ax
+            hover.anchorCoords[anchorOut + EDGE_IDX_V0] = ay
+            hover.anchorCoords[anchorOut + EDGE_IDX_U1] = bx
+            hover.anchorCoords[anchorOut + EDGE_IDX_V1] = by
+            anchorOut += UV_EDGE_FLOATS
+        }
+    }
+    hover.anchorCount = anchorOut
+}
+
+private fun appendChainToPath(path: Path, chain: SeamChain) {
+    val pts = chain.pts
+    if (pts.size < MIN_CHAIN_FLOATS) return
+    path.moveTo(pts[0], pts[1])
+    var i = COORDS_PER_PT
+    while (i + 1 < pts.size) {
+        path.lineTo(pts[i], pts[i + 1])
+        i += COORDS_PER_PT
+    }
+}
+
+private fun sampleChainCoord(chain: SeamChain, t: Float, isY: Boolean): Float {
+    val pts = chain.pts
+    val segs = chain.segCount
+    if (segs <= 0 || pts.size < MIN_CHAIN_FLOATS) return if (isY) chain.bounds.midY else chain.bounds.midX
+    val scaled = t.coerceIn(0f, 1f) * segs
+    val segIdx = scaled.toInt().coerceIn(0, segs - 1)
+    val frac = scaled - segIdx
+    val base = segIdx * COORDS_PER_PT + if (isY) 1 else 0
+    return pts[base] + (pts[base + COORDS_PER_PT] - pts[base]) * frac
+}
+
+private fun appendSeamLinkCurve(path: Path, ax: Float, ay: Float, bx: Float, by: Float) {
+    val dx = bx - ax
+    val dy = by - ay
+    val dist = sqrt(dx * dx + dy * dy)
+    if (dist < SEAM_MIN_LINK_DIST) return
+    val sign = if (ax + ay <= bx + by) 1f else -1f
+    val bow = min(dist * SEAM_BEZIER_BOW_FRAC, SEAM_BEZIER_BOW_MAX) * sign
+    val nx = -dy / dist
+    val ny = dx / dist
+    path.moveTo(ax, ay)
+    path.cubicTo(
+        ax + dx * SEAM_BEZIER_T1 + nx * bow,
+        ay + dy * SEAM_BEZIER_T1 + ny * bow,
+        ax + dx * SEAM_BEZIER_T2 + nx * bow,
+        ay + dy * SEAM_BEZIER_T2 + ny * bow,
+        bx,
+        by,
+    )
+}
+
+private fun quantUvKey(x: Float, y: Float): Long {
+    val qx = (x * SEAM_QUANT_SCALE).roundToInt().toLong()
+    val qy = (y * SEAM_QUANT_SCALE).roundToInt().toLong()
+    return (qx shl UV_KEY_SHIFT) or (qy and UV_KEY_MASK)
+}
+
+private class SplitSeamEdges(val coords: FloatArray, val k0: LongArray, val k1: LongArray, val selected: BooleanArray, val count: Int)
+
+private fun collectSplitSeamEdges(pairs: FloatArray, flags: ByteArray, count: Int): SplitSeamEdges? {
+    val seamMask = EditOverlayFlags.EDGE_SEAM_BIT or EditOverlayFlags.EDGE_UV_CUT_BIT
+    val boundaryBit = EditOverlayFlags.EDGE_BOUNDARY_BIT
+    val selBit = EditOverlayFlags.EDGE_SELECTED_BIT
+    val edgeCounts = HashMap<Long, Int>()
+    var rawCount = 0
+    for (e in 0 until count) {
+        val fl = flags[e].toInt()
+        if ((fl and seamMask) != 0 && (fl and boundaryBit) == 0) {
+            rawCount++
+            if (rawCount > SEAM_MAX_SPLIT_EDGES) return null
+            val o = e * UV_EDGE_FLOATS
+            val ka = quantUvKey(pairs[o], 1f - pairs[o + EDGE_IDX_V0])
+            val kb = quantUvKey(pairs[o + EDGE_IDX_U1], 1f - pairs[o + EDGE_IDX_V1])
+            val edgeHash = undirectedEdgeHash(ka, kb)
+            edgeCounts[edgeHash] = (edgeCounts[edgeHash] ?: 0) + 1
+        }
+    }
+    if (rawCount < MIN_PAIR_EDGES) return null
+    val coords = FloatArray(rawCount * UV_EDGE_FLOATS)
+    val k0 = LongArray(rawCount)
+    val k1 = LongArray(rawCount)
+    val sel = BooleanArray(rawCount)
+    var out = 0
+    for (e in 0 until count) {
+        val fl = flags[e].toInt()
+        if ((fl and seamMask) != 0 && (fl and boundaryBit) == 0) {
+            val o = e * UV_EDGE_FLOATS
+            val x0 = pairs[o]
+            val y0 = 1f - pairs[o + EDGE_IDX_V0]
+            val x1 = pairs[o + EDGE_IDX_U1]
+            val y1 = 1f - pairs[o + EDGE_IDX_V1]
+            val ka = quantUvKey(x0, y0)
+            val kb = quantUvKey(x1, y1)
+            val isSplit = ka != kb && (edgeCounts[undirectedEdgeHash(ka, kb)] ?: 0) == 1
+            if (isSplit) {
+                val dst = out * UV_EDGE_FLOATS
+                coords[dst] = x0
+                coords[dst + EDGE_IDX_V0] = y0
+                coords[dst + EDGE_IDX_U1] = x1
+                coords[dst + EDGE_IDX_V1] = y1
+                k0[out] = ka
+                k1[out] = kb
+                sel[out] = (fl and selBit) != 0
+                out++
+            }
+        }
+    }
+    return if (out >= MIN_PAIR_EDGES) SplitSeamEdges(coords, k0, k1, sel, out) else null
+}
+
+private fun undirectedEdgeHash(a: Long, b: Long): Long {
+    val lo = min(a, b)
+    val hi = max(a, b)
+    return (lo * EDGE_HASH_MIX) xor hi
+}
+
+private fun buildSeamPairIndex(pairs: FloatArray, flags: ByteArray, count: Int): SeamPairIndex? {
+    val split = collectSplitSeamEdges(pairs, flags, count) ?: return null
+    val rawChains = traceSeamChains(split)
+    if (rawChains.isEmpty()) return null
+    val chains = rawChains.toMutableList()
+    var pairOf = IntArray(chains.size) { -1 }
+    var revOf = BooleanArray(chains.size)
+    matchSeamChains(chains, pairOf, revOf, crossLoopOnly = true)
+    matchSeamChains(chains, pairOf, revOf, crossLoopOnly = false)
+    val expanded = splitUnpairedClosedLoops(chains, pairOf, revOf)
+    if (expanded != null) {
+        pairOf = expanded.first
+        revOf = expanded.second
+    }
+    return buildSeamConnectorPaths(chains, pairOf, revOf)
+}
+
+private fun traceSeamChains(split: SplitSeamEdges): List<SeamChain> {
+    val adj = HashMap<Long, MutableList<Int>>(split.count * COORDS_PER_PT)
+    for (i in 0 until split.count) {
+        adj.getOrPut(split.k0[i]) { ArrayList(JUNCTION_DEGREE) }.add(i)
+        adj.getOrPut(split.k1[i]) { ArrayList(JUNCTION_DEGREE) }.add(i)
+    }
+    val loopOfVert = assignSeamLoopIds(adj, split)
+    val used = BooleanArray(split.count)
+    val chains = ArrayList<SeamChain>()
+    for (i in 0 until split.count) {
+        if (!used[i] && isChainStartEdge(i, split, adj)) {
+            chains.add(walkSeamChain(i, split, adj, used, loopOfVert))
+        }
+    }
+    for (i in 0 until split.count) {
+        if (!used[i]) {
+            chains.add(walkSeamChain(i, split, adj, used, loopOfVert))
+        }
+    }
+    return chains
+}
+
+private fun assignSeamLoopIds(adj: Map<Long, List<Int>>, split: SplitSeamEdges): Map<Long, Int> {
+    val loopOf = HashMap<Long, Int>(adj.size)
+    var nextLoop = 0
+    for (v in adj.keys) {
+        if (v !in loopOf) {
+            markSeamLoopBfs(v, nextLoop++, adj, split, loopOf)
+        }
+    }
+    return loopOf
+}
+
+private fun markSeamLoopBfs(start: Long, lid: Int, adj: Map<Long, List<Int>>, split: SplitSeamEdges, loopOf: MutableMap<Long, Int>) {
+    val queue = ArrayDeque<Long>()
+    loopOf[start] = lid
+    queue.addLast(start)
+    while (queue.isNotEmpty()) {
+        val cur = queue.removeFirst()
+        val edges = adj[cur] ?: continue
+        for (ei in edges) {
+            val nb = if (split.k0[ei] == cur) split.k1[ei] else split.k0[ei]
+            if (nb !in loopOf) {
+                loopOf[nb] = lid
+                queue.addLast(nb)
+            }
+        }
+    }
+}
+
+private fun isChainStartEdge(edgeIdx: Int, split: SplitSeamEdges, adj: Map<Long, List<Int>>): Boolean =
+    isCornerOrJunction(split.k0[edgeIdx], split, adj) || isCornerOrJunction(split.k1[edgeIdx], split, adj)
+
+private fun isCornerOrJunction(vKey: Long, split: SplitSeamEdges, adj: Map<Long, List<Int>>): Boolean {
+    val inc = adj[vKey] ?: return true
+    if (inc.size != JUNCTION_DEGREE) return true
+    val e0 = inc[0]
+    val e1 = inc[1]
+    val o0 = e0 * UV_EDGE_FLOATS
+    val o1 = e1 * UV_EDGE_FLOATS
+    val c = split.coords
+    val dx0 = if (split.k0[e0] == vKey) c[o0 + EDGE_IDX_U1] - c[o0] else c[o0] - c[o0 + EDGE_IDX_U1]
+    val dy0 = if (split.k0[e0] == vKey) c[o0 + EDGE_IDX_V1] - c[o0 + EDGE_IDX_V0] else c[o0 + EDGE_IDX_V0] - c[o0 + EDGE_IDX_V1]
+    val dx1 = if (split.k0[e1] == vKey) c[o1 + EDGE_IDX_U1] - c[o1] else c[o1] - c[o1 + EDGE_IDX_U1]
+    val dy1 = if (split.k0[e1] == vKey) c[o1 + EDGE_IDX_V1] - c[o1 + EDGE_IDX_V0] else c[o1 + EDGE_IDX_V0] - c[o1 + EDGE_IDX_V1]
+    val l0 = sqrt(dx0 * dx0 + dy0 * dy0)
+    val l1 = sqrt(dx1 * dx1 + dy1 * dy1)
+    return l0 < UV_STRETCH_EPS || l1 < UV_STRETCH_EPS || -(dx0 * dx1 + dy0 * dy1) / (l0 * l1) < SEAM_CORNER_COS_LIMIT
+}
+
+private fun appendEdgeStart(ptList: ArrayList<Float>, coords: FloatArray, offset: Int, forward: Boolean) {
+    if (forward) {
+        ptList.add(coords[offset])
+        ptList.add(coords[offset + EDGE_IDX_V0])
+        ptList.add(coords[offset + EDGE_IDX_U1])
+        ptList.add(coords[offset + EDGE_IDX_V1])
+    } else {
+        ptList.add(coords[offset + EDGE_IDX_U1])
+        ptList.add(coords[offset + EDGE_IDX_V1])
+        ptList.add(coords[offset])
+        ptList.add(coords[offset + EDGE_IDX_V0])
+    }
+}
+
+private fun stepChainEdge(ptList: ArrayList<Float>, split: SplitSeamEdges, edge: Int, curKey: Long): Long {
+    val o = edge * UV_EDGE_FLOATS
+    return if (split.k0[edge] == curKey) {
+        ptList.add(split.coords[o + EDGE_IDX_U1])
+        ptList.add(split.coords[o + EDGE_IDX_V1])
+        split.k1[edge]
+    } else {
+        ptList.add(split.coords[o])
+        ptList.add(split.coords[o + EDGE_IDX_V0])
+        split.k0[edge]
+    }
+}
+
+private fun walkSeamChain(
+    startEdge: Int,
+    split: SplitSeamEdges,
+    adj: Map<Long, List<Int>>,
+    used: BooleanArray,
+    loopOfVert: Map<Long, Int>,
+): SeamChain {
+    val startFromK0 = isCornerOrJunction(split.k0[startEdge], split, adj) || !isCornerOrJunction(split.k1[startEdge], split, adj)
+    val ptList = ArrayList<Float>(INIT_CHAIN_FLOATS)
+    appendEdgeStart(ptList, split.coords, startEdge * UV_EDGE_FLOATS, startFromK0)
+    var curKey = if (startFromK0) split.k1[startEdge] else split.k0[startEdge]
+    val originKey = if (startFromK0) split.k0[startEdge] else split.k1[startEdge]
+    used[startEdge] = true
+    var anySelected = split.selected[startEdge]
+    var segCount = 1
+    while (!isCornerOrJunction(curKey, split, adj) && curKey != originKey) {
+        val nextEdge = adj[curKey]?.firstOrNull { !used[it] } ?: break
+        used[nextEdge] = true
+        anySelected = anySelected || split.selected[nextEdge]
+        curKey = stepChainEdge(ptList, split, nextEdge, curKey)
+        segCount++
+    }
+    return finalizeSeamChain(
+        loopId = loopOfVert[originKey] ?: 0,
+        pts = ptList.toFloatArray(),
+        segCount = segCount,
+        selected = anySelected,
+        closed = curKey == originKey && segCount >= MIN_CLOSED_SEGS,
+    )
+}
+
+private fun finalizeSeamChain(loopId: Int, pts: FloatArray, segCount: Int, selected: Boolean, closed: Boolean): SeamChain {
+    var minX = Float.POSITIVE_INFINITY
+    var minY = Float.POSITIVE_INFINITY
+    var maxX = Float.NEGATIVE_INFINITY
+    var maxY = Float.NEGATIVE_INFINITY
+    var arcLen = 0f
+    var i = 0
+    while (i + 1 < pts.size) {
+        val x = pts[i]
+        val y = pts[i + 1]
+        minX = min(minX, x)
+        minY = min(minY, y)
+        maxX = max(maxX, x)
+        maxY = max(maxY, y)
+        if (i >= COORDS_PER_PT) {
+            val dx = x - pts[i - COORDS_PER_PT]
+            val dy = y - pts[i - 1]
+            arcLen += sqrt(dx * dx + dy * dy)
+        }
+        i += COORDS_PER_PT
+    }
+    val midIdx = (segCount / COORDS_PER_PT) * COORDS_PER_PT
+    val midX = pts[midIdx.coerceIn(0, pts.size - COORDS_PER_PT)]
+    val midY = pts[(midIdx + 1).coerceIn(1, pts.size - 1)]
+    val flags = (if (selected) SEAM_CHAIN_FLAG_SELECTED else 0) or (if (closed) SEAM_CHAIN_FLAG_CLOSED else 0)
+    return SeamChain(loopId, pts, segCount, arcLen, SeamBounds(minX, minY, maxX, maxY, midX, midY), flags)
+}
+
+private class ChainMatchCtx(
+    val chains: List<SeamChain>,
+    val order: List<Int>,
+    val pairOf: IntArray,
+    val crossLoopOnly: Boolean,
+    val minRatio: Float,
+) {
+    private fun scoreTwin(ca: SeamChain, cb: SeamChain, ratio: Float): Float {
+        val dx = ca.bounds.midX - cb.bounds.midX
+        val dy = ca.bounds.midY - cb.bounds.midY
+        val dist = sqrt(dx * dx + dy * dy)
+        if (dist < SEAM_MIN_LINK_DIST) return Float.POSITIVE_INFINITY
+        val segErr = abs(ca.segCount - cb.segCount).toFloat() / max(ca.segCount, cb.segCount).coerceAtLeast(1)
+        return (1f - ratio) * SEAM_LINK_LEN_WEIGHT + segErr + dist * SEAM_LINK_DIST_WEIGHT
+    }
+
+    fun findBestTwin(posA: Int, a: Int): Int {
+        val ca = chains[a]
+        val endPos = min(order.size, posA + SEAM_PAIR_WINDOW)
+        var bestB = -1
+        var bestScore = Float.POSITIVE_INFINITY
+        for (posB in (posA + 1) until endPos) {
+            val b = order[posB]
+            val cb = chains[b]
+            val maxL = max(ca.arcLength, cb.arcLength).coerceAtLeast(UV_STRETCH_EPS)
+            val ratio = min(ca.arcLength, cb.arcLength) / maxL
+            if (ratio < minRatio) break
+            val eligible = b != a && pairOf[b] < 0 && (crossLoopOnly != (ca.loopId == cb.loopId))
+            if (eligible) {
+                val score = scoreTwin(ca, cb, ratio)
+                if (score < bestScore) {
+                    bestScore = score
+                    bestB = b
+                }
+            }
+        }
+        return bestB
+    }
+}
+
+private fun matchSeamChains(chains: List<SeamChain>, pairOf: IntArray, revOf: BooleanArray, crossLoopOnly: Boolean) {
+    val order = chains.indices.sortedByDescending { chains[it].arcLength }
+    val minRatio = if (crossLoopOnly) SEAM_CROSS_LEN_RATIO else SEAM_SAME_LEN_RATIO
+    val ctx = ChainMatchCtx(chains, order, pairOf, crossLoopOnly, minRatio)
+    for (posA in order.indices) {
+        val a = order[posA]
+        if (pairOf[a] < 0) {
+            val bestB = ctx.findBestTwin(posA, a)
+            if (bestB >= 0) {
+                val rev = isTwinReversed(chains[a], chains[bestB])
+                pairOf[a] = bestB
+                pairOf[bestB] = a
+                revOf[a] = rev
+                revOf[bestB] = rev
+            }
+        }
+    }
+}
+
+private fun isTwinReversed(a: SeamChain, b: SeamChain): Boolean {
+    val ap = a.pts
+    val bp = b.pts
+    val aEnd = ap.size - COORDS_PER_PT
+    val bEnd = bp.size - COORDS_PER_PT
+    val dFwd = dist2(ap[0], ap[1], bp[0], bp[1]) + dist2(ap[aEnd], ap[aEnd + 1], bp[bEnd], bp[bEnd + 1])
+    val dRev = dist2(ap[0], ap[1], bp[bEnd], bp[bEnd + 1]) + dist2(ap[aEnd], ap[aEnd + 1], bp[0], bp[1])
+    return dRev < dFwd
+}
+
+private fun dist2(ax: Float, ay: Float, bx: Float, by: Float): Float {
+    val dx = ax - bx
+    val dy = ay - by
+    return dx * dx + dy * dy
+}
+
+private fun splitUnpairedClosedLoops(
+    chains: MutableList<SeamChain>,
+    pairOf: IntArray,
+    revOf: BooleanArray,
+): Pair<IntArray, BooleanArray>? {
+    val toSplit = ArrayList<Int>()
+    for (i in chains.indices) {
+        if (pairOf[i] < 0 && chains[i].closed && chains[i].segCount >= MIN_SPLIT_LOOP_SEGS) {
+            toSplit.add(i)
+        }
+    }
+    if (toSplit.isEmpty()) return null
+    val newPair = pairOf.copyOf(chains.size + toSplit.size)
+    val newRev = revOf.copyOf(chains.size + toSplit.size)
+    for (idx in toSplit) {
+        val c = chains[idx]
+        val halfSegs = c.segCount / COORDS_PER_PT
+        val splitFloat = halfSegs * COORDS_PER_PT
+        val ptsA = c.pts.copyOfRange(0, splitFloat + COORDS_PER_PT)
+        val ptsB = c.pts.copyOfRange(splitFloat, c.pts.size)
+        val chainA = finalizeSeamChain(c.loopId, ptsA, halfSegs, c.selected, closed = false)
+        val chainB = finalizeSeamChain(c.loopId, ptsB, c.segCount - halfSegs, c.selected, closed = false)
+        val newIdx = chains.size
+        chains[idx] = chainA
+        chains.add(chainB)
+        val rev = isTwinReversed(chainA, chainB)
+        newPair[idx] = newIdx
+        newPair[newIdx] = idx
+        newRev[idx] = rev
+        newRev[newIdx] = rev
+    }
+    return newPair to newRev
+}
+
+private fun buildSeamConnectorPaths(chains: List<SeamChain>, pairOf: IntArray, revOf: BooleanArray): SeamPairIndex? {
+    val pairsList = ArrayList<Int>()
+    for (i in chains.indices) {
+        val twin = pairOf[i]
+        if (twin > i) pairsList.add(i)
+    }
+    if (pairsList.isEmpty()) return null
+    pairsList.sortByDescending { chains[it].arcLength }
+    var ambient: Path? = null
+    var selected: Path? = null
+    var ambientCount = 0
+    for (a in pairsList) {
+        val b = pairOf[a]
+        val ca = chains[a]
+        val cb = chains[b]
+        val isSel = ca.selected || cb.selected
+        if (isSel) {
+            val p = selected ?: Path().also { selected = it }
+            appendSeamLinkCurve(p, ca.bounds.midX, ca.bounds.midY, cb.bounds.midX, cb.bounds.midY)
+        } else if (ambientCount < MAX_AMBIENT_SEAM_LINKS) {
+            val p = ambient ?: Path().also { ambient = it }
+            appendSeamLinkCurve(p, ca.bounds.midX, ca.bounds.midY, cb.bounds.midX, cb.bounds.midY)
+            ambientCount++
+        }
+    }
+    return SeamPairIndex(chains, pairOf, revOf, ambient, selected)
+}
+
+private fun hitTestSeamChain(pairIndex: SeamPairIndex, x: Float, y: Float, radius: Float): Int {
+    val r2 = radius * radius
+    var bestIdx = -1
+    var bestD2 = r2
+    val chains = pairIndex.chains
+    for (i in chains.indices) {
+        if (pairIndex.pairOfChain[i] < 0) continue
+        val b = chains[i].bounds
+        val inBox = x >= b.minX - radius && x <= b.maxX + radius && y >= b.minY - radius && y <= b.maxY + radius
+        if (inBox) {
+            val d2 = minDistSqToChain(chains[i].pts, x, y)
+            if (d2 < bestD2) {
+                bestD2 = d2
+                bestIdx = i
+            }
+        }
+    }
+    return bestIdx
+}
+
+private fun minDistSqToChain(pts: FloatArray, px: Float, py: Float): Float {
+    var best = Float.POSITIVE_INFINITY
+    var i = 0
+    while (i + EDGE_IDX_V1 < pts.size) {
+        val ax = pts[i]
+        val ay = pts[i + EDGE_IDX_V0]
+        val dx = pts[i + EDGE_IDX_U1] - ax
+        val dy = pts[i + EDGE_IDX_V1] - ay
+        val len2 = dx * dx + dy * dy
+        val t = if (len2 > UV_STRETCH_EPS) (((px - ax) * dx + (py - ay) * dy) / len2).coerceIn(0f, 1f) else 0f
+        val ex = px - (ax + dx * t)
+        val ey = py - (ay + dy * t)
+        val d2 = ex * ex + ey * ey
+        if (d2 < best) best = d2
+        i += COORDS_PER_PT
+    }
+    return best
 }
 
 private fun computeMeanUvEdgeLength(pairs: FloatArray, count: Int): Float {
