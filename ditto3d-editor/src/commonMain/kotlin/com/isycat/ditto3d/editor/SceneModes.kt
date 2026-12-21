@@ -66,8 +66,13 @@ private fun SceneEditorDocument.syncSceneModesAndRender(meshMode: MeshMode, refr
         requestRender()
         return
     }
+    val selectedMeshes = state.selectedMeshIds.toSet()
     context.scope.launch {
-        for (id in ids) primitives.setMode(id, meshMode)
+        for (id in ids) {
+            val targetMode = if (meshMode == MeshMode.Edit && id !in selectedMeshes) MeshMode.Object else meshMode
+            primitives.setMode(id, targetMode)
+        }
+        enforceKernelSelectionInvariant()
         if (refreshUv) refreshUvPreview()
         requestRender()
     }

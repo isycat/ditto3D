@@ -23,14 +23,12 @@ import com.isycat.ditto3d.core.ScenePrimitives
 import com.isycat.ditto3d.core.ShapeKeyInfo
 import com.isycat.ditto3d.core.Texture2dViewMode
 import com.isycat.ditto3d.core.Vec3
-import com.isycat.ditto3d.core.isSubElement
 import com.isycat.ditto3d.i18n.Ditto3dStrings
 import com.isycat.ditto3d.kernel.BrushKind
 import com.isycat.ditto3d.kernel.FaceGroupInfo
 import com.isycat.ditto3d.kernel.MeshExportFormat
 import com.isycat.ditto3d.kernel.MeshExporter
 import com.isycat.ditto3d.kernel.MeshMode
-import com.isycat.ditto3d.kernel.SelectionDomain
 import com.isycat.ditto3d.viewport.GizmoPartId
 import com.isycat.ditto3d.viewport.GizmoRotatePreview
 import com.isycat.ditto3d.viewport.HeadsUpAnnouncement
@@ -171,6 +169,7 @@ abstract class SceneEditorDocument internal constructor(
         internal set
 
     private val stateBacking = mutableStateOf(SceneDocumentState())
+    internal var suppressTransitionInvariantSync = false
 
     override var state: SceneDocumentState
         get() = stateBacking.value
@@ -183,33 +182,14 @@ abstract class SceneEditorDocument internal constructor(
         }
 
     private fun onStateTransition(prev: SceneDocumentState, next: SceneDocumentState) {
-        val deselectedMeshes = ((prev.selectedIds + setOfNotNull(prev.activeObjectId)) - next.selectedIds)
-            .filter { prev.objectsById[it]?.isMesh == true }
-        val activeChanged = prev.activeObjectId != next.activeObjectId
-        if (activeChanged || (prev.editContext.isSubElement && !next.editContext.isSubElement)) {
+        if (!selectionScopeChanged(prev, next)) return
+        if (prev.activeFeatureDomain != next.activeFeatureDomain || prev.selectedIds != next.selectedIds) {
             lastSubPickAnchor = null
             subSelectionCounts = SubSelectionCounts()
             subSelectionCentroid = null
         }
-        if (deselectedMeshes.isNotEmpty() || (next.isInMeshSubEdit && activeChanged)) {
-            syncTransitionMeshModes(prev, next, deselectedMeshes)
-        }
-    }
-
-    private fun syncTransitionMeshModes(prev: SceneDocumentState, next: SceneDocumentState, deselectedMeshes: List<Long>) {
-        context.scope.launch {
-            for (id in deselectedMeshes) {
-                for (domain in SelectionDomain.entries) primitives.clearSelection(id, domain)
-                if (id in next.objectsById && prev.editContext.isSubElement) {
-                    primitives.setMode(id, MeshMode.Object)
-                }
-            }
-            if (next.isInMeshSubEdit) {
-                for (id in next.selectedIds) {
-                    if (next.objectById(id)?.isMesh == true) primitives.setMode(id, MeshMode.Edit)
-                }
-            }
-            requestRender()
+        if (!suppressTransitionInvariantSync) {
+            syncSelectionInvariant(next)
         }
     }
 
@@ -372,11 +352,43 @@ internal fun SceneEditorDocument.clearSubPickAnchor() {
     lastSubPickAnchor = null
 }
 
+internal fun SceneEditorDocument.updateStateWithDeferredInvariantSync(nextState: SceneDocumentState) {
+    suppressTransitionInvariantSync = true
+    try {
+        state = nextState
+    } finally {
+        suppressTransitionInvariantSync = false
+    }
+}
+
+internal suspend fun SceneEditorDocument.enforceKernelSelectionInvariant(snap: SceneDocumentState = state) {
+    primitives.enforceSelectionInvariant(snap.selectedMeshIds.toLongArray(), snap.activeFeatureDomain)
+}
+
+internal fun selectionScopeChanged(prev: SceneDocumentState, next: SceneDocumentState): Boolean {
+    val selectionChanged = prev.selectedIds != next.selectedIds || prev.activeObjectId != next.activeObjectId
+    val modeChanged = prev.editContext != next.editContext || prev.macroMode != next.macroMode || prev.toolMode != next.toolMode
+    return selectionChanged || modeChanged
+}
+
+internal fun SceneEditorDocument.syncSelectionInvariant(next: SceneDocumentState) {
+    context.scope.launch {
+        if (next.isInMeshSubEdit) {
+            for (id in next.selectedMeshIds) {
+                primitives.setMode(id, MeshMode.Edit)
+            }
+        }
+        enforceKernelSelectionInvariant(next)
+        if (next.macroMode == MacroMode.Uv) refreshUvPreview()
+        requestRender()
+    }
+}
+
 internal fun SceneEditorDocument.activeGizmoOrigin(): Vec3? {
     if (state.macroMode != MacroMode.Model || state.toolMode != ModelToolMode.MeshEdit || state.gizmoMode == GizmoMode.Select) {
         return null
     }
-    val subCent = subSelectionCentroid?.takeIf { state.editContext.isSubElement }
+    val subCent = subSelectionCentroid?.takeIf { state.isInMeshSubEdit }
     val selected = state.selectedIds.mapNotNull { state.objectById(it) }
     val fallback = if (selected.isEmpty()) {
         state.activeObject()?.bounds?.center

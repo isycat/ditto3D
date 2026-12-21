@@ -19,6 +19,7 @@ import kotlin.js.Promise
 internal external class WorkerScene {
     fun ingestCad(bodyId: String, positions: JsAny, normals: JsAny?, indices: JsAny, faces: JsAny): Promise<JsString>
     fun command(op: String, bytes: JsAny?): Promise<JsAny>
+    fun enforceSelectionInvariant(allowedIds: JsArray<JsString>, allowedDomain: Int): Promise<JsNumber>
     fun meshOperation(op: String, meshId: String, parameters: JsArray<JsNumber>): Promise<JsAny?>
     fun rigCommand(op: String, skeletonId: String, meshId: String, args: JsArray<JsNumber>): Promise<JsAny>
     fun summary(meshId: String): Promise<WorkerMeshInfo>
@@ -178,6 +179,11 @@ class WasmSceneActor :
     override suspend fun clearSelection(meshId: Long, domain: SelectionDomain) = meshOperation("clear", meshId, domain.code.toDouble())
     override suspend fun convertSelection(meshId: Long, from: SelectionDomain, to: SelectionDomain) =
         meshOperation("convert", meshId, from.code.toDouble(), to.code.toDouble())
+    override suspend fun enforceSelectionInvariant(allowedMeshIds: LongArray, allowedDomain: SelectionDomain?) {
+        val ids = JsArray<JsString>()
+        allowedMeshIds.forEachIndexed { index, id -> ids[index] = id.toString().toJsString() }
+        worker.enforceSelectionInvariant(ids, allowedDomain?.code ?: -1).await<JsAny?>()
+    }
     override suspend fun setWeightPreview(meshId: Long, boneId: Int) = meshOperation("weightPreview", meshId, boneId.toDouble())
     override suspend fun setVisible(meshId: Long, visible: Boolean) = meshOperation("visible", meshId, if (visible) 1.0 else 0.0)
     override suspend fun duplicate(meshId: Long) = worker.duplicate(meshId.toString()).await<JsString>().toString().toLong()

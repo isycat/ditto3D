@@ -678,3 +678,25 @@ class DittoSceneInterchange internal constructor(private val scene: DittoScene) 
         }
     }
 }
+
+fun DittoScene.enforceSelectionInvariant(allowedMeshIds: LongArray, allowedDomain: SelectionDomain?): Int {
+    val domainCode = allowedDomain?.code ?: -1
+    if (allowedMeshIds.isEmpty()) {
+        return native.selectBool.dmSceneEnforceSelectionInvariant.invokeExact(
+            scenePtr,
+            MemorySegment.NULL,
+            0,
+            domainCode,
+        ) as Int
+    }
+    return Arena.ofConfined().use { callArena ->
+        val buf = callArena.allocate(allowedMeshIds.size.toLong() * DittoScene.LONG_BYTES)
+        MemorySegment.copy(allowedMeshIds, 0, buf, ValueLayout.JAVA_LONG, 0L, allowedMeshIds.size)
+        native.selectBool.dmSceneEnforceSelectionInvariant.invokeExact(
+            scenePtr,
+            buf,
+            allowedMeshIds.size,
+            domainCode,
+        ) as Int
+    }
+}

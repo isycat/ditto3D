@@ -1,13 +1,10 @@
 package com.isycat.ditto3d.editor
 
 import androidx.compose.ui.graphics.ImageBitmap
-import com.isycat.ditto3d.core.EditContext
 import com.isycat.ditto3d.core.JvmSceneActor
-import com.isycat.ditto3d.core.MacroMode
 import com.isycat.ditto3d.core.SceneFileReader
 import com.isycat.ditto3d.core.ScenePrimitives
 import com.isycat.ditto3d.core.Vec3
-import com.isycat.ditto3d.core.isSubElement
 import com.isycat.ditto3d.kernel.DittoSceneMaterialStack
 import com.isycat.ditto3d.kernel.DittoSceneRig
 import com.isycat.ditto3d.kernel.MeshExporter
@@ -162,10 +159,8 @@ internal var Ditto3dDocument.directMeshInputs: List<RenderMeshInput>
     }
 internal fun Ditto3dDocument.buildViewportRenderRequest(w: Int, h: Int): ViewportRenderRequest {
     val snap = state
-    val inUvMode = snap.macroMode == MacroMode.Uv
     val inSubEdit = snap.isInMeshSubEdit
-    val uvEditCtx = snap.editContext.takeIf { it.isSubElement } ?: EditContext.Face
-    val effectiveEditCtx = if (inUvMode) uvEditCtx else snap.editContext
+    val effectiveEditCtx = snap.editContext
     val showMaterialBumps = true
     val customSolo = customChannelSolo
     val effectiveMeshes = if (customSolo != null) {

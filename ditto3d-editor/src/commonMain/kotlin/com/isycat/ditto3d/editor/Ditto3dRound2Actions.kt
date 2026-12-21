@@ -2,6 +2,7 @@ package com.isycat.ditto3d.editor
 
 import com.isycat.ditto3d.core.PbrExportPreset
 import com.isycat.ditto3d.kernel.BisectPlaneSpec
+import com.isycat.ditto3d.kernel.SelectionDomain
 import kotlinx.coroutines.launch
 import toolkit.ui.model.Edit
 import com.isycat.ditto3d.i18n.Ditto3dStrings as Labels
@@ -27,17 +28,19 @@ internal object Ditto3dRound2Actions {
             "bevel-smooth" -> doc.actions.runMeshCleanOp(Labels.meshSmoothBevel()) { s, id ->
                 s.bevelEdgesProfile(id, width = 0.08f, segments = 3, profile = 0.5f)
             }
-            "sel-ring" -> doc.actions.runExtendedSelectOp(Labels.meshSelectEdgeRing()) { s, id, _ -> s.selectEdgeRing(id, startEdge = -1) }
-            "sel-coplanar" -> doc.actions.runExtendedSelectOp(Labels.meshSelectCoplanar()) { s, id, _ ->
+            "sel-ring" -> doc.actions.runExtendedSelectOp(Labels.meshSelectEdgeRing(), SelectionDomain.Edge) { s, id, _ ->
+                s.selectEdgeRing(id, startEdge = -1)
+            }
+            "sel-coplanar" -> doc.actions.runExtendedSelectOp(Labels.meshSelectCoplanar(), SelectionDomain.Face) { s, id, _ ->
                 s.selectCoplanarFaces(id, seedFace = -1)
             }
-            "sel-tris" -> doc.actions.runExtendedSelectOp(Labels.meshSelectTriangles()) { s, id, _ ->
+            "sel-tris" -> doc.actions.runExtendedSelectOp(Labels.meshSelectTriangles(), SelectionDomain.Face) { s, id, _ ->
                 s.selectFacesBySides(id, TRI_SIDES, TRI_SIDES)
             }
-            "sel-quads" -> doc.actions.runExtendedSelectOp(Labels.meshSelectQuads()) { s, id, _ ->
+            "sel-quads" -> doc.actions.runExtendedSelectOp(Labels.meshSelectQuads(), SelectionDomain.Face) { s, id, _ ->
                 s.selectFacesBySides(id, DEFAULT_QUAD_SIDES, DEFAULT_QUAD_SIDES)
             }
-            "sel-ngons" -> doc.actions.runExtendedSelectOp(Labels.meshSelectNGons()) { s, id, _ ->
+            "sel-ngons" -> doc.actions.runExtendedSelectOp(Labels.meshSelectNGons(), SelectionDomain.Face) { s, id, _ ->
                 s.selectFacesBySides(id, NGON_MIN_SIDES, NGON_MAX_SIDES)
             }
             "uv-follow-quads" -> doc.studio.runExtendedUvOp(Labels.uvFollowQuads()) { s, id ->

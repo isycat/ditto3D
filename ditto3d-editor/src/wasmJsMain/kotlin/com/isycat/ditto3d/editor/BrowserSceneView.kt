@@ -5,6 +5,7 @@ package com.isycat.ditto3d.editor
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import com.isycat.ditto3d.core.SceneDocumentState
 import com.isycat.ditto3d.core.SceneObjectInfo
 import com.isycat.ditto3d.core.SelectionInfo
 import com.isycat.ditto3d.core.Vec3
@@ -12,6 +13,7 @@ import com.isycat.ditto3d.core.WasmSceneActor
 import com.isycat.ditto3d.core.editSnapshot
 import com.isycat.ditto3d.core.isEffectivelyVisible
 import com.isycat.ditto3d.core.surfaceSnapshot
+import com.isycat.ditto3d.kernel.SelectionDomain
 import com.isycat.ditto3d.viewport.NoWebGpu
 import com.isycat.ditto3d.viewport.PbrTextureSet
 import com.isycat.ditto3d.viewport.ViewportPresentation
@@ -89,7 +91,7 @@ internal class BrowserSceneView(private val doc: SceneEditorDocument, private va
         val revision = requested
         if (closed || id !in uploaded) return
         val state = doc.state
-        val overlay = state.isInMeshSubEdit
+        val overlay = state.isInMeshSubEdit && id in state.selectedIds
         val version = surface.meshVersion(id)
         val snapshot = if (overlay) actor.editSnapshot(id, state.editContext, version) else actor.surfaceSnapshot(id, version)
         if (!closed && revision == requested) {
@@ -118,6 +120,8 @@ internal class BrowserSceneView(private val doc: SceneEditorDocument, private va
 
     private suspend fun synchronize(surface: WebViewport, revision: Long) {
         val state = doc.state
+        doc.enforceKernelSelectionInvariant(state)
+        if (closed || revision != requested) return
         surface.setOverlays(
             symmetryPlane(state),
             Ditto3dConstructionOps.collectOverlays(state),
@@ -130,35 +134,51 @@ internal class BrowserSceneView(private val doc: SceneEditorDocument, private va
             uploaded.remove(id)
             materials.remove(id)
         }
-        val selected = state.selectedIds.ifEmpty { setOfNotNull(state.activeObjectId) }
-        val overlay = state.isInMeshSubEdit
         val selections = mutableListOf<SelectionInfo>()
         for (id in state.order) {
-            val obj = objects[id]?.takeIf { it.isMesh } ?: continue
-            val edit = overlay && id in selected && state.isEffectivelyVisible(id)
-            if (uploaded[id] !== obj || id == state.activeObjectId || edit) {
-                val version = surface.meshVersion(id)
-                val snapshot = if (edit) {
-                    actor.editSnapshot(id, state.editContext, version).also { selections.add(it.selection) }
-                } else {
-                    actor.surfaceSnapshot(id, version)
-                }
-                if (closed || revision != requested) return
-                surface.add(snapshot)
-                uploaded[id] = obj
-                syncMaterial(surface, id, doc.texturesByMesh[id]?.firstOrNull())
-            }
-            surface.setVisible(id, state.isEffectivelyVisible(id))
+            if (!syncMeshObject(surface, revision, state, id, selections)) return
         }
-        updateSelection(selections)
+        updateSelection(state, selections)
     }
 
-    private fun updateSelection(selections: List<SelectionInfo>) {
-        doc.subSelectionCounts = SubSelectionCounts(
-            selections.sumOf { it.vertices },
-            selections.sumOf { it.edges },
-            selections.sumOf { it.faces },
-        )
+    private suspend fun syncMeshObject(
+        surface: WebViewport,
+        revision: Long,
+        state: SceneDocumentState,
+        id: Long,
+        selections: MutableList<SelectionInfo>,
+    ): Boolean {
+        val obj = state.objectsById[id]?.takeIf { it.isMesh } ?: return true
+        val visible = state.isEffectivelyVisible(id)
+        val edit = state.isInMeshSubEdit && id in state.selectedIds && visible
+        if (uploaded[id] !== obj || id == state.activeObjectId || edit) {
+            val version = surface.meshVersion(id)
+            val snapshot = if (edit) {
+                actor.editSnapshot(id, state.editContext, version).also { selections.add(it.selection) }
+            } else {
+                actor.surfaceSnapshot(id, version)
+            }
+            if (closed || revision != requested) return false
+            surface.add(snapshot)
+            uploaded[id] = obj
+            syncMaterial(surface, id, doc.texturesByMesh[id]?.firstOrNull())
+        }
+        surface.setVisible(id, visible)
+        return true
+    }
+
+    private fun updateSelection(state: SceneDocumentState, selections: List<SelectionInfo>) {
+        val domain = state.activeFeatureDomain
+        doc.subSelectionCounts = when (domain) {
+            SelectionDomain.Vertex -> SubSelectionCounts(vertices = selections.sumOf { it.vertices })
+            SelectionDomain.Edge -> SubSelectionCounts(edges = selections.sumOf { it.edges })
+            SelectionDomain.Face -> SubSelectionCounts(faces = selections.sumOf { it.faces })
+            null -> SubSelectionCounts()
+        }
+        if (domain == null) {
+            doc.subSelectionCentroid = null
+            return
+        }
         val centers = selections.mapNotNull { it.center }
         doc.subSelectionCentroid = if (centers.isEmpty()) {
             null

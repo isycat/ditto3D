@@ -10,7 +10,9 @@ import com.isycat.ditto3d.core.isEffectivelyVisible
 import com.isycat.ditto3d.kernel.DittoMeshNative
 import com.isycat.ditto3d.kernel.DittoScene
 import com.isycat.ditto3d.kernel.EditOverlayView
+import com.isycat.ditto3d.kernel.SelectionDomain
 import com.isycat.ditto3d.kernel.ZeroCopyRenderView
+import com.isycat.ditto3d.kernel.enforceSelectionInvariant
 import com.isycat.ditto3d.viewport.PbrTextureSet
 import com.isycat.ditto3d.viewport.RenderMeshInput
 import kotlinx.coroutines.launch
@@ -37,10 +39,12 @@ internal fun syncRenderMeshInputs(
     texMap: Map<Long, List<PbrTextureSet>>,
     inSubEdit: Boolean,
 ): SyncedRenderInputs {
+    val activeDomain = snapshotState.activeFeatureDomain
+    val selectedMeshes = snapshotState.selectedMeshIds
+    scene.enforceSelectionInvariant(selectedMeshes.toLongArray(), activeDomain)
     val needOverlay = snapshotState.viewportPrefs.showWireframeOverlay ||
         snapshotState.viewportPrefs.shadingFor(snapshotState.macroMode, snapshotState.toolMode) == ShadingMode.Wireframe ||
         inSubEdit
-    val activeSelected = snapshotState.selectedIds.ifEmpty { setOfNotNull(snapshotState.activeObjectId) }
     val inputs = snapshotState.order.mapNotNull { id ->
         val obj = snapshotState.objectById(id) ?: return@mapNotNull null
         if (!obj.isMesh || !snapshotState.isEffectivelyVisible(id)) return@mapNotNull null
@@ -59,8 +63,8 @@ internal fun syncRenderMeshInputs(
             materialTextures = texMap[id].orEmpty(),
         )
     }
-    if (!inSubEdit) return SyncedRenderInputs(inputs, SubSelectionCounts(), null)
-    val (subCounts, subCentroid) = aggregateSubSelection(inputs, activeSelected, snapshotState.editContext)
+    if (!inSubEdit || activeDomain == null) return SyncedRenderInputs(inputs, SubSelectionCounts(), null)
+    val (subCounts, subCentroid) = aggregateSubSelection(inputs, selectedMeshes.toSet(), snapshotState.editContext, activeDomain)
     return SyncedRenderInputs(inputs, subCounts, subCentroid)
 }
 
@@ -68,6 +72,7 @@ private fun aggregateSubSelection(
     inputs: List<RenderMeshInput>,
     activeSelected: Set<Long>,
     editContext: EditContext,
+    activeDomain: SelectionDomain,
 ): Pair<SubSelectionCounts, Vec3?> {
     var verts = 0
     var edges = 0
@@ -94,7 +99,12 @@ private fun aggregateSubSelection(
             centroids.sumOf { it.z.toDouble() }.toFloat() * inv,
         )
     }
-    return SubSelectionCounts(verts, edges, faces) to subCentroid
+    val counts = when (activeDomain) {
+        SelectionDomain.Vertex -> SubSelectionCounts(vertices = verts)
+        SelectionDomain.Edge -> SubSelectionCounts(edges = edges)
+        SelectionDomain.Face -> SubSelectionCounts(faces = faces)
+    }
+    return counts to subCentroid
 }
 
 internal fun computeSubSelectionCentroid(

@@ -24,10 +24,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
-import com.isycat.ditto3d.core.EditContext
 import com.isycat.ditto3d.core.ModelToolMode
 import com.isycat.ditto3d.i18n.Ditto3dStrings
 import com.isycat.ditto3d.kernel.FaceGroupInfo
+import com.isycat.ditto3d.kernel.MeshMode
+import com.isycat.ditto3d.kernel.SelectionDomain
 import kotlinx.coroutines.launch
 import toolkit.ui.Button
 import toolkit.ui.FieldRow
@@ -93,10 +94,18 @@ internal object Ditto3dFaceGroupActions {
     }
 
     fun selectInEdit(doc: Ditto3dDocument, groupId: Int, additive: Boolean = false) {
-        val meshId = doc.state.activeObjectId ?: return
-        doc.view.setEditContext(EditContext.Face)
+        val domain = doc.state.activeFeatureDomain ?: return
+        val meshId = doc.state.activeObjectId?.takeIf { it in doc.state.selectedIds && doc.state.objectById(it)?.isMesh == true }
+            ?: doc.state.selectedMeshIds.firstOrNull()
+            ?: return
         doc.context.scope.launch {
+            if (doc.state.activeFeatureDomain != domain || meshId !in doc.state.selectedIds) return@launch
+            doc.primitives.setMode(meshId, MeshMode.Edit)
             val count = doc.primitives.meshTools.selectFaceGroup(meshId, groupId, additive)
+            if (domain != SelectionDomain.Face) {
+                doc.primitives.convertSelection(meshId, SelectionDomain.Face, domain)
+            }
+            doc.enforceKernelSelectionInvariant()
             doc.announce("Selected Group #$groupId ($count faces)")
             doc.requestRender()
         }
@@ -184,7 +193,7 @@ private fun FaceGroupRow(
             .height(Metrics.rowHeight)
             .clip(RoundedCornerShape(4.dp))
             .background(bg)
-            .clickable {
+            .clickable(enabled = mode != ModelToolMode.MeshEdit || doc.state.activeFeatureDomain != null) {
                 when (mode) {
                     ModelToolMode.MeshEdit -> Ditto3dFaceGroupActions.selectInEdit(doc, info.groupId)
                     ModelToolMode.Paint -> Ditto3dFaceGroupActions.togglePaintIsolation(doc, info.groupId)

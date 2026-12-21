@@ -80,6 +80,7 @@ import com.isycat.ditto3d.kernel.cinterop.dm_modifier_set_slot
 import com.isycat.ditto3d.kernel.cinterop.dm_scene_create
 import com.isycat.ditto3d.kernel.cinterop.dm_scene_destroy
 import com.isycat.ditto3d.kernel.cinterop.dm_scene_duplicate_mesh
+import com.isycat.ditto3d.kernel.cinterop.dm_scene_enforce_selection_invariant
 import com.isycat.ditto3d.kernel.cinterop.dm_scene_import_d3d
 import com.isycat.ditto3d.kernel.cinterop.dm_scene_raycast
 import com.isycat.ditto3d.kernel.cinterop.dm_select_convert
@@ -347,6 +348,9 @@ class NativeSceneActor :
     override suspend fun convertSelection(meshId: Long, from: SelectionDomain, to: SelectionDomain) {
         runOnKernel { dm_select_convert(it, meshId.toULong(), from.code.toUInt(), to.code.toUInt(), 0u) }
     }
+    override suspend fun enforceSelectionInvariant(allowedMeshIds: LongArray, allowedDomain: SelectionDomain?) {
+        runOnKernel { sc -> enforceSelectionInvariantSync(sc, allowedMeshIds, allowedDomain) }
+    }
     override suspend fun setWeightPreview(meshId: Long, boneId: Int) {
         runOnKernel { dm_weight_preview_to_color0(it, meshId.toULong(), boneId) }
     }
@@ -508,6 +512,22 @@ class NativeSceneActor :
         private const val NOISE_SPHERE_R = 1.2f
         private const val NOISE_SCALE = 2.2f
         private const val NOISE_AMP = 0.28f
+
+        fun enforceSelectionInvariantSync(sc: CPointer<DmScene>, allowedMeshIds: LongArray, allowedDomain: SelectionDomain?): Int {
+            val domainCode = allowedDomain?.code ?: -1
+            return if (allowedMeshIds.isEmpty()) {
+                dm_scene_enforce_selection_invariant(sc, null, 0u, domainCode).toInt()
+            } else {
+                allowedMeshIds.usePinned { pin ->
+                    dm_scene_enforce_selection_invariant(
+                        sc,
+                        pin.addressOf(0).reinterpret(),
+                        allowedMeshIds.size.toUInt(),
+                        domainCode,
+                    ).toInt()
+                }
+            }
+        }
 
         fun copyAndFreeBytes(ptr: CPointer<UByteVar>?, length: Long): ByteArray {
             if (ptr == null || length <= 0L) return ByteArray(0)

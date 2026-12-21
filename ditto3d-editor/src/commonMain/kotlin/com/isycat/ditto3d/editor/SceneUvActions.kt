@@ -27,11 +27,29 @@ internal fun Ditto3dDocument.syncPaintUdimGrid() {
     }
 }
 
-internal fun Ditto3dDocument.selectUvIslandAt(u: Float, v: Float, additive: Boolean) =
-    updateUvOverlay { id -> selectIslandAt(id, u, v, additive) }
+internal fun Ditto3dDocument.selectUvIslandAt(u: Float, v: Float, additive: Boolean) {
+    val domain = state.activeFeatureDomain ?: return
+    updateUvOverlay { id ->
+        selectIslandAt(id, u, v, additive)
+        convertUvSelectionToActiveDomain(id, domain)
+    }
+}
 
-internal fun Ditto3dDocument.selectUvBox(minU: Float, minV: Float, maxU: Float, maxV: Float, additive: Boolean) = updateUvOverlay { id ->
-    selectBox(id, UvSelectionBox(minU, minV, maxU, maxV), if (additive) SelectionOp.Add else SelectionOp.Replace)
+internal fun Ditto3dDocument.selectUvBox(minU: Float, minV: Float, maxU: Float, maxV: Float, additive: Boolean) {
+    val domain = state.activeFeatureDomain ?: return
+    updateUvOverlay { id ->
+        selectBox(id, UvSelectionBox(minU, minV, maxU, maxV), if (additive) SelectionOp.Add else SelectionOp.Replace)
+        convertUvSelectionToActiveDomain(id, domain)
+    }
+}
+
+private suspend fun Ditto3dDocument.convertUvSelectionToActiveDomain(id: Long, domain: SelectionDomain) {
+    if (domain == SelectionDomain.Edge) {
+        primitives.convertSelection(id, SelectionDomain.Face, SelectionDomain.Edge)
+    } else if (domain == SelectionDomain.Vertex) {
+        primitives.convertSelection(id, SelectionDomain.Face, SelectionDomain.Vertex)
+    }
+    enforceKernelSelectionInvariant()
 }
 
 internal fun Ditto3dDocument.transformSelectedUvs(step: UvTransformStep) = updateUvOverlay { id -> transformSelected(id, step) }
@@ -39,11 +57,13 @@ internal fun Ditto3dDocument.transformSelectedUvs(step: UvTransformStep) = updat
 internal fun Ditto3dDocument.runUvSculptDab(spec: UvSculptDabSpec) = updateUvOverlay(fast = true) { id -> sculptDab(id, spec) }
 
 private fun Ditto3dDocument.updateUvOverlay(fast: Boolean = false, change: suspend SceneUvOperations.(Long) -> Unit) {
-    val id = state.activeObjectId ?: return
+    val id = state.activeObjectId?.takeIf { it in state.selectedIds && state.objectById(it)?.isMesh == true }
+        ?: state.selectedMeshIds.firstOrNull()
+        ?: return
     context.scope.launch {
         primitives.uv.change(id)
         val snapshot = platform.readUvOverlay(id)
-        if (state.activeObjectId == id) {
+        if (state.activeObjectId == id || id in state.selectedMeshIds) {
             uvOverlaySnapshot = snapshot
             if (fast) requestFastRender() else requestRender()
         }
@@ -107,6 +127,7 @@ internal fun Ditto3dDocument.runUvAction(action: String) {
             "pack" -> primitives.uv.packUdim(id, tileCount = prefs.udimTiles, margin = prefs.islandMargin)
         }
         val syncedPaint = if (action !in NO_PAINT_SYNC_ACTIONS) syncPaintAfterUvChange(id) else false
+        enforceKernelSelectionInvariant()
         recordGeometryEdit(id, label, coupledPaint = syncedPaint)
         announce(label)
         refreshUvPreview()
@@ -121,6 +142,7 @@ private suspend fun Ditto3dDocument.markOrClearSelectedSeams(id: Long, seam: Boo
     if (convertedFromOther) {
         primitives.clearSelection(id, SelectionDomain.Edge)
     }
+    enforceKernelSelectionInvariant()
 }
 
 private suspend fun Ditto3dDocument.convertNonEdgeSelectionToEdges(id: Long): Boolean {

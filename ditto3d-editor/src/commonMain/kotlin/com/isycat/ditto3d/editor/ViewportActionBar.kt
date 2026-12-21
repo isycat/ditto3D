@@ -149,7 +149,7 @@ internal fun HoldMenuBarButton(
 @Composable
 private fun MeshEditActionButtons(doc: Ditto3dDocument) {
     val hasSelection = doc.state.activeObject() != null
-    val hasMeshSelection = doc.state.activeObject()?.isMesh == true
+    val hasMeshSelection = doc.state.canSubEdit
     val inSubEdit = doc.state.isInMeshSubEdit
     val selectModeLabel = when (doc.state.selectTool) {
         SelectToolKind.Box -> Ditto3dStrings.selectModeBox()

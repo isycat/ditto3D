@@ -5,8 +5,6 @@ package com.isycat.ditto3d.editor
 import androidx.compose.ui.graphics.ImageBitmap
 import cnames.structs.DmScene
 import cnames.structs.DmSkeleton
-import com.isycat.ditto3d.core.EditContext
-import com.isycat.ditto3d.core.MacroMode
 import com.isycat.ditto3d.core.NativeSceneActor
 import com.isycat.ditto3d.core.SceneDocumentState
 import com.isycat.ditto3d.core.SceneFileReader
@@ -14,9 +12,9 @@ import com.isycat.ditto3d.core.ScenePrimitives
 import com.isycat.ditto3d.core.ShadingMode
 import com.isycat.ditto3d.core.Vec3
 import com.isycat.ditto3d.core.isEffectivelyVisible
-import com.isycat.ditto3d.core.isSubElement
 import com.isycat.ditto3d.kernel.MeshExporter
 import com.isycat.ditto3d.kernel.SceneRaycaster
+import com.isycat.ditto3d.kernel.SelectionDomain
 import com.isycat.ditto3d.kernel.WeightPaintDabArgs
 import com.isycat.ditto3d.kernel.cinterop.DmEditOverlayView
 import com.isycat.ditto3d.kernel.cinterop.DmRenderView
@@ -118,6 +116,7 @@ internal actual class SceneRuntime actual constructor(private val doc: Ditto3dDo
         snap: SceneDocumentState,
         texturesOverride: Map<Long, List<PbrTextureSet>>? = null,
     ) {
+        NativeSceneActor.enforceSelectionInvariantSync(sc, snap.selectedMeshIds.toLongArray(), snap.activeFeatureDomain)
         val req = buildRenderRequest(snap, snap.isInMeshSubEdit, texturesOverride)
         viewport.render(sc, req, asyncReadback = true)
     }
@@ -138,6 +137,7 @@ internal actual class SceneRuntime actual constructor(private val doc: Ditto3dDo
         val req = buildRenderRequest(snap, inSubEdit)
         doc.context.scope.launch {
             val subInfo = actor.runLatest(ticket) { sc ->
+                NativeSceneActor.enforceSelectionInvariantSync(sc, snap.selectedMeshIds.toLongArray(), snap.activeFeatureDomain)
                 val info = if (computeSubSelection && inSubEdit) collectSubSelection(sc, snap) else SubSelectionCounts() to null
                 viewport.render(sc, req, asyncReadback = asyncReadback)
                 info
@@ -160,9 +160,7 @@ internal actual class SceneRuntime actual constructor(private val doc: Ditto3dDo
         inSubEdit: Boolean,
         texturesOverride: Map<Long, List<PbrTextureSet>>? = null,
     ): NativeViewportRenderRequest {
-        val inUvMode = snap.macroMode == MacroMode.Uv
-        val uvEditCtx = snap.editContext.takeIf { it.isSubElement } ?: EditContext.Face
-        val effectiveEditCtx = if (inUvMode) uvEditCtx else snap.editContext
+        val effectiveEditCtx = snap.editContext
         val selected = snap.selectedIds.ifEmpty { setOfNotNull(snap.activeObjectId) }
         val texMap = texturesOverride ?: doc.texturesByMesh
         val shading = snap.viewportPrefs.shadingFor(snap.macroMode, snap.toolMode)
@@ -209,14 +207,20 @@ internal actual class SceneRuntime actual constructor(private val doc: Ditto3dDo
     }
 
     private fun collectSubSelection(sc: CPointer<DmScene>, snap: SceneDocumentState): Pair<SubSelectionCounts, Vec3?> {
-        val selected = snap.selectedIds.ifEmpty { setOfNotNull(snap.activeObjectId) }
+        val activeDomain = snap.activeFeatureDomain ?: return SubSelectionCounts() to null
         val acc = NativeSubSelectionAcc()
-        for (id in selected) {
-            if (snap.objectsById[id]?.isMesh == true && snap.isEffectivelyVisible(id)) {
+        for (id in snap.selectedMeshIds) {
+            if (snap.isEffectivelyVisible(id)) {
                 acc.accumulateMesh(sc, id)
             }
         }
-        return acc.toResult()
+        val (rawCounts, centroid) = acc.toResult()
+        val counts = when (activeDomain) {
+            SelectionDomain.Vertex -> SubSelectionCounts(vertices = rawCounts.vertices)
+            SelectionDomain.Edge -> SubSelectionCounts(edges = rawCounts.edges)
+            SelectionDomain.Face -> SubSelectionCounts(faces = rawCounts.faces)
+        }
+        return counts to centroid
     }
 
     actual val skeletons: SkeletonOperations = object : SkeletonOperations {

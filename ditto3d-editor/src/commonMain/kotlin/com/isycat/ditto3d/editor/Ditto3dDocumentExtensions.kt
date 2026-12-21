@@ -25,6 +25,7 @@ private fun Ditto3dDocumentActions.runTopologyOp(label: String, emptyHint: Strin
     doc.context.scope.launch {
         val before = doc.primitives.objectInfo(id, "")
         op(doc, id)
+        doc.enforceKernelSelectionInvariant()
         val after = doc.primitives.objectInfo(id, "")
         val sameCounts = before.vertexCount == after.vertexCount && before.triangleCount == after.triangleCount &&
             before.edgeCount == after.edgeCount

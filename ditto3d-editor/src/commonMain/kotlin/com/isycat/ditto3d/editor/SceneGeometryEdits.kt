@@ -134,6 +134,7 @@ internal suspend fun SceneEditorDocument.refreshGeometryAfterEdit(id: Long, labe
         )
     }
     if (label != null) announce(label)
+    enforceKernelSelectionInvariant()
     requestRender()
     refreshUvPreview()
 }

@@ -1,5 +1,6 @@
 package com.isycat.ditto3d.core
 
+import com.isycat.ditto3d.kernel.SelectionDomain
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -67,7 +68,10 @@ class SelectionInvariantTest {
 
         val onMixedPlaneActive = state.withSelection(setOf(1L, 2L), activeId = 2L)
         assertEquals(2L, onMixedPlaneActive.activeObjectId)
-        assertEquals(EditContext.Object, onMixedPlaneActive.editContext)
+        assertTrue(onMixedPlaneActive.canSubEdit)
+        assertEquals(listOf(1L), onMixedPlaneActive.selectedMeshIds)
+        assertEquals(EditContext.Edge, onMixedPlaneActive.editContext)
+        assertEquals(SelectionDomain.Edge, onMixedPlaneActive.activeFeatureDomain)
     }
 
     @Test
@@ -182,8 +186,45 @@ class SelectionInvariantTest {
             .withAddedObject(mesh(1L))
             .withEditContext(EditContext.Vertex)
         assertTrue(meshVert.isInMeshSubEdit)
+        assertEquals(SelectionDomain.Vertex, meshVert.activeFeatureDomain)
         assertFalse(meshVert.copy(toolMode = ModelToolMode.Sculpt).isInMeshSubEdit)
+        assertNull(meshVert.copy(toolMode = ModelToolMode.Sculpt).activeFeatureDomain)
         assertFalse(meshVert.copy(macroMode = MacroMode.Rig).isInMeshSubEdit)
+        assertNull(meshVert.copy(macroMode = MacroMode.Rig).activeFeatureDomain)
         assertTrue(meshVert.copy(macroMode = MacroMode.Uv, toolMode = ModelToolMode.Sculpt).isInMeshSubEdit)
+        assertEquals(SelectionDomain.Vertex, meshVert.copy(macroMode = MacroMode.Uv, toolMode = ModelToolMode.Sculpt).activeFeatureDomain)
+    }
+
+    @Test
+    fun normalizedEnforcesUvSculptPaintAndEditSubElementRules() {
+        val withMesh = SceneDocumentState()
+            .withAddedObject(mesh(1L))
+            .withEditContext(EditContext.Face)
+        assertEquals(EditContext.Face, withMesh.editContext)
+        assertEquals(SelectionDomain.Face, withMesh.activeFeatureDomain)
+
+        val inSculpt = withMesh.copy(toolMode = ModelToolMode.Sculpt).normalized()
+        assertEquals(EditContext.Object, inSculpt.editContext)
+        assertNull(inSculpt.activeFeatureDomain)
+        assertEquals(EditContext.Object, inSculpt.withEditContext(EditContext.Vertex).editContext)
+
+        val inPaint = withMesh.copy(toolMode = ModelToolMode.Paint).normalized()
+        assertEquals(EditContext.Object, inPaint.editContext)
+        assertNull(inPaint.activeFeatureDomain)
+        assertEquals(EditContext.Object, inPaint.withEditContext(EditContext.Edge).editContext)
+
+        val inRig = withMesh.copy(macroMode = MacroMode.Rig).normalized()
+        assertEquals(EditContext.Object, inRig.editContext)
+        assertNull(inRig.activeFeatureDomain)
+
+        val inUvFromObject = withMesh.copy(macroMode = MacroMode.Uv, editContext = EditContext.Object).normalized()
+        assertEquals(EditContext.Edge, inUvFromObject.editContext)
+        assertEquals(SelectionDomain.Edge, inUvFromObject.activeFeatureDomain)
+        assertEquals(EditContext.Face, inUvFromObject.withEditContext(EditContext.Face).editContext)
+        assertEquals(EditContext.Edge, inUvFromObject.withEditContext(EditContext.Object).editContext)
+
+        val inUvNoMesh = inUvFromObject.withSelection(emptySet())
+        assertEquals(EditContext.Object, inUvNoMesh.editContext)
+        assertNull(inUvNoMesh.activeFeatureDomain)
     }
 }

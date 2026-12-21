@@ -1,6 +1,5 @@
 package com.isycat.ditto3d.editor
 
-import com.isycat.ditto3d.core.EditContext
 import com.isycat.ditto3d.core.ModelToolMode
 import com.isycat.ditto3d.core.SymmetrySettings
 import com.isycat.ditto3d.kernel.MeshMode
@@ -13,12 +12,6 @@ private const val DEG_TO_RAD = (PI / 180.0).toFloat()
 private const val AXIS_X = 0
 private const val AXIS_Z = 2
 private const val SYM_REQUIRED_MSG = "Enable Symmetry (Planar or Radial) first"
-
-private fun Ditto3dDocumentActions.activeDomain(): SelectionDomain = when (doc.state.editContext) {
-    EditContext.Vertex -> SelectionDomain.Vertex
-    EditContext.Edge -> SelectionDomain.Edge
-    else -> SelectionDomain.Face
-}
 
 fun Ditto3dDocumentActions.runNormalOp(label: String, op: suspend (Ditto3dDocument, Long) -> Unit) {
     runMeshModifier(label) { scene, id -> op(scene, id) }
@@ -45,12 +38,22 @@ fun Ditto3dDocumentActions.runMeshCleanOp(label: String, op: suspend (Ditto3dDoc
     }
 }
 
-fun Ditto3dDocumentActions.runExtendedSelectOp(label: String, op: suspend (Ditto3dDocument, Long, SelectionDomain) -> Unit) {
-    val id = doc.state.activeObjectId ?: return
-    val domain = activeDomain()
+fun Ditto3dDocumentActions.runExtendedSelectOp(
+    label: String,
+    requiredDomain: SelectionDomain? = null,
+    op: suspend (Ditto3dDocument, Long, SelectionDomain) -> Unit,
+) {
+    val domain = doc.state.activeFeatureDomain ?: return
+    if (requiredDomain != null && domain != requiredDomain) return
+    val ids = doc.state.selectedMeshIds
+    if (ids.isEmpty()) return
     doc.context.scope.launch {
-        doc.primitives.setMode(id, MeshMode.Edit)
-        op(doc, id, domain)
+        if (doc.state.activeFeatureDomain != domain) return@launch
+        for (id in doc.state.selectedMeshIds) {
+            doc.primitives.setMode(id, MeshMode.Edit)
+            op(doc, id, domain)
+        }
+        doc.enforceKernelSelectionInvariant()
         doc.announce(label)
         doc.requestRender()
     }
@@ -143,10 +146,18 @@ object Ditto3dMeshDispatcher {
     }
 
     fun runSelectAction(doc: Ditto3dDocument, op: String) = when (op) {
-        "boundary" -> doc.actions.runExtendedSelectOp(Labels.meshSelectBoundary()) { s, id, _ -> s.selectBoundaryEdges(id) }
-        "non-manifold" -> doc.actions.runExtendedSelectOp(Labels.meshSelectNonManifold()) { s, id, _ -> s.selectByTrait(id, kind = 0) }
-        "loose" -> doc.actions.runExtendedSelectOp(Labels.meshSelectLoose()) { s, id, _ -> s.selectByTrait(id, kind = 1) }
-        "interior" -> doc.actions.runExtendedSelectOp(Labels.meshSelectInteriorFaces()) { s, id, _ -> s.selectByTrait(id, kind = 2) }
+        "boundary" -> doc.actions.runExtendedSelectOp(Labels.meshSelectBoundary(), SelectionDomain.Edge) { s, id, _ ->
+            s.selectBoundaryEdges(id)
+        }
+        "non-manifold" -> doc.actions.runExtendedSelectOp(Labels.meshSelectNonManifold(), SelectionDomain.Edge) { s, id, _ ->
+            s.selectByTrait(id, kind = 0)
+        }
+        "loose" -> doc.actions.runExtendedSelectOp(Labels.meshSelectLoose(), SelectionDomain.Vertex) { s, id, _ ->
+            s.selectByTrait(id, kind = 2)
+        }
+        "interior" -> doc.actions.runExtendedSelectOp(Labels.meshSelectInteriorFaces(), SelectionDomain.Face) { s, id, _ ->
+            s.selectByTrait(id, kind = 3)
+        }
         "checker" -> doc.actions.runExtendedSelectOp(Labels.meshCheckerDeselect()) { s, id, dom -> s.selectCheckerDeselect(id, dom) }
         "mirror" -> doc.actions.runExtendedSelectOp(Labels.meshSelectMirrorX()) { s, id, dom -> s.selectMirror(id, dom, axis = 0) }
         else -> Unit

@@ -154,12 +154,12 @@ private fun uvCanvasContextMenu(doc: Ditto3dDocument): List<MenuItem> = listOf(
 )
 
 private val UV_SCULPT_TOOLS = setOf(UvToolKind.SculptGrab, UvToolKind.SculptRelax, UvToolKind.SculptPinch)
-private val UV_EDIT_DOMAINS = setOf(EditContext.Vertex, EditContext.Edge, EditContext.Face)
 
 @Composable
 private fun UvFloatingActionBar(doc: Ditto3dDocument, modifier: Modifier = Modifier) {
     val prefs = doc.state.uvPrefs
     val hasActive = doc.state.activeObject() != null
+    val hasMeshSelection = doc.state.canSubEdit
 
     FloatingActionBarRow(modifier = modifier) {
         BarIcon(Ditto3dActionIcons.selectTool, Ditto3dStrings.uvToolSelect(), prefs.activeTool == UvToolKind.Select) {
@@ -195,14 +195,28 @@ private fun UvFloatingActionBar(doc: Ditto3dDocument, modifier: Modifier = Modif
             },
         )
         BarDivider()
-        val uvDomain = doc.state.editContext.takeIf { it in UV_EDIT_DOMAINS } ?: EditContext.Edge
-        BarIcon(Ditto3dActionIcons.domainVertex, Ditto3dStrings.editDomainVertex(), selected = uvDomain == EditContext.Vertex) {
+        BarIcon(
+            Ditto3dActionIcons.domainVertex,
+            Ditto3dStrings.editDomainVertex(),
+            selected = hasMeshSelection && doc.state.editContext == EditContext.Vertex,
+            enabled = hasMeshSelection,
+        ) {
             doc.view.setEditContext(EditContext.Vertex)
         }
-        BarIcon(Ditto3dActionIcons.domainEdge, Ditto3dStrings.editDomainEdge(), selected = uvDomain == EditContext.Edge) {
+        BarIcon(
+            Ditto3dActionIcons.domainEdge,
+            Ditto3dStrings.editDomainEdge(),
+            selected = hasMeshSelection && doc.state.editContext == EditContext.Edge,
+            enabled = hasMeshSelection,
+        ) {
             doc.view.setEditContext(EditContext.Edge)
         }
-        BarIcon(Ditto3dActionIcons.domainFace, Ditto3dStrings.editDomainFace(), selected = uvDomain == EditContext.Face) {
+        BarIcon(
+            Ditto3dActionIcons.domainFace,
+            Ditto3dStrings.editDomainFace(),
+            selected = hasMeshSelection && doc.state.editContext == EditContext.Face,
+            enabled = hasMeshSelection,
+        ) {
             doc.view.setEditContext(EditContext.Face)
         }
         BarDivider()

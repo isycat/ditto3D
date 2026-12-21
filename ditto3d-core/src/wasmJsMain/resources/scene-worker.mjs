@@ -262,6 +262,17 @@ function execute(k, op, bytes) {
         }
         case "meshOperation":
             return meshOperation(k, bytes);
+        case "enforceSelectionInvariant": {
+            if (typeof k.dm_scene_enforce_selection_invariant !== "function") return 0;
+            const ids = bytes.allowedIds ?? [];
+            const domain = bytes.allowedDomain | 0;
+            if (!ids.length) return k.dm_scene_enforce_selection_invariant(scene, 0, 0, domain);
+            return withAllocation(k, ids.length * 8, ptr => {
+                const arr = new BigUint64Array(k.memory.buffer, ptr, ids.length);
+                for (let i = 0; i < ids.length; i++) arr[i] = BigInt(ids[i]);
+                return k.dm_scene_enforce_selection_invariant(scene, ptr, ids.length, domain);
+            });
+        }
         case "remove":
             surfaces.delete(bytes);
             releasePaintStack(k, bytes);

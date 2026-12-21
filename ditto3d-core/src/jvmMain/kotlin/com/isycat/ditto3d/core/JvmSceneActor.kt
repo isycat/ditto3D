@@ -14,6 +14,7 @@ import com.isycat.ditto3d.kernel.applyAllModifiers
 import com.isycat.ditto3d.kernel.applyModifierAt
 import com.isycat.ditto3d.kernel.clearModifiers
 import com.isycat.ditto3d.kernel.convertSelection
+import com.isycat.ditto3d.kernel.enforceSelectionInvariant
 import com.isycat.ditto3d.kernel.listFaceGroups
 import com.isycat.ditto3d.kernel.moveModifier
 import com.isycat.ditto3d.kernel.removeModifier
@@ -188,6 +189,9 @@ class JvmSceneActor(private val libraryPath: Path = DittoMeshLibrary.locate()) :
     }
     override suspend fun convertSelection(meshId: Long, from: SelectionDomain, to: SelectionDomain) {
         runOnKernel { it.edit.convertSelection(meshId, from, to) }
+    }
+    override suspend fun enforceSelectionInvariant(allowedMeshIds: LongArray, allowedDomain: SelectionDomain?) {
+        runOnKernel { it.enforceSelectionInvariant(allowedMeshIds, allowedDomain) }
     }
     override suspend fun setWeightPreview(meshId: Long, boneId: Int) {
         runOnKernel { it.setWeightPreview(meshId, boneId) }

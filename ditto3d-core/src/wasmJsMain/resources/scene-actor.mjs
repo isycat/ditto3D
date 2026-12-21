@@ -26,6 +26,12 @@ export class WorkerScene extends RequestWorker {
     }
     fitConstruction(id, context, kind) { return this.command("fitConstruction", {id: BigInt(id), context, kind}); }
     uvOverlay(id) { return this.command("uvOverlay", BigInt(id)); }
+    enforceSelectionInvariant(allowedIds, allowedDomain) {
+        return this.command("enforceSelectionInvariant", {
+            allowedIds: allowedIds.map(id => BigInt(id)),
+            allowedDomain,
+        });
+    }
     meshOperation(op, id, parameters) { return this.command("meshOperation", { op, id: BigInt(id), parameters }); }
     remove(id) {
         this.paintMaps.delete(id);

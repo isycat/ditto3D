@@ -16,7 +16,6 @@ import com.isycat.ditto3d.core.lockedAbout
 import com.isycat.ditto3d.core.orbitAbout
 import com.isycat.ditto3d.core.zoomToward
 import com.isycat.ditto3d.kernel.MeshMode
-import com.isycat.ditto3d.kernel.SelectionDomain
 import com.isycat.ditto3d.viewport.PbrChannelSolo
 import kotlinx.coroutines.launch
 
@@ -33,39 +32,37 @@ class Ditto3dViewActions internal constructor(internal val doc: SceneEditorDocum
     }
 
     fun setEditContext(ctx: EditContext) {
-        if (ctx.isSubElement && !doc.state.canSubEdit) return
-        val prevCtx = doc.state.editContext
+        if (ctx.isSubElement && (!doc.state.canSubEdit || !doc.state.modeAllowsSubEdit)) return
+        val prevState = doc.state
+        val prevDomain = prevState.activeFeatureDomain
+        val nextState = prevState.withEditContext(ctx)
+        val nextDomain = nextState.activeFeatureDomain
+        val ids = nextState.selectedMeshIds
+        val domainSwitched = prevDomain != null && nextDomain != null && prevDomain != nextDomain
+        val convert = domainSwitched && ids.isNotEmpty()
         doc.clearSubPickAnchor()
-        doc.state = doc.state.withEditContext(ctx)
+        if (convert) {
+            doc.updateStateWithDeferredInvariantSync(nextState)
+        } else {
+            doc.state = nextState
+        }
         doc.navigation.recordCurrent()
-        val ids = doc.state.selectedIds
-            .ifEmpty { listOfNotNull(doc.state.activeObjectId) }
-            .filter { doc.state.objectById(it)?.isMesh == true }
-        if (ids.isNotEmpty()) {
-            val prevDomain = domainOrNull(prevCtx)
-            val nextDomain = domainOrNull(ctx)
+        if (convert) {
             doc.context.scope.launch {
-                val meshMode = if (nextDomain != null) MeshMode.Edit else MeshMode.Object
                 for (id in ids) {
-                    doc.primitives.setMode(id, meshMode)
-                    if (prevDomain != null && nextDomain != null && prevDomain != nextDomain) {
-                        doc.primitives.convertSelection(id, prevDomain, nextDomain)
-                        for (d in SelectionDomain.entries) {
-                            if (d != nextDomain) doc.primitives.clearSelection(id, d)
-                        }
-                    }
+                    doc.primitives.setMode(id, MeshMode.Edit)
+                    doc.primitives.convertSelection(id, prevDomain, nextDomain)
                 }
+                doc.enforceKernelSelectionInvariant(doc.state)
                 if (doc.state.macroMode == MacroMode.Uv) doc.refreshUvPreview()
                 doc.requestRender()
             }
+        } else if (nextState == prevState) {
+            doc.context.scope.launch {
+                doc.enforceKernelSelectionInvariant(doc.state)
+                doc.requestRender()
+            }
         }
-    }
-
-    private fun domainOrNull(ctx: EditContext): SelectionDomain? = when (ctx) {
-        EditContext.Vertex -> SelectionDomain.Vertex
-        EditContext.Edge -> SelectionDomain.Edge
-        EditContext.Face -> SelectionDomain.Face
-        else -> null
     }
 
     fun setProjection(mode: ProjectionMode) {

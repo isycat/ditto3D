@@ -70,6 +70,7 @@ interface SceneMeshSelection {
     suspend fun translateSelected(meshId: Long, x: Float, y: Float, z: Float)
     suspend fun clearSelection(meshId: Long, domain: SelectionDomain)
     suspend fun convertSelection(meshId: Long, from: SelectionDomain, to: SelectionDomain)
+    suspend fun enforceSelectionInvariant(allowedMeshIds: LongArray, allowedDomain: SelectionDomain?)
     suspend fun setWeightPreview(meshId: Long, boneId: Int)
 }
 
