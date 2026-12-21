@@ -18,10 +18,12 @@ import com.isycat.ditto3d.kernel.GpuOverlayGenerations
 import com.isycat.ditto3d.kernel.GpuOverlayVerts
 import com.isycat.ditto3d.kernel.GpuPaletteFrame
 import com.isycat.ditto3d.kernel.GpuRenderFlags
-import com.isycat.ditto3d.kernel.GpuTextureRect
+import com.isycat.ditto3d.kernel.GpuTextureRectBatch
 import com.isycat.ditto3d.kernel.GpuViewportStats
 import com.isycat.ditto3d.kernel.flushReadbackToAddress
 import com.isycat.ditto3d.kernel.stats
+import com.isycat.ditto3d.kernel.uploadTextureRectsBgra
+import com.isycat.ditto3d.kernel.uploadTextureRectsBgraSegment
 import org.jetbrains.skia.Bitmap
 import org.jetbrains.skia.ColorAlphaType
 import org.jetbrains.skia.ColorType
@@ -198,10 +200,11 @@ class VulkanViewportRenderer(private val scene: DittoScene) : AutoCloseable {
     private fun syncTexture(ctx: DittoSceneGpuViewport, tex: Texture2D?): Long {
         if (tex == null || tex.width <= 0 || tex.height <= 0) return 0L
         return resources.resolveTextureKey(tex) { key, _, isSameSize ->
-            val (rev, dirtyRect) = tex.consumeRevisionAndDirty()
+            val (rev, dirtyRects) = tex.consumeRevisionAndDirtyRects()
             val nativeSeg = tex.nativePixels
             val uploaded = when {
-                isSameSize && dirtyRect != null -> uploadSubRect(ctx, key, tex, dirtyRect, rev)
+                isSameSize && dirtyRects != null && dirtyRects.size >= RECT_STRIDE ->
+                    uploadSubRects(ctx, key, tex, dirtyRects, rev)
                 nativeSeg != null -> ctx.uploadTextureBgraSegment(key, tex.width, tex.height, nativeSeg, rev)
                 else -> ctx.uploadTextureBgra(key, tex.width, tex.height, tex.pixels, rev)
             }
@@ -209,13 +212,13 @@ class VulkanViewportRenderer(private val scene: DittoScene) : AutoCloseable {
         }
     }
 
-    private fun uploadSubRect(ctx: DittoSceneGpuViewport, key: Long, tex: Texture2D, dirtyRect: IntArray, rev: Long): Boolean {
-        val rect = GpuTextureRect(tex.width, tex.height, dirtyRect[0], dirtyRect[1], dirtyRect[2], dirtyRect[RECT_H_IDX])
+    private fun uploadSubRects(ctx: DittoSceneGpuViewport, key: Long, tex: Texture2D, dirtyRects: IntArray, rev: Long): Boolean {
+        val batch = GpuTextureRectBatch(tex.width, tex.height, dirtyRects, dirtyRects.size / RECT_STRIDE)
         val nativeSeg = tex.nativePixels
         return if (nativeSeg != null) {
-            ctx.uploadTextureRectBgraSegment(key, rect, nativeSeg, rev)
+            ctx.uploadTextureRectsBgraSegment(key, batch, nativeSeg, rev)
         } else {
-            ctx.uploadTextureRectBgra(key, rect, tex.pixels, rev)
+            ctx.uploadTextureRectsBgra(key, batch, tex.pixels, rev)
         }
     }
 
@@ -425,7 +428,7 @@ class VulkanViewportRenderer(private val scene: DittoScene) : AutoCloseable {
         val EMPTY_FLOATS = FloatArray(0)
         const val BYTES_PER_PIXEL = 4
         const val RING_SIZE = 3
-        const val RECT_H_IDX = 3
+        const val RECT_STRIDE = 4
         const val XRAY_OPACITY = 0.55f
         const val NANOS_PER_MS = 1_000_000.0
         const val EMA_KEEP = 0.85

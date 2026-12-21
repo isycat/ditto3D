@@ -37,4 +37,24 @@ class TexturePreviewTest {
         texture.previewBitmap().readPixels(result)
         assertEquals(texture.pixels.toList(), result.toList())
     }
+
+    @Test
+    fun dragPreviewEdgeBoundsDimensionsAndPixelReads() {
+        var reads = 0
+        val source = TexturePixelSource {
+            reads++
+            0xff4080c0.toInt()
+        }
+        val texture = Texture2D(2048, 1024, pixelSource = source)
+        val dragBmp = texture.previewBitmap(maxEdge = 256)
+        assertEquals(256, dragBmp.width)
+        assertEquals(128, dragBmp.height)
+        assertEquals(256 * 128, reads)
+
+        reads = 0
+        val chBmp = texture.channelPreviewBitmap(maxEdge = 256) { (it ushr 8) and 0xFF }
+        assertEquals(256, chBmp.width)
+        assertEquals(128, chBmp.height)
+        assertEquals(256 * 128, reads)
+    }
 }

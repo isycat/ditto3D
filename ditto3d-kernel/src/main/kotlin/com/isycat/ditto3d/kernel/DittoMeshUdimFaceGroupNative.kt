@@ -223,6 +223,19 @@ class DittoMeshUdimFaceGroupNative internal constructor(private val linker: Link
         ),
     )
 
+    val dmMatStackSetBrushMaterialMaps: MethodHandle = downcall(
+        "dm_mat_stack_set_brush_material_maps",
+        FunctionDescriptor.of(
+            ValueLayout.JAVA_INT,
+            ValueLayout.ADDRESS,
+            ValueLayout.JAVA_INT,
+            ValueLayout.JAVA_INT,
+            ValueLayout.ADDRESS,
+            ValueLayout.ADDRESS,
+            ValueLayout.ADDRESS,
+        ),
+    )
+
     val dmMatStackPaint3dMaterialRibbon: MethodHandle = downcall(
         "dm_mat_stack_paint_3d_material_ribbon",
         FunctionDescriptor.of(

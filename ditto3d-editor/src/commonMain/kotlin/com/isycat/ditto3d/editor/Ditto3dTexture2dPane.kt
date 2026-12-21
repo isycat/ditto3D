@@ -96,7 +96,9 @@ private val CURSOR_OUTER_COLOR = Color(0xEEFFFFFF)
 private val CURSOR_INNER_COLOR = Color(0xAA000000)
 private val CURSOR_HARDNESS_COLOR = Color(0xAAFFFFFF)
 private const val CURSOR_HARDNESS_EPS = 0.01f
-private const val DRAG_PREVIEW_INTERVAL_MS = 50L
+private const val DRAG_PREVIEW_INTERVAL_MS = 150L
+private const val DRAG_PREVIEW_EDGE = 256
+private const val IDLE_PREVIEW_EDGE = 512
 
 private fun builtInChannels(): List<Texture2dChannel> = listOf(
     Texture2dChannel(Texture2dChannelKind.BaseColor, Ditto3dStrings.channelBaseColor()),
@@ -149,18 +151,19 @@ internal fun Texture2dFloatingPane(
             if (elapsed < DRAG_PREVIEW_INTERVAL_MS) delay(DRAG_PREVIEW_INTERVAL_MS - elapsed)
         }
         withFrameNanos { }
+        val previewEdge = if (doc.interaction.isInteractiveDragActive) DRAG_PREVIEW_EDGE else IDLE_PREVIEW_EDGE
         val name = channel.customName
         val refreshedCustom = if (name != null && activeId != null) doc.paint.customChannelPreview(activeId, name) else null
         bmp = when (channel.kind) {
-            Texture2dChannelKind.BaseColor -> texSet?.baseColor?.previewBitmap()
-            Texture2dChannelKind.Roughness -> texSet?.aorm?.channelPreviewBitmap { (it ushr SHIFT_G) and BYTE_MASK }
-            Texture2dChannelKind.Metallic -> texSet?.aorm?.channelPreviewBitmap { it and BYTE_MASK }
-            Texture2dChannelKind.Height -> texSet?.aorm?.channelPreviewBitmap { it ushr SHIFT_A }
-            Texture2dChannelKind.Ao -> texSet?.aorm?.channelPreviewBitmap { (it ushr SHIFT_R) and BYTE_MASK }
-            Texture2dChannelKind.Opacity -> texSet?.baseColor?.channelPreviewBitmap { it ushr SHIFT_A }
-            Texture2dChannelKind.Normal -> texSet?.normal?.previewBitmap()
-            Texture2dChannelKind.Emissive -> texSet?.emissive?.previewBitmap()
-            Texture2dChannelKind.Custom -> refreshedCustom?.channelPreviewBitmap { (it ushr SHIFT_R) and BYTE_MASK }
+            Texture2dChannelKind.BaseColor -> texSet?.baseColor?.previewBitmap(previewEdge)
+            Texture2dChannelKind.Roughness -> texSet?.aorm?.channelPreviewBitmap(previewEdge) { (it ushr SHIFT_G) and BYTE_MASK }
+            Texture2dChannelKind.Metallic -> texSet?.aorm?.channelPreviewBitmap(previewEdge) { it and BYTE_MASK }
+            Texture2dChannelKind.Height -> texSet?.aorm?.channelPreviewBitmap(previewEdge) { it ushr SHIFT_A }
+            Texture2dChannelKind.Ao -> texSet?.aorm?.channelPreviewBitmap(previewEdge) { (it ushr SHIFT_R) and BYTE_MASK }
+            Texture2dChannelKind.Opacity -> texSet?.baseColor?.channelPreviewBitmap(previewEdge) { it ushr SHIFT_A }
+            Texture2dChannelKind.Normal -> texSet?.normal?.previewBitmap(previewEdge)
+            Texture2dChannelKind.Emissive -> texSet?.emissive?.previewBitmap(previewEdge)
+            Texture2dChannelKind.Custom -> refreshedCustom?.channelPreviewBitmap(previewEdge) { (it ushr SHIFT_R) and BYTE_MASK }
         }
         lastPreviewMark = TimeSource.Monotonic.markNow()
         lastPreviewKey = currentKey

@@ -849,7 +849,7 @@ private fun finishSculptBrushStroke(doc: Ditto3dDocument, targetId: Long, label:
     }
 }
 
-private const val MAX_PAINT_RIBBON_STEPS = 128
+private const val MAX_PAINT_RIBBON_STEPS = 32
 private const val PICK_NDC_DIST = 0.08f
 
 private fun buildPaintRibbonPoints(tool: PaintToolKind, prevDab: Vec3, hitPos: Vec3, dist: Float, minDist: Float): List<Vec3> {

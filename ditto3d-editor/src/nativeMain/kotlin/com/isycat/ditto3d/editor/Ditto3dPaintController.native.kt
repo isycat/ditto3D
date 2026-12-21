@@ -50,6 +50,7 @@ import com.isycat.ditto3d.kernel.cinterop.dm_mat_stack_set_brush_alpha
 import com.isycat.ditto3d.kernel.cinterop.dm_mat_stack_set_brush_emissive
 import com.isycat.ditto3d.kernel.cinterop.dm_mat_stack_set_brush_front_face
 import com.isycat.ditto3d.kernel.cinterop.dm_mat_stack_set_brush_hardness
+import com.isycat.ditto3d.kernel.cinterop.dm_mat_stack_set_brush_material_maps
 import com.isycat.ditto3d.kernel.cinterop.dm_mat_stack_set_brush_symmetry_frame
 import com.isycat.ditto3d.kernel.cinterop.dm_mat_stack_set_fill_pbr_maps
 import com.isycat.ditto3d.kernel.cinterop.dm_mat_stack_set_seam_blend
@@ -122,6 +123,7 @@ internal actual class Ditto3dPaintController actual constructor(doc: Ditto3dDocu
     internal val stacks = HashMap<Long, NativeMaterialStackHandle>()
     internal val reusableTextures = HashMap<Long, PbrTextureSet>()
     internal val cachedMaterialMaps = HashMap<String, Pair<DittoMatData, NativeMaterialMaps>>()
+    internal val pushedBrushStamps = HashMap<Long, DittoMatData?>()
     internal val bakedMeshes = HashSet<Long>()
     internal val registeredCustomChannels = HashSet<Pair<Long, String>>()
     internal val openPbrInactiveMeshes = HashSet<Long>()
@@ -147,6 +149,7 @@ internal actual class Ditto3dPaintController actual constructor(doc: Ditto3dDocu
         bakedMeshes.remove(meshId)
         reusableTextures.remove(meshId)
         openPbrInactiveMeshes.remove(meshId)
+        pushedBrushStamps.remove(meshId)
         replayed to packStackTextures(meshId, stack)
     }
 
@@ -189,6 +192,7 @@ internal actual class Ditto3dPaintController actual constructor(doc: Ditto3dDocu
         stack.refreshDimensions()
         reusableTextures.remove(meshId)
         openPbrInactiveMeshes.remove(meshId)
+        pushedBrushStamps.remove(meshId)
         packStackTextures(meshId, stack)
     }
 
@@ -279,11 +283,14 @@ internal actual class Ditto3dPaintController actual constructor(doc: Ditto3dDocu
 
     override suspend fun endPaintStroke(meshId: Long): Pair<Boolean, Int?> {
         last2dRevMark = null
-        return doc.actor.runOnKernel {
+        val result = doc.actor.runOnKernel {
             val stack = stacks[meshId] ?: return@runOnKernel (false to null)
             val recorded = dm_mat_stack_end_paint_stroke(stack.ptr) != 0
             recorded to dm_mat_stack_stroke_count(stack.ptr).toInt()
         }
+        val needs2d = doc.texture2dViewMode != Texture2dViewMode.Hidden || doc.state.macroMode == MacroMode.Uv
+        if (needs2d) doc.textureRevision++
+        return result
     }
 
     private class NativeRibbonCall(val meshId: Long, val points: List<Vec3>, val triIndex: Int, val recordUndo: Boolean, val pen: PaintPen)
@@ -463,6 +470,7 @@ internal actual class Ditto3dPaintController actual constructor(doc: Ditto3dDocu
         stacks.clear()
         reusableTextures.clear()
         cachedMaterialMaps.clear()
+        pushedBrushStamps.clear()
         bakedMeshes.clear()
         registeredCustomChannels.clear()
         openPbrInactiveMeshes.clear()
@@ -693,7 +701,8 @@ internal actual class Ditto3dPaintController actual constructor(doc: Ditto3dDocu
         const val MIN_PICK_ROUGHNESS = 0.02f
         const val HALF_HEIGHT = 0.5f
         const val HEIGHT_UNPACK_SCALE = 2f
-        const val TEXTURE_2D_DRAG_REFRESH_MS = 50L
+        const val TEXTURE_2D_DRAG_REFRESH_MS = 150L
+        const val USE_CACHED_BRUSH_STAMP = 0xFFFF_FFFFu
 
         fun detectUdimGridSync(sc: CPointer<DmScene>, meshId: Long): Pair<Int, Int> = memScoped {
             val cols = alloc<UIntVar>()
@@ -774,6 +783,36 @@ private fun Ditto3dPaintController.dispatchBrushRibbon(sc: CPointer<DmScene>, st
     dispatchCustomChannelRibbon(sc, stack, spec, scattered, d)
 }
 
+private fun Ditto3dPaintController.syncCachedBrushStamp(meshId: Long, stack: NativeMaterialStackHandle, presetName: String?): Boolean {
+    if (presetName == null) {
+        if (pushedBrushStamps[meshId] != null) {
+            dm_mat_stack_set_brush_material_maps(stack.ptr, 0u, 0u, null, null, null)
+            pushedBrushStamps[meshId] = null
+        }
+        return false
+    }
+    val data = DittoMatRegistry.findByName(presetName)
+    if (pushedBrushStamps[meshId] != data) {
+        val maps = resolveMaterialMaps(presetName)
+        maps.baseArgb.usePinned { bp ->
+            maps.aormArgb.usePinned { ap ->
+                maps.emissiveArgb.usePinned { ep ->
+                    dm_mat_stack_set_brush_material_maps(
+                        stack.ptr,
+                        maps.width.toUInt(),
+                        maps.height.toUInt(),
+                        bp.addressOf(0),
+                        ap.addressOf(0),
+                        ep.addressOf(0),
+                    )
+                }
+            }
+        }
+        pushedBrushStamps[meshId] = data
+    }
+    return true
+}
+
 private fun Ditto3dPaintController.dispatchStandardBrushRibbon(
     sc: CPointer<DmScene>,
     stack: NativeMaterialStackHandle,
@@ -782,54 +821,42 @@ private fun Ditto3dPaintController.dispatchStandardBrushRibbon(
     d: PaintDab3dParams,
 ) {
     val brush = doc.state.paintBrush
-    val maps = brush.materialPresetName?.let(::resolveMaterialMaps)
+    val useCachedStamp = syncCachedBrushStamp(spec.meshId, stack, brush.materialPresetName)
     val sym = spec.sym
+    val texW = if (useCachedStamp) Ditto3dPaintController.USE_CACHED_BRUSH_STAMP else 0u
     ribbonPoints.usePinned { ptPin ->
-        val call = { w: UInt, h: UInt, bPtr: CPointer<IntVar>?, aPtr: CPointer<IntVar>?, ePtr: CPointer<IntVar>? ->
-            dm_mat_stack_paint_3d_material_ribbon(
-                stack.ptr,
-                sc,
-                spec.meshId.toULong(),
-                d.layerId.toUInt(),
-                ptPin.addressOf(0),
-                count.toUInt(),
-                d.channelMask.toUInt(),
-                d.r,
-                d.g,
-                d.b,
-                d.a,
-                d.metallic,
-                d.roughness,
-                d.height,
-                d.radius,
-                d.strength,
-                d.falloff.code.toUInt(),
-                d.symmetryMask.toUInt(),
-                sym.origin.x,
-                sym.origin.y,
-                sym.origin.z,
-                sym.effectiveRadialCount.toUInt(),
-                sym.radialAxis.toUInt(),
-                if (d.eraser) 1u else 0u,
-                brush.materialTiling,
-                w,
-                h,
-                bPtr,
-                aPtr,
-                ePtr,
-            )
-        }
-        if (maps != null) {
-            maps.baseArgb.usePinned { bp ->
-                maps.aormArgb.usePinned { ap ->
-                    maps.emissiveArgb.usePinned { ep ->
-                        call(maps.width.toUInt(), maps.height.toUInt(), bp.addressOf(0), ap.addressOf(0), ep.addressOf(0))
-                    }
-                }
-            }
-        } else {
-            call(0u, 0u, null, null, null)
-        }
+        dm_mat_stack_paint_3d_material_ribbon(
+            stack.ptr,
+            sc,
+            spec.meshId.toULong(),
+            d.layerId.toUInt(),
+            ptPin.addressOf(0),
+            count.toUInt(),
+            d.channelMask.toUInt(),
+            d.r,
+            d.g,
+            d.b,
+            d.a,
+            d.metallic,
+            d.roughness,
+            d.height,
+            d.radius,
+            d.strength,
+            d.falloff.code.toUInt(),
+            d.symmetryMask.toUInt(),
+            sym.origin.x,
+            sym.origin.y,
+            sym.origin.z,
+            sym.effectiveRadialCount.toUInt(),
+            sym.radialAxis.toUInt(),
+            if (d.eraser) 1u else 0u,
+            brush.materialTiling,
+            texW,
+            0u,
+            null,
+            null,
+            null,
+        )
     }
 }
 

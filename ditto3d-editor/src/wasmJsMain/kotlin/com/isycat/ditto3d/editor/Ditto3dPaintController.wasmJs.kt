@@ -30,7 +30,7 @@ import kotlin.time.TimeSource
 internal actual class Ditto3dPaintController actual constructor(doc: Ditto3dDocument) : ScenePaintLayers(doc) {
     private var evaluator: MaterialWorker? = null
     private var materialCache: Pair<DittoMatData, JsArray<JsAny?>>? = null
-    private var sentStampPreset: Pair<Long, DittoMatData>? = null
+    internal var sentStampPreset: Pair<Long, DittoMatData>? = null
     private var pendingDragTexture: Pair<Long, PbrTextureSet>? = null
     private var last2dRevMark: TimeSource.Monotonic.ValueTimeMark? = null
     internal val ready = mutableSetOf<Long>()
@@ -69,6 +69,7 @@ internal actual class Ditto3dPaintController actual constructor(doc: Ditto3dDocu
 
     override suspend fun resizeStack(meshId: Long, resolution: Int): Pair<Int, PbrTextureSet> = changes.withLock {
         ensureStack(meshId)
+        if (sentStampPreset?.first == meshId) sentStampPreset = null
         val count = asInt(doc.actor.paintCommand(meshId, "resize", resolution))
         count to snapshot(meshId).second
     }
@@ -88,6 +89,7 @@ internal actual class Ditto3dPaintController actual constructor(doc: Ditto3dDocu
 
     override suspend fun reprojectAfterUvChange(meshId: Long, saveUndo: Boolean): PbrTextureSet? = changes.withLock {
         if (meshId !in ready) return@withLock null
+        if (sentStampPreset?.first == meshId) sentStampPreset = null
         val actor = doc.actor
         val shape = paintTileShape(asInt(actor.paintCommand(meshId, "columns")))
         if (saveUndo) actor.paintCommand(meshId, "saveUndo")
@@ -129,6 +131,8 @@ internal actual class Ditto3dPaintController actual constructor(doc: Ditto3dDocu
             pendingDragTexture = null
         }
         last2dRevMark = null
+        val needs2d = doc.texture2dViewMode != Texture2dViewMode.Hidden || doc.state.macroMode == MacroMode.Uv
+        if (needs2d) doc.textureRevision++
         if (meshId !in ready) return@withLock false to null
         val recorded = asInt(doc.actor.paintCommand(meshId, "end")) != 0
         recorded to asInt(doc.actor.paintCommand(meshId, "count"))
@@ -275,12 +279,16 @@ internal actual class Ditto3dPaintController actual constructor(doc: Ditto3dDocu
         }
     }
 
-    private suspend fun materialMapsIfChanged(meshId: Long, presetName: String?): JsArray<JsAny?>? = presetName?.let { name ->
-        val data = DittoMatRegistry.findByName(name)
-        if (sentStampPreset?.first == meshId && sentStampPreset?.second == data) {
+    private suspend fun materialMapsIfChanged(meshId: Long, presetName: String?): JsArray<JsAny?>? {
+        if (presetName == null) {
+            if (sentStampPreset?.first == meshId) sentStampPreset = null
+            return null
+        }
+        val data = DittoMatRegistry.findByName(presetName)
+        return if (sentStampPreset?.first == meshId && sentStampPreset?.second == data) {
             null
         } else {
-            materialMaps(name)?.also { sentStampPreset = meshId to data }
+            materialMaps(presetName)?.also { sentStampPreset = meshId to data }
         }
     }
 
@@ -720,7 +728,7 @@ private const val TOOL_SMUDGE = 2
 private const val TOOL_CLONE = 3
 private const val TOOL_STENCIL = 4
 private const val TOOL_POLYGON = 5
-private const val TEXTURE_2D_DRAG_REFRESH_MS = 50L
+private const val TEXTURE_2D_DRAG_REFRESH_MS = 150L
 
 private const val MIN_PICK_ROUGHNESS = 0.02f
 private const val HALF_HEIGHT = 0.5f

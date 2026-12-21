@@ -48,7 +48,7 @@ class NativePixelTarget(val pointer: COpaquePointer, val capacityBytes: Int)
  * hardware Vulkan (Windows/Linux) + Metal (macOS/iOS) 3D viewport rendering statically linked
  * inside `libdittomesh.a` with zero JVM, OpenGL, or external DLL dependencies.
  */
-class NativeGpuContext private constructor(private var handle: CPointer<DmGpuContext>?) : AutoCloseable {
+class NativeGpuContext private constructor(internal var handle: CPointer<DmGpuContext>?) : AutoCloseable {
     val backendName: String by lazy {
         val h = handle ?: return@lazy "Unavailable"
         val buf = ByteArray(BACKEND_BUF_LEN)
@@ -195,9 +195,6 @@ class NativeGpuContext private constructor(private var handle: CPointer<DmGpuCon
         handle?.let { dm_gpu_reset_stats(it) }
     }
 
-    private fun isValidUpload(texKey: Long, width: Int, height: Int, pixelCount: Int): Boolean =
-        texKey != 0L && width > 0 && height > 0 && pixelCount >= width * height
-
     private fun MemScope.allocateMeshDraws(draws: List<GpuMeshDrawSpec>): CPointer<DmGpuMeshDraw>? {
         if (draws.isEmpty()) return null
         val drawArr = allocArray<DmGpuMeshDraw>(draws.size)
@@ -300,3 +297,6 @@ class NativeGpuContext private constructor(private var handle: CPointer<DmGpuCon
         }
     }
 }
+
+internal fun NativeGpuContext.isValidUpload(texKey: Long, width: Int, height: Int, pixelCount: Int): Boolean =
+    texKey != 0L && width > 0 && height > 0 && pixelCount >= width * height

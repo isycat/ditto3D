@@ -14,5 +14,6 @@ internal actual suspend fun Ditto3dPaintController.restoreStack(mesh: Long, byte
     doc.actor.runOnKernel { scene ->
         check(mesh !in stacks)
         stacks[mesh] = scene.restorePaint(mesh, bytes)
+        pushedBrushStamps.remove(mesh)
     }
 }

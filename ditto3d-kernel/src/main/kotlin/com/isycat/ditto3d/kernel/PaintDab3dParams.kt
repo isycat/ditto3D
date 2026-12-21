@@ -40,6 +40,7 @@ data class MaterialDab3dParams(
     val radialAxis: Int = 1,
     val tiling: Float = 1f,
     val maps: NativePbrMapBuffers? = null,
+    val useCachedStamp: Boolean = false,
 )
 
 fun DittoSceneMaterialStack.listLayers(): List<NativeMaterialLayerInfo> = Arena.ofConfined().use { arena ->

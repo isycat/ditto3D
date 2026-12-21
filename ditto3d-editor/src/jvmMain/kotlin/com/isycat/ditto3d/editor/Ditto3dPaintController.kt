@@ -64,6 +64,7 @@ internal actual class Ditto3dPaintController actual constructor(doc: Ditto3dDocu
     internal val reusableTextures = HashMap<Long, PbrTextureSet>()
     internal val packBuffers = HashMap<Long, PackStagingBuffers>()
     internal val cachedMaterialMaps = HashMap<String, Pair<DittoMatData, NativePbrMapBuffers>>()
+    internal val pushedBrushStamps = HashMap<Long, DittoMatData?>()
     internal val bakedMeshes = HashSet<Long>()
     internal val registeredCustomChannels = HashSet<Pair<Long, String>>()
     internal val mapArena: Arena = Arena.ofAuto()
@@ -84,6 +85,7 @@ internal actual class Ditto3dPaintController actual constructor(doc: Ditto3dDocu
         val (cols, rows) = scene.detectUdimGrid(meshId)
         val replayed = stack.reprojectStrokes(ReprojectStrokesParams(meshId, resolution, resolution, cols, rows))
         bakedMeshes.remove(meshId)
+        pushedBrushStamps.remove(meshId)
         replayed to packStackTextures(meshId, stack)
     }
 
@@ -192,9 +194,12 @@ internal actual class Ditto3dPaintController actual constructor(doc: Ditto3dDocu
 
     override suspend fun endPaintStroke(meshId: Long): Pair<Boolean, Int?> {
         last2dRevMark = null
-        return doc.actor.runOnKernel {
+        val result = doc.actor.runOnKernel {
             endPaintStrokeSync(meshId) to stacks[meshId]?.strokeCount()
         }
+        val needs2d = doc.texture2dViewMode != Texture2dViewMode.Hidden || doc.state.macroMode == MacroMode.Uv
+        if (needs2d) doc.textureRevision++
+        return result
     }
 
     override suspend fun stepPaintDragAndRender(
@@ -440,6 +445,7 @@ internal actual class Ditto3dPaintController actual constructor(doc: Ditto3dDocu
         stacks.remove(meshId)?.close()
         reusableTextures.remove(meshId)
         packBuffers.remove(meshId)
+        pushedBrushStamps.remove(meshId)
         registeredCustomChannels.removeAll { it.first == meshId }
         fillConfigs.keys.filter { it.first == meshId }.forEach { fillConfigs.remove(it) }
     }
@@ -450,6 +456,7 @@ internal actual class Ditto3dPaintController actual constructor(doc: Ditto3dDocu
         reusableTextures.clear()
         packBuffers.clear()
         cachedMaterialMaps.clear()
+        pushedBrushStamps.clear()
         registeredCustomChannels.clear()
         last2dRevMark = null
     }
@@ -475,6 +482,6 @@ internal actual class Ditto3dPaintController actual constructor(doc: Ditto3dDocu
         const val MAX_RIBBON_POINTS = 256
         const val MAX_RIBBON_FLOATS = MAX_RIBBON_POINTS * 3L
         const val MIN_PAINT_STRENGTH = 0.04f
-        const val TEXTURE_2D_DRAG_REFRESH_MS = 50L
+        const val TEXTURE_2D_DRAG_REFRESH_MS = 150L
     }
 }

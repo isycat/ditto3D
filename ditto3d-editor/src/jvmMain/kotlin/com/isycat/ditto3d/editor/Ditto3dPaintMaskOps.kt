@@ -1,6 +1,5 @@
 package com.isycat.ditto3d.editor
 
-import com.isycat.ditto3d.core.BrushAlignmentMode
 import com.isycat.ditto3d.core.BrushEmissionMode
 import com.isycat.ditto3d.core.PaintToolKind
 import com.isycat.ditto3d.core.SymmetrySettings
@@ -15,7 +14,6 @@ import com.isycat.ditto3d.kernel.PaintDab3dParams
 import com.isycat.ditto3d.kernel.ParticleDab3dParams
 import com.isycat.ditto3d.kernel.SmudgeDabParams
 import com.isycat.ditto3d.kernel.StencilDab3dParams
-import com.isycat.ditto3d.kernel.exportChannelPng
 import com.isycat.ditto3d.kernel.paint3dClone
 import com.isycat.ditto3d.kernel.paint3dMaterialRibbon
 import com.isycat.ditto3d.kernel.paint3dSmudge
@@ -25,12 +23,9 @@ import com.isycat.ditto3d.kernel.paintParticleBrush
 import com.isycat.ditto3d.kernel.polygonFill3d
 import com.isycat.ditto3d.kernel.samplePbrAtWorld
 import com.isycat.ditto3d.kernel.setBrushAlignment
+import com.isycat.ditto3d.kernel.setBrushMaterialMaps
 import com.isycat.dittomat.DittoMatRegistry
-import com.isycat.dittomat.MatAlignment
-import kotlinx.coroutines.launch
 import java.lang.foreign.ValueLayout
-import java.nio.file.Files
-import java.nio.file.Path
 
 private const val MIN_PICK_ROUGHNESS = 0.02f
 private const val DEG_HALF_TURN = 180.0
@@ -91,11 +86,27 @@ private fun Ditto3dPaintController.dispatchParticleRibbonSync(stack: DittoSceneM
     }
 }
 
+private fun Ditto3dPaintController.syncCachedBrushStamp(meshId: Long, stack: DittoSceneMaterialStack, presetName: String?): Boolean {
+    if (presetName == null) {
+        if (pushedBrushStamps[meshId] != null) {
+            stack.setBrushMaterialMaps(null)
+            pushedBrushStamps[meshId] = null
+        }
+        return false
+    }
+    val data = DittoMatRegistry.findByName(presetName)
+    if (pushedBrushStamps[meshId] != data) {
+        stack.setBrushMaterialMaps(resolveNativeMaterialMaps(presetName))
+        pushedBrushStamps[meshId] = data
+    }
+    return true
+}
+
 private fun Ditto3dPaintController.dispatchBrushRibbonSync(stack: DittoSceneMaterialStack, spec: PaintRibbonSpec) {
     val brush = doc.state.paintBrush
     val scatteredPts = applyBrushScatter(spec.points, spec.baseDab.radius, brush.scatter)
     val count = copyPointsToRibbonSeg(scatteredPts)
-    val matMaps = brush.materialPresetName?.let(::resolveNativeMaterialMaps)
+    val useCachedStamp = syncCachedBrushStamp(spec.meshId, stack, brush.materialPresetName)
     stack.setBrushAlignment(brush.alignmentCode())
     val jitteredDab = applyBrushJitter(spec.baseDab, brush.sizeJitter, brush.flowJitter)
     val matParams = MaterialDab3dParams(
@@ -106,7 +117,8 @@ private fun Ditto3dPaintController.dispatchBrushRibbonSync(stack: DittoSceneMate
         radialCount = spec.sym.effectiveRadialCount,
         radialAxis = spec.sym.radialAxis,
         tiling = brush.materialTiling,
-        maps = matMaps,
+        maps = null,
+        useCachedStamp = useCachedStamp,
     )
     stack.paint3dMaterialRibbon(spec.meshId, ribbonPointsSeg, count, matParams)
 }

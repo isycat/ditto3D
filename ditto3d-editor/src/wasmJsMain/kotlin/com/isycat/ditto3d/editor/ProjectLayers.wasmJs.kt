@@ -20,5 +20,6 @@ internal actual suspend fun Ditto3dPaintController.restoreStack(mesh: Long, byte
         maps[0] = bytes.toJsBytes()
         doc.actor.paintCommand(mesh, "restore", maps = maps)
         ready.add(mesh)
+        if (sentStampPreset?.first == mesh) sentStampPreset = null
     }
 }

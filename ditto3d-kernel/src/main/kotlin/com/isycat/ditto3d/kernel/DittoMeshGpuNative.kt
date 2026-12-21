@@ -60,6 +60,20 @@ class DittoMeshGpuNative(private val linker: Linker, private val lookup: SymbolL
             ValueLayout.JAVA_LONG,
         ),
     )
+    val dmGpuUploadTextureRectsBgra: MethodHandle? = optionalDowncall(
+        "dm_gpu_upload_texture_rects_bgra",
+        FunctionDescriptor.of(
+            ValueLayout.JAVA_INT,
+            ValueLayout.ADDRESS,
+            ValueLayout.JAVA_LONG,
+            ValueLayout.JAVA_INT,
+            ValueLayout.JAVA_INT,
+            ValueLayout.ADDRESS,
+            ValueLayout.JAVA_INT,
+            ValueLayout.ADDRESS,
+            ValueLayout.JAVA_LONG,
+        ),
+    )
     val dmGpuRemoveTexture: MethodHandle? = optionalDowncall(
         "dm_gpu_remove_texture",
         FunctionDescriptor.ofVoid(ValueLayout.ADDRESS, ValueLayout.JAVA_LONG),

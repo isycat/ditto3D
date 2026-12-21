@@ -17,7 +17,16 @@ data class GpuMeshDrawSpec(
     val slots: List<GpuMaterialSlotSpec> = emptyList(),
 )
 
+private const val RECT_STRIDE = 4
+
 data class GpuTextureRect(val fullWidth: Int, val fullHeight: Int, val x: Int, val y: Int, val rw: Int, val rh: Int)
+
+class GpuTextureRectBatch(
+    val fullWidth: Int,
+    val fullHeight: Int,
+    val rectsXywh: IntArray,
+    val rectCount: Int = rectsXywh.size / RECT_STRIDE,
+)
 
 class GpuCameraBasis(val viewDir: FloatArray, val right: FloatArray, val up: FloatArray)
 

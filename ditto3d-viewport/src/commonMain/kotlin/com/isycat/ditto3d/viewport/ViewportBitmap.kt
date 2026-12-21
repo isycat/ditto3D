@@ -7,17 +7,19 @@ import org.jetbrains.skia.ColorType
 import org.jetbrains.skia.ImageInfo
 import org.jetbrains.skia.Image as SkiaImage
 
-fun IntArray.toViewportImageBitmap(width: Int, height: Int): ImageBitmap = rasterBitmap(width, height) { this[it] }
+fun IntArray.toViewportImageBitmap(width: Int, height: Int): ImageBitmap =
+    rasterBitmapInto(width, height, ByteArray(width * height * BYTES_PER_PIXEL)) { this[it] }
 
-/** Sample texel centers directly, bounding both source reads and BGRA scratch space (1 MiB). */
-fun Texture2D.previewBitmap(): ImageBitmap {
+/** Sample texel centers directly, bounding both source reads and BGRA scratch space. */
+fun Texture2D.previewBitmap(maxEdge: Int = PREVIEW_EDGE): ImageBitmap {
     val longest = maxOf(width, height)
-    val edge = minOf(longest, PREVIEW_EDGE)
+    val edge = minOf(longest, maxEdge.coerceAtLeast(1))
     val w = (width * edge / longest).coerceAtLeast(1)
     val h = (height * edge / longest).coerceAtLeast(1)
     return withTextureLock(this) {
         val source = previewSource()
-        rasterBitmap(w, h) { index ->
+        val scratch = scratchBuffer(w * h * BYTES_PER_PIXEL)
+        rasterBitmapInto(w, h, scratch) { index ->
             val x = ((index % w) * 2 + 1) * width / (2 * w)
             val y = ((index / w) * 2 + 1) * height / (2 * h)
             source.argbAt(y * width + x)
@@ -25,15 +27,16 @@ fun Texture2D.previewBitmap(): ImageBitmap {
     }
 }
 
-/** Extracts a single 0..255 channel byte as an opaque grayscale preview bitmap (bounded to [PREVIEW_EDGE]). */
-fun Texture2D.channelPreviewBitmap(extractByte: (Int) -> Int): ImageBitmap {
+/** Extracts a single 0..255 channel byte as an opaque grayscale preview bitmap (bounded to [maxEdge]). */
+fun Texture2D.channelPreviewBitmap(maxEdge: Int = PREVIEW_EDGE, extractByte: (Int) -> Int): ImageBitmap {
     val longest = maxOf(width, height)
-    val edge = minOf(longest, PREVIEW_EDGE)
+    val edge = minOf(longest, maxEdge.coerceAtLeast(1))
     val w = (width * edge / longest).coerceAtLeast(1)
     val h = (height * edge / longest).coerceAtLeast(1)
     return withTextureLock(this) {
         val source = previewSource()
-        rasterBitmap(w, h) { index ->
+        val scratch = scratchBuffer(w * h * BYTES_PER_PIXEL)
+        rasterBitmapInto(w, h, scratch) { index ->
             val x = ((index % w) * 2 + 1) * width / (2 * w)
             val y = ((index / w) * 2 + 1) * height / (2 * h)
             val v = extractByte(source.argbAt(y * width + x)) and BYTE_MASK
@@ -42,8 +45,10 @@ fun Texture2D.channelPreviewBitmap(extractByte: (Int) -> Int): ImageBitmap {
     }
 }
 
-private inline fun rasterBitmap(width: Int, height: Int, pixel: (Int) -> Int): ImageBitmap {
-    val bytes = ByteArray(width * height * BYTES_PER_PIXEL)
+private fun Texture2D.scratchBuffer(size: Int): ByteArray =
+    previewScratch?.takeIf { it.size == size } ?: ByteArray(size).also { previewScratch = it }
+
+private inline fun rasterBitmapInto(width: Int, height: Int, bytes: ByteArray, pixel: (Int) -> Int): ImageBitmap {
     repeat(width * height) { index ->
         val argb = pixel(index)
         val offset = index * BYTES_PER_PIXEL

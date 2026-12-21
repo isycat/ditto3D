@@ -48,6 +48,7 @@ class Texture2D(
     private var hasPartialDirty: Boolean = false
     private val dirtyRectList = IntArray(MAX_DIRTY_RECTS * RECT_STRIDE)
     private var dirtyRectCount: Int = 0
+    internal var previewScratch: ByteArray? = null
 
     internal fun previewSource(): TexturePixelSource {
         if (cpuPixelsDirty && pixelSource != null) return pixelSource

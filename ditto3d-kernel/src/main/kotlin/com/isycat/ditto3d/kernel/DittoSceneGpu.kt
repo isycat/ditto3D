@@ -87,14 +87,6 @@ class DittoSceneGpuViewport internal constructor(private val scene: DittoScene, 
         return ok != 0
     }
 
-    private fun canUploadSegment(texKey: Long, width: Int, height: Int, seg: MemorySegment): Boolean {
-        val ready = gpuPtr != MemorySegment.NULL && texKey != 0L
-        val validDims = width > 0 && height > 0
-        val neededBytes = width.toLong() * height.toLong() * BYTES_PER_PIXEL
-        val hasBytes = seg != MemorySegment.NULL && seg.byteSize() >= neededBytes
-        return ready && validDims && hasBytes
-    }
-
     fun removeTexture(texKey: Long) {
         if (gpuPtr != MemorySegment.NULL) {
             gpu.dmGpuRemoveTexture?.invokeExact(gpuPtr, texKey)
@@ -166,11 +158,6 @@ class DittoSceneGpuViewport internal constructor(private val scene: DittoScene, 
                 dstCap,
             ) as Int
         }
-    }
-
-    private fun canUploadTexture(texKey: Long, width: Int, height: Int, pixelCount: Int): Boolean {
-        val ready = gpuPtr != MemorySegment.NULL && texKey != 0L
-        return ready && width > 0 && height > 0 && pixelCount >= width * height
     }
 
     private fun ensureReadbackBuffer(neededBytes: Int) {
@@ -400,3 +387,16 @@ private fun decodeGpuViewportStats(seg: MemorySegment): GpuViewportStats = GpuVi
     overlayUploadCount = seg.get(ValueLayout.JAVA_LONG, STAT_OFF_OV_UPLOAD_COUNT),
     meshBgCreates = seg.get(ValueLayout.JAVA_LONG, STAT_OFF_MESH_BG_CREATES),
 )
+
+internal fun DittoSceneGpuViewport.canUploadSegment(texKey: Long, width: Int, height: Int, seg: MemorySegment): Boolean {
+    val ready = gpuPtr != MemorySegment.NULL && texKey != 0L
+    val validDims = width > 0 && height > 0
+    val neededBytes = width.toLong() * height.toLong() * Int.SIZE_BYTES
+    val hasBytes = seg != MemorySegment.NULL && seg.byteSize() >= neededBytes
+    return ready && validDims && hasBytes
+}
+
+internal fun DittoSceneGpuViewport.canUploadTexture(texKey: Long, width: Int, height: Int, pixelCount: Int): Boolean {
+    val ready = gpuPtr != MemorySegment.NULL && texKey != 0L
+    return ready && width > 0 && height > 0 && pixelCount >= width * height
+}

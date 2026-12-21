@@ -68,5 +68,6 @@ internal actual suspend fun Ditto3dPaintController.restoreStack(mesh: Long, byte
         val handle = NativeMaterialStackHandle(ptr, 0, 0, cols, rows)
         handle.refreshDimensions()
         stacks[mesh] = handle
+        pushedBrushStamps.remove(mesh)
     }
 }

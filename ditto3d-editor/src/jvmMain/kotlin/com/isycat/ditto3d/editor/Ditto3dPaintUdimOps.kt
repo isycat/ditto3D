@@ -37,6 +37,7 @@ internal fun Ditto3dPaintController.syncAfterUvChangeSync(scene: DittoScene, mes
     stack.reprojectStrokes(ReprojectStrokesParams(meshId, tileRes, tileRes, cols, rows))
     reusableTextures.remove(meshId)
     packBuffers.remove(meshId)
+    pushedBrushStamps.remove(meshId)
     return packStackTextures(meshId, stack)
 }
 

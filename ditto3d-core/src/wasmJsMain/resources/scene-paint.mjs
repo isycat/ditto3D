@@ -83,6 +83,8 @@ function readTextures(kernel, stack, rgba) {
 // even a one-tile edit never clears or copies a whole atlas.
 const maxRects = 256;
 const STAMP_DEFAULTS = [-4671297, -2130740736, -16777216];
+const DM_USE_CACHED_BRUSH_STAMP = 0xFFFFFFFF;
+const MAX_DRAG_RIBBON_STEPS = 32;
 
 function freeScratch(kernel, stack) {
     if (stack.scratch) kernel.dm_wasm_free(stack.scratch, stack.capacity);
@@ -115,23 +117,32 @@ function coalesceRects(rects) {
     return merged;
 }
 
-function resolveTargetLayerId(kernel, ptr, selected, mask) {
+function resolveTargetLayerId(kernel, stack, selected, mask) {
+    const cached = stack.targetCache;
+    if (cached && cached.selected === selected && cached.mask === mask) return cached.layerId;
+    const ptr = stack.ptr;
     const count = kernel.dm_mat_stack_layer_count(ptr);
-    if (!count) return kernel.dm_mat_stack_add_paint_layer(ptr);
-    return withAllocation(kernel, 24, buf => {
-        let lastValid = -1;
-        for (let index = 0; index < count; index++) {
-            kernel.dm_mat_stack_layer_info(ptr, index, buf, buf + 4, buf + 8, buf + 12, buf + 16, buf + 20, 0, 0);
-            const view = new DataView(kernel.memory.buffer, buf, 8);
-            const id = view.getUint32(0, true);
-            const kind = view.getUint32(4, true);
-            if (mask || kind === 1) {
-                if (id === selected) return id;
-                lastValid = id;
+    let layerId;
+    if (!count) {
+        layerId = kernel.dm_mat_stack_add_paint_layer(ptr);
+    } else {
+        layerId = withAllocation(kernel, 24, buf => {
+            let lastValid = -1;
+            for (let index = 0; index < count; index++) {
+                kernel.dm_mat_stack_layer_info(ptr, index, buf, buf + 4, buf + 8, buf + 12, buf + 16, buf + 20, 0, 0);
+                const view = new DataView(kernel.memory.buffer, buf, 8);
+                const id = view.getUint32(0, true);
+                const kind = view.getUint32(4, true);
+                if (mask || kind === 1) {
+                    if (id === selected) return id;
+                    lastValid = id;
+                }
             }
-        }
-        return lastValid >= 0 ? lastValid : kernel.dm_mat_stack_add_paint_layer(ptr);
-    });
+            return lastValid >= 0 ? lastValid : kernel.dm_mat_stack_add_paint_layer(ptr);
+        });
+    }
+    stack.targetCache = {selected, mask, layerId};
+    return layerId;
 }
 
 function streamTextures(kernel, stack, skipLayers = false) {
@@ -208,9 +219,26 @@ function applyScatterInPlace(pts, radius, scatter) {
 
 function paintDragStep(kernel, scene, mesh, stack, args, maps) {
     const ptr = stack.ptr;
-    const matMapSize = args[45] | 0;
-    if (maps && maps.length >= 3 && matMapSize > 0) {
-        stack.stamp = {size: matMapSize, maps: maps.slice(0, 3)};
+    const toolCode = args[11] | 0;
+    const isParticle = args[13] | 0;
+    const matMapSize = toolCode === 0 && !isParticle ? (args[45] | 0) : 0;
+    if (toolCode === 0 && !isParticle) {
+        if (maps && maps.length >= 3 && matMapSize > 0) {
+            if (typeof kernel.dm_mat_stack_set_brush_material_maps === "function") {
+                withMaterialMaps(kernel, matMapSize, STAMP_DEFAULTS, maps,
+                    (...ptrs) => kernel.dm_mat_stack_set_brush_material_maps(ptr, matMapSize, matMapSize, ...ptrs));
+                stack.hasCachedStamp = true;
+                stack.stamp = null;
+            } else {
+                stack.stamp = {size: matMapSize, maps: maps.slice(0, 3)};
+            }
+        } else if (matMapSize === 0 && stack.hasCachedStamp) {
+            if (typeof kernel.dm_mat_stack_set_brush_material_maps === "function") {
+                kernel.dm_mat_stack_set_brush_material_maps(ptr, 0, 0, 0, 0, 0);
+            }
+            stack.hasCachedStamp = false;
+            stack.stamp = null;
+        }
     }
     const hit = withAllocation(kernel, 48, out => {
         kernel.dm_mesh_raycast(out, scene, mesh, args[0], args[1], args[2], args[3], args[4], args[5], args[6]);
@@ -228,9 +256,7 @@ function paintDragStep(kernel, scene, mesh, stack, args, maps) {
     const ddx = hit.hx - prevX, ddy = hit.hy - prevY, ddz = hit.hz - prevZ;
     const dist = Math.hypot(ddx, ddy, ddz);
     if (dist < minDist) return null;
-    const toolCode = args[11] | 0;
-    const layerId = resolveTargetLayerId(kernel, ptr, args[12] | 0, toolCode === 1 ? 1 : 0);
-    const isParticle = args[13] | 0;
+    const layerId = resolveTargetLayerId(kernel, stack, args[12] | 0, toolCode === 1 ? 1 : 0);
     kernel.dm_mat_stack_set_brush_emissive(ptr, args[14], args[15], args[16]);
     kernel.dm_mat_stack_set_brush_front_face(ptr, args[17], args[18], args[19], args[20]);
     kernel.dm_mat_stack_set_brush_hardness(ptr, args[21]);
@@ -240,7 +266,7 @@ function paintDragStep(kernel, scene, mesh, stack, args, maps) {
     const mt = args[33], rg = args[34], ht = args[35];
     let radius = args[36], strength = args[37];
     const falloff = args[38], symMask = args[39], eraser = args[40];
-    const steps = toolCode <= 4 ? Math.max(1, Math.min(128, Math.trunc(dist / minDist))) : 1;
+    const steps = toolCode <= 4 ? Math.max(1, Math.min(MAX_DRAG_RIBBON_STEPS, Math.trunc(dist / minDist))) : 1;
     const pts = new Float32Array(steps * 3);
     for (let s = 1; s <= steps; s++) {
         const t = s / steps;
@@ -270,15 +296,19 @@ function paintDragStep(kernel, scene, mesh, stack, args, maps) {
             }
             applyScatterInPlace(pts, args[36], args[41]);
             const tiling = args[44];
-            const stamp = matMapSize > 0 ? stack.stamp : null;
+            const useCached = matMapSize > 0 && stack.hasCachedStamp;
+            const stamp = !useCached && matMapSize > 0 ? stack.stamp : null;
             const effSize = stamp ? stamp.size : 0;
             withAllocation(kernel, pts.byteLength, xyz => {
                 new Float32Array(kernel.memory.buffer, xyz, pts.length).set(pts);
-                const draw = (...textures) => kernel.dm_mat_stack_paint_3d_material_ribbon(
+                const draw = (w, h, ...textures) => kernel.dm_mat_stack_paint_3d_material_ribbon(
                     ptr, scene, mesh, layerId, xyz, steps, chMask, r, g, b, a, mt, rg, ht,
                     radius, strength, falloff, symMask, args[22], args[23], args[24], args[25], args[26],
-                    eraser, tiling, effSize, effSize, ...textures);
-                return effSize ? withMaterialMaps(kernel, effSize, STAMP_DEFAULTS, stamp.maps, draw) : draw(0, 0, 0);
+                    eraser, tiling, w, h, ...textures);
+                if (useCached) return draw(DM_USE_CACHED_BRUSH_STAMP, 0, 0, 0, 0);
+                return effSize
+                    ? withMaterialMaps(kernel, effSize, STAMP_DEFAULTS, stamp.maps, (...t) => draw(effSize, effSize, ...t))
+                    : draw(0, 0, 0, 0, 0);
             });
         }
     } else if (toolCode === 1) {
@@ -361,7 +391,7 @@ export function paintCommand(kernel, scene, {mesh, command, args, maps}) {
             stacks.set(mesh, {
                 ptr, width: header.getUint32(8, true), height: header.getUint32(12, true),
                 columns: header.getUint32(16, true), rows: header.getUint32(20, true),
-                hasCustomChannels: true,
+                hasCustomChannels: true, hasCachedStamp: false, targetCache: null,
             });
             return true;
         });
@@ -371,7 +401,10 @@ export function paintCommand(kernel, scene, {mesh, command, args, maps}) {
         if (stacks.has(mesh)) throw Error("Paint stack already exists");
         const ptr = kernel.dm_mat_stack_create_udim(size, size, columns, 1);
         if (!ptr) throw Error("Could not allocate the paint stack");
-        stacks.set(mesh, {ptr, columns, rows: 1, width: size * columns, height: size, hasCustomChannels: false});
+        stacks.set(mesh, {
+            ptr, columns, rows: 1, width: size * columns, height: size,
+            hasCustomChannels: false, hasCachedStamp: false, targetCache: null,
+        });
         kernel.dm_mat_stack_set_seam_blend(ptr, seamBlend);
         return true;
     }
@@ -396,6 +429,7 @@ export function paintCommand(kernel, scene, {mesh, command, args, maps}) {
         }
         case "colorFormat": return kernel.dm_mat_stack_set_color_format(ptr, ...args);
         case "addGroup": {
+            stack.targetCache = null;
             const [bytes] = maps;
             const passThrough = args[0] ?? 1;
             return withAllocation(kernel, Math.max(1, bytes.length), name => {
@@ -403,7 +437,7 @@ export function paintCommand(kernel, scene, {mesh, command, args, maps}) {
                 return kernel.dm_mat_stack_add_group_layer(ptr, name, bytes.length, passThrough);
             });
         }
-        case "moveToGroup": return kernel.dm_mat_stack_group_move_layer(ptr, ...args);
+        case "moveToGroup": stack.targetCache = null; return kernel.dm_mat_stack_group_move_layer(ptr, ...args);
         case "anchorRef": {
             const [bytes] = maps;
             const [layerId, channelCode, lo, hi, invert, blend, opacity] = args;
@@ -413,6 +447,7 @@ export function paintCommand(kernel, scene, {mesh, command, args, maps}) {
             });
         }
         case "importMtlx": {
+            stack.targetCache = null;
             const [bytes] = maps;
             return withAllocation(kernel, Math.max(1, bytes.length), xml => {
                 if (bytes.length) new Uint8Array(kernel.memory.buffer, xml, bytes.length).set(bytes);
@@ -423,9 +458,9 @@ export function paintCommand(kernel, scene, {mesh, command, args, maps}) {
         case "exportChannel": case "exportExr": case "exportPacked": case "exportTile": case "exportMtlx":
             return exportMap(kernel, ptr, command, args, maps);
         case "target":
-            return resolveTargetLayerId(kernel, ptr, args[0] | 0, args[1] | 0);
+            return resolveTargetLayerId(kernel, stack, args[0] | 0, args[1] | 0);
         case "beginTarget": {
-            const layerId = resolveTargetLayerId(kernel, ptr, args[0] | 0, args[1] | 0);
+            const layerId = resolveTargetLayerId(kernel, stack, args[0] | 0, args[1] | 0);
             kernel.dm_mat_stack_begin_paint_stroke(ptr, layerId);
             return layerId;
         }
@@ -525,7 +560,7 @@ export function paintCommand(kernel, scene, {mesh, command, args, maps}) {
             const [size, columns, rows] = args;
             const count = kernel.dm_mat_stack_reproject_strokes(ptr, scene, mesh, size, size, columns, rows);
             freeScratch(kernel, stack);
-            Object.assign(stack, {baked: false, columns, rows, width: size * columns, height: size * rows});
+            Object.assign(stack, {baked: false, columns, rows, width: size * columns, height: size * rows, targetCache: null});
             return count;
         }
         case "seamBlend": return kernel.dm_mat_stack_set_seam_blend(ptr, ...args);
@@ -563,7 +598,7 @@ export function paintCommand(kernel, scene, {mesh, command, args, maps}) {
         case "dabs2d":
         case "dabs2dAndStream": {
             const [selected, mask, red, green, blue, ...properties] = args;
-            const layer = resolveTargetLayerId(kernel, ptr, selected | 0, mask | 0);
+            const layer = resolveTargetLayerId(kernel, stack, selected | 0, mask | 0);
             kernel.dm_mat_stack_set_brush_emissive(ptr, red, green, blue);
             const [points] = maps;
             for (let i = 0; i < points.length; i += 2)
@@ -602,11 +637,12 @@ export function paintCommand(kernel, scene, {mesh, command, args, maps}) {
             });
         }
         case "release": releasePaintStack(kernel, mesh); return true;
-        case "fill": return kernel.dm_mat_stack_add_fill_layer(ptr, ...args);
-        case "paint": return kernel.dm_mat_stack_add_paint_layer(ptr);
+        case "fill": stack.targetCache = null; return kernel.dm_mat_stack_add_fill_layer(ptr, ...args);
+        case "paint": stack.targetCache = null; return kernel.dm_mat_stack_add_paint_layer(ptr);
         case "saveUndo": return kernel.dm_mat_stack_push_undo_snapshot(ptr);
         case "undo":
         case "redo": {
+            stack.targetCache = null;
             const ok = command === "undo" ? kernel.dm_mat_stack_undo(ptr) : kernel.dm_mat_stack_redo(ptr);
             if (ok && typeof kernel.dm_mat_stack_channel_ptr === "function") {
                 withAllocation(kernel, 16, out => {
@@ -631,9 +667,9 @@ export function paintCommand(kernel, scene, {mesh, command, args, maps}) {
             return ok;
         }
         case "properties": return kernel.dm_mat_stack_set_layer_props(ptr, ...args);
-        case "remove": return kernel.dm_mat_stack_remove_layer(ptr, ...args);
-        case "move": return kernel.dm_mat_stack_move_layer(ptr, ...args);
-        case "duplicate": return kernel.dm_mat_stack_duplicate_layer(ptr, ...args);
+        case "remove": stack.targetCache = null; return kernel.dm_mat_stack_remove_layer(ptr, ...args);
+        case "move": stack.targetCache = null; return kernel.dm_mat_stack_move_layer(ptr, ...args);
+        case "duplicate": stack.targetCache = null; return kernel.dm_mat_stack_duplicate_layer(ptr, ...args);
         case "fillMask": return kernel.dm_mat_stack_add_mask_fill(ptr, ...args);
         case "invertMask": return kernel.dm_mat_stack_invert_mask(ptr, ...args);
         case "clearMask": return kernel.dm_mat_stack_clear_mask(ptr, ...args);

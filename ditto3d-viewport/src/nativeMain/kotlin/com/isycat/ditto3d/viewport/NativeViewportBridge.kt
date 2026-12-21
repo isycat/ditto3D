@@ -33,10 +33,11 @@ import com.isycat.ditto3d.kernel.GpuMeshDrawSpec
 import com.isycat.ditto3d.kernel.GpuOverlayVerts
 import com.isycat.ditto3d.kernel.GpuPaletteFrame
 import com.isycat.ditto3d.kernel.GpuRenderFlags
-import com.isycat.ditto3d.kernel.GpuTextureRect
+import com.isycat.ditto3d.kernel.GpuTextureRectBatch
 import com.isycat.ditto3d.kernel.GpuViewportStats
 import com.isycat.ditto3d.kernel.NativeGpuContext
 import com.isycat.ditto3d.kernel.NativePixelTarget
+import com.isycat.ditto3d.kernel.uploadTextureRectsBgra
 import kotlinx.cinterop.COpaque
 import kotlinx.cinterop.CPointer
 import kotlinx.cinterop.interpretCPointer
@@ -305,24 +306,8 @@ class NativeViewportBridge(private val onKernelError: ((String) -> Unit)? = null
         return resources.resolveTextureKey(tex) { key, _, sameSize ->
             val (rev, dirtyRects) = tex.consumeRevisionAndDirtyRects()
             val uploaded = if (sameSize && dirtyRects != null && dirtyRects.size >= RECT_STRIDE) {
-                var ok = true
-                var idx = 0
-                while (idx + RECT_H_IDX < dirtyRects.size) {
-                    val rect = GpuTextureRect(
-                        fullWidth = tex.width,
-                        fullHeight = tex.height,
-                        x = dirtyRects[idx],
-                        y = dirtyRects[idx + 1],
-                        rw = dirtyRects[idx + 2],
-                        rh = dirtyRects[idx + RECT_H_IDX],
-                    )
-                    if (!ctx.uploadTextureRectBgra(key, rect, tex.pixels, rev)) {
-                        ok = false
-                        break
-                    }
-                    idx += RECT_STRIDE
-                }
-                ok
+                val batch = GpuTextureRectBatch(tex.width, tex.height, dirtyRects, dirtyRects.size / RECT_STRIDE)
+                ctx.uploadTextureRectsBgra(key, batch, tex.pixels, rev)
             } else {
                 ctx.uploadTextureBgra(key, tex.width, tex.height, tex.pixels, rev)
             }
@@ -442,7 +427,6 @@ class NativeViewportBridge(private val onKernelError: ((String) -> Unit)? = null
         const val BYTES_PER_PIXEL = 4
         const val RING_SIZE = 3
         const val RECT_STRIDE = 4
-        const val RECT_H_IDX = 3
         const val EMA_KEEP = 0.85
         const val EMA_NEW = 0.15
         const val FPS_WINDOW_MS = 500.0
