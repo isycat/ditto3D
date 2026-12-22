@@ -119,8 +119,8 @@ fun registerSite(siteName: String, variant: String) = tasks.register<Sync>(siteN
     from("page")
     dependsOn(":ditto3d-app:appIcons")
     from(project(":ditto3d-app").layout.buildDirectory.dir("icons")) {
-        include("ditto3d.ico")
-        rename { "favicon.ico" }
+        include("ditto3d.ico", "ditto3d-mark.png")
+        rename("ditto3d.ico", "favicon.ico")
     }
     into(layout.buildDirectory.dir(siteName))
 }

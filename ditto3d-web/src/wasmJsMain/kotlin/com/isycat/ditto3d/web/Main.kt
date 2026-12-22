@@ -5,10 +5,8 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.ExperimentalComposeUiApi
-import androidx.compose.ui.graphics.vector.rememberVectorPainter
 import androidx.compose.ui.window.ComposeViewport
 import com.isycat.ditto3d.app.Ditto3dApplication
-import com.isycat.ditto3d.editor.Ditto3dActionIcons
 import com.isycat.ditto3d.viewport.Ditto3dTheme
 import com.isycat.editormodule.frame.BrowserScreen
 import com.isycat.editormodule.host.sessionHome
@@ -39,7 +37,7 @@ fun main() {
             }
         }
         CompositionLocalProvider(
-            LocalAppIcon provides rememberVectorPainter(Ditto3dActionIcons.organicMesh),
+            LocalAppIcon provides rememberAppMark(),
             LocalInterfaceSize provides documents.settings.interfaceSize.toFloat(),
         ) {
             EditorTheme { Ditto3dTheme { BrowserScreen(documents, app.program) } }
