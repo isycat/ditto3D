@@ -13,6 +13,7 @@ import androidx.compose.ui.input.pointer.PointerButton
 import androidx.compose.ui.input.pointer.PointerEvent
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.PointerEventType
+import androidx.compose.ui.input.pointer.PointerId
 import androidx.compose.ui.input.pointer.PointerInputChange
 import androidx.compose.ui.input.pointer.PointerType
 import androidx.compose.ui.input.pointer.isAltPressed
@@ -63,7 +64,7 @@ data class PenSample(
     val secondary: Boolean = false,
 )
 
-private data class StylusReading(val pressure: Float, val isStylus: Boolean, val isEraser: Boolean)
+internal data class StylusReading(val pressure: Float, val isStylus: Boolean, val isEraser: Boolean)
 
 private data class MoveInput(
     val x: Float,
@@ -73,13 +74,21 @@ private data class MoveInput(
     val stylus: StylusReading,
 )
 
-private fun readStylus(change: PointerInputChange?): StylusReading {
+private fun PointerEvent.readStylus(change: PointerInputChange?): StylusReading {
     if (change == null) return StylusReading(1f, isStylus = false, isEraser = false)
+    browserPen()?.let { return it }
     val isEraser = change.type == PointerType.Eraser
     val isStylus = change.type == PointerType.Stylus || isEraser
     val pressure = if (isStylus) change.pressure.coerceIn(0f, 1f) else 1f
     return StylusReading(pressure, isStylus, isEraser)
 }
+
+/**
+ * Whether the primary button is held, counting a finger on the screen and a pen's eraser end as one: a touch screen
+ * has no buttons, so Compose reports none for it, and an eraser is a button of its own.
+ */
+private fun PointerEvent.isPrimaryHeld(change: PointerInputChange? = changes.firstOrNull()): Boolean = buttons.isPrimaryPressed ||
+    (change != null && change.pressed && (change.type == PointerType.Touch || browserPen()?.isEraser == true))
 
 private class ButtonCallbacks(
     val onPress: (PointerPressInfo) -> Unit,
@@ -102,16 +111,35 @@ private class GestureTracker(private val dragThresholdPx: Float, private val cal
     var lastY: Float = 0f
     var pressedButtons: Int = 0
     var dragged: Boolean = false
+    private var pressedPointer: PointerId? = null
 
     fun onEvent(event: PointerEvent, coalescer: PerFrameCoalescer, scheduleFlush: () -> Unit, flushNow: () -> Unit) {
-        val change = event.changes.firstOrNull()
+        val held = event.changes.firstOrNull { it.id == pressedPointer }
+        if (held != null && isOtherFinger(event, held)) return
+        onChange(event, held ?: event.changes.firstOrNull(), coalescer, scheduleFlush, flushNow)
+    }
+
+    /** A finger pressed or lifted beside the [held] one that began the gesture, which leaves the gesture as it is. */
+    private fun isOtherFinger(event: PointerEvent, held: PointerInputChange): Boolean {
+        val pressesOrLifts = event.type == PointerEventType.Press || event.type == PointerEventType.Release
+        return pressesOrLifts && held.type == PointerType.Touch && held.pressed && held.previousPressed
+    }
+
+    private fun onChange(
+        event: PointerEvent,
+        change: PointerInputChange?,
+        coalescer: PerFrameCoalescer,
+        scheduleFlush: () -> Unit,
+        flushNow: () -> Unit,
+    ) {
         val pos = change?.position
         val mods = event.keyboardModifiers
-        val btnMask = buttonMask(event)
-        val stylus = readStylus(change)
+        val btnMask = buttonMask(event, change)
+        val stylus = event.readStylus(change)
         when (event.type) {
             PointerEventType.Press -> {
                 flushNow()
+                pressedPointer = change?.id
                 if (pos != null) handlePress(pos.x, pos.y, btnMask, mods, stylus)
             }
             PointerEventType.Move, PointerEventType.Enter -> if (pos != null) {
@@ -121,6 +149,7 @@ private class GestureTracker(private val dragThresholdPx: Float, private val cal
             PointerEventType.Release -> {
                 flushNow()
                 if (pos != null) handleRelease(pos.x, pos.y, btnMask, mods.isShiftPressed, mods.isCtrlPressed)
+                if (btnMask == 0) pressedPointer = null
             }
             PointerEventType.Scroll -> if (pos != null) {
                 handleScroll(pos.x, pos.y, event.wheelNotches().y, mods, coalescer)
@@ -134,9 +163,10 @@ private class GestureTracker(private val dragThresholdPx: Float, private val cal
         }
     }
 
-    private fun buttonMask(event: PointerEvent): Int = (if (event.buttons.isPrimaryPressed) PointerSteps.PRIMARY else 0) or
-        (if (event.buttons.isSecondaryPressed) PointerSteps.SECONDARY else 0) or
-        (if (event.buttons.isTertiaryPressed) PointerSteps.MIDDLE else 0)
+    private fun buttonMask(event: PointerEvent, change: PointerInputChange?): Int =
+        (if (event.isPrimaryHeld(change)) PointerSteps.PRIMARY else 0) or
+            (if (event.buttons.isSecondaryPressed) PointerSteps.SECONDARY else 0) or
+            (if (event.buttons.isTertiaryPressed) PointerSteps.MIDDLE else 0)
 
     private fun handlePress(
         x: Float,
@@ -310,7 +340,7 @@ fun Modifier.canvasPointerDrag(
             while (true) {
                 val ev = awaitPointerEvent()
                 val ch = ev.changes.firstOrNull() ?: continue
-                val st = readStylus(ch)
+                val st = ev.readStylus(ch)
                 val sec = ev.buttons.isSecondaryPressed
                 val sample = PenSample(ch.position.x, ch.position.y, st.pressure, st.isStylus, st.isEraser, active, sec)
                 when (ev.type) {
@@ -409,7 +439,7 @@ private suspend fun androidx.compose.ui.input.pointer.AwaitPointerEventScope.han
         onOpen()
         return
     }
-    if (!press.buttons.isPrimaryPressed) return
+    if (!press.isPrimaryHeld()) return
     val releasedEarly = withTimeoutOrNull(holdMs) { awaitReleaseOrExit(consume = false) }
     if (releasedEarly == null) {
         onOpen()
@@ -436,7 +466,7 @@ fun Modifier.tapOpens(onOpen: () -> Unit): Modifier = composed {
         awaitPointerEventScope {
             while (true) {
                 val press = awaitPointerEvent(PointerEventPass.Initial)
-                if (press.type == PointerEventType.Press && press.buttons.isPrimaryPressed) {
+                if (press.type == PointerEventType.Press && press.isPrimaryHeld()) {
                     press.changes.forEach { it.consume() }
                     awaitReleaseOrExit(consume = true)
                     currentOpen()
@@ -447,8 +477,8 @@ fun Modifier.tapOpens(onOpen: () -> Unit): Modifier = composed {
 }
 
 /**
- * Pen & touch-friendly left-click vertical drag scrolling for scrollable panels (kept inside
- * `PointerSteps.kt` per `PointerInputRuleTest`): activates only once vertical travel exceeds touch
+ * Pen-friendly left-click vertical drag scrolling for scrollable panels, which a finger already scrolls through
+ * Compose (kept inside `PointerSteps.kt` per `PointerInputRuleTest`): activates only once vertical travel exceeds touch
  * slop and dominates horizontal motion, so taps, dropdowns, and horizontal sliders stay untouched.
  */
 fun Modifier.verticalDragScroll(state: ScrollableState): Modifier = composed {
@@ -570,7 +600,7 @@ fun Modifier.onModifiedPrimaryClick(onClick: (shift: Boolean, ctrl: Boolean) -> 
         awaitPointerEventScope {
             while (true) {
                 val ev = awaitPointerEvent()
-                if (ev.type == PointerEventType.Press && ev.buttons.isPrimaryPressed) {
+                if (ev.type == PointerEventType.Press && ev.isPrimaryHeld()) {
                     val ch = ev.changes.firstOrNull()
                     if (ch != null && !ch.isConsumed) {
                         val mods = ev.keyboardModifiers

@@ -62,6 +62,21 @@ class Page:
         for event in ("mousePressed", "mouseReleased"):
             self.call("Input.dispatchMouseEvent", type=event, x=x, y=y, button="left", clickCount=1)
 
+    def tap(self, x, y):
+        self.finger("touchStart", x, y)
+        self.finger("touchEnd")
+
+    def finger(self, event, *at, second=None):
+        points = [dict(x=at[0], y=at[1], id=0)] if at else []
+        if second:
+            points.append(dict(x=second[0], y=second[1], id=1))
+        self.call("Input.dispatchTouchEvent", type=event, touchPoints=points)
+
+    def pen(self, event, x, y, force=0.0):
+        held = event != "mouseReleased" and force > 0
+        self.call("Input.dispatchMouseEvent", type=event, x=x, y=y, button="none" if event == "mouseMoved" and not held else "left",
+                  buttons=int(held), clickCount=int(event != "mouseMoved"), force=force, pointerType="pen")
+
     def shortcut(self, letter, modifiers=2):
         for event in ("keyDown", "keyUp"):
             self.call("Input.dispatchKeyEvent", type=event, key=letter, code="Key" + letter.upper(),
@@ -131,7 +146,8 @@ class Page:
         return self.evaluate("!!document.querySelector('canvas[style*=fixed]')")
 
 
-def check(page, url, work, mask_only=False, modifiers_only=False, nodes_only=False, three_mf=False, openpbr_only=False):
+def check(page, url, work, mask_only=False, modifiers_only=False, nodes_only=False, three_mf=False, openpbr_only=False,
+          touch_only=False):
     for domain in ("Page", "DOM", "Runtime", "Network"):
         page.call(domain + ".enable")
     page.call("Page.setInterceptFileChooserDialog", enabled=True)
@@ -151,6 +167,9 @@ def check(page, url, work, mask_only=False, modifiers_only=False, nodes_only=Fal
           "Compose did not start")
     time.sleep(1)
     assert not page.has_viewport(), "A document opened on startup"
+    if touch_only:
+        check_touch(page)
+        return
     page.click(530, 338)
     page.file_chooser()
     assert ".ditto3d" in page.evaluate("document.querySelector('input[type=file]').accept")
@@ -191,6 +210,79 @@ def check(page, url, work, mask_only=False, modifiers_only=False, nodes_only=Fal
     second = save_scene(page, work, "reopened")
     assert second.read_bytes() == data, "The native scene changed when reopened and saved"
     check_paint(page, work)
+
+
+def check_touch(page):
+    page.call("Emulation.setTouchEmulationEnabled", enabled=True, maxTouchPoints=2)
+    page.tap(530, 202)
+    until(page.has_viewport, "A finger's tap on Home > New scene did not open the viewport")
+    until(lambda: page.meshes() == 1, "The startup mesh was not presented")
+    time.sleep(0.5)
+    clip = page.center_clip()
+    x, y = clip["x"] + 48, clip["y"] + 48
+
+    def view():
+        # Below the sphere, where the grid shows every turn of the view.
+        return page.call("Page.captureScreenshot", clip=dict(x=x - 200, y=y + 120, width=400, height=80, scale=1))["data"]
+
+    page.tap(587, 66)  # Sculpt, where a drag beside the mesh turns the view
+    time.sleep(0.5)
+    before = view()
+    page.finger("touchStart", x - 200, y - 150)
+    # Straight down, which a browser takes for a scroll of the page unless told not to.
+    for step in range(1, 13):
+        page.finger("touchMove", x - 200, y - 150 + step * 10)
+        time.sleep(0.03)
+    page.finger("touchEnd")
+    until(lambda: view() != before, "A finger's drag did not turn the view")
+    # A second finger set down and lifted beside the first leaves the first one's drag going.
+    page.finger("touchStart", x - 200, y - 150)
+    page.finger("touchStart", x - 200, y - 150, second=(x + 200, y - 150))
+    page.finger("touchMove", x - 200, y - 150)  # Only the second is lifted
+    before = view()
+    for step in range(1, 13):
+        page.finger("touchMove", x - 200 + step * 10, y - 150)
+        time.sleep(0.03)
+    page.finger("touchEnd")
+    until(lambda: view() != before, "A second finger ended the first one's drag")
+
+    def pen_click(at_x, at_y):
+        # The pen hovers before it presses, as a real one does.
+        for dx in range(-60, 1, 20):
+            page.pen("mouseMoved", at_x + dx, at_y)
+        page.pen("mousePressed", at_x, at_y, force=0.5)
+        page.pen("mouseReleased", at_x, at_y)
+        time.sleep(0.5)
+
+    def stroke(force):
+        page.pen("mouseMoved", x - 45, y)
+        page.pen("mousePressed", x - 40, y, force=force)
+        # Until the scene worker says the press is on the mesh, a drag turns the view instead of painting.
+        time.sleep(0.5)
+        for dx in range(-35, 45, 5):
+            page.pen("mouseMoved", x + dx, y, force=force)
+            time.sleep(0.08)
+        page.pen("mouseReleased", x + 40, y)
+        page.pen("mouseMoved", x + 260, y + 140)
+        time.sleep(1)
+        return page.sculpt_pixels()
+
+    pen_click(643, 66)  # Paint
+    time.sleep(1.5)
+    page.pen("mouseMoved", x + 260, y + 140)
+    time.sleep(0.5)
+    bare = page.sculpt_pixels()
+
+    def painted(pixels):
+        return sum(abs(a - b) > 5 for a, b in zip(bare, pixels, strict=True))
+
+    light = painted(stroke(0.1))
+    assert light > 100, "A light pen stroke did not paint"
+    page.shortcut("z")
+    until(lambda: page.sculpt_pixels() == bare, "Undo did not remove the pen stroke")
+    firm = painted(stroke(1.0))
+    assert firm > light * 1.5, f"A firm pen stroke painted no wider than a light one: {firm}, {light}"
+    print(f"Pen strokes, light and firm, painted {light} and {firm} pixels")
 
 
 def check_nodes(page):
@@ -575,6 +667,7 @@ def main():
     modes.add_argument("--modifiers", action="store_true", help="Check live Subdivision on a cube")
     modes.add_argument("--sculpt-mask", action="store_true", help="Check Sculpt Mask on the startup sphere")
     modes.add_argument("--openpbr", action="store_true", help="Check WebGPU OpenPBR coat, fuzz, subsurface and fallback")
+    modes.add_argument("--touch", action="store_true", help="Check finger taps and drags, and pen strokes and their pressure")
     parser.add_argument("url")
     args = parser.parse_args()
     with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as temp:
@@ -594,7 +687,7 @@ def main():
             socket = websocket.create_connection(tab["webSocketDebuggerUrl"], suppress_origin=True, timeout=30)
             try:
                 check(Page(socket), args.url, work, mask_only=args.sculpt_mask, modifiers_only=args.modifiers,
-                      nodes_only=args.nodes, three_mf=args.three_mf, openpbr_only=args.openpbr)
+                      nodes_only=args.nodes, three_mf=args.three_mf, openpbr_only=args.openpbr, touch_only=args.touch)
             finally:
                 socket.close()
     if args.openpbr:
@@ -605,6 +698,8 @@ def main():
         print("Geometry Nodes, Noise Asteroid, live parameter changes and Helix Pipe passed")
     elif args.modifiers:
         print("Cube Subdivision, hide, show and remove passed")
+    elif args.touch:
+        print("Finger tap and drag, and pen hover, press, stroke and pressure passed")
     elif args.sculpt_mask:
         print("Sculpt Mask, bypass, halo, grow, shrink and erase passed")
     else:

@@ -1,6 +1,7 @@
 package com.isycat.ditto3d.viewport
 
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.pointer.PointerEvent
 import androidx.compose.ui.input.pointer.PointerIcon
 import kotlin.math.abs
 import kotlin.math.pow
@@ -31,6 +32,8 @@ internal actual fun motionTimeNanos(): Long = clockOrigin.elapsedNow().inWholeNa
 internal actual fun platformWindowFocused(): Boolean = true
 
 internal actual fun Modifier.hideBrushPointer(): Modifier = this
+
+internal actual fun PointerEvent.browserPen(): StylusReading? = null
 
 private const val MAX_DECIMALS = 6
 private const val TEN = 10.0

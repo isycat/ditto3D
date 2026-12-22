@@ -22,6 +22,7 @@ import toolkit.ui.LocalInterfaceSize
 
 @OptIn(ExperimentalComposeUiApi::class)
 fun main() {
+    penAsMouse()
     focusCanvasOnPress()
     val app = Ditto3dApplication()
     ComposeViewport(checkNotNull(document.body)) {
@@ -55,5 +56,25 @@ private fun focusCanvasOnPress(): Unit = js(
             const canvas = event.composedPath().find(node => node instanceof HTMLCanvasElement);
             if (canvas && canvas.getRootNode().activeElement !== canvas) canvas.focus({preventScroll: true});
         }, {capture: true});
+    }""",
+)
+
+/**
+ * A pen handed to Compose as a mouse, which it is but for its pressure. Compose otherwise takes a pen for a finger: its
+ * buttons are dropped and its hovering counts as a finger held down. The viewport reads the pen itself from `isPen`
+ * and the event's pressure (browserPen).
+ */
+@OptIn(ExperimentalWasmJsInterop::class)
+private fun penAsMouse(): Unit = js(
+    """{
+        const type = Object.getOwnPropertyDescriptor(PointerEvent.prototype, 'pointerType').get;
+        Object.defineProperties(PointerEvent.prototype, {
+            isPen: { configurable: true, get() { return type.call(this) === 'pen'; } },
+            pointerType: {
+                configurable: true,
+                enumerable: true,
+                get() { return this.isPen ? 'mouse' : type.call(this); },
+            },
+        });
     }""",
 )

@@ -1,5 +1,6 @@
 package com.isycat.ditto3d.viewport
 
+import androidx.compose.ui.input.pointer.PointerEvent
 import androidx.compose.ui.input.pointer.PointerIcon
 import java.awt.Cursor
 import java.util.Locale
@@ -12,3 +13,4 @@ actual fun formatFixed(value: Float, decimals: Int): String = "%.${decimals}f".f
 
 internal actual fun motionTimeNanos(): Long = System.nanoTime()
 internal actual fun platformWindowFocused(): Boolean = java.awt.KeyboardFocusManager.getCurrentKeyboardFocusManager().activeWindow != null
+internal actual fun PointerEvent.browserPen(): StylusReading? = null
