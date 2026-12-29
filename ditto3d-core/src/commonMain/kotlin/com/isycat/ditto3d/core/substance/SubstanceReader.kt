@@ -30,18 +30,20 @@ class SubstanceException(val reason: Reason, message: String) : Exception(messag
 }
 
 /** A picture that a graph made: rows from the top, one or four channels, little endian. */
-class SubstanceResult internal constructor(info: PictureInfo, private val bytes: ByteArray) {
+class SubstanceResult internal constructor(info: PictureInfo, private val bytes: ByteArray, baseOffset: Int = 0) {
     val output: String = info.id
     val width: Int = info.width
     val height: Int = info.height
     val channels: Int = info.channels
     val hasColor: Boolean get() = channels > 1
-    private val offset = info.offset
+    private val offset = baseOffset + info.offset
     private val depth = info.bits / Byte.SIZE_BITS
     private val invScale = if (depth == Float.SIZE_BYTES) 0f else 1f / ((1 shl (depth * Byte.SIZE_BITS)) - 1)
 
     init {
-        require(offset >= 0 && offset + width.toLong() * height * channels * depth <= bytes.size) { "The picture $output is cut off" }
+        require(info.offset >= 0 && offset >= 0 && offset + width.toLong() * height * channels * depth <= bytes.size) {
+            "The picture $output is cut off"
+        }
     }
 
     /** 0 to 1, or any number in a picture of 32 bits. */
@@ -104,7 +106,7 @@ object Substances {
     private val json = Json { ignoreUnknownKeys = true }
 
     suspend fun describe(file: SubstanceFile): SubstanceDescription {
-        val (text, _) = ask(buildJsonObject { put("do", "describe") }, ByteArray(0), file) { _, _ -> }
+        val (text, _, _) = ask(buildJsonObject { put("do", "describe") }, ByteArray(0), file) { _, _ -> }
         return json.decodeFromJsonElement(text)
     }
 
@@ -143,8 +145,8 @@ object Substances {
             }
             putJsonArray("outputs") { outputs.forEach { add(JsonPrimitive(it)) } }
         }
-        val (text, bytes) = ask(question, pixels, source.file, onStep)
-        return json.decodeFromJsonElement<Rendered>(text).pictures.map { SubstanceResult(it, bytes) }
+        val (text, bytes, baseOffset) = ask(question, pixels, source.file, onStep)
+        return json.decodeFromJsonElement<Rendered>(text).pictures.map { SubstanceResult(it, bytes, baseOffset) }
     }
 
     private fun pair(id: String, value: JsonElement): JsonArray = buildJsonArray {
@@ -157,14 +159,14 @@ object Substances {
         pixels: ByteArray,
         file: SubstanceFile,
         onStep: (Int, Int) -> Unit,
-    ): Pair<JsonElement, ByteArray> {
+    ): Triple<JsonElement, ByteArray, Int> {
         val reader = reader ?: noReader()
         val answer = places.withPermit { reader.ask(message(question, pixels), file.bytes, onStep) }
             ?: throw SubstanceException(SubstanceException.Reason.Render, "The reader ended without an answer")
         val length = answer.lengthAtStart()
         val text = json.parseToJsonElement(answer.decodeToString(Int.SIZE_BYTES, Int.SIZE_BYTES + length))
         text.jsonObject["failed"]?.let { throw failure(it, text.jsonObject["detail"]) }
-        return text to answer.copyOfRange(Int.SIZE_BYTES + length, answer.size)
+        return Triple(text, answer, Int.SIZE_BYTES + length)
     }
 
     private fun noReader(): Nothing = throw SubstanceException(SubstanceException.Reason.NoReader, "There is no reader for .sbsar files")
@@ -177,7 +179,12 @@ object Substances {
 
     private fun message(text: JsonElement, pixels: ByteArray): ByteArray {
         val bytes = text.toString().encodeToByteArray()
-        return bytes.size.toLittleEndian() + bytes + pixels
+        val out = ByteArray(Int.SIZE_BYTES + bytes.size + pixels.size)
+        val size = bytes.size
+        repeat(Int.SIZE_BYTES) { out[it] = (size ushr (it * Byte.SIZE_BITS)).toByte() }
+        bytes.copyInto(out, Int.SIZE_BYTES)
+        pixels.copyInto(out, Int.SIZE_BYTES + bytes.size)
+        return out
     }
 
     @Serializable

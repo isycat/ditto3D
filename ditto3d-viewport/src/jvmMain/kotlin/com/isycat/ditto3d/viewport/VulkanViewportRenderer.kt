@@ -161,11 +161,31 @@ class VulkanViewportRenderer(private val scene: DittoScene) : AutoCloseable {
     ): Int {
         syncLock?.lock()
         return try {
-            val draws = buildMeshDraws(ctx, req)
-            val overlays = explicitOverlays ?: buildOverlays(req)
+            val current = req.copy(meshes = req.meshes.readAgain())
+            val draws = buildMeshDraws(ctx, current)
+            val overlays = explicitOverlays ?: buildOverlays(current)
             execute(draws, overlays)
         } finally {
             syncLock?.unlock()
+        }
+    }
+
+    /**
+     * The views point into the kernel's memory, which any edit since the request was made may have moved or freed. So they
+     * are read again here, where the kernel is locked. Meshes that are gone are left out.
+     */
+    private fun List<RenderMeshInput>.readAgain(): List<RenderMeshInput> {
+        val alive = scene.meshIds().toHashSet()
+        return filter { it.id in alive }.map { mesh ->
+            val surface = scene.surface.syncSurfaceRenderView(mesh.id)
+            val faces = mesh.triToFace?.let { scene.surface.triToFace(mesh.id) }
+            mesh.copy(
+                surfaceView = surface,
+                overlayView = mesh.overlayView?.let { scene.views.syncEditOverlay(mesh.id) },
+                overlayRenderView = mesh.overlayRenderView?.let { scene.views.syncRenderView(mesh.id) },
+                triToFace = faces?.triToFace,
+                triToFaceCount = faces?.count ?: 0,
+            )
         }
     }
 

@@ -56,10 +56,11 @@ data class StencilDab3dParams(
     val stencilRgba: ByteArray? = null,
 )
 
-fun DittoSceneMaterialStack.layerHierarchyAt(index: Int): LayerHierarchyInfo = Arena.ofConfined().use { arena ->
-    val depthSeg = arena.allocate(ValueLayout.JAVA_INT)
-    val parentSeg = arena.allocate(ValueLayout.JAVA_INT)
-    val anchorSeg = arena.allocate(ANCHOR_BUF_BYTES)
+fun DittoSceneMaterialStack.layerHierarchyAt(index: Int): LayerHierarchyInfo {
+    scratch.ensureHierarchy(ANCHOR_BUF_BYTES)
+    val depthSeg = scratch.hierarchyDepthSeg
+    val parentSeg = scratch.hierarchyParentSeg
+    val anchorSeg = scratch.hierarchyAnchorSeg
     val len = scene.native.paintDepth.dmMatStackLayerHierarchy.invokeExact(
         stackPtr,
         index,
@@ -75,7 +76,7 @@ fun DittoSceneMaterialStack.layerHierarchyAt(index: Int): LayerHierarchyInfo = A
     } else {
         null
     }
-    LayerHierarchyInfo(
+    return LayerHierarchyInfo(
         depth = depthSeg.get(ValueLayout.JAVA_INT, 0L),
         parentGroupId = parentSeg.get(ValueLayout.JAVA_INT, 0L),
         anchorName = anchor,
@@ -134,11 +135,11 @@ fun DittoSceneMaterialStack.paint3dClone(meshId: Long, params: CloneDab3dParams)
         params.symmetryMask,
     ) as Int
 
-fun DittoSceneMaterialStack.paint3dStencil(meshId: Long, params: StencilDab3dParams): Int = Arena.ofConfined().use { arena ->
+fun DittoSceneMaterialStack.paint3dStencil(meshId: Long, params: StencilDab3dParams): Int {
     val p = params.dab
     val rgba = params.stencilRgba
-    val seg = if (rgba != null && rgba.isNotEmpty()) arena.allocBytes(rgba) else MemorySegment.NULL
-    scene.native.paintDepth.dmMatStackPaint3dStencil.invokeExact(
+    val seg = if (rgba != null && rgba.isNotEmpty()) scratch.stageStencil(rgba) else MemorySegment.NULL
+    return scene.native.paintDepth.dmMatStackPaint3dStencil.invokeExact(
         stackPtr,
         scene.scenePtr,
         meshId,

@@ -2,7 +2,6 @@ package com.isycat.ditto3d.editor
 
 import com.isycat.ditto3d.core.SceneObjectInfo
 import com.isycat.ditto3d.core.SceneObjectKind
-import com.isycat.ditto3d.core.childrenOf
 import com.isycat.ditto3d.i18n.Ditto3dStrings as Labels
 
 /**
@@ -21,9 +20,14 @@ internal suspend fun SceneEditorDocument.addCopies(sources: List<SceneObjectInfo
 }
 
 private fun SceneEditorDocument.withAllBelow(sources: List<SceneObjectInfo>): Set<Long> {
+    val childMap = HashMap<Long, MutableList<Long>>()
+    for (id in state.order) {
+        val parent = state.objectsById[id]?.parentId ?: continue
+        childMap.getOrPut(parent) { mutableListOf() }.add(id)
+    }
     val found = LinkedHashSet<Long>()
     fun collect(id: Long) {
-        if (found.add(id)) state.childrenOf(id).forEach(::collect)
+        if (found.add(id)) childMap[id]?.forEach(::collect)
     }
     sources.forEach { collect(it.id) }
     return found

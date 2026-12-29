@@ -21,15 +21,16 @@ class GridSpotsTest {
     private val box = SceneObjectInfo(1, "Box", SceneObjectKind.Mesh, bounds = BoundingBox(Vec3(1f, 0f, 2f), Vec3(7f, 9f, 10f)))
     private val farBox = box.copy(id = 2, bounds = BoundingBox(Vec3(99f, 0f, 99f), Vec3(101f, 2f, 101f)))
 
+    /** The boxes are in the document alone. Its work in the background is off, as that would ask the kernel for them. */
     private fun withDocument(test: Ditto3dDocument.() -> Unit) = runBlocking {
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
         val doc = emptyDocument(scope)
+        scope.cancel()
         try {
             doc.test()
         } finally {
             Ditto3dPreferencesPages.viewportPrefs = Ditto3dPreferencesPages.viewportPrefs.copy(dynamicGrid = true)
             doc.close()
-            scope.cancel()
         }
     }
 

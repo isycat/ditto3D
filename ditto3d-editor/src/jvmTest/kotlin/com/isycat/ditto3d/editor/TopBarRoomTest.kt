@@ -68,22 +68,41 @@ class TopBarRoomTest {
 
     @Test
     fun theMenusFoldBeforeTheCubeGivesWay() {
-        assertEquals(CUBE_BESIDE_BAR to listOf("Add", "Select", "Boolean", "Mesh"), inEdit(1600))
-        assertEquals(CUBE_BESIDE_BAR to listOf("Add", "Select", "Boolean", "Mesh"), inEdit(1200))
-        assertEquals(CUBE_BESIDE_BAR to listOf("More"), inEdit(1100))
-        assertEquals(CUBE_BESIDE_BAR + CUBE_DOWN to listOf("More"), inEdit(960))
+        val all = listOf("Add", "Select", "Mesh", "Boolean")
+        assertEquals(Bar(CUBE_BESIDE_BAR, all, names = all), inEdit(1920))
+        assertEquals(Bar(CUBE_BESIDE_BAR, all), inEdit(1600))
+        assertEquals(Bar(CUBE_BESIDE_BAR, all), inEdit(1200))
+        assertEquals(Bar(CUBE_BESIDE_BAR, listOf("Add", "More")), inEdit(1100))
+        assertEquals(Bar(CUBE_BESIDE_BAR + CUBE_DOWN, listOf("Add", "More")), inEdit(960))
     }
 
-    private fun inEdit(width: Int): Pair<Float, List<String>> {
-        var found: Pair<Float, List<String>>? = null
-        onWorkspace(width) { found = checkNotNull(cube()).top to menuNodes().map { it.label() } }
+    /** Where the cube is, which menus the bar has, and which of those show their [names]. */
+    private data class Bar(val cubeTop: Float, val menus: List<String>, val names: List<String> = emptyList())
+
+    private fun inEdit(width: Int): Bar {
+        var found: Bar? = null
+        onWorkspace(width) {
+            val menus = menuNodes()
+            val names = menus.filter { SemanticsProperties.ContentDescription !in it.config }.map { it.label() }
+            found = Bar(checkNotNull(cube()).top, menus.map { it.label() }, names)
+        }
         return checkNotNull(found)
     }
 
     @Test
-    fun theOneButtonHoldsEveryMenu() = onWorkspace(1100) { doc ->
+    fun theFirstMenuAlwaysStandsForItself() {
+        for (width in 900..1300 step 20) {
+            val bar = inEdit(width)
+            assertEquals("Add", bar.menus.first(), "$width wide")
+            assertTrue(bar.names.isEmpty() || bar.names == bar.menus, "$width wide: only some have names: $bar")
+        }
+    }
+
+    @Test
+    fun theLastButtonHoldsEveryMenuThatHasNoRoom() = onWorkspace(1100) { doc ->
         onNodeWithContentDescription("More").performClick()
-        for (menu in listOf("Add", "Select", "Boolean", "Mesh")) onNodeWithText(menu).assertExists()
+        for (menu in listOf("Select", "Mesh", "Boolean")) onNodeWithText(menu).assertExists()
+        assertTrue(!shows("Add"))
         onNodeWithText("Mesh").performClick()
         waitForIdle()
         val missing = doc.commands().first { it.label == "Mesh" }.children.orEmpty().mapNotNull { it.label }.filterNot { shows(it) }

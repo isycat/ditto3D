@@ -2,7 +2,6 @@ package com.isycat.ditto3d.editor
 
 import com.isycat.ditto3d.core.painting.PaintingChannel
 import com.isycat.ditto3d.core.painting.PaintingPixels
-import com.isycat.ditto3d.core.painting.bottomUp
 import com.isycat.ditto3d.core.painting.resizedTo
 import com.isycat.ditto3d.core.strokes.BrushTip
 import com.isycat.ditto3d.core.strokes.LayerSteps
@@ -88,12 +87,15 @@ private suspend fun StepPixels.placedOn(canvas: PaintingCanvas) = copy(
 
 private suspend fun StepPicture.placedOn(canvas: PaintingCanvas): StepPicture = when (this) {
     is StepPicture.Known -> this
-    is StepPicture.New -> StepPicture.New(picture.load().placedOn(canvas).bottomUp(), srgb)
+    is StepPicture.New -> StepPicture.New(
+        picture.load().resizedTo(canvas.tileSize, canvas.tileSize).topDownInFirstTile(canvas.columns, canvas.rows),
+        srgb,
+    )
 }
 
 /** This picture in the first of the UV tiles of [canvas], from the bottom up. */
 internal fun PaintingPixels.placedOn(canvas: PaintingCanvas): PaintingPixels =
-    resizedTo(canvas.tileSize, canvas.tileSize).bottomUp().inFirstTile(canvas.columns, canvas.rows)
+    resizedTo(canvas.tileSize, canvas.tileSize).bottomUpInFirstTile(canvas.columns, canvas.rows)
 
 /** The pixels of every picture that isn't loaded yet. */
 internal suspend fun LayerSteps.loadPictures(): Map<StepPicture.New, PaintingPixels> =

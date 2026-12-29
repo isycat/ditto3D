@@ -230,12 +230,17 @@ private fun grains(x: Float, y: Float, spec: GrainSpec): Float {
     return strongest
 }
 
-/** The same picture with its rows in the opposite order. */
+/** Flips this freshly drawn picture's rows in place so row 0 is at the bottom. */
 private fun FloatArray.fromBelow(size: Int): FloatArray {
-    val out = FloatArray(this.size)
-    for (row in 0 until size) {
-        val srcOff = (size - 1 - row) * size
-        copyInto(out, destinationOffset = row * size, startIndex = srcOff, endIndex = srcOff + size)
+    val half = size / 2
+    for (row in 0 until half) {
+        val topOff = row * size
+        val botOff = (size - 1 - row) * size
+        for (col in 0 until size) {
+            val tmp = this[topOff + col]
+            this[topOff + col] = this[botOff + col]
+            this[botOff + col] = tmp
+        }
     }
-    return out
+    return this
 }

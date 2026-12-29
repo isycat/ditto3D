@@ -82,7 +82,9 @@ internal class CodeBlock(val band: Band, val x: Int, val y: Int, val width: Int,
     var passes = 0
     var emptyPlanes = 0
     var data = ByteArray(0)
+    var offset = 0
     var size = 0
+    private var owned = false
     private var lengthBits = INITIAL_LENGTH_BITS
     private var announced = 0
 
@@ -96,11 +98,29 @@ internal class CodeBlock(val band: Band, val x: Int, val y: Int, val width: Int,
     }
 
     fun readData(input: ByteReader) {
-        val from = input.skip(announced)
-        if (size + announced > data.size) data = data.copyOf(maxOf(size + announced, minOf(data.size * 2, MAX_GROWTH)))
-        input.bytes.copyInto(data, size, from, from + announced)
-        size += announced
+        val added = announced
+        val from = input.skip(added)
         announced = 0
+        if (added == 0) return
+        if (size == 0) {
+            data = input.bytes
+            offset = from
+            size = added
+            owned = false
+            return
+        }
+        val needed = size + added
+        if (!owned) {
+            val copy = ByteArray(maxOf(needed, minOf(size * 2, MAX_GROWTH)))
+            data.copyInto(copy, 0, offset, offset + size)
+            data = copy
+            offset = 0
+            owned = true
+        } else if (needed > data.size) {
+            data = data.copyOf(maxOf(needed, minOf(data.size * 2, MAX_GROWTH)))
+        }
+        input.bytes.copyInto(data, size, from, from + added)
+        size = needed
     }
 
     private fun passCount(bits: HeaderBits): Int {

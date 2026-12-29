@@ -245,14 +245,15 @@ class Ditto3dContextMenuTest {
 
     private fun List<MenuItem>.labels(): List<String> = filter { it != MenuItem.SEPARATOR }.mapNotNull { it.label }
 
+    /** The objects are in the document alone. Its work in the background is off, as that would ask the kernel for them. */
     private inline fun withTestDoc(block: (Ditto3dDocument) -> Unit) {
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
         val doc = createTestDocument(scope)
+        scope.cancel()
         try {
             block(doc)
         } finally {
             doc.close()
-            scope.cancel()
         }
     }
 

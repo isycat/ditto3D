@@ -16,6 +16,11 @@ data class UvLineStyle(val argb: Int, val widthPx: Float, val fades: Boolean = f
 /** What part of the flat view an image shows: the tile (0, 0) starts at the origin and is [scale] pixels wide. */
 data class UvWireView(val originX: Float, val originY: Float, val scale: Float, val width: Int, val height: Int)
 
+/** Classifies each UV edge index into a style bucket without boxing. */
+fun interface UvEdgeKind {
+    fun of(edge: Int): Int
+}
+
 /**
  * All lines of a dense UV layout, sorted by kind and by where they lie. An image of them looks only at the lines in view, and
  * draws each one, so it takes a few milliseconds where a path of them would take seconds.
@@ -91,6 +96,8 @@ class UvWire private constructor(
         }
 
         private fun coverWith(kind: Int, half: Float): Boolean {
+            val kindCellBase = kind * cells
+            if (starts[kindCellBase] == starts[kindCellBase + cells]) return false
             var any = false
             val reach = half + 1f
             val scale = view.scale
@@ -100,7 +107,6 @@ class UvWire private constructor(
             maxU = (width + reach - view.originX) * invScale
             minV = (top - reach - view.originY) * invScale
             maxV = (bottom + reach - view.originY) * invScale
-            val kindCellBase = kind * cells
             val kindRowBase = kind * side
             for (row in 0 until side) {
                 if (!boxVisible(rowBounds, (kindRowBase + row) * EDGE_FLOATS)) continue
@@ -161,10 +167,11 @@ class UvWire private constructor(
         /** Goes along the longer way of a line pixel by pixel and covers the pixels across it by how far the line reaches into them. */
         private fun coverLine(line: Span, walk: Walk, half: Float): Boolean {
             val slope = (line.across1 - line.across0) / (line.along1 - line.along0)
-            val wide = half * sqrt(1f + slope * slope)
+            val nonFlat = abs(slope) > FLAT_SLOPE
+            val wide = if (nonFlat) half * sqrt(1f + slope * slope) else half
             var from = max(line.along0, 0f)
             var to = min(line.along1, walk.alongSize.toFloat())
-            if (abs(slope) > FLAT_SLOPE) {
+            if (nonFlat) {
                 val enters = line.along0 + (-wide - line.across0) / slope
                 val leaves = line.along0 + (walk.acrossSize + wide - line.across0) / slope
                 from = max(from, min(enters, leaves))
@@ -277,10 +284,21 @@ class UvWire private constructor(
         const val DENSE_EDGES = 20_000
 
         /** Sorts the lines of [snapshot] into [kinds] kinds by [kindOf]. [dotKind] holds a dot at each selected vertex whose edges are not. */
-        fun of(snapshot: UvOverlaySnapshot, kinds: Int, dotKind: Int? = null, kindOf: (edge: Int) -> Int): UvWire {
+        fun of(
+            snapshot: UvOverlaySnapshot,
+            kinds: Int,
+            dotKind: Int? = null,
+            meanLength: Float = meanUvEdgeLength(snapshot),
+            loneVertices: FloatArray? = null,
+            kindOf: UvEdgeKind,
+        ): UvWire {
             val edges = snapshot.edges
             val pairs = snapshot.edgePairs
-            val dots = if (dotKind == null) FloatArray(0) else snapshot.loneVertices()
+            val dots = when {
+                dotKind == null -> FloatArray(0)
+                loneVertices != null -> loneVertices
+                else -> snapshot.loneVertices()
+            }
             val dotCount = dots.size / POINT_FLOATS
             val count = edges + dotCount
             val grid = Grid.around(pairs, edges, dots, count)
@@ -291,7 +309,7 @@ class UvWire private constructor(
                     (pairs[from] + pairs[from + X1]) * HALF,
                     1f - (pairs[from + Y0] + pairs[from + Y1]) * HALF,
                 )
-                keys[edge] = kindOf(edge) * grid.cells + cell
+                keys[edge] = kindOf.of(edge) * grid.cells + cell
             }
             if (dotKind != null) {
                 val dotBase = dotKind * grid.cells
@@ -300,7 +318,7 @@ class UvWire private constructor(
                     keys[edges + dot] = dotBase + grid.cellOfPoint(dots[from], dots[from + 1])
                 }
             }
-            return Builder(keys, kinds, grid.side).build(pairs, edges, dots, meanUvEdgeLength(snapshot))
+            return Builder(keys, kinds, grid.side).build(pairs, edges, dots, meanLength)
         }
     }
 

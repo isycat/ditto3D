@@ -28,6 +28,7 @@ import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import com.isycat.compose.ditto.BarPlace
+import com.isycat.compose.ditto.CubePlace
 import com.isycat.compose.ditto.Ditto
 import com.isycat.compose.ditto.Edge
 import com.isycat.compose.ditto.Folds
@@ -39,20 +40,26 @@ import com.isycat.ditto3d.core.BasicQuickAction
 import com.isycat.ditto3d.core.Ditto3dKeys
 import com.isycat.ditto3d.core.MacroMode
 import com.isycat.ditto3d.core.ModelToolMode
+import com.isycat.ditto3d.core.turnedTo
 import com.isycat.ditto3d.i18n.Ditto3dStrings
 import com.isycat.ditto3d.viewport.CUBE_ROOM
-import com.isycat.ditto3d.viewport.CubePlace
+import com.isycat.ditto3d.viewport.FLOATING_GAP
 import com.isycat.ditto3d.viewport.FLOATING_PANEL_GAP
 import com.isycat.ditto3d.viewport.FocusedPlace
+import com.isycat.ditto3d.viewport.FollowPanels
+import com.isycat.ditto3d.viewport.MovableViewCube
+import com.isycat.ditto3d.viewport.PanelCorners
 import com.isycat.ditto3d.viewport.SecondViewEntry
 import com.isycat.ditto3d.viewport.TypingWatch
 import com.isycat.ditto3d.viewport.ViewportHudInsets
+import com.isycat.ditto3d.viewport.aboveCube
 import com.isycat.ditto3d.viewport.clearOf
 import com.isycat.ditto3d.viewport.eyeEnd
 import com.isycat.ditto3d.viewport.holdsFocused
 import com.isycat.ditto3d.viewport.onInitialPress
 import com.isycat.ditto3d.viewport.onNavigationSideButtons
 import com.isycat.ditto3d.viewport.onSecondaryClick
+import com.isycat.ditto3d.viewport.rememberCubeStand
 import toolkit.ui.Icon
 import toolkit.ui.LocalColors
 import toolkit.ui.LocalTextFocus
@@ -65,7 +72,7 @@ internal val HEADS_UP_BELOW_PILL = 58.dp
  * - Full-bleed 3D viewport filling 100% of the canvas under the native title bar
  * - Panels that dock, fold, float and share a place, each for one thing, with one-off tools on top of the right-hand column
  * - Static top-center 6-tab mode pill (`Edit | Sculpt | Paint | UV | Rig | Nodes`) that never shifts width
- * - Icon-only floating ActionBar at bottom-center, ViewCube + ViewMenu inset clear of docked panels
+ * - Icon-only floating ActionBar at bottom-center, ViewCube + ViewMenu inset clear of docked panels; the cube is dragged to any corner, or the middle of the top or bottom
  */
 @Composable
 internal fun Ditto3dWorkspace(doc: Ditto3dDocument, modifier: Modifier = Modifier) {
@@ -100,13 +107,16 @@ internal fun Ditto3dWorkspace(doc: Ditto3dDocument, modifier: Modifier = Modifie
     val panelKeys = panels.mapTo(HashSet()) { it.key }
     val leftInset = places.clearOf(Edge.Left, panelKeys)
     val rightInset = places.clearOf(Edge.Right, panelKeys, oneOffOpen = oneOff != null)
-    val cube = remember { CubePlace() }
+    val cube = rememberCubeStand(sceneLayout)
+    val corners = remember { PanelCorners() }
     val hudInsets = ViewportHudInsets(
         headsUpTop = HEADS_UP_BELOW_PILL,
         start = leftInset,
         end = rightInset,
-        eyeEnd = places.eyeEnd(rightInset),
-        cube = cube,
+        eyeEnd = corners.eyeEnd(cube.place.takeIf { doc.showsCube() }),
+        cube = cube.takeIf { doc.showsCube() },
+        button = if (doc.state.macroMode == MacroMode.Model) SYMMETRY_BUTTON else 0.dp,
+        corners = corners,
     )
 
     TypingWatch {
@@ -161,21 +171,31 @@ internal fun Ditto3dWorkspace(doc: Ditto3dDocument, modifier: Modifier = Modifie
                     leftInset = leftInset,
                     rightInset = rightInset,
                     cubeRoom = if (doc.showsCube()) CUBE_ROOM else 0.dp,
+                    cubeAt = cube.place,
+                    buttonRoom = if (hudInsets.button > 0.dp) hudInsets.button + FLOATING_GAP else 0.dp,
                     placement = Ditto3dPreferencesPages.viewportPrefs.topMenuPlacement,
                     modifier = Modifier.fillMaxWidth().padding(top = FLOATING_PANEL_GAP),
-                    onCubeUnderBar = { cube.underBar = it },
+                    onUnderBar = { cube.underBar = it },
                 )
 
+                FollowPanels(places, corners)
+                MovableViewCube(
+                    camera = { doc.camera },
+                    onTurn = { facing, right -> doc.view.updateCamera { it.turnedTo(facing, right) } },
+                    insets = hudInsets,
+                )
                 CompositionLocalProvider(LocalFolds provides sceneLayout.folds) {
                     PanelArea(places, panels, Modifier.fillMaxSize(), PANEL_MARGINS, oneOff)
                 }
-                SymmetryButton(doc, rightInset, cube) { places.show(PanelKey.Symmetry.name) }
+                SymmetryButton(doc, hudInsets) { places.show(PanelKey.Symmetry.name) }
 
-                Texture2dPlacement(doc = doc, leftInset = leftInset, rightInset = rightInset, rootSize = rootSize)
+                Texture2dPlacement(doc = doc, insets = hudInsets, rootSize = rootSize)
                 if (doc.measureSession.active) {
                     MeasureHudPill(
                         doc = doc,
-                        modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = MEASURE_ABOVE_BAR),
+                        modifier = Modifier
+                            .align(Alignment.BottomCenter)
+                            .padding(bottom = hudInsets.aboveCube(CubePlace.Bottom, MEASURE_ABOVE_BAR)),
                     )
                 }
                 Announcements(doc, hudInsets)
@@ -313,7 +333,7 @@ private fun paintContextMenu(doc: Ditto3dDocument): List<MenuItem> {
 }
 
 /** Whether the large view is the 3D one, which has the view cube beside the menus. */
-private fun Ditto3dDocument.showsCube(): Boolean = when (state.macroMode) {
+internal fun Ditto3dDocument.showsCube(): Boolean = when (state.macroMode) {
     MacroMode.Uv -> uvViews.swapped
     MacroMode.Nodes -> nodeViews.swapped
     MacroMode.Model, MacroMode.Rig -> true

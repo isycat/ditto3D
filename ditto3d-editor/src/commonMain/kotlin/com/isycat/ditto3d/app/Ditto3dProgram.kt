@@ -19,9 +19,14 @@ import com.isycat.ditto3d.editor.Ditto3dActionIcons
 import com.isycat.ditto3d.editor.Ditto3dDocument
 import com.isycat.ditto3d.editor.HEADS_UP_BELOW_PILL
 import com.isycat.ditto3d.editor.actionBarPiece
+import com.isycat.ditto3d.editor.sceneLayout
+import com.isycat.ditto3d.editor.showsCube
 import com.isycat.ditto3d.i18n.Ditto3dStrings
 import com.isycat.ditto3d.viewport.Ditto3dTheme
+import com.isycat.ditto3d.viewport.messagesTop
 import com.isycat.dittomat.DittoMatDocument
+import com.isycat.dittomat.materialLayout
+import com.isycat.dittomat.showsCube
 import com.isycat.editormodule.app.appIconPainter
 import com.isycat.editormodule.extension.EditorDocument
 import com.isycat.editormodule.host.EditorProgram
@@ -60,7 +65,8 @@ fun buildDitto3dProgram(
 
 /** Under the modes at the top of a scene or a material, as what the program says itself. */
 internal fun noticeTop(front: EditorDocument?): Dp = when (front) {
-    is Ditto3dDocument, is DittoMatDocument -> HEADS_UP_BELOW_PILL
+    is Ditto3dDocument -> messagesTop(HEADS_UP_BELOW_PILL, sceneLayout.cube.takeIf { front.showsCube() })
+    is DittoMatDocument -> messagesTop(HEADS_UP_BELOW_PILL, materialLayout.cube.takeIf { front.showsCube() })
     else -> NOTICE_TOP
 }
 

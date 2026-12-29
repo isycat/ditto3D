@@ -6,6 +6,7 @@ import com.isycat.ditto3d.core.painting.PaintingChannel
 import com.isycat.ditto3d.core.painting.PaintingChannel.Standard
 import com.isycat.ditto3d.core.painting.PaintingPixels
 import com.isycat.ditto3d.core.painting.PictureDepth
+import com.isycat.ditto3d.core.painting.bottomUp
 import com.isycat.ditto3d.core.painting.resizedTo
 import com.isycat.ditto3d.viewport.linearToSrgb
 import kotlinx.coroutines.Dispatchers
@@ -53,6 +54,29 @@ internal fun PaintingPixels.inFirstTile(columns: Int, rows: Int): PaintingPixels
     val row = bytes.size / height
     val wide = ByteArray(bytes.size * columns * rows)
     for (y in 0 until height) bytes.copyInto(wide, y * row * columns, y * row, (y + 1) * row)
+    return PaintingPixels(width * columns, height * rows, components, depth, wide)
+}
+
+/** Flips this top-down picture to bottom-up and places it in the first of several UV tiles in one allocation. */
+internal fun PaintingPixels.bottomUpInFirstTile(columns: Int, rows: Int): PaintingPixels {
+    if (columns * rows == 1) return bottomUp()
+    val row = bytes.size / height
+    val wide = ByteArray(bytes.size * columns * rows)
+    for (y in 0 until height) {
+        bytes.copyInto(wide, (height - 1 - y) * row * columns, y * row, (y + 1) * row)
+    }
+    return PaintingPixels(width * columns, height * rows, components, depth, wide)
+}
+
+/** Places this top-down picture into the first (v = 0) UV tile while keeping rows top-down, in one allocation. */
+internal fun PaintingPixels.topDownInFirstTile(columns: Int, rows: Int): PaintingPixels {
+    if (columns * rows == 1) return this
+    val row = bytes.size / height
+    val wide = ByteArray(bytes.size * columns * rows)
+    val baseRow = (rows - 1) * height
+    for (y in 0 until height) {
+        bytes.copyInto(wide, (baseRow + y) * row * columns, y * row, (y + 1) * row)
+    }
     return PaintingPixels(width * columns, height * rows, components, depth, wide)
 }
 

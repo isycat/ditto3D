@@ -12,7 +12,7 @@ import com.isycat.ditto3d.core.lockedAbout
 import com.isycat.ditto3d.core.lookingAt
 import com.isycat.ditto3d.core.orbitAbout
 import com.isycat.ditto3d.core.panAtDepth
-import com.isycat.ditto3d.core.projectToPixel
+import com.isycat.ditto3d.core.projector
 import com.isycat.ditto3d.core.zoomToward
 import com.isycat.ditto3d.kernel.RayQuery
 import com.isycat.ditto3d.kernel.SceneRaycaster
@@ -190,25 +190,27 @@ internal class ViewportPointerPos(val normX: Float, val normY: Float, val widthP
 internal fun resolveNearestOrOriginPivot(camera: OrbitCamera, objects: List<SceneObjectInfo>, pointer: ViewportPointerPos): Vec3? {
     val w = pointer.widthPx.coerceAtLeast(1)
     val h = pointer.heightPx.coerceAtLeast(1)
+    val projector = camera.projector(w, h) ?: return null
     val ptrX = pointer.normX * w
     val ptrY = pointer.normY * h
-    val originPx = camera.projectToPixel(Vec3.ZERO, w, h)
-        ?.takeIf { it.first in 0f..w.toFloat() && it.second in 0f..h.toFloat() }
-    val originDist = originPx?.let { hypot(it.first - ptrX, it.second - ptrY) } ?: Float.POSITIVE_INFINITY
+    val originPx = projector.project(0f, 0f, 0f)
+    val originVisible = originPx.isValid && originPx.x in 0f..w.toFloat() && originPx.y in 0f..h.toFloat()
+    val originDist = if (originVisible) hypot(originPx.x - ptrX, originPx.y - ptrY) else Float.POSITIVE_INFINITY
     val ray = camera.screenRay(pointer.normX, pointer.normY, w.toFloat() / h.toFloat())
 
     var bestPoint: Vec3? = null
     var bestDist = originDist
     for (obj in objects) {
         val candidate = closestPointOnBoundsToRay(obj.bounds, ray)
-        val px = camera.projectToPixel(candidate, w, h) ?: continue
-        val d = hypot(px.first - ptrX, px.second - ptrY)
+        val px = projector.project(candidate)
+        if (!px.isValid) continue
+        val d = hypot(px.x - ptrX, px.y - ptrY)
         if (d < bestDist) {
             bestDist = d
             bestPoint = candidate
         }
     }
-    return bestPoint ?: originPx?.let { Vec3.ZERO }
+    return bestPoint ?: if (originVisible) Vec3.ZERO else null
 }
 
 private fun closestPointOnBoundsToRay(bounds: BoundingBox, ray: Ray3): Vec3 {

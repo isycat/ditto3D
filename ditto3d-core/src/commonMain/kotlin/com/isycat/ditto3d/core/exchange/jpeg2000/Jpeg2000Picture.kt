@@ -244,8 +244,8 @@ private class Codestream(private val input: ByteReader) {
             listOf(tile[0].decode())
         }
         val mixed = if (coding.mixedColors && components >= COLORS) COLORS else 0
-        if (mixed > 0) unmix(decoded[0], decoded[1], decoded[2])
-        for (i in 0 until components) store(decoded[i], area, out[i])
+        if (mixed > 0) storeUnmixed(decoded, area, out)
+        for (i in mixed until components) store(decoded[i], area, out[i])
     }
 
     private fun readPackets(coding: Coding, tile: List<TileComponent>, packets: ByteReader) {
@@ -284,15 +284,34 @@ private class Codestream(private val input: ByteReader) {
             srcRow += aw
         }
     }
-}
 
-/** Takes red, green and blue out of a brightness and two differences. */
-private fun unmix(first: IntArray, second: IntArray, third: IntArray) {
-    for (i in first.indices) {
-        val green = first[i] - ((second[i] + third[i]) shr 2)
-        first[i] = third[i] + green
-        third[i] = second[i] + green
-        second[i] = green
+    /** Takes red, green and blue out of a brightness and two differences, storing straight into the output planes. */
+    private fun storeUnmixed(decoded: List<IntArray>, area: Area, out: List<ShortArray>) {
+        val first = decoded[0]
+        val second = decoded[1]
+        val third = decoded[2]
+        val outR = out[0]
+        val outG = out[1]
+        val outB = out[2]
+        val middle = 1 shl (bits - 1)
+        val largest = (1 shl bits) - 1
+        val aw = area.width
+        var dstRow = (area.top - image.top) * image.width + area.left - image.left
+        var srcRow = 0
+        repeat(area.height) {
+            for (x in 0 until aw) {
+                val src = srcRow + x
+                val dst = dstRow + x
+                val c1 = second[src]
+                val c2 = third[src]
+                val green = first[src] - ((c1 + c2) shr 2)
+                outR[dst] = (c2 + green + middle).coerceIn(0, largest).toShort()
+                outG[dst] = (green + middle).coerceIn(0, largest).toShort()
+                outB[dst] = (c1 + green + middle).coerceIn(0, largest).toShort()
+            }
+            dstRow += image.width
+            srcRow += aw
+        }
     }
 }
 
@@ -375,7 +394,7 @@ private class TileComponent(private val coding: Coding, private val area: Area, 
         val topPlane = block.planes - block.emptyPlanes - 1
         if (topPlane >= Int.SIZE_BITS - 1) unreadable("The picture is damaged")
         decoder.prepare(block.width, block.height, block.band)
-        decoder.decodePlanes(block.data, block.size, block.passes, topPlane)
+        decoder.decodePlanes(block.data, block.size, block.passes, topPlane, block.offset)
         decoder.writeTo(out, area.width, block.x, block.y)
     }
 

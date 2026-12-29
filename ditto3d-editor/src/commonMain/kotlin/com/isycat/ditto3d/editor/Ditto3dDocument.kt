@@ -144,8 +144,8 @@ class Ditto3dDocument(context: DocumentContext, initialFile: FilePath, isUntitle
             children = addMenuItems(),
         ),
         Ditto3dMeshMenus.selectSubmenu(this),
-        Ditto3dBooleanMenuOps.booleanMenu(this),
         meshTopMenu(),
+        Ditto3dBooleanMenuOps.booleanMenu(this),
         Ditto3dUvMenus.uvMenu(this),
         MenuItem(
             label = Ditto3dStrings.macroRig(),

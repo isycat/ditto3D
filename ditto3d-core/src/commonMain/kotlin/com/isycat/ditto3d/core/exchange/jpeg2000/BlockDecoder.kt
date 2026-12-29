@@ -41,8 +41,8 @@ internal class BlockDecoder(width: Int = 0, height: Int = 0, band: Band = Band.L
     }
 
     /** Decodes [passes] passes, of which the first belongs to the bit plane [topPlane]. */
-    fun decodePlanes(data: ByteArray, size: Int, passes: Int, topPlane: Int) {
-        mq.reset(data, 0, size)
+    fun decodePlanes(data: ByteArray, size: Int, passes: Int, topPlane: Int, offset: Int = 0) {
+        mq.reset(data, offset, offset + size)
         var plane = topPlane
         var kind = PASS_CLEANUP
         repeat(passes) {

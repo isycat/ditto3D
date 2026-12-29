@@ -365,26 +365,36 @@ object DittoMatEvaluator {
         if (coatBuf == null && fuzzBuf == null && sssBuf == null) return null
         val coatRBuf = findCustom(ch, "coat_roughness", "coat roughness")
         val count = size * size
-        val active = (0 until count).any { hasActiveOpenPbr(coatBuf, fuzzBuf, sssBuf, it) }
-        if (!active) return null
-        val lobePixels = IntArray(count) { i ->
-            packRgba(
-                r = coatBuf?.get(i) ?: 0f,
-                g = coatRBuf?.get(i) ?: DEFAULT_COAT_ROUGH,
-                b = fuzzBuf?.get(i) ?: 0f,
-                a = sssBuf?.get(i) ?: 0f,
-            )
+        var lobePixels: IntArray? = null
+        for (i in 0 until count) {
+            val coat = coatBuf?.get(i) ?: 0f
+            val fuzz = fuzzBuf?.get(i) ?: 0f
+            val sss = sssBuf?.get(i) ?: 0f
+            if (lobePixels == null && hasOpenPbrLobe(coat, fuzz, sss)) {
+                lobePixels = allocateOpenPbrPrefix(count, i, coatRBuf)
+            }
+            lobePixels?.set(i, packRgba(coat, coatRBuf?.get(i) ?: DEFAULT_COAT_ROUGH, fuzz, sss))
         }
-        return Texture2D(size, size, lobePixels)
+        return lobePixels?.let { Texture2D(size, size, it) }
+    }
+
+    private fun hasOpenPbrLobe(coat: Float, fuzz: Float, sss: Float): Boolean =
+        coat > LOBE_EPSILON || fuzz > LOBE_EPSILON || sss > LOBE_EPSILON
+
+    private fun allocateOpenPbrPrefix(count: Int, upto: Int, coatRBuf: FloatArray?): IntArray {
+        val arr = IntArray(count)
+        if (coatRBuf == null) {
+            arr.fill(packRgba(0f, DEFAULT_COAT_ROUGH, 0f, 0f), 0, upto)
+        } else {
+            for (prev in 0 until upto) {
+                arr[prev] = packRgba(0f, coatRBuf[prev], 0f, 0f)
+            }
+        }
+        return arr
     }
 
     private fun findCustom(ch: DittoMatChannelState, vararg names: String): FloatArray? =
         ch.custom.entries.firstOrNull { entry -> names.any { entry.key.equals(it, ignoreCase = true) } }?.value
-
-    private fun hasActiveOpenPbr(coat: FloatArray?, fuzz: FloatArray?, sss: FloatArray?, idx: Int): Boolean =
-        (coat != null && coat[idx] > LOBE_EPSILON) ||
-            (fuzz != null && fuzz[idx] > LOBE_EPSILON) ||
-            (sss != null && sss[idx] > LOBE_EPSILON)
 
     private fun buildSobelNormals(height: FloatArray, size: Int): IntArray {
         val out = IntArray(size * size)
@@ -407,6 +417,7 @@ object DittoMatEvaluator {
     }
 
     private fun packNormal(rawDx: Float, rawDy: Float): Int {
+        if (rawDx == 0f && rawDy == 0f) return FLAT_NORMAL
         val dx = rawDx * NORMAL_STRENGTH
         val dy = rawDy * NORMAL_STRENGTH
         val half = MASK_BIAS / sqrt(dx * dx + dy * dy + 1f)
@@ -442,6 +453,7 @@ object DittoMatEvaluator {
     private const val NORMAL_STRENGTH = 3.2f
     private const val LOBE_EPSILON = 1e-3f
     private const val DEFAULT_COAT_ROUGH = 0.1f
+    private val FLAT_NORMAL = packRgb(MASK_BIAS, MASK_BIAS, 1f)
 }
 
 internal fun needsPattern(layer: MatLayer): Boolean {
@@ -545,11 +557,17 @@ internal object DittoMatNoise {
         private val hasMask = layer.maskKind != MatMaskKind.None
         private val sc = round(layer.scale.coerceAtLeast(1f))
         private val p = sc.toInt().coerceAtLeast(1)
+        private val pMask = if (p and (p - 1) == 0) p - 1 else -1
         private val maskBias = 1f - layer.maskBalance
         private val maskContrastScale = 1f + layer.maskContrast * MASK_CONTRAST_GAIN
         private val octaves: Array<FloatArray?> = buildOctaveLuts()
+        private val octMask = IntArray(FBM_OCTAVES) { oct ->
+            val op = p shl oct
+            if (op and (op - 1) == 0) op - 1 else -1
+        }
         private val voronoiLut: FloatArray? = if (hasPattern && layer.generator == MatGeneratorKind.Voronoi) buildVoronoiLut(p) else null
         private val warpPeriod = (p / 2).coerceAtLeast(1)
+        private val warpMask = if (warpPeriod and (warpPeriod - 1) == 0) warpPeriod - 1 else -1
         private val warpLut: FloatArray? = if (hasPattern && layer.generator == MatGeneratorKind.Stripes) buildHashLut(warpPeriod) else null
 
         // Row-hoisted Y state updated once per scanline in prepareRow(v) (zero allocations per row/pixel).
@@ -558,9 +576,11 @@ internal object DittoMatNoise {
         private val octR0 = IntArray(FBM_OCTAVES)
         private val octR1 = IntArray(FBM_OCTAVES)
         private val octSy = FloatArray(FBM_OCTAVES)
+        private val octInvSy = FloatArray(FBM_OCTAVES)
         private var warpR0 = 0
         private var warpR1 = 0
         private var warpSy = 0f
+        private var warpInvSy = 1f
         private val vorRowOff = IntArray(3)
         private val vorCy = FloatArray(3)
         private val vorWx = IntArray(3)
@@ -596,9 +616,12 @@ internal object DittoMatNoise {
                     val y = rowVy * freq
                     val iy = floor(y).toInt()
                     val fy = y - iy.toFloat()
-                    octSy[oct] = fy * fy * (SMOOTH_A - SMOOTH_B * fy)
-                    val y0 = wrapFast(iy, period)
-                    val y1 = if (y0 + 1 == period) 0 else y0 + 1
+                    val sy = fy * fy * (SMOOTH_A - SMOOTH_B * fy)
+                    octSy[oct] = sy
+                    octInvSy[oct] = 1f - sy
+                    val mask = octMask[oct]
+                    val y0 = if (mask >= 0) iy and mask else wrapFast(iy, period)
+                    val y1 = if (mask >= 0) (iy + 1) and mask else wrapNext(y0, period)
                     octR0[oct] = y0 * period
                     octR1[oct] = y1 * period
                 }
@@ -610,8 +633,9 @@ internal object DittoMatNoise {
                 val iy = floor(wy).toInt()
                 val fy = wy - iy.toFloat()
                 warpSy = fy * fy * (SMOOTH_A - SMOOTH_B * fy)
-                val y0 = wrapFast(iy, warpPeriod)
-                val y1 = if (y0 + 1 == warpPeriod) 0 else y0 + 1
+                warpInvSy = 1f - warpSy
+                val y0 = if (warpMask >= 0) iy and warpMask else wrapFast(iy, warpPeriod)
+                val y1 = if (warpMask >= 0) (iy + 1) and warpMask else wrapNext(y0, warpPeriod)
                 warpR0 = y0 * warpPeriod
                 warpR1 = y1 * warpPeriod
             }
@@ -620,7 +644,8 @@ internal object DittoMatNoise {
                 for (i in 0 until 3) {
                     val cy = iy + i - 1
                     vorCy[i] = cy.toFloat()
-                    vorRowOff[i] = wrapFast(cy, p) * p
+                    val wy = if (pMask >= 0) cy and pMask else wrapFast(cy, p)
+                    vorRowOff[i] = wy * p
                 }
             }
         }
@@ -708,11 +733,13 @@ internal object DittoMatNoise {
             val sx = fx * fx * (SMOOTH_A - SMOOTH_B * fx)
             val invSx = 1f - sx
             val sy = octSy[oct]
-            val x0 = wrapFast(ix, period)
-            val x1 = if (x0 + 1 == period) 0 else x0 + 1
+            val invSy = octInvSy[oct]
+            val mask = octMask[oct]
+            val x0 = if (mask >= 0) ix and mask else wrapFast(ix, period)
+            val x1 = if (mask >= 0) (ix + 1) and mask else wrapNext(x0, period)
             val r0 = octR0[oct]
             val r1 = octR1[oct]
-            return (lut[r0 + x0] * invSx + lut[r0 + x1] * sx) * (1f - sy) +
+            return (lut[r0 + x0] * invSx + lut[r0 + x1] * sx) * invSy +
                 (lut[r1 + x0] * invSx + lut[r1 + x1] * sx) * sy
         }
 
@@ -722,11 +749,13 @@ internal object DittoMatNoise {
             val fx = x - ix.toFloat()
             val sx = fx * fx * (SMOOTH_A - SMOOTH_B * fx)
             val invSx = 1f - sx
-            val x0 = wrapFast(ix, warpPeriod)
-            val x1 = if (x0 + 1 == warpPeriod) 0 else x0 + 1
-            return (lut[warpR0 + x0] * invSx + lut[warpR0 + x1] * sx) * (1f - warpSy) +
+            val x0 = if (warpMask >= 0) ix and warpMask else wrapFast(ix, warpPeriod)
+            val x1 = if (warpMask >= 0) (ix + 1) and warpMask else wrapNext(x0, warpPeriod)
+            return (lut[warpR0 + x0] * invSx + lut[warpR0 + x1] * sx) * warpInvSy +
                 (lut[warpR1 + x0] * invSx + lut[warpR1 + x1] * sx) * warpSy
         }
+
+        private fun wrapNext(idx: Int, period: Int): Int = if (idx + 1 == period) 0 else idx + 1
 
         private fun voronoiRow(x: Float): Float {
             val lut = voronoiLut ?: return voronoi(x, rowVy, p)
@@ -734,7 +763,7 @@ internal object DittoMatNoise {
             for (i in 0 until 3) {
                 val cx = ix + i - 1
                 vorCx[i] = cx.toFloat()
-                vorWx[i] = wrapFast(cx, p)
+                vorWx[i] = if (pMask >= 0) cx and pMask else wrapFast(cx, p)
             }
             var minDistSq = VORONOI_INIT_DIST_SQ
             for (ri in 0 until 3) {

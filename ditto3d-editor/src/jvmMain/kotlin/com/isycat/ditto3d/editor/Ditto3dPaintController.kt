@@ -46,6 +46,7 @@ import com.isycat.ditto3d.kernel.registerCustomChannel
 import com.isycat.ditto3d.kernel.renameLayer
 import com.isycat.ditto3d.kernel.reprojectStrokes
 import com.isycat.ditto3d.kernel.setBrushAlpha
+import com.isycat.ditto3d.kernel.setBrushAlphaAngle
 import com.isycat.ditto3d.kernel.setBrushEmissive
 import com.isycat.ditto3d.kernel.setBrushFrontFace
 import com.isycat.ditto3d.kernel.setBrushHardness
@@ -86,11 +87,15 @@ internal actual class Ditto3dPaintController actual constructor(doc: Ditto3dDocu
     internal val memoryLimit = PaintMemoryLimit(stacks, StackMemoryUse(livePreviews))
     internal val cachedMaterialMaps = HashMap<String, Pair<DittoMatData, NativePbrMapBuffers>>()
     internal val pushedBrushStamps = HashMap<PaintSet, DittoMatData?>()
+    internal val pushedBrushAlphas = HashMap<PaintSet, FloatArray?>()
     internal val registeredCustomChannels = HashMap<Pair<PaintSet, String>, ChannelStorage>()
+    internal val openPbrInactiveSets = HashSet<PaintSet>()
     internal val mapArena: Arena = Arena.ofAuto()
     internal val ribbonPointsSeg: MemorySegment = mapArena.allocate(ValueLayout.JAVA_FLOAT, MAX_RIBBON_FLOATS)
     internal val tileRectsSeg: MemorySegment = mapArena.allocate(ValueLayout.JAVA_INT, MAX_DIRTY_TILE_RECTS * RECT_INT_COUNT)
     internal val channelMaskSeg: MemorySegment = mapArena.allocate(ValueLayout.JAVA_INT, 1L)
+    internal val pathAtBuf: FloatArray = FloatArray(3)
+    internal val pathAheadBuf: FloatArray = FloatArray(3)
     private var last2dRevMark: TimeSource.Monotonic.ValueTimeMark? = null
 
     internal class PackStagingBuffers(
@@ -105,6 +110,8 @@ internal actual class Ditto3dPaintController actual constructor(doc: Ditto3dDocu
         val size = tileSizeFor(resolution, stack.udimCols * stack.udimRows)
         val replayed = stack.reprojectStrokes(ReprojectStrokesParams(set.mesh, size, size, stack.udimCols, stack.udimRows))
         pushedBrushStamps.remove(set)
+        pushedBrushAlphas.remove(set)
+        openPbrInactiveSets.remove(set)
         replayed to packStackTextures(set, stack)
     }
 
@@ -115,7 +122,25 @@ internal actual class Ditto3dPaintController actual constructor(doc: Ditto3dDocu
         }
 
     override suspend fun setAlpha(set: PaintSet, width: Int, height: Int, values: FloatArray?, angle: Float) {
-        doc.actor.runOnKernel { scene -> ensureStackSync(scene, set).setBrushAlpha(width, height, values, angle) }
+        doc.actor.runOnKernel { scene ->
+            val tip = if (values != null && width > 0 && height > 0) BrushTip(width, height, values) else null
+            syncBrushAlpha(set, ensureStackSync(scene, set), tip, angle)
+        }
+    }
+
+    internal fun syncBrushAlpha(set: PaintSet, stack: DittoSceneMaterialStack, tip: BrushTip?, angle: Float) {
+        val validTip = tip != null && tip.width > 0 && tip.height > 0
+        if (validTip && tip.pixels.isNotEmpty()) {
+            if (pushedBrushAlphas[set] === tip.pixels) {
+                stack.setBrushAlphaAngle(angle)
+                return
+            }
+            stack.setBrushAlpha(tip.width, tip.height, tip.pixels, angle)
+            pushedBrushAlphas[set] = tip.pixels
+        } else {
+            stack.setBrushAlpha(0, 0, null, angle)
+            pushedBrushAlphas[set] = null
+        }
     }
 
     override suspend fun paintPosition(set: PaintSet): Long = doc.actor.runOnKernel { stacks[set]?.paintPosition() ?: 0L }
@@ -198,6 +223,8 @@ internal actual class Ditto3dPaintController actual constructor(doc: Ditto3dDocu
                 setImportedNormals(set, stack, importedLayer, slots, importedMaps)
             }
             stack.evaluateDirty()
+            openPbrInactiveSets.remove(set)
+            pushedBrushAlphas.remove(set)
             stack
         }
     }
@@ -312,7 +339,7 @@ internal actual class Ditto3dPaintController actual constructor(doc: Ditto3dDocu
     private fun meshMapsFor(material: DittoMatData, edge: Int, set: PaintSet, stack: DittoSceneMaterialStack): List<MatGraphMeshMap> {
         if (stack.width != stack.height) return emptyList()
         stack.bakeMissingMeshMaps(set.mesh)
-        return material.meshMapKinds.mapNotNull { stack.bakedMap(it, edge)?.flipped() }
+        return material.meshMapKinds.mapNotNull { stack.bakedMap(it, edge)?.flippedInPlace() }
     }
 
     override val maxFillMapEdge: Int = if (Runtime.getRuntime().maxMemory() >= LARGE_HEAP_BYTES) 4096 else 2048
@@ -384,7 +411,10 @@ internal actual class Ditto3dPaintController actual constructor(doc: Ditto3dDocu
                 MemorySegment.copy(pixels, srcOff, seg, ValueLayout.JAVA_INT, dstByte, w)
             }
         } else {
-            for (i in 0 until count) seg.set(ValueLayout.JAVA_INT, i.toLong() * BYTES_PER_RGBA, fallback)
+            val row = IntArray(w) { fallback }
+            for (y in 0 until h) {
+                MemorySegment.copy(row, 0, seg, ValueLayout.JAVA_INT, (y * w).toLong() * BYTES_PER_RGBA, w)
+            }
         }
         return seg
     }
@@ -426,12 +456,13 @@ internal actual class Ditto3dPaintController actual constructor(doc: Ditto3dDocu
     }
 
     override suspend fun applyEdit(set: PaintSet, edit: LayerEdit): Int? = doc.actor.runOnKernel { scene ->
-        editNativeStack(set, ensureStackSync(scene, set), edit)
+        editNativeStack(set, ensureStackSync(scene, set), edit).also { openPbrInactiveSets.remove(set) }
     }
 
     override suspend fun executeEdit(set: PaintSet, edit: LayerEdit, live: Boolean): LayerEditResult = doc.actor.runOnKernel { scene ->
         val stack = ensureStackSync(scene, set)
         val id = editNativeStack(set, stack, edit)
+        openPbrInactiveSets.remove(set)
         val preview = if (live && showsPlainTextures(set)) livePreviews.pack(this, set, stack) else null
         if (preview != null) {
             LayerEditResult(id, mapMaterialLayers(stack), preview, stack.heightStrength, settled = false)
@@ -539,7 +570,9 @@ internal actual class Ditto3dPaintController actual constructor(doc: Ditto3dDocu
         memoryLimit.clear()
         cachedMaterialMaps.clear()
         pushedBrushStamps.clear()
+        pushedBrushAlphas.clear()
         registeredCustomChannels.clear()
+        openPbrInactiveSets.clear()
         last2dRevMark = null
     }
 

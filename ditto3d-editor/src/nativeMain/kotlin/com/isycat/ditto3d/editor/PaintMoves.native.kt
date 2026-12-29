@@ -37,6 +37,8 @@ internal fun Ditto3dPaintController.remeshSync(
     }
     if (result.outcome != RemeshOutcome.Done) return PaintedRemesh(result, emptyMap())
     pushedBrushStamps -= moved.keys
+    pushedBrushAlphas -= moved.keys
+    openPbrInactiveSets -= moved.keys
     return PaintedRemesh(result, moved.filterKeys(doc::shows).mapValues { (set, stack) -> packStackTextures(set, stack) })
 }
 
@@ -69,6 +71,7 @@ internal fun Ditto3dPaintController.copyLayersSync(scene: CPointer<DmScene>, fro
     doc.platform.viewport.evictPaintTextures(reusableTextures.remove(to))
     livePreviews.remove(to)
     pushedBrushStamps.remove(to)
+    pushedBrushAlphas.remove(to)
     openPbrInactiveSets.remove(to)
     registeredCustomChannels.keys.removeAll { it.first == to }
     registeredCustomChannels += registeredCustomChannels.filterKeys { it.first == from }.mapKeys { to to it.key.second }

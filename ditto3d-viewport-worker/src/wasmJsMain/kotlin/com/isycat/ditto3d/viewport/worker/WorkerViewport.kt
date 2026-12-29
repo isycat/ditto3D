@@ -21,6 +21,9 @@ internal class WorkerViewport(val renderer: Renderer, private val canvas: Canvas
         /** The textures of each material. */
         val textures = ArrayList<LongArray>()
 
+        /** Whether each material's emission texture contains any non-black RGB texel. */
+        val hasGlow = ArrayList<Boolean>()
+
         /** The material of each material slot. */
         var uses = intArrayOf(0)
 
@@ -107,7 +110,10 @@ internal class WorkerViewport(val renderer: Renderer, private val canvas: Canvas
     fun setMaterials(id: Long, uses: IntArray) {
         val mesh = meshes[id] ?: return
         val count = uses.max() + 1
-        while (mesh.textures.size > count) removeTextures(mesh.textures.removeAt(mesh.textures.lastIndex))
+        while (mesh.textures.size > count) {
+            removeTextures(mesh.textures.removeAt(mesh.textures.lastIndex))
+            if (mesh.hasGlow.size > mesh.textures.size) mesh.hasGlow.removeAt(mesh.hasGlow.lastIndex)
+        }
         mesh.uses = uses
         mesh.showMaterials()
     }
@@ -121,20 +127,29 @@ internal class WorkerViewport(val renderer: Renderer, private val canvas: Canvas
     fun setTexture(id: Long, material: Int, slot: Int, width: Int, height: Int, rgba: JsAny) {
         val mesh = meshes[id] ?: return
         val use = TextureSlot.entries.getOrNull(slot) ?: return
-        while (mesh.textures.size <= material) mesh.textures += LongArray(TextureSlot.entries.size)
+        while (mesh.textures.size <= material) {
+            mesh.textures += LongArray(TextureSlot.entries.size)
+            mesh.hasGlow += false
+        }
         val textures = mesh.textures[material]
         if (textures[slot] == 0L) textures[slot] = ++lastTexture
         renderer.setTexture(textures[slot], width, height, MemoryView(rgba), use.colour, PixelOrder.RGBA)
+        if (use == TextureSlot.EMISSION) mesh.hasGlow[material] = hasNonBlackRgb(rgba)
         mesh.showMaterials()
     }
 
     fun updateTexture(id: Long, material: Int, slot: Int, areas: JsAny, rgba: JsAny) {
-        val texture = meshes[id]?.textures?.getOrNull(material)?.getOrNull(slot) ?: return
+        val mesh = meshes[id] ?: return
+        val texture = mesh.textures.getOrNull(material)?.getOrNull(slot) ?: return
         val list = List(length(areas) / AREA_NUMBERS) {
             val at = it * AREA_NUMBERS
             Area(int(areas, at), int(areas, at + 1), int(areas, at + 2), int(areas, at + 3))
         }
         renderer.updateTexture(texture, list, MemoryView(rgba))
+        if (slot == TextureSlot.EMISSION.ordinal && mesh.hasGlow.getOrNull(material) == false && hasNonBlackRgb(rgba)) {
+            mesh.hasGlow[material] = true
+            mesh.showMaterials()
+        }
     }
 
     fun removeTexture(id: Long, material: Int, slot: Int) {
@@ -143,20 +158,21 @@ internal class WorkerViewport(val renderer: Renderer, private val canvas: Canvas
         val texture = textures.getOrNull(slot)?.takeIf { it != 0L } ?: return
         renderer.removeTexture(texture)
         textures[slot] = 0L
+        if (slot == TextureSlot.EMISSION.ordinal && material < mesh.hasGlow.size) mesh.hasGlow[material] = false
         mesh.showMaterials()
     }
 
     private fun SceneMesh.showMaterials() {
-        val looks = uses.map { textures.getOrNull(it)?.toMaterial() ?: Material() }
+        val looks = uses.map { index -> textures.getOrNull(index)?.toMaterial(hasGlow.getOrNull(index) == true) ?: Material() }
         // Slots without a material of their own have the first one, so those behind the last that hides its backs need one too.
         val count = maxOf(looks.size, (hiddenBacks.maxOrNull() ?: -1) + 2)
         materials = List(count) { slot -> (looks.getOrNull(slot) ?: looks.first()).copy(hidesBacks = slot in hiddenBacks) }
     }
 
-    private fun LongArray.toMaterial() = Material(
+    private fun LongArray.toMaterial(glows: Boolean) = Material(
         baseColour = this[TextureSlot.BASE_COLOUR.ordinal],
         surface = this[TextureSlot.SURFACE.ordinal],
-        emission = this[TextureSlot.EMISSION.ordinal],
+        emission = if (glows) this[TextureSlot.EMISSION.ordinal] else 0L,
         normal = this[TextureSlot.NORMAL.ordinal],
         lobes = this[TextureSlot.LOBES.ordinal],
         emissionStrength = true,
@@ -197,5 +213,17 @@ private enum class TextureSlot(val colour: Boolean = false) { BASE_COLOUR(colour
 private fun length(array: JsAny): Int = js("array.length")
 
 private fun int(array: JsAny, index: Int): Int = js("array[index]")
+
+private fun hasNonBlackRgb(rgba: JsAny): Boolean = js(
+    """((a) => {
+    if ((a.byteOffset & 3) === 0 && (a.byteLength & 3) === 0) {
+        const w = new Uint32Array(a.buffer, a.byteOffset, a.byteLength >>> 2);
+        for (let i = 0; i < w.length; i++) if ((w[i] & 0x00ffffff) !== 0) return true;
+        return false;
+    }
+    for (let i = 0; i + 2 < a.length; i += 4) if ((a[i] | a[i + 1] | a[i + 2]) !== 0) return true;
+    return false;
+})(rgba)""",
+)
 
 internal fun ints(array: JsAny, count: Int) = IntArray(count) { int(array, it) }

@@ -182,3 +182,91 @@ data class SceneDocumentState(
         totalEdges = totalEdges + d.edges,
     )
 }
+
+fun SceneDocumentState.withAddedObjects(objects: List<SceneObjectInfo>, reparent: Boolean = false): SceneDocumentState {
+    if (objects.isEmpty()) return this
+    val nextObjects = LinkedHashMap<Long, SceneObjectInfo>(objectsById.size + objects.size)
+    nextObjects.putAll(objectsById)
+    val nextOrder = ArrayList<Long>(order.size + objects.size)
+    nextOrder.addAll(order)
+    var dObj = 0
+    var dVerts = 0
+    var dTris = 0
+    var dEdges = 0
+    for (raw in objects) {
+        val info = if (reparent) raw.copy(parentId = null) else raw
+        val prev = nextObjects.put(info.id, info)
+        if (prev == null) {
+            nextOrder.add(info.id)
+            dObj += 1
+        } else {
+            dVerts -= prev.vertexCount
+            dTris -= prev.triangleCount
+            dEdges -= prev.edgeCount
+        }
+        dVerts += info.vertexCount
+        dTris += info.triangleCount
+        dEdges += info.edgeCount
+    }
+    if (reparent) applyParentsWithoutCycles(nextObjects, objects, nextOrder.size)
+    return copy(
+        objectsById = nextObjects,
+        order = nextOrder,
+        stats = SceneStats(
+            objectCount = stats.objectCount + dObj,
+            totalVertices = stats.totalVertices + dVerts,
+            totalTriangles = stats.totalTriangles + dTris,
+            totalEdges = stats.totalEdges + dEdges,
+        ),
+        revision = revision + 1L,
+    ).normalized()
+}
+
+fun SceneDocumentState.withUpdatedObjects(ids: Collection<Long>, transform: (SceneObjectInfo) -> SceneObjectInfo): SceneDocumentState {
+    if (ids.isEmpty()) return this
+    var nextObjects: LinkedHashMap<Long, SceneObjectInfo>? = null
+    var dVerts = 0
+    var dTris = 0
+    var dEdges = 0
+    for (id in ids) {
+        val source = nextObjects ?: objectsById
+        val existing = source[id] ?: continue
+        val updated = transform(existing)
+        if (updated == existing) continue
+        val map = nextObjects ?: LinkedHashMap(objectsById).also { nextObjects = it }
+        map[id] = updated
+        dVerts += updated.vertexCount - existing.vertexCount
+        dTris += updated.triangleCount - existing.triangleCount
+        dEdges += updated.edgeCount - existing.edgeCount
+    }
+    val changed = nextObjects ?: return this
+    return copy(
+        objectsById = changed,
+        stats = SceneStats(
+            objectCount = stats.objectCount,
+            totalVertices = stats.totalVertices + dVerts,
+            totalTriangles = stats.totalTriangles + dTris,
+            totalEdges = stats.totalEdges + dEdges,
+        ),
+        revision = revision + 1L,
+    )
+}
+
+private fun applyParentsWithoutCycles(map: MutableMap<Long, SceneObjectInfo>, objects: List<SceneObjectInfo>, maxDepth: Int) {
+    for (raw in objects) {
+        val pid = raw.parentId ?: continue
+        if (pid !in map || createsCycle(map, raw.id, pid, maxDepth)) continue
+        map[raw.id]?.let { map[raw.id] = it.copy(parentId = pid) }
+    }
+}
+
+private fun createsCycle(map: Map<Long, SceneObjectInfo>, childId: Long, targetParentId: Long, maxDepth: Int): Boolean {
+    var cur: Long? = targetParentId
+    var guard = 0
+    while (cur != null && guard <= maxDepth) {
+        if (cur == childId) return true
+        cur = map[cur]?.parentId?.takeIf { it in map }
+        guard++
+    }
+    return false
+}

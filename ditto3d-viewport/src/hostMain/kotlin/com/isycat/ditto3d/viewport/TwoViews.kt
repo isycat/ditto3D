@@ -12,6 +12,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
 import com.isycat.compose.ditto.BarPlace
+import com.isycat.compose.ditto.CubePlace
 import com.isycat.compose.ditto.Fact
 import com.isycat.compose.ditto.SecondView
 import com.isycat.compose.ditto.SecondViewPlace
@@ -79,7 +80,7 @@ fun TwoViewsArea(
                 start = FLOATING_PANEL_GAP,
                 top = insets.headsUpTop,
                 end = insets.end + FLOATING_GAP,
-                bottom = SMALL_VIEW_CLEAR_OF_FOOT,
+                bottom = insets.aboveCube(CubePlace.BottomRight, SMALL_VIEW_CLEAR_OF_FOOT),
             ),
         ) { key(small.name) { small.content(true) } }
     }

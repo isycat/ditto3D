@@ -35,7 +35,7 @@ import com.isycat.ditto3d.core.FeatureMeasureMath
 import com.isycat.ditto3d.core.MeasuredFeature
 import com.isycat.ditto3d.core.Vec3
 import com.isycat.ditto3d.core.isEffectivelyVisible
-import com.isycat.ditto3d.core.projectToPixel
+import com.isycat.ditto3d.core.projector
 import com.isycat.ditto3d.kernel.RayQuery
 import kotlinx.coroutines.launch
 import kotlin.math.abs
@@ -235,9 +235,11 @@ internal fun MeasureOnModel(doc: Ditto3dDocument, modifier: Modifier = Modifier)
     if (features.isEmpty()) return
     val picked = Ditto.colors.primary
     BoxWithConstraints(modifier) {
-        val camera = doc.shownCamera
-        fun onView(point: Vec3): Offset? =
-            camera.projectToPixel(point, constraints.maxWidth, constraints.maxHeight)?.let { (x, y) -> Offset(x, y) }
+        val projector = doc.shownCamera.projector(constraints.maxWidth, constraints.maxHeight)
+        fun onView(point: Vec3): Offset? {
+            val px = projector?.project(point) ?: return null
+            return if (px.isValid) Offset(px.x, px.y) else null
+        }
         val ends = (session.result?.let { listOf(it.lineA, it.lineB) } ?: features.map { it.anchor }).mapNotNull(::onView)
         Canvas(Modifier.fillMaxSize()) {
             for (edge in features.filterIsInstance<MeasuredFeature.Edge>()) {

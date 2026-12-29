@@ -13,6 +13,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.unit.dp
+import com.isycat.compose.ditto.CubePlace
 import com.isycat.compose.ditto.HeadsUp
 import com.isycat.compose.ditto.LoadingMark
 import com.isycat.compose.ditto.NoticeBar
@@ -21,8 +22,12 @@ import com.isycat.compose.ditto.Status
 import com.isycat.compose.ditto.StatusBubble
 import com.isycat.compose.ditto.Tone
 import com.isycat.compose.ditto.rememberLoading
+import com.isycat.ditto3d.viewport.CUBE_ROOM
+import com.isycat.ditto3d.viewport.FLOATING_GAP
 import com.isycat.ditto3d.viewport.FLOATING_PANEL_GAP
 import com.isycat.ditto3d.viewport.ViewportHudInsets
+import com.isycat.ditto3d.viewport.aboveCube
+import com.isycat.ditto3d.viewport.messagesTop
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withTimeoutOrNull
@@ -50,13 +55,25 @@ class Announcement internal constructor(val text: String, internal val kind: Kin
     }
 }
 
-/** In the middle of the window, as the modes above are. Only where a panel would cover it does it move beside that panel. */
-internal fun Modifier.underModes(hudInsets: ViewportHudInsets): Modifier = layout { measurable, constraints ->
-    val start = hudInsets.start.roundToPx()
-    val top = hudInsets.headsUpTop.roundToPx()
-    val free = (constraints.maxWidth - start - hudInsets.end.roundToPx()).coerceAtLeast(0)
+/**
+ * In the middle of the window, as the modes above are, or [betweenPanels]. Only where a panel or the view cube would cover it
+ * does it move beside that.
+ */
+internal fun Modifier.underModes(insets: ViewportHudInsets, betweenPanels: Boolean = false) = layout { measurable, constraints ->
+    val left = insets.start.roundToPx()
+    val right = constraints.maxWidth - insets.end.roundToPx()
+    val cube = CUBE_ROOM.roundToPx() + FLOATING_GAP.roundToPx()
+    val start = if (insets.cube?.place == CubePlace.TopLeft) left + cube else left
+    val end = when {
+        insets.cube?.place == CubePlace.TopRight -> right - cube
+        insets.button > 0.dp && insets.cube?.underBar?.button == true -> right - (insets.button + FLOATING_GAP).roundToPx()
+        else -> right
+    }
+    val top = insets.messagesTop.roundToPx()
+    val free = (end - start).coerceAtLeast(0)
     val content = measurable.measure(constraints.copy(minWidth = 0, maxWidth = free, minHeight = 0))
-    val x = ((constraints.maxWidth - content.width) / 2).coerceIn(start, start + free - content.width)
+    val middle = if (betweenPanels) (left + right) / 2 else constraints.maxWidth / 2
+    val x = (middle - content.width / 2).coerceIn(start, start + free - content.width)
     layout(constraints.maxWidth, top + content.height) { content.place(x, top) }
 }
 
@@ -71,7 +88,6 @@ private suspend fun workGoesOn(doc: Ditto3dDocument) {
  */
 @Composable
 internal fun BoxScope.Announcements(doc: Ditto3dDocument, hudInsets: ViewportHudInsets) {
-    val middle = Modifier.align(Alignment.TopCenter).padding(start = hudInsets.start, top = hudInsets.headsUpTop, end = hudInsets.end)
     val said = doc.announcement
     val status = remember(doc) { Status() }
     LaunchedEffect(said) {
@@ -83,13 +99,14 @@ internal fun BoxScope.Announcements(doc: Ditto3dDocument, hudInsets: ViewportHud
         }
         if (doc.announcement === said) doc.announcement = null
     }
-    StatusBubble(status, Modifier.align(Alignment.BottomCenter).padding(bottom = FLOATING_PANEL_GAP)) { Box(Modifier.height(BAR_HEIGHT)) }
+    val overBar = hudInsets.aboveCube(CubePlace.Bottom, FLOATING_PANEL_GAP + BAR_HEIGHT) - BAR_HEIGHT
+    StatusBubble(status, Modifier.align(Alignment.BottomCenter).padding(bottom = overBar)) { Box(Modifier.height(BAR_HEIGHT)) }
     when {
         doc.liveHeadsUp.isNotEmpty() -> HeadsUp(doc.liveHeadsUp, Modifier.underModes(hudInsets))
         said == null || said.kind == Announcement.Kind.Done || said.kind == Announcement.Kind.Brief -> Unit
         else -> NoticeBar(
             said.text,
-            middle.widthIn(max = NOTICE_WIDTH),
+            Modifier.underModes(hudInsets, betweenPanels = true).widthIn(max = NOTICE_WIDTH),
             tone = when (said.kind) {
                 Announcement.Kind.Failed -> Tone.Failed
                 Announcement.Kind.Notice -> Tone.Warning

@@ -191,9 +191,16 @@ internal class BrowserSceneView(private val doc: SceneEditorDocument, private va
         showsColors = doc.showsPaint(state)
         // Said every time, because meshes that are new show their colors.
         actor.sceneMenu("showVertexColors", 0L, if (showsColors) 1 else 0)
+        val boundMeshIds = if (doc.bonesBySkeletonId.isEmpty()) {
+            emptySet()
+        } else {
+            buildSet {
+                for (skeletonId in doc.bonesBySkeletonId.keys) addAll(state.skeletonBoundMeshIds(skeletonId))
+            }
+        }
         val selections = mutableListOf<SelectionInfo>()
         for (id in state.order) {
-            if (!syncMeshObject(surface, revision, state, id, selections)) return
+            if (!syncMeshObject(surface, revision, state, id, boundMeshIds, selections)) return
         }
         updateSelection(state, selections)
         surface.handles = state.handlePlace(doc.handleDrag, doc.subSelectionCentroid)
@@ -204,12 +211,13 @@ internal class BrowserSceneView(private val doc: SceneEditorDocument, private va
         revision: Long,
         state: SceneDocumentState,
         id: Long,
+        boundMeshIds: Set<Long>,
         selections: MutableList<SelectionInfo>,
     ): Boolean {
         val obj = state.objectsById[id]?.takeIf { it.isMesh } ?: return true
         val visible = state.isEffectivelyVisible(id)
         val edit = state.isInMeshSubEdit && id in state.selectedIds && visible
-        val mayHaveChanged = uploaded[id] !== obj || sentColors[id] != showsColors || followsAnotherObject(id)
+        val mayHaveChanged = uploaded[id] !== obj || sentColors[id] != showsColors || followsAnotherObject(id, boundMeshIds)
         if (mayHaveChanged || id == state.activeObjectId || edit) {
             val version = surface.meshVersion(id)
             val snapshot = if (edit) {
@@ -228,9 +236,8 @@ internal class BrowserSceneView(private val doc: SceneEditorDocument, private va
     }
 
     /** Whether a mesh changes with edits of another object. Asking for it again costs little when it has not. */
-    private fun followsAnotherObject(id: Long): Boolean =
-        doc.objectModifiers[id].orEmpty().any { it.enabled && it.kind == ObjectModifierKind.Shrinkwrap } ||
-            doc.bonesBySkeletonId.keys.any { id in doc.state.skeletonBoundMeshIds(it) }
+    private fun followsAnotherObject(id: Long, boundMeshIds: Set<Long>): Boolean =
+        id in boundMeshIds || doc.objectModifiers[id].orEmpty().any { it.enabled && it.kind == ObjectModifierKind.Shrinkwrap }
 
     private fun updateSelection(state: SceneDocumentState, selections: List<SelectionInfo>) {
         val domain = state.activeFeatureDomain

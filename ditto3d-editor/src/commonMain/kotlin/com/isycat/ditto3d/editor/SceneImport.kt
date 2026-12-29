@@ -11,7 +11,7 @@ import com.isycat.ditto3d.core.SceneObjectInfo
 import com.isycat.ditto3d.core.SceneObjectKind
 import com.isycat.ditto3d.core.painting.PaintingReaders
 import com.isycat.ditto3d.core.readAll
-import com.isycat.ditto3d.core.withReparented
+import com.isycat.ditto3d.core.withAddedObjects
 import com.isycat.ditto3d.i18n.Ditto3dStrings
 import com.isycat.ditto3d.viewport.PictureFile
 import com.isycat.ditto3d.viewport.PicturesBeside
@@ -141,8 +141,7 @@ internal suspend fun SceneEditorDocument.showImportedTextures(meshes: List<Scene
 
 internal suspend fun SceneEditorDocument.showImportedObjects(objects: List<SceneObjectInfo>) {
     // Parents come once all objects are there, and none that would close a circle.
-    var nextState = objects.fold(state) { next, info -> next.withAddedObject(info.copy(parentId = null), select = false) }
-    nextState = objects.fold(nextState) { next, info -> next.withReparented(info.id, info.parentId) }
+    var nextState = state.withAddedObjects(objects, reparent = true)
     val shown = objects.filter { it.isMesh }.ifEmpty { objects }
     if (shown.isNotEmpty()) {
         nextState = nextState.withSelection(shown.mapTo(LinkedHashSet()) { it.id }, activeId = shown.first().id)

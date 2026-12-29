@@ -31,6 +31,8 @@ sealed class MatGraphEvaluatorHandle {
     private val lock = Any()
     private val bindings: Bindings? by lazy { loadBindings() }
     private var handle: MemorySegment = MemorySegment.NULL
+    private val outputStage = MatGraphOutputStage()
+    private val meshMapStage = MatGraphMeshMapStage()
 
     val isAvailable: Boolean get() = bindings != null
 
@@ -47,6 +49,8 @@ sealed class MatGraphEvaluatorHandle {
     fun clearCache() {
         val b = bindings ?: return
         synchronized(lock) {
+            outputStage.release()
+            meshMapStage.release()
             if (handle != MemorySegment.NULL) {
                 b.clearCache.invokeExact(handle)
             }
@@ -82,12 +86,9 @@ sealed class MatGraphEvaluatorHandle {
         for (i in 0 until MAT_GRAPH_OUTPUT_SLOTS) {
             outputsSeg.set(ValueLayout.JAVA_INT, i * INT_BYTES, req.outputs.getOrElse(i) { -1 })
         }
-        val baseSeg = arena.allocate(ValueLayout.JAVA_INT, count.toLong())
-        val aormSeg = arena.allocate(ValueLayout.JAVA_INT, count.toLong())
-        val emSeg = arena.allocate(ValueLayout.JAVA_INT, count.toLong())
-        val normSeg = arena.allocate(ValueLayout.JAVA_INT, count.toLong())
+        val out = outputStage.acquire(count)
 
-        val mapsSeg = marshalMeshMaps(arena, req.meshMaps)
+        val mapsSeg = meshMapStage.stage(req.meshMaps)
         val programsSeg = marshalFloats(arena, req.programs)
         val flags = b.eval.invokeExact(
             h,
@@ -100,19 +101,25 @@ sealed class MatGraphEvaluatorHandle {
             mapsSeg,
             req.meshMaps.size,
             cancelFlag(req.cancel),
-            baseSeg,
-            aormSeg,
-            emSeg,
-            normSeg,
+            out.base,
+            out.aorm,
+            out.emissive,
+            out.normal,
         ) as Int
         if (flags < 0) return null
         return MatGraphEvalResult(
             size = req.size,
-            basePixels = baseSeg.toArray(ValueLayout.JAVA_INT),
-            aormPixels = aormSeg.toArray(ValueLayout.JAVA_INT),
-            emissivePixels = if ((flags and MatGraphKernelFlags.HAS_EMISSIVE) != 0) emSeg.toArray(ValueLayout.JAVA_INT) else null,
-            normalPixels = if ((flags and MatGraphKernelFlags.HAS_NORMAL) != 0) normSeg.toArray(ValueLayout.JAVA_INT) else null,
+            basePixels = copyInts(out.base, count),
+            aormPixels = copyInts(out.aorm, count),
+            emissivePixels = if ((flags and MatGraphKernelFlags.HAS_EMISSIVE) != 0) copyInts(out.emissive, count) else null,
+            normalPixels = if ((flags and MatGraphKernelFlags.HAS_NORMAL) != 0) copyInts(out.normal, count) else null,
         )
+    }
+
+    private fun copyInts(seg: MemorySegment, count: Int): IntArray {
+        val dst = IntArray(count)
+        MemorySegment.copy(seg, ValueLayout.JAVA_INT, 0L, dst, 0, count)
+        return dst
     }
 
     /** Another thread writes this flag, possibly after the evaluation ended, so its memory belongs to the garbage collector. */
@@ -127,19 +134,6 @@ sealed class MatGraphEvaluatorHandle {
         if (values.isEmpty()) return MemorySegment.NULL
         val seg = arena.allocate(ValueLayout.JAVA_FLOAT, values.size.toLong())
         MemorySegment.copy(values, 0, seg, ValueLayout.JAVA_FLOAT, 0L, values.size)
-        return seg
-    }
-
-    private fun marshalMeshMaps(arena: Arena, maps: List<MatGraphMeshMap>): MemorySegment {
-        if (maps.isEmpty()) return MemorySegment.NULL
-        val seg = arena.allocate(MESH_MAP_BYTES * maps.size, ValueLayout.ADDRESS.byteAlignment())
-        maps.forEachIndexed { index, map ->
-            val base = index * MESH_MAP_BYTES
-            seg.set(ValueLayout.JAVA_INT, base, map.kind)
-            seg.set(ValueLayout.JAVA_INT, base + MESH_MAP_WIDTH_OFFSET, map.width)
-            seg.set(ValueLayout.JAVA_INT, base + MESH_MAP_HEIGHT_OFFSET, map.height)
-            seg.set(ValueLayout.ADDRESS, base + MESH_MAP_PIXELS_OFFSET, marshalFloats(arena, map.rgba))
-        }
         return seg
     }
 
@@ -222,3 +216,97 @@ object MatGraphNativeEvaluator : MatGraphEvaluatorHandle()
 
 /** Evaluates large maps in the background. Previews never wait for it, because each evaluator has its own lock and cache. */
 object MatGraphDetailEvaluator : MatGraphEvaluatorHandle()
+
+private class MatGraphOutputSegs(val base: MemorySegment, val aorm: MemorySegment, val emissive: MemorySegment, val normal: MemorySegment)
+
+private class MatGraphOutputStage {
+    private var arena: Arena? = null
+    private var seg: MemorySegment = MemorySegment.NULL
+    private var capInts: Long = 0L
+
+    fun acquire(count: Int): MatGraphOutputSegs {
+        val countL = count.toLong()
+        val needed = countL * OUT_PLANES
+        if (needed > capInts || seg == MemorySegment.NULL) {
+            arena?.close()
+            val newArena = Arena.ofShared()
+            arena = newArena
+            seg = newArena.allocate(ValueLayout.JAVA_INT, needed)
+            capInts = needed
+        }
+        val planeBytes = countL * INT_BYTES
+        return MatGraphOutputSegs(
+            base = seg.asSlice(0L, planeBytes),
+            aorm = seg.asSlice(planeBytes, planeBytes),
+            emissive = seg.asSlice(planeBytes * EMISSIVE_PLANE, planeBytes),
+            normal = seg.asSlice(planeBytes * NORMAL_PLANE, planeBytes),
+        )
+    }
+
+    fun release() {
+        arena?.close()
+        arena = null
+        seg = MemorySegment.NULL
+        capInts = 0L
+    }
+
+    private companion object {
+        private const val OUT_PLANES = 4L
+        private const val EMISSIVE_PLANE = 2L
+        private const val NORMAL_PLANE = 3L
+    }
+}
+
+/** Caches staged off-heap mesh maps by array identity across live slider drags, released on change or [release]. */
+private class MatGraphMeshMapStage {
+    private var arena: Arena? = null
+    private var tableSeg: MemorySegment = MemorySegment.NULL
+    private var staged: List<MatGraphMeshMap> = emptyList()
+
+    fun stage(maps: List<MatGraphMeshMap>): MemorySegment {
+        if (maps.isEmpty()) {
+            if (arena != null) release()
+            return MemorySegment.NULL
+        }
+        if (matches(maps)) return tableSeg
+        release()
+        val newArena = Arena.ofShared()
+        val seg = newArena.allocate(MESH_MAP_BYTES * maps.size, ValueLayout.ADDRESS.byteAlignment())
+        maps.forEachIndexed { index, map ->
+            val base = index * MESH_MAP_BYTES
+            seg.set(ValueLayout.JAVA_INT, base, map.kind)
+            seg.set(ValueLayout.JAVA_INT, base + MESH_MAP_WIDTH_OFFSET, map.width)
+            seg.set(ValueLayout.JAVA_INT, base + MESH_MAP_HEIGHT_OFFSET, map.height)
+            val pixSeg = if (map.rgba.isEmpty()) {
+                MemorySegment.NULL
+            } else {
+                newArena.allocate(ValueLayout.JAVA_FLOAT, map.rgba.size.toLong()).also {
+                    MemorySegment.copy(map.rgba, 0, it, ValueLayout.JAVA_FLOAT, 0L, map.rgba.size)
+                }
+            }
+            seg.set(ValueLayout.ADDRESS, base + MESH_MAP_PIXELS_OFFSET, pixSeg)
+        }
+        arena = newArena
+        tableSeg = seg
+        staged = maps.toList()
+        return seg
+    }
+
+    private fun matches(maps: List<MatGraphMeshMap>): Boolean {
+        if (arena == null || staged.size != maps.size) return false
+        for (i in maps.indices) {
+            val a = staged[i]
+            val b = maps[i]
+            if (a.rgba !== b.rgba || a.kind != b.kind) return false
+            if (a.width != b.width || a.height != b.height) return false
+        }
+        return true
+    }
+
+    fun release() {
+        arena?.close()
+        arena = null
+        tableSeg = MemorySegment.NULL
+        staged = emptyList()
+    }
+}

@@ -4,12 +4,130 @@ import kotlin.concurrent.Volatile
 import kotlin.math.floor
 import kotlin.math.roundToInt
 
+/** Source and target dimensions for sampling a preview bitmap directly from a [TexturePixelSource]. */
+class PreviewGrid(val srcWidth: Int, val srcHeight: Int, val dstWidth: Int, val dstHeight: Int)
+
+/** Extracts a single 0..255 channel byte from a packed ARGB pixel without boxing. */
+fun interface ChannelByte {
+    fun of(argb: Int): Int
+}
+
 fun interface TexturePixelSource {
     fun argbAt(index: Int): Int
 
     fun copyArgbTo(destination: IntArray, count: Int) {
         for (index in 0 until count) destination[index] = argbAt(index)
     }
+
+    fun copyPreviewBgraTo(grid: PreviewGrid, opaqueAlpha: Int, dstBgra: ByteArray) {
+        val w = grid.dstWidth
+        val h = grid.dstHeight
+        val srcW = grid.srcWidth
+        val srcH = grid.srcHeight
+        val srcX = IntArray(w) { ((it * 2 + 1) * srcW) / (2 * w) }
+        var dst = 0
+        for (y in 0 until h) {
+            val rowOff = (((y * 2 + 1) * srcH) / (2 * h)) * srcW
+            for (x in 0 until w) {
+                writeBgraPixel(dstBgra, dst, argbAt(rowOff + srcX[x]) or opaqueAlpha)
+                dst += BGRA_PIXEL_BYTES
+            }
+        }
+    }
+
+    fun copyChannelPreviewBgraTo(grid: PreviewGrid, extractByte: ChannelByte, dstBgra: ByteArray) {
+        val w = grid.dstWidth
+        val h = grid.dstHeight
+        val srcW = grid.srcWidth
+        val srcH = grid.srcHeight
+        val srcX = IntArray(w) { ((it * 2 + 1) * srcW) / (2 * w) }
+        var dst = 0
+        for (y in 0 until h) {
+            val rowOff = (((y * 2 + 1) * srcH) / (2 * h)) * srcW
+            for (x in 0 until w) {
+                val v = extractByte.of(argbAt(rowOff + srcX[x])) and CHANNEL_BYTE_MASK
+                val gray = CHANNEL_OPAQUE_ALPHA or (v shl Short.SIZE_BITS) or (v shl Byte.SIZE_BITS) or v
+                writeBgraPixel(dstBgra, dst, gray)
+                dst += BGRA_PIXEL_BYTES
+            }
+        }
+    }
+}
+
+/** Direct [IntArray] pixel source avoiding per-pixel SAM dispatch and index scaling on 1:1 previews. */
+private class IntArrayPixelSource(private val data: IntArray) : TexturePixelSource {
+    override fun argbAt(index: Int): Int = data[index]
+
+    override fun copyArgbTo(destination: IntArray, count: Int) {
+        data.copyInto(destination, endIndex = count)
+    }
+
+    override fun copyPreviewBgraTo(grid: PreviewGrid, opaqueAlpha: Int, dstBgra: ByteArray) {
+        val w = grid.dstWidth
+        val h = grid.dstHeight
+        val srcW = grid.srcWidth
+        val srcH = grid.srcHeight
+        if (w == srcW && h == srcH) {
+            val count = w * h
+            var dst = 0
+            for (i in 0 until count) {
+                writeBgraPixel(dstBgra, dst, data[i] or opaqueAlpha)
+                dst += BGRA_PIXEL_BYTES
+            }
+            return
+        }
+        val srcX = IntArray(w) { ((it * 2 + 1) * srcW) / (2 * w) }
+        var dst = 0
+        for (y in 0 until h) {
+            val rowOff = (((y * 2 + 1) * srcH) / (2 * h)) * srcW
+            for (x in 0 until w) {
+                writeBgraPixel(dstBgra, dst, data[rowOff + srcX[x]] or opaqueAlpha)
+                dst += BGRA_PIXEL_BYTES
+            }
+        }
+    }
+
+    override fun copyChannelPreviewBgraTo(grid: PreviewGrid, extractByte: ChannelByte, dstBgra: ByteArray) {
+        val w = grid.dstWidth
+        val h = grid.dstHeight
+        val srcW = grid.srcWidth
+        val srcH = grid.srcHeight
+        if (w == srcW && h == srcH) {
+            val count = w * h
+            var dst = 0
+            for (i in 0 until count) {
+                val v = extractByte.of(data[i]) and CHANNEL_BYTE_MASK
+                val gray = CHANNEL_OPAQUE_ALPHA or (v shl Short.SIZE_BITS) or (v shl Byte.SIZE_BITS) or v
+                writeBgraPixel(dstBgra, dst, gray)
+                dst += BGRA_PIXEL_BYTES
+            }
+            return
+        }
+        val srcX = IntArray(w) { ((it * 2 + 1) * srcW) / (2 * w) }
+        var dst = 0
+        for (y in 0 until h) {
+            val rowOff = (((y * 2 + 1) * srcH) / (2 * h)) * srcW
+            for (x in 0 until w) {
+                val v = extractByte.of(data[rowOff + srcX[x]]) and CHANNEL_BYTE_MASK
+                val gray = CHANNEL_OPAQUE_ALPHA or (v shl Short.SIZE_BITS) or (v shl Byte.SIZE_BITS) or v
+                writeBgraPixel(dstBgra, dst, gray)
+                dst += BGRA_PIXEL_BYTES
+            }
+        }
+    }
+}
+
+private const val BGRA_PIXEL_BYTES = 4
+private const val BGRA_ALPHA_OFF = 3
+private const val BGRA_ALPHA_SHIFT = 24
+private const val CHANNEL_BYTE_MASK = 0xFF
+private const val CHANNEL_OPAQUE_ALPHA = 0xFF shl 24
+
+internal fun writeBgraPixel(bytes: ByteArray, offset: Int, argb: Int) {
+    bytes[offset] = argb.toByte()
+    bytes[offset + 1] = (argb ushr Byte.SIZE_BITS).toByte()
+    bytes[offset + 2] = (argb ushr Short.SIZE_BITS).toByte()
+    bytes[offset + BGRA_ALPHA_OFF] = (argb ushr BGRA_ALPHA_SHIFT).toByte()
 }
 
 internal expect inline fun <T> withTextureLock(texture: Texture2D, block: () -> T): T
@@ -58,8 +176,7 @@ class Texture2D(
 
     internal fun previewSource(): TexturePixelSource {
         if (cpuPixelsDirty && pixelSource != null) return pixelSource
-        val data = pixels
-        return TexturePixelSource(data::get)
+        return IntArrayPixelSource(pixels)
     }
 
     fun syncCpuPixelsIfNeeded() {

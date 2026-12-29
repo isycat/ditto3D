@@ -52,12 +52,13 @@ The colors are compose-lib's `Tokens`. The renderer can't reach those on every p
 
 | Thing | Place |
 |---|---|
-| Modes, and the menus of the mode beside them | One floating row at the top (`WorkspaceTopBar.kt`). As room runs out the menus become icons, then one button; then the view cube goes under the row; last, the modes become one button |
+| Modes, and the menus of the mode beside them | One floating row at the top (`WorkspaceTopBar.kt`). The menus are compose-lib's `FloatingMenus`. As room runs out all of them lose their names and keep icon and arrow, then the last ones go into More at the end; then a view cube in a corner at the top goes under the row; last, the modes become one button. The first menu always stands for itself |
 | Scene hierarchy | Left |
 | Panels of what is chosen, or of the mode | Right, 316 wide, or 240 in a window under 1100, until they are sized by hand |
 | Action bar: icons only | Bottom center, only where there are tools to switch between |
-| View cube, with symmetry under it | Top right, beside the panels |
-| View menu (the eye) | Bottom right |
+| View cube | Top right at first, beside panels that are there. A drag takes it to another corner, or to the middle of the top or bottom edge, and never turns the view. It is always clear of the panels, the bars, the status text and the eye (`MovableViewCube.kt`) |
+| Symmetry | Top right, beside panels that are there, wherever the cube is, and under the cube while that is there |
+| View menu (the eye) | Bottom right, or beside the panels that come down to it; under the cube, on one centre line, while that is there |
 | What is chosen, with its counts | Bottom left, flat |
 | Second view (UV, 2D texture, node graph) | Bottom right, in the main view. A press swaps the two (`TwoViewsArea`) |
 

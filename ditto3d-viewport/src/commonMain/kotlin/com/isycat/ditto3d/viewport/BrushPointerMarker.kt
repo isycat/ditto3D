@@ -20,7 +20,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import com.isycat.ditto3d.core.OrbitCamera
-import com.isycat.ditto3d.core.projectToPixel
+import com.isycat.ditto3d.core.Vec3
 
 private val MARKER_RADIUS = 2.5.dp
 private val MARKER_EDGE = 1.dp
@@ -29,6 +29,8 @@ private val MARKER_EDGE = 1.dp
 private val RING_REACH = 24.dp
 private val MARKER_COLOR = Color(0xEEFFFFFF)
 private val MARKER_EDGE_COLOR = Color(0xAA000000)
+private const val CLIP_W_EPS = 1e-6f
+private const val HALF = 0.5f
 
 /**
  * A dot in the place of the hidden pointer wherever the brush's [ring] isn't there to show it: beside the model, over an
@@ -64,9 +66,18 @@ internal fun BrushPointerMarker(
 
 /** Whether the ring shows on the screen where the pointer is, give or take [reachPx]. */
 internal fun SculptCursorState.isAround(pointer: Offset, camera: OrbitCamera, view: IntSize, reachPx: Float): Boolean {
-    val middle = camera.projectToPixel(center, view.width, view.height) ?: return false
-    val side = camera.projectToPixel(center + camera.right() * radius, view.width, view.height) ?: return false
-    val at = Offset(middle.first, middle.second)
-    val ringPx = (Offset(side.first, side.second) - at).getDistance()
+    if (view.width <= 0 || view.height <= 0) return false
+    val vp = camera.viewProjectionMatrix(view.width.toFloat() / view.height.toFloat())
+    val at = projectWithVp(vp, center, view.width, view.height) ?: return false
+    val side = projectWithVp(vp, center + camera.right() * radius, view.width, view.height) ?: return false
+    val ringPx = (side - at).getDistance()
     return (pointer - at).getDistance() <= ringPx + reachPx
+}
+
+private fun projectWithVp(vp: FloatArray, p: Vec3, width: Int, height: Int): Offset? {
+    val cw = vp[3] * p.x + vp[7] * p.y + vp[11] * p.z + vp[15]
+    if (cw <= CLIP_W_EPS) return null
+    val cx = (vp[0] * p.x + vp[4] * p.y + vp[8] * p.z + vp[12]) / cw
+    val cy = (vp[1] * p.x + vp[5] * p.y + vp[9] * p.z + vp[13]) / cw
+    return Offset((cx + 1f) * HALF * width, (1f - cy) * HALF * height)
 }

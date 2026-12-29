@@ -51,9 +51,8 @@ internal fun scaleAroundPivotMat4(pivot: Vec3, sx: Float, sy: Float, sz: Float):
 )
 
 /** Where [matrix], which holds one column after the other, puts this point. */
-internal fun Vec3.movedBy(matrix: FloatArray): Vec3 {
-    val (right, up, back, by) = List(COLUMNS) { Vec3(matrix[it * COLUMNS], matrix[it * COLUMNS + 1], matrix[it * COLUMNS + 2]) }
-    return right * x + up * y + back * z + by
-}
-
-private const val COLUMNS = 4
+internal fun Vec3.movedBy(matrix: FloatArray): Vec3 = Vec3(
+    x = matrix[0] * x + matrix[4] * y + matrix[8] * z + matrix[12],
+    y = matrix[1] * x + matrix[5] * y + matrix[9] * z + matrix[13],
+    z = matrix[2] * x + matrix[6] * y + matrix[10] * z + matrix[14],
+)

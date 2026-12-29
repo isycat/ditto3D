@@ -74,9 +74,23 @@ internal fun cageMeshFor(target: SceneObjectInfo, others: List<SceneObjectInfo>)
 }
 
 /** Pairs every non-high, non-cage mesh in [objects] that has one or more matching `_high` counterparts by base name. */
-internal fun matchAllBakePairs(objects: List<SceneObjectInfo>): List<BakePartPair> = objects.mapNotNull { candidate ->
-    val highs = highPolySourcesFor(candidate, objects)
-    if (highs.isEmpty()) null else BakePartPair(candidate, highs, cageMeshFor(candidate, objects))
+internal fun matchAllBakePairs(objects: List<SceneObjectInfo>): List<BakePartPair> {
+    val parsed = objects.map { it to parseBakeName(it.name) }
+    val highsByStem = HashMap<String, MutableList<SceneObjectInfo>>()
+    val cageByStem = HashMap<String, SceneObjectInfo>()
+    for ((obj, info) in parsed) {
+        if (info.stem.isEmpty()) continue
+        when (info.role) {
+            BakeNameRole.HIGH -> highsByStem.getOrPut(info.stem) { mutableListOf() }.add(obj)
+            BakeNameRole.CAGE -> if (info.stem !in cageByStem) cageByStem[info.stem] = obj
+            BakeNameRole.LOW, BakeNameRole.PLAIN -> Unit
+        }
+    }
+    return parsed.mapNotNull { (candidate, info) ->
+        if (info.stem.isEmpty() || info.role == BakeNameRole.HIGH || info.role == BakeNameRole.CAGE) return@mapNotNull null
+        val highs = highsByStem[info.stem]?.filter { it.id != candidate.id }.orEmpty()
+        if (highs.isEmpty()) null else BakePartPair(candidate, highs, cageByStem[info.stem]?.takeIf { it.id != candidate.id })
+    }
 }
 
 /** Sibling mesh IDs that cast AO / bent-normal occlusion onto [pair] without contaminating its transfer maps. */

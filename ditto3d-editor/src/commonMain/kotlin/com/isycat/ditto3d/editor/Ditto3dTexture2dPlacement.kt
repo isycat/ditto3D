@@ -15,18 +15,20 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
+import com.isycat.compose.ditto.CubePlace
 import com.isycat.ditto3d.core.MacroMode
 import com.isycat.ditto3d.core.ModelToolMode
 import com.isycat.ditto3d.core.Texture2dViewMode
 import com.isycat.ditto3d.viewport.FLOATING_PANEL_GAP
+import com.isycat.ditto3d.viewport.ViewportHudInsets
+import com.isycat.ditto3d.viewport.aboveCube
 
 /** Where Paint mode's 2D texture pane stands: a corner pane that is dragged and resized, or the whole space between the panels. */
 @Composable
-internal fun BoxScope.Texture2dPlacement(doc: Ditto3dDocument, leftInset: Dp, rightInset: Dp, rootSize: IntSize) {
+internal fun BoxScope.Texture2dPlacement(doc: Ditto3dDocument, insets: ViewportHudInsets, rootSize: IntSize) {
     val density = LocalDensity.current
     var tex2dOffsetX by remember { mutableStateOf(0f) }
     var tex2dOffsetY by remember { mutableStateOf(0f) }
@@ -38,13 +40,13 @@ internal fun BoxScope.Texture2dPlacement(doc: Ditto3dDocument, leftInset: Dp, ri
     ) {
         return
     }
-    val paneBottomPad = 54.dp
-    val paneEndPad = rightInset
+    val paneBottomPad = insets.aboveCube(CubePlace.BottomRight, 54.dp)
+    val paneEndPad = insets.end
     fun clampTex2dOffsets() {
         with(density) {
             val wPx = tex2dWidthDp.toPx()
             val hPx = tex2dHeightDp.toPx()
-            val minX = leftInset.toPx() + wPx + paneEndPad.toPx() - rootSize.width
+            val minX = insets.start.toPx() + wPx + paneEndPad.toPx() - rootSize.width
             val maxX = paneEndPad.toPx() - FLOATING_PANEL_GAP.toPx()
             val minY = HEADS_UP_BELOW_PILL.toPx() + hPx + paneBottomPad.toPx() - rootSize.height
             val maxY = paneBottomPad.toPx() - FLOATING_PANEL_GAP.toPx()
@@ -57,8 +59,8 @@ internal fun BoxScope.Texture2dPlacement(doc: Ditto3dDocument, leftInset: Dp, ri
         Modifier
             .fillMaxSize()
             .padding(
-                start = leftInset,
-                end = rightInset,
+                start = insets.start,
+                end = insets.end,
                 top = HEADS_UP_BELOW_PILL,
                 bottom = 68.dp,
             )

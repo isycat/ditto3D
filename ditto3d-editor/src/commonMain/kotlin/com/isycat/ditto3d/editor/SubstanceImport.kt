@@ -160,15 +160,31 @@ internal suspend fun Ditto3dDocument.substanceTip(file: FilePath): DecodedBrushA
 internal suspend fun tipOf(source: SubstanceSource, onStep: (Int, Int) -> Unit): DecodedBrushAlpha {
     val output = SubstanceMaps.describe(source.file).graphs[source.graph].tipOutput()
     val picture = Substances.render(source, TIP_EDGE, listOfNotNull(output), onStep).first()
-    val colors = IntArray(picture.width * picture.height) { at ->
-        fun share(channel: Int): Float = when {
-            picture.hasColor -> picture.value(at % picture.width, at / picture.width, channel)
-            channel == ALPHA -> 1f
-            else -> picture.value(at % picture.width, at / picture.width, 0)
+    val w = picture.width
+    val h = picture.height
+    val colors = IntArray(w * h)
+    val opaque = BYTE_MAX shl RGBA_SHIFTS[ALPHA]
+    if (picture.hasColor) {
+        for (y in 0 until h) {
+            val row = y * w
+            for (x in 0 until w) {
+                val r = picture.value(x, y, 0).toByteShare() shl RGBA_SHIFTS[0]
+                val g = picture.value(x, y, 1).toByteShare() shl RGBA_SHIFTS[1]
+                val b = picture.value(x, y, 2).toByteShare() shl RGBA_SHIFTS[2]
+                val a = picture.value(x, y, ALPHA).toByteShare() shl RGBA_SHIFTS[ALPHA]
+                colors[row + x] = r or g or b or a
+            }
         }
-        (0..ALPHA).fold(0) { pixel, channel -> pixel or (share(channel).toByteShare() shl RGBA_SHIFTS[channel]) }
+    } else {
+        for (y in 0 until h) {
+            val row = y * w
+            for (x in 0 until w) {
+                val v = picture.value(x, y, 0).toByteShare()
+                colors[row + x] = opaque or (v shl RGBA_SHIFTS[0]) or (v shl RGBA_SHIFTS[1]) or v
+            }
+        }
     }
-    return DecodedBrushAlpha(picture.width, picture.height, brushAlphaPixels(colors), source.file.name, substance = source)
+    return DecodedBrushAlpha(w, h, brushAlphaPixels(colors), source.file.name, substance = source)
 }
 
 /** The output that most looks like a tip: a cutout, a height, any other gray one, or the first. */

@@ -13,8 +13,18 @@ internal data class ChannelStorage(
 )
 
 /** The storage of every custom channel by its name. A channel from an old project can be without settings. */
-internal fun ScenePaintLayers.channelStorages(): Map<String, ChannelStorage> =
-    customChannels.associateWith { ChannelStorage() } + doc.state.projectSettings.customChannels().associate { it.name to it.storage() }
+internal fun ScenePaintLayers.channelStorages(): Map<String, ChannelStorage> {
+    val hasProjectCustom = doc.state.projectSettings.channels.any { !it.builtIn }
+    if (customChannels.isEmpty() && !hasProjectCustom) return emptyMap()
+    return buildMap {
+        for (name in customChannels) put(name, ChannelStorage())
+        if (hasProjectCustom) {
+            for (ch in doc.state.projectSettings.channels) {
+                if (!ch.builtIn) put(ch.name, ch.storage())
+            }
+        }
+    }
+}
 
 internal fun ScenePaintLayers.storageOf(channel: String): ChannelStorage = channelStorages()[channel] ?: ChannelStorage()
 

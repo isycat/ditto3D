@@ -34,6 +34,7 @@ private class Emit3mfFrame(
 )
 
 private const val BUF_INIT_CAP = 1024
+private const val COLOR_GROUP_INIT_CAP = 16
 private const val VEC3_STEP = 3
 private const val UNCOLORED_PACKED = -1
 private const val UNSET_INDEX = -1
@@ -84,16 +85,20 @@ private class ModelParseState(val palette: ThreeMfPaletteData, val filamentPacke
     var currentObjPid: String? = null
     var currentObjPindex: Int = 0
     var currentObjExtruder: Int = 1
-    var currentObjGroup: List<Int>? = null
+    var currentObjGroup: IntArray? = null
     var currentObjDefaultPacked: Int = UNCOLORED_PACKED
+    var lastPaintHex: String? = null
+    var lastPaintPacked: Int = UNCOLORED_PACKED
+    var lastAttrPid: String? = null
+    var lastAttrGroup: IntArray? = null
     var curVerts: FloatBuf? = null
     var curTris: IntBuf? = null
     var curTriColors: IntBuf? = null
     var curHasAnyColor: Boolean = false
     var curComps: ArrayList<Raw3mfComponent>? = null
     var curColorGroupId: String? = null
-    var curColorGroupList: ArrayList<Int>? = null
-    val colorGroups = LinkedHashMap<String, List<Int>>()
+    var curColorGroupList: IntBuf? = null
+    val colorGroups = LinkedHashMap<String, IntArray>()
     val objects = LinkedHashMap<String, Raw3mfObject>()
     val buildItems = ArrayList<Raw3mfComponent>()
 
@@ -250,13 +255,13 @@ object ThreeMfImporter {
                 "paint_color" -> paintHex = r.getAttributeValue(i)
                 "pid" -> pid = r.getAttributeValue(i)
                 "p1" -> p1 = parseIndexAttr(r, i)
-                else -> when (name.lowercase()) {
-                    "v1" -> v1 = parseIndexAttr(r, i)
-                    "v2" -> v2 = parseIndexAttr(r, i)
-                    "v3" -> v3 = parseIndexAttr(r, i)
-                    "paint_color" -> paintHex = r.getAttributeValue(i)
-                    "pid" -> pid = r.getAttributeValue(i)
-                    "p1" -> p1 = parseIndexAttr(r, i)
+                else -> when {
+                    name.equals("v1", ignoreCase = true) -> v1 = parseIndexAttr(r, i)
+                    name.equals("v2", ignoreCase = true) -> v2 = parseIndexAttr(r, i)
+                    name.equals("v3", ignoreCase = true) -> v3 = parseIndexAttr(r, i)
+                    name.equals("paint_color", ignoreCase = true) -> paintHex = r.getAttributeValue(i)
+                    name.equals("pid", ignoreCase = true) -> pid = r.getAttributeValue(i)
+                    name.equals("p1", ignoreCase = true) -> p1 = parseIndexAttr(r, i)
                 }
             }
         }
@@ -284,13 +289,11 @@ object ThreeMfImporter {
     }
 
     private fun resolveTrianglePackedColor(paintHex: String?, attrPid: String?, attrP1: Int, s: ModelParseState): Int {
-        if (!paintHex.isNullOrBlank() && s.filamentPacked.isNotEmpty()) {
-            val ext = ThreeMfColorDecoder.decodePaintColorExtruder(paintHex, s.currentObjExtruder)
-            val fil = s.packedFilamentColor(ext)
-            val packed = if (fil != UNCOLORED_PACKED) fil else s.currentObjDefaultPacked
+        if (paintHex != null && s.filamentPacked.isNotEmpty()) {
+            val packed = resolvePaintHexColor(paintHex, s)
             if (packed != UNCOLORED_PACKED) return packed
         }
-        val group = if (attrPid != null) s.colorGroups[attrPid] else s.currentObjGroup
+        val group = resolveAttrColorGroup(attrPid, s)
         if (group != null && group.isNotEmpty()) {
             val p1 = if (attrP1 >= 0) attrP1 else s.currentObjPindex
             if (p1 in group.indices) return group[p1]
@@ -298,17 +301,37 @@ object ThreeMfImporter {
         return s.currentObjDefaultPacked
     }
 
+    private fun resolvePaintHexColor(paintHex: String, s: ModelParseState): Int {
+        if (paintHex == s.lastPaintHex) return s.lastPaintPacked
+        if (paintHex.isBlank()) return UNCOLORED_PACKED
+        val ext = ThreeMfColorDecoder.decodePaintColorExtruder(paintHex, s.currentObjExtruder)
+        val fil = s.packedFilamentColor(ext)
+        val packed = if (fil != UNCOLORED_PACKED) fil else s.currentObjDefaultPacked
+        s.lastPaintHex = paintHex
+        s.lastPaintPacked = packed
+        return packed
+    }
+
+    private fun resolveAttrColorGroup(attrPid: String?, s: ModelParseState): IntArray? {
+        if (attrPid == null) return s.currentObjGroup
+        if (attrPid == s.lastAttrPid) return s.lastAttrGroup
+        val group = s.colorGroups[attrPid]
+        s.lastAttrPid = attrPid
+        s.lastAttrGroup = group
+        return group
+    }
+
     private fun beginColorGroup(r: XmlReader, s: ModelParseState) {
         val id = r.attribute("id")?.trim().orEmpty()
         if (id.isEmpty()) return
         s.curColorGroupId = id
-        s.curColorGroupList = ArrayList()
+        s.curColorGroupList = IntBuf(COLOR_GROUP_INIT_CAP)
     }
 
     private fun appendColorEntry(r: XmlReader, s: ModelParseState, attrName: String) {
         val list = s.curColorGroupList ?: return
         val rgb = r.attribute(attrName)?.let(ThreeMfColorDecoder::parseHexRgb)
-        list.add(if (rgb != null) packRgb(rgb) else UNCOLORED_PACKED)
+        list.add1(if (rgb != null) packRgb(rgb) else UNCOLORED_PACKED)
     }
 
     private fun beginObject(r: XmlReader, s: ModelParseState) {
@@ -325,6 +348,10 @@ object ThreeMfImporter {
         } else {
             UNCOLORED_PACKED
         }
+        s.lastPaintHex = null
+        s.lastPaintPacked = UNCOLORED_PACKED
+        s.lastAttrPid = null
+        s.lastAttrGroup = null
         s.curVerts = null
         s.curTris = null
         s.curTriColors = null
@@ -338,7 +365,7 @@ object ThreeMfImporter {
             "colorgroup", "basematerials" -> {
                 val id = s.curColorGroupId
                 val list = s.curColorGroupList
-                if (id != null && list != null) s.colorGroups[id] = list
+                if (id != null && list != null) s.colorGroups[id] = list.toArray()
                 s.curColorGroupId = null
                 s.curColorGroupList = null
             }

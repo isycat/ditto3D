@@ -5,6 +5,18 @@ import {exported, withAllocation} from "./scene-files.mjs";
 const stacks = new Map();
 const MASK_EFFECT_BYTES = 128;
 const LAYER_FILTER_BYTES = 40;
+const utf8Decoder = new TextDecoder();
+const rayScratchByKernel = new WeakMap();
+
+function rayScratch(kernel) {
+    let ptr = rayScratchByKernel.get(kernel);
+    if (!ptr) {
+        ptr = kernel.dm_wasm_alloc(48) >>> 0;
+        if (!ptr) throw Error("Raycast scratch allocation failed");
+        rayScratchByKernel.set(kernel, ptr);
+    }
+    return ptr;
+}
 
 /** In place of a material slot, for layers of the whole mesh. */
 const WHOLE_MESH = -1;
@@ -115,7 +127,7 @@ function layerInfo(kernel, stack) {
         const n = info(0, 0);
         const name = n ? withAllocation(kernel, n + 1, out => {
             const length = info(out, n + 1);
-            return new TextDecoder().decode(new Uint8Array(kernel.memory.buffer, out, length));
+            return utf8Decoder.decode(new Uint8Array(kernel.memory.buffer, out, length));
         }) : "";
         let depth = 0, parentId = 0, anchorName = "";
         if (hasHierarchy) {
@@ -124,7 +136,7 @@ function layerInfo(kernel, stack) {
             if (an) {
                 anchorName = withAllocation(kernel, an + 1, out => {
                     const length = hCall(out, an + 1);
-                    return new TextDecoder().decode(new Uint8Array(kernel.memory.buffer, out, length));
+                    return utf8Decoder.decode(new Uint8Array(kernel.memory.buffer, out, length));
                 });
             }
             const hv = new DataView(kernel.memory.buffer, ptr);
@@ -232,10 +244,25 @@ function readTextures(kernel, stack, rgba) {
 const maxRects = 256;
 const STAMP_DEFAULTS = [-4671297, -2130740736, -16777216];
 const DM_USE_CACHED_BRUSH_STAMP = 0xFFFFFFFF;
+const DM_KEEP_BRUSH_ALPHA = 0xFFFFFFFF;
 
 function freeScratch(kernel, stack) {
     if (stack.scratch) kernel.dm_wasm_free(stack.scratch, stack.capacity);
     stack.scratch = 0;
+    if (stack.xyzScratch) kernel.dm_wasm_free(stack.xyzScratch, stack.xyzCapacity);
+    stack.xyzScratch = 0;
+    stack.xyzCapacity = 0;
+}
+
+function ensureXyzScratch(kernel, stack, bytes) {
+    if (stack.xyzScratch && stack.xyzCapacity >= bytes) return stack.xyzScratch;
+    if (stack.xyzScratch) kernel.dm_wasm_free(stack.xyzScratch, stack.xyzCapacity);
+    const cap = Math.max(bytes, 1024);
+    const ptr = kernel.dm_wasm_alloc(cap) >>> 0;
+    if (!ptr) throw Error("Paint ribbon allocation failed");
+    stack.xyzScratch = ptr;
+    stack.xyzCapacity = cap;
+    return ptr;
 }
 
 function coalesceRects(rects) {
@@ -312,9 +339,10 @@ function streamTextures(kernel, stack, skipLayers = false) {
         ptr, base, base + stride, base + 2 * stride, base + 3 * stride,
         pixels, stack.full ? 1 : 0, out, maxRects, channels);
     if (!count && stack.full) throw Error("Initial paint packing failed");
-    if (count && slots === 5) {
+    if (count && slots === 5 && !stack.openPbrInactive) {
         stack.lobes = !!kernel.dm_mat_stack_pack_openpbr_lobes_argb_flipped(
             ptr, base + 4 * stride, base, pixels, out, count);
+        if (!stack.lobes) stack.openPbrInactive = true;
     }
     const memory = kernel.memory.buffer;
     const mask = new Uint32Array(memory, channels, 1)[0];
@@ -416,15 +444,14 @@ function layDabs(kernel, target, stack, stroke, [angle = 0, angleJitter = 0, fol
     const places = scattered(points, radius, scatter);
     const layVaried = laid => lay(laid, jitter(laid[0], radius, strength, sizeJitter, flowJitter));
     if (!stack.tip || !(followsPath || angleJitter > 1e-4)) return layVaried(places);
-    return withTip(kernel, stack.ptr, stack.tip, turn => {
-        places.forEach((place, index) => {
-            const ahead = followsPath ? directionAt(points, index, from, landings) : undefined;
-            const path = ahead ? pathAngle(kernel, target, place, ahead, radius) : 0;
-            turn(path + angle + randomEitherWay(place, FOR.turn) * angleJitter);
-            layVaried([place]);
-        });
-        turn(angle);
+    const turn = nextAngle => kernel.dm_mat_stack_set_brush_alpha(stack.ptr, DM_KEEP_BRUSH_ALPHA, 0, 0, nextAngle);
+    places.forEach((place, index) => {
+        const ahead = followsPath ? directionAt(points, index, from, landings) : undefined;
+        const path = ahead ? pathAngle(kernel, target, place, ahead, radius) : 0;
+        turn(path + angle + randomEitherWay(place, FOR.turn) * angleJitter);
+        layVaried([place]);
     });
+    turn(angle);
 }
 
 const TOOL = {brush: 0, mask: 1, smudge: 2, clone: 3, stencil: 4, polygon: 5, pick: 6};
@@ -449,23 +476,26 @@ function cacheBrushStamp(kernel, stack, size, maps) {
 
 function traceDragStep(kernel, scene, mesh, stack, tool, tMax, path) {
     const {start, samples} = readPaintPath(path);
-    return tracePaintPath(start, samples, tool < TOOL.polygon, ray => raycast(kernel, scene, mesh, stack, ray, tMax));
+    const out = rayScratch(kernel);
+    return tracePaintPath(start, samples, tool < TOOL.polygon, ray => raycastInto(kernel, scene, mesh, stack, ray, tMax, out));
 }
 
 /** What a ray meets of the faces that a stack is for, or of the whole mesh without one. */
+function raycastInto(kernel, scene, mesh, stack, ray, tMax, out) {
+    const limit = tMax === undefined ? ray[6] : tMax;
+    if (stack) kernel.dm_mat_stack_raycast(out, stack.ptr, scene, mesh, ray[0], ray[1], ray[2], ray[3], ray[4], ray[5], limit);
+    else kernel.dm_mesh_raycast(out, scene, mesh, ray[0], ray[1], ray[2], ray[3], ray[4], ray[5], limit);
+    const view = new DataView(kernel.memory.buffer, out, 48);
+    if (!view.getUint32(20, true)) return null;
+    const values = new Float32Array(kernel.memory.buffer, out + 24, 6);
+    return {
+        t: view.getFloat32(0, true), triIndex: view.getInt32(12, true), faceIndex: view.getUint32(16, true),
+        pos: [values[0], values[1], values[2]], normal: [values[3], values[4], values[5]],
+    };
+}
+
 function raycast(kernel, scene, mesh, stack, ray, tMax) {
-    return withAllocation(kernel, 48, out => {
-        const limit = tMax === undefined ? ray[6] : tMax;
-        if (stack) kernel.dm_mat_stack_raycast(out, stack.ptr, scene, mesh, ray[0], ray[1], ray[2], ray[3], ray[4], ray[5], limit);
-        else kernel.dm_mesh_raycast(out, scene, mesh, ray[0], ray[1], ray[2], ray[3], ray[4], ray[5], limit);
-        const view = new DataView(kernel.memory.buffer, out, 48);
-        if (!view.getUint32(20, true)) return null;
-        const values = new Float32Array(kernel.memory.buffer, out + 24, 6);
-        return {
-            t: view.getFloat32(0, true), triIndex: view.getInt32(12, true), faceIndex: view.getUint32(16, true),
-            pos: [values[0], values[1], values[2]], normal: [values[3], values[4], values[5]],
-        };
-    });
+    return raycastInto(kernel, scene, mesh, stack, ray, tMax, rayScratch(kernel));
 }
 
 // Paints the path in maps[0] with each place's own pen. The other maps are a brush material that changed.
@@ -488,66 +518,73 @@ function paintDragStep(kernel, scene, mesh, stack, args, [path, ...material]) {
     kernel.dm_mat_stack_set_brush_symmetry_frame(ptr, ...frame);
     kernel.dm_mat_stack_set_brush_alignment(ptr, alignment);
     const target = [ptr, scene, mesh, layerId];
-    const ribbon = (points, draw) => withAllocation(kernel, points.length * 12, xyz => {
-        const dest = new Float32Array(kernel.memory.buffer, xyz, points.length * 3);
-        for (let i = 0; i < points.length; i++) {
-            const p = points[i];
-            const b = i * 3;
-            dest[b] = p[0];
-            dest[b + 1] = p[1];
-            dest[b + 2] = p[2];
-        }
-        return draw(xyz, points.length);
-    });
-    for (const {points, pen, triIndex, from, landings} of runs) {
-        const {radius, strength, alpha, eraser} = pen;
-        if (tool === TOOL.brush && isParticle) {
-            for (const point of points) {
-                kernel.dm_mat_stack_paint_particle_brush(
-                    ...target, ...point, extras[5], 12, 14, 0, -0.35, 0, r, g, b, 1, mt, rg, ht, radius, strength, dabHash(point));
+    const maxRunPoints = runs.reduce((best, run) => Math.max(best, run.points.length), 0);
+    const sharedXyz = maxRunPoints > 0 && (tool === TOOL.brush || tool === TOOL.mask) && !isParticle
+        ? ensureXyzScratch(kernel, stack, maxRunPoints * 12)
+        : 0;
+    const runWithPoints = action => action(sharedXyz);
+    runWithPoints(sharedXyz => {
+        const ribbon = (points, draw) => {
+            const dest = new Float32Array(kernel.memory.buffer, sharedXyz, points.length * 3);
+            for (let i = 0; i < points.length; i++) {
+                const p = points[i];
+                const b = i * 3;
+                dest[b] = p[0];
+                dest[b + 1] = p[1];
+                dest[b + 2] = p[2];
             }
-        } else if (tool === TOOL.brush) {
-            const [scatter, sizeJitter, flowJitter, tiling, mapSize, , ...turns] = extras;
-            const stamp = stack.hasCachedStamp ? null : stack.stamp;
-            layDabs(kernel, target, stack, {points, from, landings, radius, strength, scatter, sizeJitter, flowJitter}, turns, (laid, brush) => {
-                if (chMask || eraser) ribbon(laid, (xyz, count) => {
-                    const draw = (width, height, ...textures) => kernel.dm_mat_stack_paint_3d_material_ribbon(
-                        ...target, xyz, count, chMask, r, g, b, alpha, mt, rg, ht,
-                        brush.radius, brush.strength, falloff, symMask, ...frame, eraser, tiling, width, height, ...textures);
-                    if (mapSize > 0 && stack.hasCachedStamp) return draw(DM_USE_CACHED_BRUSH_STAMP, 0, 0, 0, 0);
-                    return mapSize > 0 && stamp
-                        ? withMaterialMaps(kernel, stamp.size, STAMP_DEFAULTS, stamp.maps, (...textures) => draw(stamp.size, stamp.size, ...textures))
-                        : draw(0, 0, 0, 0, 0);
-                });
-                paintCustomChannels(kernel, target, stack, laid, {...brush, falloff, symMask, eraser});
-            });
-        } else if (tool === TOOL.mask) {
-            const [isWhite, scatter = 0, sizeJitter = 0, flowJitter = 0, ...turns] = extras;
-            layDabs(kernel, target, stack, {points, from, landings, radius, strength, scatter, sizeJitter, flowJitter}, turns, (laid, brush) =>
-                ribbon(laid, (xyz, count) => kernel.dm_mat_stack_paint_mask_3d_ribbon(
-                    ...target, xyz, count, isWhite && !eraser ? 1 : 0, brush.radius, brush.strength, falloff, symMask)));
-        } else if (tool === TOOL.smudge) {
-            let previous = from ?? points[0];
-            for (const point of points) {
-                kernel.dm_mat_stack_paint_3d_smudge(...target, ...previous, ...point, radius, strength, falloff);
-                previous = point;
-            }
-        } else if (tool === TOOL.clone) {
-            for (const point of points) {
-                const source = point.map((value, axis) => value + extras[axis]);
-                kernel.dm_mat_stack_paint_3d_clone(...target, ...source, ...point, radius, strength, falloff, symMask);
-            }
-        } else if (tool === TOOL.stencil) {
-            withStencil(kernel, stack, (...image) => {
+            return draw(sharedXyz, points.length);
+        };
+        for (const {points, pen, triIndex, from, landings} of runs) {
+            const {radius, strength, alpha, eraser} = pen;
+            if (tool === TOOL.brush && isParticle) {
                 for (const point of points) {
-                    kernel.dm_mat_stack_paint_3d_stencil(
-                        ...target, ...point, ...extras, ...image, chMask, r, g, b, mt, rg, ht, radius, strength, falloff, symMask);
+                    kernel.dm_mat_stack_paint_particle_brush(
+                        ...target, ...point, extras[5], 12, 14, 0, -0.35, 0, r, g, b, 1, mt, rg, ht, radius, strength, dabHash(point));
                 }
-            });
-        } else if (tool === TOOL.polygon) {
-            kernel.dm_mat_stack_polygon_fill_3d(...target, triIndex, extras[0], 0, chMask, r, g, b, alpha, mt, rg, ht, 1);
+            } else if (tool === TOOL.brush) {
+                const [scatter, sizeJitter, flowJitter, tiling, mapSize, , ...turns] = extras;
+                const stamp = stack.hasCachedStamp ? null : stack.stamp;
+                layDabs(kernel, target, stack, {points, from, landings, radius, strength, scatter, sizeJitter, flowJitter}, turns, (laid, brush) => {
+                    if (chMask || eraser) ribbon(laid, (xyz, count) => {
+                        const draw = (width, height, ...textures) => kernel.dm_mat_stack_paint_3d_material_ribbon(
+                            ...target, xyz, count, chMask, r, g, b, alpha, mt, rg, ht,
+                            brush.radius, brush.strength, falloff, symMask, ...frame, eraser, tiling, width, height, ...textures);
+                        if (mapSize > 0 && stack.hasCachedStamp) return draw(DM_USE_CACHED_BRUSH_STAMP, 0, 0, 0, 0);
+                        return mapSize > 0 && stamp
+                            ? withMaterialMaps(kernel, stamp.size, STAMP_DEFAULTS, stamp.maps, (...textures) => draw(stamp.size, stamp.size, ...textures))
+                            : draw(0, 0, 0, 0, 0);
+                    });
+                    paintCustomChannels(kernel, target, stack, laid, {...brush, falloff, symMask, eraser});
+                });
+            } else if (tool === TOOL.mask) {
+                const [isWhite, scatter = 0, sizeJitter = 0, flowJitter = 0, ...turns] = extras;
+                layDabs(kernel, target, stack, {points, from, landings, radius, strength, scatter, sizeJitter, flowJitter}, turns, (laid, brush) =>
+                    ribbon(laid, (xyz, count) => kernel.dm_mat_stack_paint_mask_3d_ribbon(
+                        ...target, xyz, count, isWhite && !eraser ? 1 : 0, brush.radius, brush.strength, falloff, symMask)));
+            } else if (tool === TOOL.smudge) {
+                let previous = from ?? points[0];
+                for (const point of points) {
+                    kernel.dm_mat_stack_paint_3d_smudge(...target, ...previous, ...point, radius, strength, falloff);
+                    previous = point;
+                }
+            } else if (tool === TOOL.clone) {
+                for (const point of points) {
+                    const source = point.map((value, axis) => value + extras[axis]);
+                    kernel.dm_mat_stack_paint_3d_clone(...target, ...source, ...point, radius, strength, falloff, symMask);
+                }
+            } else if (tool === TOOL.stencil) {
+                withStencil(kernel, stack, (...image) => {
+                    for (const point of points) {
+                        kernel.dm_mat_stack_paint_3d_stencil(
+                            ...target, ...point, ...extras, ...image, chMask, r, g, b, mt, rg, ht, radius, strength, falloff, symMask);
+                    }
+                });
+            } else if (tool === TOOL.polygon) {
+                kernel.dm_mat_stack_polygon_fill_3d(...target, triIndex, extras[0], 0, chMask, r, g, b, alpha, mt, rg, ht, 1);
+            }
         }
-    }
+    });
     return {...streamTextures(kernel, stack, true), ...result, layerId};
 }
 
@@ -645,7 +682,7 @@ export function paintCommand(kernel, scene, {mesh, set = String(mesh), command, 
     }
     if (command === "copy") {
         const [slot = WHOLE_MESH] = args;
-        const source = stacks.get(new TextDecoder().decode(maps[0]));
+        const source = stacks.get(utf8Decoder.decode(maps[0]));
         if (!source) throw Error("Missing paint stack");
         const ptr = kernel.dm_mat_stack_clone(source.ptr);
         if (!ptr) throw Error("Could not copy the paint stack");
@@ -657,7 +694,7 @@ export function paintCommand(kernel, scene, {mesh, set = String(mesh), command, 
     }
     if (command === "exportMaterialX") {
         const [name, folder, ...keys] = maps;
-        const sets = keys.length ? keys.map(key => new TextDecoder().decode(key)) : [set];
+        const sets = keys.length ? keys.map(key => utf8Decoder.decode(key)) : [set];
         return materialXFile(kernel, scene, mesh, sets, args[0], name, folder);
     }
     const stack = stacks.get(set);
@@ -693,6 +730,7 @@ export function paintCommand(kernel, scene, {mesh, set = String(mesh), command, 
         }
         case "importMtlx": {
             stack.targetCache = null;
+            stack.openPbrInactive = false;
             const [bytes] = maps;
             return withAllocation(kernel, Math.max(1, bytes.length), xml => {
                 if (bytes.length) new Uint8Array(kernel.memory.buffer, xml, bytes.length).set(bytes);
@@ -787,12 +825,14 @@ export function paintCommand(kernel, scene, {mesh, set = String(mesh), command, 
                 const [size, ...defaults] = brush.splice(-4);
                 const [chMask, , , , , , , , radius, strength, falloff, symMask] = brush;
                 const eraser = brush.at(-2);
-                const places = Array.from({length: points.length / 3}, (_, i) => points.slice(i * 3, i * 3 + 3));
                 const draw = (...textures) => kernel.dm_mat_stack_paint_3d_material_ribbon(
                     ...target, ...brush, size, size, ...textures);
                 let hits = 0;
                 if (chMask || eraser) hits = size ? withMaterialMaps(kernel, size, defaults, material, draw) : draw(0, 0, 0);
-                paintCustomChannels(kernel, target, stack, places, {radius, strength, falloff, symMask, eraser});
+                if (stack.customBrush?.length) {
+                    const places = Array.from({length: points.length / 3}, (_, i) => points.slice(i * 3, i * 3 + 3));
+                    paintCustomChannels(kernel, target, stack, places, {radius, strength, falloff, symMask, eraser});
+                }
                 return hits;
             });
         }
@@ -813,6 +853,7 @@ export function paintCommand(kernel, scene, {mesh, set = String(mesh), command, 
             });
             for (const {name, fallback, format} of stack.customBrush) {
                 stack.hasCustomChannels = true;
+                stack.openPbrInactive = false;
                 withText(kernel, name, text =>
                     kernel.dm_mat_stack_register_custom_channel(ptr, text, fallback, fallback, fallback, 1, ...format));
             }
@@ -828,13 +869,13 @@ export function paintCommand(kernel, scene, {mesh, set = String(mesh), command, 
             if (!stack.tip) return false;
             const [angle, ...along] = args;
             const path = along.length ? kernel.dm_mat_stack_brush_path_angle(ptr, scene, mesh, ...along) : 0;
-            return withTip(kernel, ptr, stack.tip, turn => turn(path + angle));
+            return kernel.dm_mat_stack_set_brush_alpha(ptr, DM_KEEP_BRUSH_ALPHA, 0, 0, path + angle);
         }
         case "reproject": {
             const [size, columns, rows] = args;
             const count = kernel.dm_mat_stack_reproject_strokes(ptr, scene, mesh, size, size, columns, rows);
             freeScratch(kernel, stack);
-            Object.assign(stack, {columns, rows, width: size * columns, height: size * rows, targetCache: null});
+            Object.assign(stack, {columns, rows, width: size * columns, height: size * rows, targetCache: null, openPbrInactive: false});
             return count;
         }
         case "seamBlend": return kernel.dm_mat_stack_set_seam_blend(ptr, ...args);
@@ -924,6 +965,7 @@ export function paintCommand(kernel, scene, {mesh, set = String(mesh), command, 
                 utf8.set(bytes);
                 utf8[bytes.length] = 0;
                 stack.hasCustomChannels = true;
+                stack.openPbrInactive = false;
                 return kernel.dm_mat_stack_set_fill_custom_channel(ptr, layer, name, r, g, b, a);
             });
         }
@@ -935,6 +977,7 @@ export function paintCommand(kernel, scene, {mesh, set = String(mesh), command, 
                 utf8[bytes.length] = 0;
                 if (command === "channel") {
                     stack.hasCustomChannels = true;
+                    stack.openPbrInactive = false;
                     return kernel.dm_mat_stack_register_custom_channel(ptr, name, ...(args.length ? args : [0, 0, 0, 1, 0, 0, 0]));
                 }
                 const change = command === "anchor" ? kernel.dm_mat_stack_set_anchor : kernel.dm_mat_stack_rename_layer;
@@ -951,6 +994,7 @@ export function paintCommand(kernel, scene, {mesh, set = String(mesh), command, 
         case "historyPosition": return Number(kernel.dm_mat_stack_history_position(ptr));
         case "seekHistory": {
             stack.targetCache = null;
+            stack.openPbrInactive = false;
             const ok = kernel.dm_mat_stack_seek_history(ptr, BigInt(args[0]));
             if (ok) {
                 const [width, height, columns, rows] = withAllocation(kernel, 16, out => {
@@ -988,6 +1032,7 @@ export function paintCommand(kernel, scene, {mesh, set = String(mesh), command, 
                 : !!kernel.dm_mat_stack_set_slot_maps(ptr, layer, slot, width, height, ...ptrs));
         }
         case "pixels": {
+            stack.openPbrInactive = false;
             const [layer, channel, width, height, components, depth, srgb, coverageDepth] = args;
             const [texels, coverage, name] = maps;
             const withCopy = (bytes, action) => bytes ? withAllocation(kernel, bytes.length, copy => {
@@ -1007,6 +1052,7 @@ export function paintCommand(kernel, scene, {mesh, set = String(mesh), command, 
             });
         }
         case "setLayerSteps": {
+            stack.openPbrInactive = false;
             const [bytes] = maps;
             return withAllocation(kernel, bytes.length, copy => {
                 new Uint8Array(kernel.memory.buffer, copy, bytes.length).set(bytes);

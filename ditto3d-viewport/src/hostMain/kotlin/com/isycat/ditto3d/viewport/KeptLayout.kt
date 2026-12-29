@@ -6,6 +6,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import com.isycat.compose.ditto.BarPlace
+import com.isycat.compose.ditto.CubePlace
 import com.isycat.compose.ditto.Folds
 import com.isycat.compose.ditto.PanelPlaces
 import kotlinx.coroutines.CoroutineScope
@@ -26,6 +27,7 @@ class KeptLayout(
     private val placesFrom: (first: String?) -> PanelPlaces,
 ) {
     private val key = "layout.$name"
+    private val cubeKey = "$key.cube"
     private var keeping: Job? = null
 
     /**
@@ -41,12 +43,16 @@ class KeptLayout(
     var folds: Folds by mutableStateOf(Folds(foldedAtFirst))
         private set
 
+    /** Where the view cube stands, over whichever view is the 3D one. */
+    var cube: CubePlace by mutableStateOf(CUBE_AT_FIRST)
+
     /** Puts everything back where it was at first. */
     fun reset() {
         older = null
         places = placesFrom(null)
         bar = BarPlace()
         folds = Folds(foldedAtFirst)
+        cube = CUBE_AT_FIRST
     }
 
     /** What is kept of it here, as text: the bar, the folded sections, and then where the panels stood once. */
@@ -64,13 +70,16 @@ class KeptLayout(
     /** Takes what was kept from the last run, and keeps every change from now on, in the background. */
     fun keepIn(read: (key: String) -> String?, write: (key: String, text: String) -> Unit) {
         read(key)?.let { saved = it }
+        read(cubeKey)?.let { name -> cube = CubePlace.entries.firstOrNull { it.name == name } ?: CUBE_AT_FIRST }
         keeping?.cancel()
         keeping = CoroutineScope(Dispatchers.Default).launch {
+            launch { snapshotFlow { cube }.drop(1).conflate().collect { write(cubeKey, it.name) } }
             snapshotFlow { saved }.drop(1).conflate().collect { write(key, it) }
         }
     }
 
     private companion object {
+        val CUBE_AT_FIRST = CubePlace.TopRight
         const val SAVED_PARTS = 3
         const val BETWEEN_FOLDS = "\t"
     }

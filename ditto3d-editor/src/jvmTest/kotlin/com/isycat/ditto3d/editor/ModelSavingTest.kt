@@ -89,7 +89,7 @@ class ModelSavingTest {
         doc.awaitIdle()
         assertTrue(doc.materialLayers.isNotEmpty())
         assertNull(doc.save(), "Looking at the layers is no work on them")
-        assertEquals(glb.absolutePath, doc.filePath.text)
+        assertEquals(FilePath.of(glb.absolutePath).text, doc.filePath.text)
     }
 
     @Test
@@ -137,7 +137,7 @@ class ModelSavingTest {
             FilePath.of(File(folder, "box").absolutePath)
         }
         doc.answer(doc.save(), SaveAnswer.Project)
-        assertEquals(project.absolutePath, FilePath.of(suggested).text)
+        assertEquals(FilePath.of(project.absolutePath).text, FilePath.of(suggested).text)
         assertContentEquals(before, glb.readBytes())
         assertEquals("box.ditto3d", doc.filePath.name)
         assertNull(doc.save())

@@ -101,6 +101,7 @@ class WebViewport private constructor(private val surface: Surface) :
     /** How the grid on the ground is drawn. */
     var gridStyle: GridStyle = ViewportPalette.grid
         set(value) {
+            if (value == field) return
             field = value
             lastCamera?.let { updateCamera(it, lastWidth, lastHeight) }
         }
@@ -150,12 +151,21 @@ class WebViewport private constructor(private val surface: Surface) :
     /** The ids of the meshes that a line goes around. */
     var outlined: List<Long> = emptyList()
         set(value) {
+            if (value == field) return
             field = value
             val color = Ditto3dTheme.colors.accent
             surface.setOutlined(value.map { it.toString().toJsString() }.toJsArray(), color.red, color.green, color.blue)
         }
     private var activeMeshKey: String? = null
+    private var hasActiveMesh = false
     private val shownMaterials = mutableMapOf<String, ShownMaterials>()
+    private val shownVisibility = mutableMapOf<String, Boolean>()
+    private val shownHiddenBacks = mutableMapOf<String, List<Int>>()
+    private var lastCursor: SculptCursorState? = null
+    private var cursorSent = false
+    private var lastSymmetry: SymmetryPlaneOverlay? = null
+    private var lastConstruction: List<ConstructionOverlayItem>? = null
+    private val gridParams = FloatArray(GRID_PARAM_FLOATS)
     var showGrid: Boolean
         get() = surface.showGrid
         set(value) {
@@ -220,23 +230,52 @@ class WebViewport private constructor(private val surface: Surface) :
         val axisX = gridStyle.axisX
         val axisZ = gridStyle.axisZ
         // WGSL vec3 uniforms have a four-float stride.
-        val parameters = floatArrayOf(
-            grid.eye.x, grid.eye.y, grid.eye.z, 0f,
-            forward.x, forward.y, forward.z, 0f,
-            grid.right.x, grid.right.y, grid.right.z, 0f,
-            grid.up.x, grid.up.y, grid.up.z, 0f,
-            grid.halfW, grid.halfH, 0f, camera.distance,
-            grid.minorStep, grid.reach, 0f, 0f,
-        ) + matrix + floatArrayOf(
-            line.red, line.green, line.blue, line.alpha,
-            axisX.red, axisX.green, axisX.blue, axisX.alpha,
-            axisZ.red, axisZ.green, axisZ.blue, axisZ.alpha,
-        )
-        surface.grid(parameters.toJsFloats(), camera.isOrthographic)
+        var at = 0
+        gridParams[at++] = grid.eye.x
+        gridParams[at++] = grid.eye.y
+        gridParams[at++] = grid.eye.z
+        gridParams[at++] = 0f
+        gridParams[at++] = forward.x
+        gridParams[at++] = forward.y
+        gridParams[at++] = forward.z
+        gridParams[at++] = 0f
+        gridParams[at++] = grid.right.x
+        gridParams[at++] = grid.right.y
+        gridParams[at++] = grid.right.z
+        gridParams[at++] = 0f
+        gridParams[at++] = grid.up.x
+        gridParams[at++] = grid.up.y
+        gridParams[at++] = grid.up.z
+        gridParams[at++] = 0f
+        gridParams[at++] = grid.halfW
+        gridParams[at++] = grid.halfH
+        gridParams[at++] = 0f
+        gridParams[at++] = camera.distance
+        gridParams[at++] = grid.minorStep
+        gridParams[at++] = grid.reach
+        gridParams[at++] = 0f
+        gridParams[at++] = 0f
+        matrix.copyInto(gridParams, destinationOffset = at)
+        at += matrix.size
+        gridParams[at++] = line.red
+        gridParams[at++] = line.green
+        gridParams[at++] = line.blue
+        gridParams[at++] = line.alpha
+        gridParams[at++] = axisX.red
+        gridParams[at++] = axisX.green
+        gridParams[at++] = axisX.blue
+        gridParams[at++] = axisX.alpha
+        gridParams[at++] = axisZ.red
+        gridParams[at++] = axisZ.green
+        gridParams[at++] = axisZ.blue
+        gridParams[at] = axisZ.alpha
+        surface.grid(gridParams.toJsFloats(), camera.isOrthographic)
     }
 
     fun select(id: Long?) {
         val key = id?.toString()
+        if (hasActiveMesh && key == activeMeshKey) return
+        hasActiveMesh = true
         activeMeshKey = key
         surface.select(key)
     }
@@ -244,23 +283,40 @@ class WebViewport private constructor(private val surface: Surface) :
     fun remove(id: Long) {
         val key = id.toString()
         shownMaterials.remove(key)
-        if (activeMeshKey == key) activeMeshKey = null
+        shownVisibility.remove(key)
+        shownHiddenBacks.remove(key)
+        if (activeMeshKey == key) {
+            activeMeshKey = null
+            hasActiveMesh = false
+        }
         surface.remove(key)
     }
 
     /** The faces of the material slots in [hiddenBacks] don't show from behind. */
     fun setShown(id: Long, visible: Boolean, hiddenBacks: List<Int>) {
-        surface.visible(id.toString(), visible)
-        surface.hiddenBacks(id.toString(), hiddenBacks.map { it.toJsNumber() }.toJsArray())
+        val key = id.toString()
+        if (shownVisibility[key] != visible) {
+            shownVisibility[key] = visible
+            surface.visible(key, visible)
+        }
+        if (shownHiddenBacks[key] != hiddenBacks) {
+            shownHiddenBacks[key] = hiddenBacks
+            surface.hiddenBacks(key, hiddenBacks.map { it.toJsNumber() }.toJsArray())
+        }
     }
 
     fun add(mesh: JsAny) {
-        activeMeshKey = meshIdString(mesh)
+        val key = meshIdString(mesh)
+        activeMeshKey = key
+        hasActiveMesh = true
+        shownVisibility.remove(key)
+        shownHiddenBacks.remove(key)
         surface.add(mesh)
     }
     fun meshVersion(id: Long) = surface.meshVersion(id.toString())
 
     fun showMaterialChannel(channel: PbrChannelSolo) {
+        if (surface.singleMesh && surface.solo == channel.ordinal) return
         surface.singleMesh = true
         surface.solo = channel.ordinal
         invalidateScene()
@@ -269,7 +325,7 @@ class WebViewport private constructor(private val surface: Surface) :
     /** Shows one set of textures for each material slot of the active mesh, or the same one on all of them. */
     fun setMaterialTextures(slots: List<PbrTextureSet>) {
         val shown = activeMeshKey?.let { shownMaterials.getOrPut(it) { ShownMaterials() } } ?: ShownMaterials()
-        val materials = slots.distinct()
+        val materials = if (slots.size <= 1) slots else slots.distinct()
         materials.forEachIndexed { index, textures ->
             val cache = shown.materials.getOrElse(index) { ShownMaterial().also(shown.materials::add) }
             syncChannel(index, CHANNEL_BASE, textures.baseColor, cache)
@@ -281,7 +337,11 @@ class WebViewport private constructor(private val surface: Surface) :
         }
         while (shown.materials.size > materials.size) shown.materials.removeAt(shown.materials.lastIndex)
         // With no textures at all, the first and only material is a plain one that has none.
-        val uses = if (materials.size > 1) slots.map(materials::indexOf) else listOf(if (materials.isEmpty()) NO_MATERIAL else 0)
+        val uses = when {
+            materials.size > 1 -> slots.map(materials::indexOf)
+            materials.isEmpty() -> NO_MATERIAL_USES
+            else -> SINGLE_MATERIAL_USES
+        }
         if (uses == shown.uses) return
         shown.uses = uses
         surface.materials(uses.map { it.toJsNumber() }.toJsArray())
@@ -315,12 +375,22 @@ class WebViewport private constructor(private val surface: Surface) :
         }
     }
 
-    fun setBrushCursor(cursor: SculptCursorState?) = surface.cursor(brushCursorVertices(cursor).toJsFloats())
+    fun setBrushCursor(cursor: SculptCursorState?) {
+        if (cursorSent && cursor == lastCursor) return
+        cursorSent = true
+        lastCursor = cursor
+        surface.cursor(brushCursorVertices(cursor).toJsFloats())
+    }
 
-    fun setOverlays(symmetry: SymmetryPlaneOverlay?, construction: List<ConstructionOverlayItem>) = surface.overlays(
-        GpuSymmetryPlaneBatch.buildTriangles(symmetry).toJsFloats(),
-        GpuSceneExtrasOverlayBatch.build(construction).toJsFloats(),
-    )
+    fun setOverlays(symmetry: SymmetryPlaneOverlay?, construction: List<ConstructionOverlayItem>) {
+        if (lastConstruction != null && symmetry == lastSymmetry && construction == lastConstruction) return
+        lastSymmetry = symmetry
+        lastConstruction = construction
+        surface.overlays(
+            GpuSymmetryPlaneBatch.buildTriangles(symmetry).toJsFloats(),
+            GpuSceneExtrasOverlayBatch.build(construction).toJsFloats(),
+        )
+    }
 
     /** The faces that are lit, a `Float32Array` with a position and a color for each corner, or null for none. */
     var litFaces: JsAny? = null
@@ -330,6 +400,13 @@ class WebViewport private constructor(private val surface: Surface) :
         }
 
     fun showScene(shading: ShadingMode, solo: PbrChannelSolo, grid: Boolean, vertices: Boolean, displacementScale: Float = 0f) {
+        val changed = surface.singleMesh ||
+            surface.shading != shading.ordinal ||
+            surface.solo != solo.ordinal ||
+            surface.displacementScale != displacementScale ||
+            surface.showGrid != grid ||
+            surface.dots != vertices
+        if (!changed) return
         surface.singleMesh = false
         surface.shading = shading.ordinal
         surface.solo = solo.ordinal
@@ -357,10 +434,91 @@ fun paintTexture(width: Int, height: Int, rgba: JsAny) = Texture2D(width, height
 
 private class PackedPaintPixels(val rgba: JsAny) : TexturePixelSource {
     override fun argbAt(index: Int): Int = argb(rgba, index)
+
+    override fun copyArgbTo(destination: IntArray, count: Int) {
+        if (count <= 0) return
+        val chunkCap = minOf(count, PIXEL_CHUNK)
+        withScopedMemoryAllocator { memory ->
+            val base = memory.allocate(chunkCap shl WORD_SHIFT).address
+            var offset = 0
+            while (offset < count) {
+                val chunk = minOf(chunkCap, count - offset)
+                copyPaintArgbRange(rgba, wasmMemory, base.toInt(), offset, chunk)
+                for (i in 0 until chunk) {
+                    destination[offset + i] = Pointer(base + (i shl WORD_SHIFT).toUInt()).loadInt()
+                }
+                offset += chunk
+            }
+        }
+    }
+
+    override fun copyPreviewBgraTo(grid: PreviewGrid, opaqueAlpha: Int, dstBgra: ByteArray) {
+        val w = grid.dstWidth
+        val h = grid.dstHeight
+        if (w <= 0 || h <= 0) return
+        val rowsPerChunk = (PIXEL_CHUNK / w).coerceIn(1, h)
+        val dims = (w shl PACK_SHIFT) or h
+        withScopedMemoryAllocator { memory ->
+            val base = memory.allocate((rowsPerChunk * w) shl WORD_SHIFT).address
+            var rowStart = 0
+            var dst = 0
+            while (rowStart < h) {
+                val rows = minOf(rowsPerChunk, h - rowStart)
+                val count = rows * w
+                copyPaintPreviewRows(rgba, wasmMemory, base.toInt(), dims, (rowStart shl PACK_SHIFT) or rows)
+                for (i in 0 until count) {
+                    writeBgraPixel(dstBgra, dst, Pointer(base + (i shl WORD_SHIFT).toUInt()).loadInt() or opaqueAlpha)
+                    dst += BGRA_STRIDE
+                }
+                rowStart += rows
+            }
+        }
+    }
+
+    override fun copyChannelPreviewBgraTo(grid: PreviewGrid, extractByte: ChannelByte, dstBgra: ByteArray) {
+        val w = grid.dstWidth
+        val h = grid.dstHeight
+        if (w <= 0 || h <= 0) return
+        val rowsPerChunk = (PIXEL_CHUNK / w).coerceIn(1, h)
+        val dims = (w shl PACK_SHIFT) or h
+        withScopedMemoryAllocator { memory ->
+            val base = memory.allocate((rowsPerChunk * w) shl WORD_SHIFT).address
+            var rowStart = 0
+            var dst = 0
+            while (rowStart < h) {
+                val rows = minOf(rowsPerChunk, h - rowStart)
+                val count = rows * w
+                copyPaintPreviewRows(rgba, wasmMemory, base.toInt(), dims, (rowStart shl PACK_SHIFT) or rows)
+                for (i in 0 until count) {
+                    val v = extractByte.of(Pointer(base + (i shl WORD_SHIFT).toUInt()).loadInt()) and BYTE_MASK
+                    val gray = OPAQUE or (v shl Short.SIZE_BITS) or (v shl Byte.SIZE_BITS) or v
+                    writeBgraPixel(dstBgra, dst, gray)
+                    dst += BGRA_STRIDE
+                }
+                rowStart += rows
+            }
+        }
+    }
 }
+
+private const val BGRA_STRIDE = 4
+private const val PACK_SHIFT = 16
 
 @JsFun("(rgba, index) => rgba.argbAt(index)")
 private external fun argb(rgba: JsAny, index: Int): Int
+
+@JsFun(
+    "(rgba, memory, address, start, count) => " +
+        "rgba.copyArgbRange(new Int32Array(memory.buffer, address >>> 0, count), start, count)",
+)
+private external fun copyPaintArgbRange(rgba: JsAny, memory: JsAny, address: Int, start: Int, count: Int)
+
+@JsFun(
+    "(rgba, memory, address, dims, rows) => { " +
+        "const w = dims >>> 16, h = dims & 0xffff, y0 = rows >>> 16, n = rows & 0xffff; " +
+        "rgba.copyPreviewRows(new Int32Array(memory.buffer, address >>> 0, w * n), w, h, y0, n); }",
+)
+private external fun copyPaintPreviewRows(rgba: JsAny, memory: JsAny, address: Int, dims: Int, rows: Int)
 
 @JsFun("(mesh) => String(mesh.id)")
 private external fun meshIdString(mesh: JsAny): String
@@ -390,6 +548,8 @@ private const val CHANNEL_NORMAL = 3
 private const val CHANNEL_OPENPBR = 4
 private const val CHANNEL_COUNT = 5
 private const val NO_MATERIAL = -1
+private val NO_MATERIAL_USES = listOf(NO_MATERIAL)
+private val SINGLE_MATERIAL_USES = listOf(0)
 private const val NO_REVISION = -1L
 private const val OPAQUE = 0xFF shl 24
 private const val KEEP_AG_MASK = 0xFF00FF00.toInt()
@@ -397,6 +557,7 @@ private const val BYTE_MASK = 0xFF
 private const val RED_BLUE_SHIFT = 16
 private const val PIXEL_CHUNK = 16_384
 private const val WORD_SHIFT = 2
+private const val GRID_PARAM_FLOATS = 52
 
 private fun argbToRgbaLe(argb: Int): Int =
     (argb and KEEP_AG_MASK) or ((argb and BYTE_MASK) shl RED_BLUE_SHIFT) or ((argb ushr RED_BLUE_SHIFT) and BYTE_MASK)

@@ -40,7 +40,7 @@ internal class ImportedLooks {
         picture?.let { decoded.getOrPut(it) { decodePicture(PictureFile(it.name, it.bytes)) } }
 
     private suspend fun plain(argb: Int, name: String = "colour.png"): Texture2D? =
-        plain.getOrPut(name to argb) { made(name, 1, 1) { argb } }
+        plain.getOrPut(name to argb) { madePixels(name, 1, 1) { it[0] = argb } }
 
     private suspend fun base(material: ImportedMaterial): Texture2D? {
         val picture = picture(material.basePicture) ?: return null
@@ -48,10 +48,18 @@ internal class ImportedLooks {
         val dropsOpacity = material.opaque && withContext(Dispatchers.Default) { picture.pixels.any { it ushr ALPHA_SHIFT != BYTE_MAX } }
         val counted = if (material.opaque) material.baseColor.take(COLOURS) else material.baseColor
         if (!dropsOpacity && counted.all { it == 1f }) return picture
-        val factors = listOf(red, green, blue).map(::srgbTimes)
-        return picture.changed { pixel ->
-            val alpha = if (material.opaque) BYTE_MAX else (pixel.alpha * opacity).roundToInt()
-            argb(alpha, factors[0][pixel.red], factors[1][pixel.green], factors[2][pixel.blue])
+        val rLut = srgbTimes(red)
+        val gLut = srgbTimes(green)
+        val bLut = srgbTimes(blue)
+        val aLut = if (material.opaque) null else IntArray(BYTE_MAX + 1) { (it * opacity).roundToInt().inByte() shl ALPHA_SHIFT }
+        val from = picture.pixels
+        val opaqueAlpha = BYTE_MAX shl ALPHA_SHIFT
+        return madePixels(picture.file?.name.orEmpty(), picture.width, picture.height) { out ->
+            for (i in from.indices) {
+                val px = from[i]
+                val a = aLut?.get(px.alpha) ?: opaqueAlpha
+                out[i] = a or (rLut[px.red] shl RED_SHIFT) or (gLut[px.green] shl GREEN_SHIFT) or bLut[px.blue]
+            }
         }
     }
 
@@ -60,16 +68,30 @@ internal class ImportedLooks {
         val colour = material.emissive.withinOne()
         if (colour.all { it == 0f }) return null
         if (colour.all { it == 1f }) return picture
-        val factors = colour.map(::srgbTimes)
-        return picture.changed { argb(it.alpha, factors[0][it.red], factors[1][it.green], factors[2][it.blue]) }
+        val rLut = srgbTimes(colour[0])
+        val gLut = srgbTimes(colour[1])
+        val bLut = srgbTimes(colour[2])
+        val from = picture.pixels
+        return madePixels(picture.file?.name.orEmpty(), picture.width, picture.height) { out ->
+            for (i in from.indices) {
+                val px = from[i]
+                out[i] = (px and ALPHA_MASK) or (rLut[px.red] shl RED_SHIFT) or (gLut[px.green] shl GREEN_SHIFT) or bLut[px.blue]
+            }
+        }
     }
 
     private suspend fun bumps(material: ImportedMaterial): Texture2D? {
         val picture = picture(material.normalPicture) ?: return null
         val scale = material.normalScale
         if (scale == 1f) return picture
-        fun scaled(byte: Int) = (FLAT + (byte - FLAT) * scale).roundToInt()
-        return picture.changed { argb(it.alpha, scaled(it.red), scaled(it.green), it.blue) }
+        val xyLut = IntArray(BYTE_MAX + 1) { (FLAT + (it - FLAT) * scale).roundToInt().inByte() }
+        val from = picture.pixels
+        return madePixels(picture.file?.name.orEmpty(), picture.width, picture.height) { out ->
+            for (i in from.indices) {
+                val px = from[i]
+                out[i] = (px and ALPHA_BLUE_MASK) or (xyLut[px.red] shl RED_SHIFT) or (xyLut[px.green] shl GREEN_SHIFT)
+            }
+        }
     }
 
     /** Occlusion, roughness and metal, which a file may have in two pictures. */
@@ -128,14 +150,6 @@ internal class ImportedLooks {
             }
         }
     }
-
-    private suspend fun Texture2D.changed(pixel: (Int) -> Int): Texture2D? =
-        pixels.let { from -> made(file?.name.orEmpty(), width, height) { pixel(from[it]) } }
-
-    private suspend fun made(name: String, width: Int, height: Int, pixel: (Int) -> Int): Texture2D? =
-        madePixels(name, width, height) { out ->
-            for (i in out.indices) out[i] = pixel(i)
-        }
 
     private suspend fun madePixels(name: String, width: Int, height: Int, fill: (IntArray) -> Unit): Texture2D? {
         val texture = withContext(Dispatchers.Default) {
@@ -208,6 +222,8 @@ private fun ImportedMaterial.glowEnding(): String = emissive.max().takeIf {
 }?.let { PbrTextureSet.glowEnding(formatFourDigits(it.coerceAtMost(PbrTextureSet.STRONGEST_GLOW))) }.orEmpty()
 
 private const val BYTE_MAX = 0xFF
+private const val ALPHA_MASK = 0xFF000000.toInt()
+private const val ALPHA_BLUE_MASK = 0xFF0000FF.toInt()
 private const val ALPHA_SHIFT = 24
 private const val RED_SHIFT = 16
 private const val GREEN_SHIFT = 8

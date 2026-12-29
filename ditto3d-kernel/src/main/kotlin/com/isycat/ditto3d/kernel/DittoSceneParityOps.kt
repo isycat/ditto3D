@@ -62,11 +62,21 @@ fun DittoSceneMaterialStack.setAnchorName(layerId: Int, name: String?): Boolean 
     }
 }
 
-fun DittoSceneMaterialStack.setBrushAlpha(width: Int, height: Int, data: FloatArray?, angleRad: Float = 0f): Boolean =
-    Arena.ofConfined().use { arena ->
-        val seg = if (data != null && width > 0 && height > 0) arena.copyFloats(data) else MemorySegment.NULL
+private const val DM_KEEP_BRUSH_ALPHA: Int = -1
+
+fun DittoSceneMaterialStack.setBrushAlpha(width: Int, height: Int, data: FloatArray?, angleRad: Float = 0f): Boolean {
+    if (data == null || width <= 0 || height <= 0) {
+        return (scene.native.parity.dmMatStackSetBrushAlpha.invokeExact(stackPtr, width, height, MemorySegment.NULL, angleRad) as Int) != 0
+    }
+    return Arena.ofConfined().use { arena ->
+        val seg = arena.copyFloats(data)
         (scene.native.parity.dmMatStackSetBrushAlpha.invokeExact(stackPtr, width, height, seg, angleRad) as Int) != 0
     }
+}
+
+/** Rotates the stack's already-loaded brush alpha in O(1) without copying pixels across FFI. */
+fun DittoSceneMaterialStack.setBrushAlphaAngle(angleRad: Float): Boolean =
+    (scene.native.parity.dmMatStackSetBrushAlpha.invokeExact(stackPtr, DM_KEEP_BRUSH_ALPHA, 0, MemorySegment.NULL, angleRad) as Int) != 0
 
 data class SmudgeDabParams(
     val layerId: Int,

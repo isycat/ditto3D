@@ -47,7 +47,7 @@ class DittoMatDocument(
 ) : EditorDocument {
     private val preview = materialPreview()
     internal val directViewport get() = preview.presentation
-    private val redraw = Channel<Unit>(Channel.CONFLATED)
+    internal val redraw = Channel<Unit>(Channel.CONFLATED)
     private var materialRevision = 0L
 
     /** Stops the preview evaluation that is running, if any. */
@@ -360,6 +360,7 @@ internal fun DittoMatDocument.renameLayer(id: String, name: String) {
 }
 
 fun DittoMatDocument.setCustomSolo(name: String?) {
+    if (customSoloChannel == name) return
     customSoloChannel = name
     if (name != null) channelSolo = PbrChannelSolo.BaseColor
     recomputeMaterial()
@@ -395,7 +396,9 @@ fun DittoMatDocument.setAlignment(alignment: MatAlignment) {
 }
 
 fun DittoMatDocument.setSolo(solo: PbrChannelSolo) {
+    val wasCustom = customSoloChannel != null
+    if (!wasCustom && channelSolo == solo) return
     customSoloChannel = null
     channelSolo = solo
-    recomputeMaterial()
+    if (wasCustom) recomputeMaterial() else redraw.trySend(Unit)
 }

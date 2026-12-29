@@ -85,6 +85,10 @@ private val TILE_BORDER_COLOR = Color(0xFF6B6592)
 private val CURSOR_OUTER_COLOR = Color(0xEEFFFFFF)
 private val CURSOR_INNER_COLOR = Color(0xAA000000)
 private val CURSOR_HARDNESS_COLOR = Color(0xAAFFFFFF)
+private val TILE_BORDER_STROKE = Stroke(width = 1f)
+private val CURSOR_INNER_STROKE = Stroke(width = 1.5f)
+private val CURSOR_OUTER_STROKE = Stroke(width = 1.2f)
+private val CURSOR_HARDNESS_STROKE = Stroke(width = 1f)
 private const val CURSOR_HARDNESS_EPS = 0.01f
 private const val DRAG_PREVIEW_INTERVAL_MS = 150L
 private const val DRAG_PREVIEW_EDGE = 256
@@ -242,24 +246,28 @@ private fun Texture2dInteractiveCanvas(
         return (doc.state.paintBrush.radius / (meshRadius * MESH_RADIUS_TO_UV_SPAN)).coerceIn(MIN_RADIUS_UV, MAX_RADIUS_UV)
     }
 
-    fun screenToUv(sx: Float, sy: Float): Pair<Float, Float> {
-        val sc = effectiveScale()
-        val u = (sx - originX(sc)) / sc
-        val v = udimRows.toFloat() - (sy - originY(sc)) / sc
-        return u to v
-    }
-
     fun paintTo(points: List<PenPoint>, isStylus: Boolean, isEraser: Boolean) {
+        val set = strokeSet ?: return
         val brush = doc.state.paintBrush
-        val edits = points.map { point ->
+        val sc = effectiveScale()
+        val invSc = 1f / sc
+        val ox = originX(sc)
+        val oy = originY(sc)
+        val rowsF = udimRows.toFloat()
+        val baseRadiusUv = brushRadiusUv()
+        val minSpacing = brush.spacing.coerceAtLeast(MIN_2D_SPACING)
+        val layerId = doc.activePaintLayerId
+        val edits = ArrayList<LayerEdit.Dabs2d>(points.size)
+        for (point in points) {
             val pen = PaintPen(point.pressure, isStylus, isEraser)
-            val (u, v) = screenToUv(point.x, point.y)
-            val radiusUv = brushRadiusUv() * Ditto3dPreferencesPages.penPrefs.radiusMultiplier(pen.pressure, pen.isStylus)
-            val spacing = (radiusUv * brush.spacing.coerceAtLeast(MIN_2D_SPACING)).coerceAtLeast(MIN_RADIUS_UV * 0.5f)
+            val u = (point.x - ox) * invSc
+            val v = rowsF - (point.y - oy) * invSc
+            val radiusUv = baseRadiusUv * Ditto3dPreferencesPages.penPrefs.radiusMultiplier(pen.pressure, pen.isStylus)
+            val spacing = (radiusUv * minSpacing).coerceAtLeast(MIN_RADIUS_UV * 0.5f)
             val dabs = path.lineTo(u, v, Brush2d(radiusUv, spacing), udimCols, udimRows)
-            LayerEdit.Dabs2d(dabs, radiusUv, brush, doc.activePaintLayerId, pen)
+            if (dabs.isNotEmpty()) edits += LayerEdit.Dabs2d(dabs, radiusUv, brush, layerId, pen)
         }
-        strokeSet?.let { doc.paint.stroke2d.queueDabs(it, edits.filter { edit -> edit.points.isNotEmpty() }) }
+        if (edits.isNotEmpty()) doc.paint.stroke2d.queueDabs(set, edits)
     }
 
     fun continueStroke(step: PointerFrameStep) {
@@ -384,7 +392,7 @@ private fun Texture2dInteractiveCanvas(
                         color = TILE_BORDER_COLOR,
                         topLeft = Offset(ox + c * sc, oy + r * sc),
                         size = Size(sc, sc),
-                        style = Stroke(width = 1f),
+                        style = TILE_BORDER_STROKE,
                     )
                 }
             }
@@ -401,15 +409,15 @@ private fun Texture2dInteractiveCanvas(
             if (hoverX >= 0f && hoverY >= 0f) {
                 val cursorR = (brushRadiusUv() * sc).coerceAtLeast(2f)
                 val center = Offset(hoverX, hoverY)
-                drawCircle(CURSOR_INNER_COLOR, radius = cursorR + 1f, center = center, style = Stroke(width = 1.5f))
-                drawCircle(CURSOR_OUTER_COLOR, radius = cursorR, center = center, style = Stroke(width = 1.2f))
+                drawCircle(CURSOR_INNER_COLOR, radius = cursorR + 1f, center = center, style = CURSOR_INNER_STROKE)
+                drawCircle(CURSOR_OUTER_COLOR, radius = cursorR, center = center, style = CURSOR_OUTER_STROKE)
                 val hardness = doc.state.paintBrush.falloffHardness.coerceIn(0f, 1f)
                 if (hardness > CURSOR_HARDNESS_EPS || adjustingBrush) {
                     drawCircle(
                         CURSOR_HARDNESS_COLOR,
                         radius = (cursorR * hardness).coerceAtLeast(1f),
                         center = center,
-                        style = Stroke(width = 1f),
+                        style = CURSOR_HARDNESS_STROKE,
                     )
                 }
             }

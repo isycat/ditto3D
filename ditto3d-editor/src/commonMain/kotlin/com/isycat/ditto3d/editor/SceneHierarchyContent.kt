@@ -60,14 +60,17 @@ private fun ColumnScope.SceneHierarchyContent(doc: Ditto3dDocument) {
         placeholder = Ditto3dStrings.hierarchySearch(),
         modifier = Modifier.fillMaxWidth().padding(start = TREE_SIDE, end = TREE_SIDE, bottom = TREE_SIDE),
     )
-    val entries = doc.state.buildVisibleHierarchy(query)
+    val docState = doc.state
+    val entries = remember(docState.order, docState.objectsById, query) { docState.buildVisibleHierarchy(query) }
     if (entries.isEmpty()) {
         EmptyState(Ditto3dStrings.hierarchyEmpty())
         return
     }
+    val filtered = query.isNotBlank()
+    val treeItems = remember(entries, filtered, doc) { entries.map { it.treeItem(doc, filtered = filtered) } }
     Tree(
-        items = entries.map { it.treeItem(doc, filtered = query.isNotBlank()) },
-        chosen = doc.state.selectedIds,
+        items = treeItems,
+        chosen = docState.selectedIds,
         onChoose = doc::selectInHierarchy,
         modifier = Modifier.weight(1f, fill = false).fillMaxWidth().padding(start = TREE_SIDE, end = TREE_SIDE, bottom = TREE_SIDE),
         onOpen = { id, _ -> Ditto3dHierarchyOps.toggleCollapsed(doc, id) },

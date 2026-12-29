@@ -163,7 +163,9 @@ internal data class GeoNodesGraphState(
     val outputX: Float = DEFAULT_OUT_X,
     val outputY: Float = DEFAULT_OUT_Y,
 ) {
-    fun nodeById(id: Int): GeoNodeItem? = nodes.firstOrNull { it.id == id }
+    private val nodesById: Map<Int, GeoNodeItem> by lazy(LazyThreadSafetyMode.NONE) { nodes.associateBy { it.id } }
+
+    fun nodeById(id: Int): GeoNodeItem? = nodesById[id]
 
     fun inputType(input: GeoInput): GeoSocketType? = when {
         input.node == GEO_GROUP_OUTPUT -> GeoSocketType.Mesh

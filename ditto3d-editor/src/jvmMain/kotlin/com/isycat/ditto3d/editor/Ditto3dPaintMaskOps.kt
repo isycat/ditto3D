@@ -25,7 +25,6 @@ import com.isycat.ditto3d.kernel.paintParticleBrush
 import com.isycat.ditto3d.kernel.polygonFill3d
 import com.isycat.ditto3d.kernel.samplePbrAtWorld
 import com.isycat.ditto3d.kernel.setBrushAlignment
-import com.isycat.ditto3d.kernel.setBrushAlpha
 import com.isycat.ditto3d.kernel.setBrushMaterialMaps
 import com.isycat.dittomat.SubstanceMaps
 import java.lang.foreign.ValueLayout
@@ -132,20 +131,23 @@ private fun Ditto3dPaintController.layDabs(stack: DittoSceneMaterialStack, spec:
     val tip = if (brush.turnsTip) brushTip() else null
     for (laid in brush.dabs(spec, hasTip = tip != null)) {
         if (tip != null && laid.turn != null) {
-            val path = laid.ahead?.let { stack.angleAlong(spec, laid.points.first(), it) } ?: 0f
-            stack.setBrushAlpha(tip.width, tip.height, tip.pixels, path + laid.turn)
+            val path = laid.ahead?.let { angleAlong(stack, spec, laid.points.first(), it) } ?: 0f
+            syncBrushAlpha(spec.set, stack, tip, path + laid.turn)
         }
         lay(laid)
     }
-    if (tip != null) stack.setBrushAlpha(tip.width, tip.height, tip.pixels, brush.angleRad)
+    if (tip != null) syncBrushAlpha(spec.set, stack, tip, brush.angleRad)
 }
 
-private fun DittoSceneMaterialStack.angleAlong(spec: PaintRibbonSpec, at: Vec3, ahead: Vec3): Float = brushPathAngle(
-    spec.set.mesh,
-    floatArrayOf(at.x, at.y, at.z),
-    floatArrayOf(ahead.x, ahead.y, ahead.z),
-    spec.baseDab.radius,
-)
+private fun Ditto3dPaintController.angleAlong(stack: DittoSceneMaterialStack, spec: PaintRibbonSpec, at: Vec3, ahead: Vec3): Float {
+    pathAtBuf[0] = at.x
+    pathAtBuf[1] = at.y
+    pathAtBuf[2] = at.z
+    pathAheadBuf[0] = ahead.x
+    pathAheadBuf[1] = ahead.y
+    pathAheadBuf[2] = ahead.z
+    return stack.brushPathAngle(spec.set.mesh, pathAtBuf, pathAheadBuf, spec.baseDab.radius)
+}
 
 private fun Ditto3dPaintController.dispatchMaskRibbonSync(stack: DittoSceneMaterialStack, spec: PaintRibbonSpec) {
     val brush = doc.state.paintBrush

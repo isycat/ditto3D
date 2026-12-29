@@ -7,7 +7,7 @@ import com.isycat.ditto3d.core.Vec3
 import com.isycat.ditto3d.core.childrenOf
 import com.isycat.ditto3d.core.isEffectivelyVisible
 import com.isycat.ditto3d.core.skeletonBoundMeshIds
-import com.isycat.ditto3d.core.withReparented
+import com.isycat.ditto3d.core.withReparentedAll
 import com.isycat.ditto3d.core.withToggledCollapsed
 import com.isycat.ditto3d.i18n.Ditto3dStrings as Labels
 
@@ -45,31 +45,25 @@ internal object Ditto3dHierarchyOps {
             kind = SceneObjectKind.Group,
             parentId = commonParent,
         )
-        var next = prev.withAddedObject(group, select = false)
-        for (tid in targets) {
-            next = next.withReparented(tid, groupId)
-        }
-        next = next.withSelection(setOf(groupId), activeId = groupId)
+        val next = prev
+            .withAddedObject(group, select = false)
+            .withReparentedAll(targets, groupId)
+            .withSelection(setOf(groupId), activeId = groupId)
         commitVirtualState(doc, Labels.objectGroupSelected(), prev, next)
     }
 
     fun ungroup(doc: SceneEditorDocument, groupId: Long) {
         val prev = doc.state
         val group = prev.objectById(groupId)?.takeIf { it.kind == SceneObjectKind.Group } ?: return
-        var next = prev
-        for (childId in prev.childrenOf(groupId)) {
-            next = next.withReparented(childId, group.parentId)
-        }
-        next = next.withRemovedObject(groupId)
+        val next = prev
+            .withReparentedAll(prev.childrenOf(groupId), group.parentId)
+            .withRemovedObject(groupId)
         commitVirtualState(doc, Labels.objectUngroup(group.name), prev, next)
     }
 
     fun moveToParent(doc: SceneEditorDocument, ids: Set<Long>, newParentId: Long?) {
         val prev = doc.state
-        var next = prev
-        for (id in ids) {
-            next = next.withReparented(id, newParentId)
-        }
+        val next = prev.withReparentedAll(ids, newParentId)
         if (next != prev) {
             val label = newParentId?.let { prev.objectById(it)?.name }?.let { Labels.objectMove(it) } ?: Labels.objectMoveRoot()
             commitVirtualState(doc, label, prev, next)

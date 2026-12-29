@@ -1,5 +1,6 @@
 package com.isycat.ditto3d.editor
 
+import com.isycat.ditto3d.core.BoundingBox
 import com.isycat.ditto3d.core.BrushPreferencesState
 import com.isycat.ditto3d.core.EditContext
 import com.isycat.ditto3d.core.GizmoMode
@@ -7,11 +8,12 @@ import com.isycat.ditto3d.core.MacroMode
 import com.isycat.ditto3d.core.ModelToolMode
 import com.isycat.ditto3d.core.PaintToolKind
 import com.isycat.ditto3d.core.Ray3
+import com.isycat.ditto3d.core.ScreenProjector
 import com.isycat.ditto3d.core.ShadingMode
 import com.isycat.ditto3d.core.SymmetrySettings
 import com.isycat.ditto3d.core.Vec3
 import com.isycat.ditto3d.core.facing
-import com.isycat.ditto3d.core.projectToPixel
+import com.isycat.ditto3d.core.projector
 import com.isycat.ditto3d.i18n.Ditto3dStrings
 import com.isycat.ditto3d.kernel.BoxSelectQuery
 import com.isycat.ditto3d.kernel.BrushDabParams
@@ -895,7 +897,8 @@ private fun finishPaintBrushStroke(doc: Ditto3dDocument, set: PaintSet, label: S
             if (recorded) doc.textureRevision++
         }
         strokes?.let { if (doc.paintStrokeCount != it) doc.paintStrokeCount = it }
-        doc.studio.refreshUvPreview()
+        val needsUvWire = doc.uvOverlaySnapshot.let { it == null || it.edgeCount == 0 }
+        if (doc.state.macroMode == MacroMode.Uv || needsUvWire) doc.studio.refreshUvPreview()
     }
 }
 
@@ -968,14 +971,16 @@ private fun Ditto3dDocument.sculptPrefs(): BrushPreferencesState = state.brushPr
     copy(dyntopoEnabled = hasDynamicDetail(activeBrush) && !keepsTopology, dyntopoDetailSize = detailEdge)
 }
 
-private fun isGrabLikeBrush(brush: BrushKind): Boolean = brush in setOf(
+private fun isGrabLikeBrush(brush: BrushKind): Boolean = when (brush) {
     BrushKind.Grab,
     BrushKind.Elastic,
     BrushKind.SnakeHook,
     BrushKind.Thumb,
     BrushKind.Nudge,
     BrushKind.Pose,
-)
+    -> true
+    else -> false
+}
 
 private fun buildSculptParams(
     brush: BrushKind,
@@ -1019,6 +1024,7 @@ private fun DyntopoRefineSpec.refinements(): List<Refinement> {
 
 /** A place and a direction on every side of the symmetry, the given ones first. */
 private fun SymmetrySettings.copiesOf(place: Vec3, direction: Vec3): List<Pair<Vec3, Vec3>> {
+    if (axisMask == 0 && effectiveRadialCount <= 1) return listOf(place to direction)
     val mirrors = buildSymSignTriples(axisMask)
     return (0 until effectiveRadialCount).flatMap { turn ->
         val at = turned(place - origin, turn)
@@ -1255,30 +1261,14 @@ private fun selectionOpOf(shift: Boolean, ctrl: Boolean): SelectionOp = when {
 }
 
 private fun selectObjectsByScreenPredicate(doc: Ditto3dDocument, op: SelectionOp, pred: (Float, Float) -> Boolean) {
-    val cam = doc.camera
     val w = doc.viewportWidthPx().coerceAtLeast(1)
     val h = doc.viewportHeightPx().coerceAtLeast(1)
+    val projector = doc.camera.projector(w, h) ?: return
     val invW = 1f / w.toFloat()
     val invH = 1f / h.toFloat()
     val hitIds = doc.state.order.filter { id ->
-        val obj = doc.state.objectById(id) ?: return@filter false
-        if (!obj.visible) return@filter false
-        val b = obj.bounds
-        val samplePts = listOf(
-            b.center,
-            Vec3(b.min.x, b.min.y, b.min.z),
-            Vec3(b.max.x, b.min.y, b.min.z),
-            Vec3(b.min.x, b.max.y, b.min.z),
-            Vec3(b.max.x, b.max.y, b.min.z),
-            Vec3(b.min.x, b.min.y, b.max.z),
-            Vec3(b.max.x, b.min.y, b.max.z),
-            Vec3(b.min.x, b.max.y, b.max.z),
-            Vec3(b.max.x, b.max.y, b.max.z),
-        )
-        samplePts.any { pt ->
-            val px = cam.projectToPixel(pt, w, h) ?: return@any false
-            pred(px.first * invW, px.second * invH)
-        }
+        val obj = doc.state.objectById(id)
+        obj != null && obj.visible && boundsMatchesScreen(obj.bounds, projector, invW, invH, pred)
     }.toSet()
     val prev = doc.state.selectedIds
     val next = when (op) {
@@ -1289,6 +1279,29 @@ private fun selectObjectsByScreenPredicate(doc: Ditto3dDocument, op: SelectionOp
     doc.state = doc.state.withSelection(next)
     doc.navigation.recordCurrent()
     doc.requestRender()
+}
+
+private fun boundsMatchesScreen(
+    b: BoundingBox,
+    projector: ScreenProjector,
+    invW: Float,
+    invH: Float,
+    pred: (Float, Float) -> Boolean,
+): Boolean {
+    fun hits(x: Float, y: Float, z: Float): Boolean {
+        val px = projector.project(x, y, z)
+        return px.isValid && pred(px.x * invW, px.y * invH)
+    }
+    val c = b.center
+    return hits(c.x, c.y, c.z) ||
+        hits(b.min.x, b.min.y, b.min.z) ||
+        hits(b.max.x, b.min.y, b.min.z) ||
+        hits(b.min.x, b.max.y, b.min.z) ||
+        hits(b.max.x, b.max.y, b.min.z) ||
+        hits(b.min.x, b.min.y, b.max.z) ||
+        hits(b.max.x, b.min.y, b.max.z) ||
+        hits(b.min.x, b.max.y, b.max.z) ||
+        hits(b.max.x, b.max.y, b.max.z)
 }
 
 private fun pointInPolyNorm(x: Float, y: Float, poly: FloatArray): Boolean {

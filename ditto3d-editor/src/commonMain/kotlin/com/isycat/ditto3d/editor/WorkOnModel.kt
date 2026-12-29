@@ -17,9 +17,10 @@ import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.unit.dp
 import com.isycat.compose.ditto.Ditto
 import com.isycat.ditto3d.core.ConstructionData
+import com.isycat.ditto3d.core.ScreenProjector
 import com.isycat.ditto3d.core.ToolLines
 import com.isycat.ditto3d.core.Vec3
-import com.isycat.ditto3d.core.projectToPixel
+import com.isycat.ditto3d.core.projector
 import com.isycat.ditto3d.viewport.PlaneCut
 import com.isycat.ditto3d.viewport.ViewportPalette
 import kotlin.math.abs
@@ -43,6 +44,7 @@ private val CUT_LINE = 2.5.dp
 private val NEW_LINE = 3.dp
 private val OLD_LINE = 1.5.dp
 private const val FLOATS_PER_LINE = 6
+private const val SECOND_END_OFFSET = 3
 private val POINT_RADIUS = 5.dp
 private val POINT_LINE = 1.5.dp
 private val BONE = Color(0xFF4B4960)
@@ -68,9 +70,11 @@ internal fun WorkOnModel(doc: Ditto3dDocument, modifier: Modifier = Modifier) {
     val chosen = Ditto.colors.primary
     val before = Ditto.colors.outline
     Canvas(modifier) {
-        val camera = doc.shownCamera
-        fun onView(point: Vec3): Offset? =
-            camera.projectToPixel(point, size.width.toInt(), size.height.toInt())?.let { (x, y) -> Offset(x, y) }
+        val projector = doc.shownCamera.projector(size.width.toInt(), size.height.toInt()) ?: return@Canvas
+        fun onView(point: Vec3): Offset? {
+            val px = projector.project(point)
+            return if (px.isValid) Offset(px.x, px.y) else null
+        }
         for ((data, isChosen) in Ditto3dConstructionOps.collectOverlays(doc.state)) {
             val plane = data as? ConstructionData.Plane ?: continue
             val strength = if (isChosen) CONSTRUCTION_GLOW else CONSTRUCTION_GLOW * NOT_CHOSEN
@@ -78,30 +82,54 @@ internal fun WorkOnModel(doc: Ditto3dDocument, modifier: Modifier = Modifier) {
         }
         doc.toolPlane()?.let { glow(it, chosen, TOOL_GLOW, ::onView) }
         val share = doc.state.bonesShare()
-        val bones = if (share > 0f) Ditto3dHierarchyOps.bonesOnView(doc) else emptyList()
-        for (bone in bones.sortedBy { it.chosen }) bone(bone, chosen, share, ::onView)
+        if (share > 0f) {
+            val bones = Ditto3dHierarchyOps.bonesOnView(doc)
+            if (bones.isNotEmpty()) drawBones(bones, chosen, share, projector)
+        }
         cutPoints(doc.modelingSession, chosen, ::onView)
-        doc.modelingSession.lines?.let { toolLines(it, chosen, before, ::onView) }
+        doc.modelingSession.lines?.let { toolLines(it, chosen, before, projector) }
     }
 }
 
-private fun DrawScope.bone(bone: BoneOnView, chosen: Color, share: Float, onView: (Vec3) -> Offset?) {
+private class BoneDrawStyle(val chosen: Color, val share: Float, val projector: ScreenProjector, val lineW: Float, dash: Float) {
+    val dashEffect: PathEffect = PathEffect.dashPathEffect(floatArrayOf(dash, dash))
+    val stroke: Stroke = Stroke(lineW, join = StrokeJoin.Round)
+    val shape: Path = Path()
+}
+
+private fun DrawScope.drawBones(bones: List<BoneOnView>, chosen: Color, share: Float, projector: ScreenProjector) {
+    val style = BoneDrawStyle(chosen, share, projector, BONE_LINE.toPx(), BONE_LINK_DASH.toPx())
+    for (bone in bones) {
+        if (!bone.chosen) drawBone(bone, style)
+    }
+    for (bone in bones) {
+        if (bone.chosen) drawBone(bone, style)
+    }
+}
+
+private fun DrawScope.drawBone(bone: BoneOnView, style: BoneDrawStyle) {
     val ink = if (bone.chosen) Color.White else ViewportPalette.textMuted
-    val from = bone.linkFrom?.let(onView)
-    val head = onView(bone.head)
-    if (from != null && head != null) {
-        val dash = BONE_LINK_DASH.toPx()
-        drawLine(ink, from, head, BONE_LINE.toPx(), pathEffect = PathEffect.dashPathEffect(floatArrayOf(dash, dash)), alpha = share)
+    val from = bone.linkFrom?.let { style.projector.project(it).takeIf { p -> p.isValid } }
+    val head = style.projector.project(bone.head)
+    if (from != null && head.isValid) {
+        drawLine(ink, Offset(from.x, from.y), Offset(head.x, head.y), style.lineW, pathEffect = style.dashEffect, alpha = style.share)
     }
-    val outline = outlineOf(bone.corners().map { onView(it) ?: return })
+    val corners = bone.corners()
+    if (corners.isEmpty()) return
+    val projected = ArrayList<Offset>(corners.size)
+    for (corner in corners) {
+        val px = style.projector.project(corner)
+        if (!px.isValid) return
+        projected += Offset(px.x, px.y)
+    }
+    val outline = outlineOf(projected)
     if (outline.isEmpty()) return
-    val shape = Path().apply {
-        moveTo(outline.first().x, outline.first().y)
-        for (corner in outline.drop(1)) lineTo(corner.x, corner.y)
-        close()
-    }
-    drawPath(shape, if (bone.chosen) chosen else BONE, BONE_ALPHA * share)
-    drawPath(shape, ink, share, style = Stroke(BONE_LINE.toPx(), join = StrokeJoin.Round))
+    style.shape.reset()
+    style.shape.moveTo(outline[0].x, outline[0].y)
+    for (i in 1 until outline.size) style.shape.lineTo(outline[i].x, outline[i].y)
+    style.shape.close()
+    drawPath(style.shape, if (bone.chosen) style.chosen else BONE, BONE_ALPHA * style.share)
+    drawPath(style.shape, ink, style.share, style = style.stroke)
 }
 
 /** A plane has no edges: it is strongest at its middle and fades with distance. */
@@ -144,19 +172,23 @@ private fun DrawScope.cutPoints(session: ModelingToolSession, chosen: Color, onV
 }
 
 /** The edges as a tool would put them, over thin lines where they lie now. */
-private fun DrawScope.toolLines(lines: ToolLines, new: Color, old: Color, onView: (Vec3) -> Offset?) {
-    drawPath(pathOf(lines.old, onView), old, style = Stroke(OLD_LINE.toPx(), cap = StrokeCap.Round))
-    drawPath(pathOf(lines.new, onView), new, style = Stroke(NEW_LINE.toPx(), cap = StrokeCap.Round))
+private fun DrawScope.toolLines(lines: ToolLines, new: Color, old: Color, projector: ScreenProjector) {
+    drawPath(pathOf(lines.old, projector), old, style = Stroke(OLD_LINE.toPx(), cap = StrokeCap.Round))
+    drawPath(pathOf(lines.new, projector), new, style = Stroke(NEW_LINE.toPx(), cap = StrokeCap.Round))
 }
 
 /** One path along all [lines], which are x, y and z of both ends of each. Ones that reach behind the camera are left out. */
-internal fun pathOf(lines: FloatArray, onView: (Vec3) -> Offset?) = Path().apply {
-    fun end(at: Int) = onView(Vec3(lines[at], lines[at + 1], lines[at + 2]))
-    for (at in lines.indices step FLOATS_PER_LINE) {
-        val from = end(at) ?: continue
-        val to = end(at + FLOATS_PER_LINE / 2) ?: continue
-        moveTo(from.x, from.y)
-        lineTo(to.x, to.y)
+internal fun pathOf(lines: FloatArray, projector: ScreenProjector) = Path().apply {
+    var at = 0
+    while (at + FLOATS_PER_LINE <= lines.size) {
+        val from = projector.project(lines[at], lines[at + 1], lines[at + 2])
+        val endAt = at + SECOND_END_OFFSET
+        val to = if (from.isValid) projector.project(lines[endAt], lines[endAt + 1], lines[endAt + 2]) else from
+        if (from.isValid && to.isValid) {
+            moveTo(from.x, from.y)
+            lineTo(to.x, to.y)
+        }
+        at += FLOATS_PER_LINE
     }
 }
 

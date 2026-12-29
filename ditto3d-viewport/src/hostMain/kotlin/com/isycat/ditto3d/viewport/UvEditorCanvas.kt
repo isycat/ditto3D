@@ -705,12 +705,13 @@ private fun buildCachedUvPaths(snapshot: UvOverlaySnapshot, stretchOverlay: Bool
 private fun buildDenseUvPaths(snapshot: UvOverlaySnapshot, stretchOverlay: Boolean): CachedUvPaths {
     val pairs = snapshot.edgePairs
     val flags = snapshot.edgeFlags
-    val builder = UvPathBuilder(stretchOverlay, meanUvEdgeLength(snapshot).coerceAtLeast(UV_STRETCH_EPS))
-    val wire = UvWire.of(snapshot, UV_LINE_STYLES.size, LINE_DOTS) { e ->
+    val meanLength = meanUvEdgeLength(snapshot)
+    val lone = snapshot.loneVertices()
+    val builder = UvPathBuilder(stretchOverlay, meanLength.coerceAtLeast(UV_STRETCH_EPS))
+    val wire = UvWire.of(snapshot, UV_LINE_STYLES.size, LINE_DOTS, meanLength, lone) { e ->
         val o = e * UV_EDGE_FLOATS
         builder.kindOf(pairs[o], pairs[o + EDGE_IDX_V0], pairs[o + EDGE_IDX_U1], pairs[o + EDGE_IDX_V1], flags[e].toInt())
     }
-    val lone = snapshot.loneVertices()
     for (at in lone.indices step COORDS_PER_PT) builder.includeInPivot(lone[at], 1f - lone[at + 1])
     return builder.build(buildSeamPairIndex(pairs, flags, snapshot.edges), wire)
 }
@@ -899,7 +900,12 @@ private fun collectSplitSeamEdges(pairs: FloatArray, flags: ByteArray, count: In
     val seamMask = EditOverlayFlags.EDGE_SEAM_BIT or EditOverlayFlags.EDGE_UV_CUT_BIT
     val boundaryBit = EditOverlayFlags.EDGE_BOUNDARY_BIT
     val selBit = EditOverlayFlags.EDGE_SELECTED_BIT
-    val hashes = LongArray(min(count, SEAM_MAX_SPLIT_EDGES))
+    val maxSeam = min(count, SEAM_MAX_SPLIT_EDGES)
+    val hashes = LongArray(maxSeam)
+    val rawEdges = IntArray(maxSeam)
+    val rawK0 = LongArray(maxSeam)
+    val rawK1 = LongArray(maxSeam)
+    val rawHash = LongArray(maxSeam)
     var rawCount = 0
     for (e in 0 until count) {
         val fl = flags[e].toInt()
@@ -908,7 +914,13 @@ private fun collectSplitSeamEdges(pairs: FloatArray, flags: ByteArray, count: In
             val o = e * UV_EDGE_FLOATS
             val ka = quantUvKey(pairs[o], 1f - pairs[o + EDGE_IDX_V0])
             val kb = quantUvKey(pairs[o + EDGE_IDX_U1], 1f - pairs[o + EDGE_IDX_V1])
-            hashes[rawCount++] = undirectedEdgeHash(ka, kb)
+            val h = undirectedEdgeHash(ka, kb)
+            hashes[rawCount] = h
+            rawEdges[rawCount] = e
+            rawK0[rawCount] = ka
+            rawK1[rawCount] = kb
+            rawHash[rawCount] = h
+            rawCount++
         }
     }
     if (rawCount < MIN_PAIR_EDGES) return null
@@ -918,28 +930,21 @@ private fun collectSplitSeamEdges(pairs: FloatArray, flags: ByteArray, count: In
     val k1 = LongArray(rawCount)
     val sel = BooleanArray(rawCount)
     var out = 0
-    for (e in 0 until count) {
-        val fl = flags[e].toInt()
-        if ((fl and seamMask) != 0 && (fl and boundaryBit) == 0) {
+    for (i in 0 until rawCount) {
+        val ka = rawK0[i]
+        val kb = rawK1[i]
+        if (ka != kb && isUniqueSortedHash(hashes, rawCount, rawHash[i])) {
+            val e = rawEdges[i]
             val o = e * UV_EDGE_FLOATS
-            val x0 = pairs[o]
-            val y0 = 1f - pairs[o + EDGE_IDX_V0]
-            val x1 = pairs[o + EDGE_IDX_U1]
-            val y1 = 1f - pairs[o + EDGE_IDX_V1]
-            val ka = quantUvKey(x0, y0)
-            val kb = quantUvKey(x1, y1)
-            val isSplit = ka != kb && isUniqueSortedHash(hashes, rawCount, undirectedEdgeHash(ka, kb))
-            if (isSplit) {
-                val dst = out * UV_EDGE_FLOATS
-                coords[dst] = x0
-                coords[dst + EDGE_IDX_V0] = y0
-                coords[dst + EDGE_IDX_U1] = x1
-                coords[dst + EDGE_IDX_V1] = y1
-                k0[out] = ka
-                k1[out] = kb
-                sel[out] = (fl and selBit) != 0
-                out++
-            }
+            val dst = out * UV_EDGE_FLOATS
+            coords[dst] = pairs[o]
+            coords[dst + EDGE_IDX_V0] = 1f - pairs[o + EDGE_IDX_V0]
+            coords[dst + EDGE_IDX_U1] = pairs[o + EDGE_IDX_U1]
+            coords[dst + EDGE_IDX_V1] = 1f - pairs[o + EDGE_IDX_V1]
+            k0[out] = ka
+            k1[out] = kb
+            sel[out] = (flags[e].toInt() and selBit) != 0
+            out++
         }
     }
     return if (out >= MIN_PAIR_EDGES) SplitSeamEdges(coords, k0, k1, sel, out) else null
@@ -1093,30 +1098,38 @@ private fun isCornerOrJunction(v: Int, graph: SeamGraph): Boolean {
     return l0 < UV_STRETCH_EPS || l1 < UV_STRETCH_EPS || -(dx0 * dx1 + dy0 * dy1) / (l0 * l1) < SEAM_CORNER_COS_LIMIT
 }
 
-private fun appendEdgeStart(ptList: ArrayList<Float>, coords: FloatArray, offset: Int, forward: Boolean) {
+private class SeamCoordBuf(initialCapacity: Int = INIT_CHAIN_FLOATS) {
+    private var data = FloatArray(initialCapacity)
+    var size: Int = 0
+        private set
+
+    fun add2(x: Float, y: Float) {
+        if (size + COORDS_PER_PT > data.size) data = data.copyOf(data.size * 2)
+        data[size++] = x
+        data[size++] = y
+    }
+
+    fun toArray(): FloatArray = if (size == data.size) data else data.copyOf(size)
+}
+
+private fun appendEdgeStart(ptBuf: SeamCoordBuf, coords: FloatArray, offset: Int, forward: Boolean) {
     if (forward) {
-        ptList.add(coords[offset])
-        ptList.add(coords[offset + EDGE_IDX_V0])
-        ptList.add(coords[offset + EDGE_IDX_U1])
-        ptList.add(coords[offset + EDGE_IDX_V1])
+        ptBuf.add2(coords[offset], coords[offset + EDGE_IDX_V0])
+        ptBuf.add2(coords[offset + EDGE_IDX_U1], coords[offset + EDGE_IDX_V1])
     } else {
-        ptList.add(coords[offset + EDGE_IDX_U1])
-        ptList.add(coords[offset + EDGE_IDX_V1])
-        ptList.add(coords[offset])
-        ptList.add(coords[offset + EDGE_IDX_V0])
+        ptBuf.add2(coords[offset + EDGE_IDX_U1], coords[offset + EDGE_IDX_V1])
+        ptBuf.add2(coords[offset], coords[offset + EDGE_IDX_V0])
     }
 }
 
-private fun stepChainEdge(ptList: ArrayList<Float>, graph: SeamGraph, edge: Int, curV: Int): Int {
+private fun stepChainEdge(ptBuf: SeamCoordBuf, graph: SeamGraph, edge: Int, curV: Int): Int {
     val o = edge * UV_EDGE_FLOATS
     val coords = graph.split.coords
     return if (graph.v0[edge] == curV) {
-        ptList.add(coords[o + EDGE_IDX_U1])
-        ptList.add(coords[o + EDGE_IDX_V1])
+        ptBuf.add2(coords[o + EDGE_IDX_U1], coords[o + EDGE_IDX_V1])
         graph.v1[edge]
     } else {
-        ptList.add(coords[o])
-        ptList.add(coords[o + EDGE_IDX_V0])
+        ptBuf.add2(coords[o], coords[o + EDGE_IDX_V0])
         graph.v0[edge]
     }
 }
@@ -1132,8 +1145,8 @@ private fun nextUnusedEdge(v: Int, graph: SeamGraph, used: BooleanArray): Int {
 private fun walkSeamChain(startEdge: Int, graph: SeamGraph, used: BooleanArray, loopOfVert: IntArray): SeamChain {
     val split = graph.split
     val startFromV0 = isCornerOrJunction(graph.v0[startEdge], graph) || !isCornerOrJunction(graph.v1[startEdge], graph)
-    val ptList = ArrayList<Float>(INIT_CHAIN_FLOATS)
-    appendEdgeStart(ptList, split.coords, startEdge * UV_EDGE_FLOATS, startFromV0)
+    val ptBuf = SeamCoordBuf()
+    appendEdgeStart(ptBuf, split.coords, startEdge * UV_EDGE_FLOATS, startFromV0)
     var curV = if (startFromV0) graph.v1[startEdge] else graph.v0[startEdge]
     val originV = if (startFromV0) graph.v0[startEdge] else graph.v1[startEdge]
     used[startEdge] = true
@@ -1144,12 +1157,12 @@ private fun walkSeamChain(startEdge: Int, graph: SeamGraph, used: BooleanArray, 
         if (nextEdge < 0) break
         used[nextEdge] = true
         anySelected = anySelected || split.selected[nextEdge]
-        curV = stepChainEdge(ptList, graph, nextEdge, curV)
+        curV = stepChainEdge(ptBuf, graph, nextEdge, curV)
         segCount++
     }
     return finalizeSeamChain(
         loopId = loopOfVert[originV],
-        pts = ptList.toFloatArray(),
+        pts = ptBuf.toArray(),
         segCount = segCount,
         selected = anySelected,
         closed = curV == originV && segCount >= MIN_CLOSED_SEGS,

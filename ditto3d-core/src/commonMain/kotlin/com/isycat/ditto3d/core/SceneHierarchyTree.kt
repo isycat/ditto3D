@@ -88,13 +88,14 @@ private fun SceneDocumentState.computeMatchingWithAncestors(query: String): Set<
 fun SceneDocumentState.descendantMeshIds(rootId: Long): List<Long> {
     val root = objectsById[rootId] ?: return emptyList()
     if (root.kind == SceneObjectKind.Mesh) return listOf(rootId)
+    val childMap = buildChildMap()
     val out = ArrayList<Long>()
     val visited = HashSet<Long>()
     fun collect(id: Long) {
         if (!visited.add(id)) return
         val obj = objectsById[id] ?: return
         if (obj.kind == SceneObjectKind.Mesh) out.add(id)
-        for (childId in childrenOf(id)) collect(childId)
+        for (childId in childMap[id].orEmpty()) collect(childId)
     }
     collect(rootId)
     return out
@@ -120,20 +121,52 @@ fun SceneDocumentState.withReparented(childId: Long, newParentId: Long?): SceneD
     return withUpdatedObject(childId) { it.copy(parentId = newParentId) }
 }
 
+fun SceneDocumentState.withReparentedAll(childIds: Collection<Long>, newParentId: Long?): SceneDocumentState {
+    if (childIds.isEmpty()) return this
+    if (newParentId != null && newParentId !in objectsById) return this
+    val valid = childIds.filter { id -> id in objectsById && !wouldCreateHierarchyCycle(id, newParentId) }
+    return withUpdatedObjects(valid) { it.copy(parentId = newParentId) }
+}
+
 fun SceneDocumentState.withToggledCollapsed(id: Long): SceneDocumentState = withUpdatedObject(id) { it.copy(collapsed = !it.collapsed) }
 
 /** [ids] in this order beside [target] among the objects, in the group that it is in. What can't go there stays. */
 fun SceneDocumentState.withPlaced(ids: List<Long>, target: Long, after: Boolean): SceneDocumentState {
     val parent = objectsById[target]?.parentId
     val moved = ids.filter { it in objectsById && it != target && !wouldCreateHierarchyCycle(it, parent) }
-    val next = moved.fold(this) { state, id -> state.withReparented(id, parent) }
-    val rest = order - moved.toSet()
+    val next = if (parent == null || parent in objectsById) {
+        withUpdatedObjects(moved) { it.copy(parentId = parent) }
+    } else {
+        this
+    }
+    val movedSet = moved.toHashSet()
+    val rest = order.filterNot { it in movedSet }
     val at = rest.indexOf(target) + if (after) 1 else 0
     if (at < 0) return this
-    val placed = rest.take(at) + moved + rest.drop(at)
+    val placed = ArrayList<Long>(order.size).apply {
+        addAll(rest.subList(0, at))
+        addAll(moved)
+        addAll(rest.subList(at, rest.size))
+    }
     return if (placed == order) next else next.copy(order = placed, revision = next.revision + 1L)
 }
 
 /** [ids] without those that lie in another one of them, which goes along. */
-fun SceneDocumentState.withoutTheirChildren(ids: List<Long>): List<Long> =
-    ids.filter { id -> ids.none { it != id && wouldCreateHierarchyCycle(it, id) } }
+fun SceneDocumentState.withoutTheirChildren(ids: List<Long>): List<Long> {
+    if (ids.size <= 1) return ids
+    val idSet = ids.toHashSet()
+    return ids.filter { id ->
+        var cur = objectsById[id]?.parentId?.takeIf { it in objectsById }
+        var guard = 0
+        var hasAncestor = false
+        while (cur != null && guard <= order.size) {
+            if (cur != id && cur in idSet) {
+                hasAncestor = true
+                break
+            }
+            cur = objectsById[cur]?.parentId?.takeIf { it in objectsById }
+            guard++
+        }
+        !hasAncestor
+    }
+}

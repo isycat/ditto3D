@@ -1,8 +1,7 @@
 import { withAllocation } from "./scene-files.mjs";
-import { surfaceTriangles } from "./surface-runs.mjs";
 
 // All pointers are transient. Return only the selected feature's coordinates and small scalar results.
-export function sceneInput(k, scene, { op, id, args: a }) {
+export function sceneInput(k, scene, { op, id, args: a }, takeSurfaceSnapshot) {
     const [domain, index] = a;
     const floats = (values, fn) => withAllocation(k, 4 * values.length, ptr => {
         new Float32Array(k.memory.buffer, ptr, values.length).set(values);
@@ -72,14 +71,14 @@ export function sceneInput(k, scene, { op, id, args: a }) {
         case "vertex":
         case "edge":
         case "face": return feature(k, scene, id, op, a[0]);
-        case "raycastMesh":
-            return withAllocation(k, 48, ptr => {
-                k.dm_mesh_raycast(ptr, scene, id, ...a);
-                const view = new DataView(k.memory.buffer, ptr, 48);
-                if (!view.getUint32(20, true)) return [];
-                return [view.getFloat32(0, true), view.getInt32(12, true), view.getInt32(16, true),
-                    ...new Float32Array(k.memory.buffer, ptr + 24, 6)];
-            });
+        case "raycastMesh": {
+            const ptr = inputScratch(k);
+            k.dm_mesh_raycast(ptr, scene, id, ...a);
+            const view = new DataView(k.memory.buffer, ptr, 48);
+            if (!view.getUint32(20, true)) return [];
+            return [view.getFloat32(0, true), view.getInt32(12, true), view.getInt32(16, true),
+                ...new Float32Array(k.memory.buffer, ptr + 24, 6)];
+        }
         case "beginDrag":
             if (a[0]) for (let d = 0; d < 3; d++) k.dm_edit_clear_selection(scene, id, d);
             else k.dm_mesh_set_mode(scene, id, 1);
@@ -91,8 +90,8 @@ export function sceneInput(k, scene, { op, id, args: a }) {
         case "sculpt": sculpt(k, scene, id, a); break;
         case "sculptAndSnapshot":
             sculpt(k, scene, id, a.slice(1));
-            return dragSnapshot(k, scene, id, a[0]);
-        case "sculptDragStep": return sculptDragStep(k, scene, id, a);
+            return takeSurfaceSnapshot(id, a[0]);
+        case "sculptDragStep": return sculptDragStep(k, scene, id, a, takeSurfaceSnapshot);
         case "endStroke": k.dm_sculpt_end_stroke(scene, id); break;
         default: throw Error("Unknown input operation");
     }
@@ -137,19 +136,30 @@ function sculpt(k, scene, id, a) {
     const end = 22 + a[21] * 5;
     for (let i = 22; i < end; i += 5) k.dm_mesh_dyntopo_refine(scene, id, ...a.slice(i, i + 5));
     // DmBrushParams, then the returned DabResult.
-    withAllocation(k, 48, ptr => {
-        const words = new Uint32Array(k.memory.buffer, ptr, 10);
-        words.set(a.slice(6, 16));
-        new Float32Array(k.memory.buffer, ptr + 8, 3).set(a.slice(8, 11));
-        const fn = initial ? k.dm_sculpt_dab : k.dm_sculpt_stroke_to;
-        fn(ptr + 40, scene, id, ...a.slice(0, 6), ptr, a[20]);
-    });
+    const ptr = inputScratch(k);
+    const words = new Uint32Array(k.memory.buffer, ptr, 10);
+    for (let i = 0; i < 10; i++) words[i] = a[6 + i];
+    const f = new Float32Array(k.memory.buffer, ptr + 8, 3);
+    f[0] = a[8];
+    f[1] = a[9];
+    f[2] = a[10];
+    const fn = initial ? k.dm_sculpt_dab : k.dm_sculpt_stroke_to;
+    fn(ptr + 40, scene, id, a[0], a[1], a[2], a[3], a[4], a[5], ptr, a[20]);
     for (let i = end; i < a.length; i += 8) k.dm_sculpt_topology_rake(scene, id, ...a.slice(i, i + 8));
 }
 
-const maxDragRanges = 512;
-const dragSurfaces = new Map();
-let nextDragVersion = 0;
+const INPUT_SCRATCH_BYTES = 80;
+const kernelScratch = new WeakMap();
+
+function inputScratch(k) {
+    let ptr = kernelScratch.get(k);
+    if (!ptr) {
+        ptr = k.dm_wasm_alloc(INPUT_SCRATCH_BYTES) >>> 0;
+        if (!ptr) throw Error("Wasm scratch allocation failed");
+        kernelScratch.set(k, ptr);
+    }
+    return ptr;
+}
 const f32BitsBuf = new ArrayBuffer(4);
 const f32View = new Float32Array(f32BitsBuf);
 const i32View = new Int32Array(f32BitsBuf);
@@ -205,41 +215,6 @@ function applySculptDynamics(tx, ty, tz, nx, ny, nz, radius, strength, dabLow, d
     return [ox, oy, oz, Math.max(1e-5, radius * radiusScale), Math.min(1, Math.max(0.05, strength * strengthScale))];
 }
 
-function dragSnapshot(k, scene, id, accepted) {
-    return withAllocation(k, 80 + maxDragRanges * 8, ptr => {
-        if (!k.dm_mesh_sync_surface_render_view(scene, id, ptr)) throw Error("Invalid mesh");
-        const ranges = k.dm_mesh_surface_consume_dirty_ranges(scene, id, ptr + 80, maxDragRanges);
-        const memory = k.memory.buffer;
-        const view = new DataView(memory, ptr, 80);
-        const previous = dragSurfaces.get(id);
-        const version = --nextDragVersion;
-        const topology = view.getBigUint64(64, true);
-        const vertices = view.getUint32(12, true);
-        const triangles = view.getUint32(16, true);
-        dragSurfaces.set(id, {version, topology, vertices, triangles});
-        if (ranges >= 0 && previous?.version === accepted && previous.topology === topology &&
-            previous.vertices === vertices && previous.triangles === triangles) {
-            const spans = new Uint32Array(memory, ptr + 80, ranges * 2);
-            const source = view.getUint32(0, true);
-            const patches = [];
-            for (let i = 0; i < spans.length; i += 2) {
-                const offset = spans[i] * 48;
-                const bytes = new Uint8Array(memory, source + offset, spans[i + 1] * 48).slice();
-                patches.push({offset, bytes});
-            }
-            return {id, version, patches, points: new ArrayBuffer(0), seams: new ArrayBuffer(0)};
-        }
-        const copy = (offset, size) => new Uint8Array(memory, view.getUint32(offset, true), size).slice().buffer;
-        return {
-            id, version,
-            vertices: copy(0, vertices * 48),
-            ...surfaceTriangles(memory, view),
-            points: new ArrayBuffer(0),
-            seams: new ArrayBuffer(0),
-        };
-    });
-}
-
 // A place and a direction on every side of the symmetry, as [x, y, z, dx, dy, dz].
 function symmetryCopies(place, direction, origin, symMask, radialCount, radialAxis) {
     const signs = bit => (symMask & bit) ? [1, -1] : [1];
@@ -265,26 +240,21 @@ function symmetryCopies(place, direction, origin, symMask, radialCount, radialAx
     return copies;
 }
 
-function sculptDragStep(k, scene, id, a) {
+function sculptDragStep(k, scene, id, a, takeSurfaceSnapshot) {
     let tx, ty, tz, nx = a[12], ny = a[13], nz = a[14];
     if (a[1]) {
         tx = a[2]; ty = a[3]; tz = a[4];
     } else {
-        let hitOk = false, hx = 0, hy = 0, hz = 0, hnx = 0, hny = 0, hnz = 0;
-        withAllocation(k, 48, ptr => {
-            k.dm_mesh_raycast(ptr, scene, id, a[2], a[3], a[4], a[5], a[6], a[7], a[8]);
-            const view = new DataView(k.memory.buffer, ptr, 48);
-            if (!view.getUint32(20, true)) return;
-            hitOk = true;
-            hx = view.getFloat32(24, true);
-            hy = view.getFloat32(28, true);
-            hz = view.getFloat32(32, true);
-            hnx = view.getFloat32(36, true);
-            hny = view.getFloat32(40, true);
-            hnz = view.getFloat32(44, true);
-        });
-        if (!hitOk) return null;
-        tx = hx; ty = hy; tz = hz;
+        const ptr = inputScratch(k);
+        k.dm_mesh_raycast(ptr, scene, id, a[2], a[3], a[4], a[5], a[6], a[7], a[8]);
+        const view = new DataView(k.memory.buffer, ptr, 48);
+        if (!view.getUint32(20, true)) return null;
+        tx = view.getFloat32(24, true);
+        ty = view.getFloat32(28, true);
+        tz = view.getFloat32(32, true);
+        const hnx = view.getFloat32(36, true);
+        const hny = view.getFloat32(40, true);
+        const hnz = view.getFloat32(44, true);
         const rLen = Math.hypot(hnx, hny, hnz);
         if (rLen > 1e-5) {
             const sx = nx * 0.6 + (hnx / rLen) * 0.4;
@@ -295,27 +265,43 @@ function sculptDragStep(k, scene, id, a) {
         }
     }
     if (Math.hypot(tx - a[9], ty - a[10], tz - a[11]) < a[18]) return null;
-    const [dabX, dabY, dabZ, dabRadius, dabStrength] = applySculptDynamics(
-        tx, ty, tz, nx, ny, nz, a[21], a[22], a[40] | 0, a[41] | 0, a[42], a[43], a[44],
-    );
+    let dabX = tx, dabY = ty, dabZ = tz, dabRadius = a[21], dabStrength = a[22];
+    if (a[42] > 1e-4 || a[43] > 1e-4 || a[44] > 1e-4) {
+        [dabX, dabY, dabZ, dabRadius, dabStrength] = applySculptDynamics(
+            tx, ty, tz, nx, ny, nz, dabRadius, dabStrength, a[40] | 0, a[41] | 0, a[42], a[43], a[44],
+        );
+    }
+    const symMask = a[25] | 0, radialCount = a[34] | 0, radialAxis = a[33] | 0;
+    const hasSym = symMask !== 0 || radialCount > 1;
     k.dm_sculpt_set_symmetry_origin(scene, id, a[29], a[30], a[31]);
-    const copies = (place, direction) => symmetryCopies(place, direction, a.slice(29, 32), a[25] | 0, a[34] | 0, a[33] | 0);
     const refined = a[35] && Math.hypot(tx - a[15], ty - a[16], tz - a[17]) >= a[36] ? 1 : 0;
     if (refined) {
-        for (const [x, y, z] of copies([dabX, dabY, dabZ], [nx, ny, nz])) k.dm_mesh_dyntopo_refine(scene, id, x, y, z, dabRadius, a[37]);
+        if (!hasSym) {
+            k.dm_mesh_dyntopo_refine(scene, id, dabX, dabY, dabZ, dabRadius, a[37]);
+        } else {
+            for (const [x, y, z] of symmetryCopies([dabX, dabY, dabZ], [nx, ny, nz], [a[29], a[30], a[31]], symMask, radialCount, radialAxis)) {
+                k.dm_mesh_dyntopo_refine(scene, id, x, y, z, dabRadius, a[37]);
+            }
+        }
     }
-    withAllocation(k, 48, ptr => {
-        const words = new Uint32Array(k.memory.buffer, ptr, 10);
-        for (let i = 0; i < 10; i++) words[i] = a[19 + i];
-        const floats = new Float32Array(k.memory.buffer, ptr + 8, 3);
-        floats[0] = dabRadius;
-        floats[1] = dabStrength;
-        floats[2] = a[23];
-        k.dm_sculpt_stroke_to(ptr + 40, scene, id, dabX, dabY, dabZ, nx, ny, nz, ptr, a[32]);
-    });
+    const ptr = inputScratch(k);
+    const words = new Uint32Array(k.memory.buffer, ptr, 10);
+    for (let i = 0; i < 10; i++) words[i] = a[19 + i];
+    const floats = new Float32Array(k.memory.buffer, ptr + 8, 3);
+    floats[0] = dabRadius;
+    floats[1] = dabStrength;
+    floats[2] = a[23];
+    k.dm_sculpt_stroke_to(ptr + 40, scene, id, dabX, dabY, dabZ, nx, ny, nz, ptr, a[32]);
     if (a[38] > 0.001) {
-        for (const rake of copies([tx, ty, tz], [tx - a[9], ty - a[10], tz - a[11]])) k.dm_sculpt_topology_rake(scene, id, ...rake, a[39], a[38]);
+        const dx = tx - a[9], dy = ty - a[10], dz = tz - a[11];
+        if (!hasSym) {
+            k.dm_sculpt_topology_rake(scene, id, tx, ty, tz, dx, dy, dz, a[39], a[38]);
+        } else {
+            for (const rake of symmetryCopies([tx, ty, tz], [dx, dy, dz], [a[29], a[30], a[31]], symMask, radialCount, radialAxis)) {
+                k.dm_sculpt_topology_rake(scene, id, ...rake, a[39], a[38]);
+            }
+        }
     }
-    const snap = dragSnapshot(k, scene, id, a[0]);
+    const snap = takeSurfaceSnapshot(id, a[0]);
     return {...snap, hitX: tx, hitY: ty, hitZ: tz, normX: nx, normY: ny, normZ: nz, refined};
 }

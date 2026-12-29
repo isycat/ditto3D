@@ -55,6 +55,22 @@ class MatGraphMeshMap(val kind: Int, val width: Int, val height: Int, val rgba: 
         for (y in 0 until height) rgba.copyInto(out, y * row, (height - 1 - y) * row, (height - y) * row)
         return MatGraphMeshMap(kind, width, height, out)
     }
+
+    /** Like [flipped], swapping rows in place on an unshared [rgba] buffer without allocating a second full image. */
+    fun flippedInPlace(): MatGraphMeshMap {
+        if (height <= 1 || rgba.isEmpty()) return this
+        val row = rgba.size / height
+        val scratch = FloatArray(row)
+        val half = height / 2
+        for (y in 0 until half) {
+            val top = y * row
+            val bot = (height - 1 - y) * row
+            rgba.copyInto(scratch, 0, top, top + row)
+            rgba.copyInto(rgba, top, bot, bot + row)
+            scratch.copyInto(rgba, bot, 0, row)
+        }
+        return this
+    }
 }
 
 /** Lets another thread stop an evaluation before its next node. */

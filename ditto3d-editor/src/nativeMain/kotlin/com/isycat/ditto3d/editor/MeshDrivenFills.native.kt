@@ -55,6 +55,6 @@ internal fun Ditto3dPaintController.meshMapsFor(
         val read = texels.usePinned {
             dm_mat_stack_baked_map(stack.ptr, kind.toUInt(), edge.toUInt(), edge.toUInt(), it.addressOf(0))
         }
-        if (read == 0) null else MatGraphMeshMap(kind, edge, edge, texels).flipped()
+        if (read == 0) null else MatGraphMeshMap(kind, edge, edge, texels).flippedInPlace()
     }
 }

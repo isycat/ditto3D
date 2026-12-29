@@ -33,13 +33,9 @@ import com.isycat.compose.ditto.Along
 import com.isycat.compose.ditto.Menu
 import com.isycat.compose.ditto.MenuEntry
 import com.isycat.compose.ditto.Side
-import com.isycat.compose.ditto.Turn
-import com.isycat.compose.ditto.Upright
-import com.isycat.compose.ditto.ViewCube
 import com.isycat.ditto3d.core.GizmoMode
 import com.isycat.ditto3d.core.OrbitCamera
 import com.isycat.ditto3d.core.Vec3
-import com.isycat.ditto3d.core.squareFacing
 import com.isycat.ditto3d.core.wheelZoomFactor
 import toolkit.ui.Label
 import toolkit.ui.LocalColors
@@ -85,7 +81,7 @@ private class StepEnv(
  * - Left-drag orbits (Object mode / Sculpt-or-Paint void), right/middle-drag pans, wheel zooms toward cursor
  * - In Edit mode (Vertex/Edge/Face): left-drag draws marquee box select, right-drag orbits, middle/Shift+right pans
  * - SpaceMouse 6-DOF flight via [LocalMotion]
- * - What is chosen at bottom-left, ViewCube, ViewMenu, and right-click menu
+ * - What is chosen at bottom-left, ViewMenu, and right-click menu. The [MovableViewCube] stands over it, beside the panels.
  */
 data class CursorMenuOverlay(val items: List<MenuItem>, val onDismiss: () -> Unit)
 
@@ -111,7 +107,7 @@ fun Ditto3dViewport(
     /** The brush's ring on the surface, or null where the pointer is over nothing to work on. */
     brushRing: () -> SculptCursorState? = { null },
     hudInsets: ViewportHudInsets = ViewportHudInsets(),
-    /** It floats over another view: the cube and the readings are left out, and the eye is small. */
+    /** It floats over another view: the readings are left out, and the eye is small. */
     small: Boolean = false,
     /** Drawn over the picture and beneath all that is pressed, within the view. */
     onModel: @Composable () -> Unit = {},
@@ -223,9 +219,14 @@ fun Ditto3dViewport(
                         dragSession.kind = ActiveDragKind.NONE
                         marquee = null
                         circleOverlay = null
-                        val lassoPts = dragSession.lassoPoints.toList()
-                        dragSession.lassoPoints.clear()
-                        lassoRevision++
+                        val lassoPts = if (dragSession.lassoPoints.isNotEmpty()) {
+                            val copy = dragSession.lassoPoints.toList()
+                            dragSession.lassoPoints.clear()
+                            lassoRevision++
+                            copy
+                        } else {
+                            emptyList()
+                        }
                         when (ended) {
                             ActiveDragKind.ORBIT, ActiveDragKind.PAN -> if (wasDrag) interactions.onViewDragEnd()
                             ActiveDragKind.BRUSH_ADJUST -> interactions.onBrushAdjustEnd()
@@ -307,32 +308,18 @@ fun Ditto3dViewport(
                 }
             }
             if (cursorMenu != null) {
-                val at = lastPointerPos ?: Offset(widthPx * 0.5f, heightPx * 0.5f)
-                Box(Modifier.offset { IntOffset(at.x.roundToInt(), at.y.roundToInt()) }) {
+                Box(
+                    Modifier.offset {
+                        val at = lastPointerPos ?: Offset(widthPx * HALF, heightPx * HALF)
+                        IntOffset(at.x.roundToInt(), at.y.roundToInt())
+                    },
+                ) {
                     ActionBarPopupMenu(onDismiss = cursorMenu.onDismiss, items = cursorMenu.items, preferAbove = false)
                 }
             }
         }
 
-        // Beside what takes the view's clicks, not in it: a click on them would pick what is under them as well.
-        if (!small) {
-            ViewCube(
-                turn = { latestCameraProvider().asTurn() },
-                onTurn = { interactions.onTurn(it.facing.asScene() * -1f, it.right.asScene()) },
-                onDrag = { by ->
-                    val orbitRadPerPx = PI.toFloat() * invH
-                    interactions.onOrbit(-by.x * orbitRadPerPx, by.y * orbitRadPerPx)
-                },
-                modifier = Modifier
-                    .align(Alignment.TopEnd)
-                    .withCube(hudInsets.cube)
-                    .padding(top = CUBE_TOP, end = hudInsets.end - CUBE_OVER_GAP)
-                    .keepsPointer(),
-                upright = Upright.YUp,
-                spins = true,
-            )
-        }
-
+        // Beside what takes the view's clicks, not in it: a click on it would pick what is under it as well.
         if (viewMenu != null) {
             ViewportViewMenu(
                 actions = viewMenu,
@@ -415,7 +402,7 @@ private fun dispatchActiveDrag(step: PointerFrameStep, env: StepEnv, overlays: O
                 pressure = step.pressure,
                 isStylus = step.isStylus,
                 isEraser = step.isEraser,
-                path = step.path.map { PenPoint(it.x * invW, it.y * invH, it.pressure) },
+                path = if (step.path.isEmpty()) emptyList() else step.path.map { PenPoint(it.x * invW, it.y * invH, it.pressure) },
             ),
         )
         ActiveDragKind.MARQUEE -> overlays.setMarquee(
@@ -516,23 +503,23 @@ private fun CircleSelectOverlay(circleProvider: () -> CircleOverlay?) {
 @Composable
 private fun LassoSelectOverlay(points: List<Offset>, revision: () -> Int) {
     val accent = LocalColors.current.accent
+    val path = remember { Path() }
     Canvas(Modifier.fillMaxSize()) {
         // Read revision strictly inside draw scope so dragging a lasso NEVER recomposes Ditto3dViewport.
         if (revision() < 0 || points.size < 2) return@Canvas
-        val path = Path().apply {
-            moveTo(points[0].x, points[0].y)
-            if (points.size == 2) {
-                lineTo(points[1].x, points[1].y)
-            } else {
-                for (i in 1 until points.lastIndex) {
-                    val cur = points[i]
-                    val next = points[i + 1]
-                    quadraticTo(cur.x, cur.y, (cur.x + next.x) * HALF, (cur.y + next.y) * HALF)
-                }
-                lineTo(points.last().x, points.last().y)
+        path.reset()
+        path.moveTo(points[0].x, points[0].y)
+        if (points.size == 2) {
+            path.lineTo(points[1].x, points[1].y)
+        } else {
+            for (i in 1 until points.lastIndex) {
+                val cur = points[i]
+                val next = points[i + 1]
+                path.quadraticTo(cur.x, cur.y, (cur.x + next.x) * HALF, (cur.y + next.y) * HALF)
             }
-            close()
+            path.lineTo(points.last().x, points.last().y)
         }
+        path.close()
         drawPath(path, color = accent.copy(alpha = MARQUEE_FILL_ALPHA))
         drawPath(path, color = accent.copy(alpha = MARQUEE_BORDER_ALPHA), style = Stroke(1.5f))
     }
@@ -575,16 +562,6 @@ private fun ViewportFpsHud(bridge: ViewportPresentation, modifier: Modifier = Mo
     )
 }
 
-private fun OrbitCamera.asTurn() = Turn(facing = (squareFacing() * -1f).asShared(), right = right().asShared())
-
-private fun Vec3.asShared() = com.isycat.compose.ditto.Vec3(x.toDouble(), y.toDouble(), z.toDouble())
-
-private fun com.isycat.compose.ditto.Vec3.asScene() = Vec3(x.toFloat(), y.toFloat(), z.toFloat())
-
-/** The view cube stands a little higher than the panels, and into the gap beside them. */
-private val CUBE_TOP = 8.dp
-private val CUBE_OVER_GAP = 5.dp
-
 private const val STATS_FONT_SP = 11f
 private const val STATS_HALO_ALPHA = 0.90f
 private const val STATS_HALO_PX = 4f
@@ -595,6 +572,3 @@ private const val MARQUEE_BORDER_ALPHA = 0.85f
 private const val DEFAULT_BRUSH_SELECT_RADIUS_PX = 36f
 private const val LASSO_MIN_STEP_PX = 2f
 private const val MIN_LASSO_PTS = 3
-
-/** How far the cube, 84 wide, reaches in from the panels. */
-val CUBE_ROOM = 84.dp - CUBE_OVER_GAP

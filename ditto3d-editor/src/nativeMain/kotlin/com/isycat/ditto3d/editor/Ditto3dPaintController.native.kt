@@ -166,6 +166,7 @@ internal actual class Ditto3dPaintController actual constructor(doc: Ditto3dDocu
     )
     internal val cachedMaterialMaps = HashMap<String, Pair<DittoMatData, NativeMaterialMaps>>()
     internal val pushedBrushStamps = HashMap<PaintSet, DittoMatData?>()
+    internal val pushedBrushAlphas = HashMap<PaintSet, FloatArray?>()
     internal val registeredCustomChannels = HashMap<Pair<PaintSet, String>, ChannelStorage>()
     internal val openPbrInactiveSets = HashSet<PaintSet>()
     internal val ribbonPoints = FloatArray(MAX_RIBBON_FLOATS)
@@ -187,6 +188,7 @@ internal actual class Ditto3dPaintController actual constructor(doc: Ditto3dDocu
         stack.refreshDimensions()
         openPbrInactiveSets.remove(set)
         pushedBrushStamps.remove(set)
+        pushedBrushAlphas.remove(set)
         replayed to packStackTextures(set, stack)
     }
 
@@ -201,7 +203,7 @@ internal actual class Ditto3dPaintController actual constructor(doc: Ditto3dDocu
         doc.actor.runOnKernel { sc ->
             val stack = ensureStackSync(sc, set)
             val isWhole = values != null && width > 0 && height > 0 && values.size >= width * height
-            stack.setBrushTip(if (isWhole) BrushTip(width, height, values) else null, angle)
+            syncBrushTip(set, stack, if (isWhole) BrushTip(width, height, values) else null, angle)
         }
     }
 
@@ -250,6 +252,7 @@ internal actual class Ditto3dPaintController actual constructor(doc: Ditto3dDocu
         stack.refreshDimensions()
         openPbrInactiveSets.remove(set)
         pushedBrushStamps.remove(set)
+        pushedBrushAlphas.remove(set)
         packStackTextures(set, stack)
     }
 
@@ -314,6 +317,7 @@ internal actual class Ditto3dPaintController actual constructor(doc: Ditto3dDocu
         handle.refreshDimensions()
         stacks[set] = handle
         openPbrInactiveSets.remove(set)
+        pushedBrushAlphas.remove(set)
         return handle
     }
 
@@ -604,6 +608,7 @@ internal actual class Ditto3dPaintController actual constructor(doc: Ditto3dDocu
         memoryLimit.clear()
         cachedMaterialMaps.clear()
         pushedBrushStamps.clear()
+        pushedBrushAlphas.clear()
         registeredCustomChannels.clear()
         openPbrInactiveSets.clear()
         last2dRevMark = null
@@ -635,6 +640,7 @@ internal actual class Ditto3dPaintController actual constructor(doc: Ditto3dDocu
         val count = dm_mat_stack_layer_count(stack.ptr).toInt()
         if (count <= 0) return emptyList()
         val nameBuf = ByteArray(NAME_BUF_CAP)
+        val anchorBuf = ByteArray(NAME_BUF_CAP)
         return List(count) { idx ->
             memScoped {
                 val outId = alloc<UIntVar>()
@@ -660,7 +666,6 @@ internal actual class Ditto3dPaintController actual constructor(doc: Ditto3dDocu
                 val layerId = outId.value.toInt()
                 val outDepth = alloc<UIntVar>()
                 val outParent = alloc<UIntVar>()
-                val anchorBuf = ByteArray(NAME_BUF_CAP)
                 val anchorLen = anchorBuf.usePinned { aPin ->
                     dm_mat_stack_layer_hierarchy(
                         stack.ptr,
@@ -696,7 +701,7 @@ internal actual class Ditto3dPaintController actual constructor(doc: Ditto3dDocu
             set,
             chosen,
             mask,
-            read = { readMaterialLayers(stack) },
+            read = { readNativeLayerIdKinds(stack) },
             addPaintLayer = { dm_mat_stack_add_paint_layer(stack.ptr).toInt() },
         )
 
@@ -782,33 +787,6 @@ internal actual class Ditto3dPaintController actual constructor(doc: Ditto3dDocu
             }
             cnt to outChMask.value
         }
-    }
-
-    private fun resolveOrCreateTextureSet(
-        known: MutableMap<PaintSet, PbrTextureSet>,
-        set: PaintSet,
-        stack: NativeMaterialStackHandle,
-    ): Pair<PbrTextureSet, Boolean> {
-        val (w, h) = stack.width to stack.height
-        val count = w * h
-        val existing = known[set]
-        val matches = existing != null &&
-            existing.baseColor?.width == w &&
-            existing.baseColor?.height == h &&
-            existing.udimCols == stack.udimCols &&
-            existing.udimRows == stack.udimRows
-        if (matches) return existing to false
-        val created = PbrTextureSet(
-            baseColor = Texture2D(w, h, IntArray(count)),
-            aorm = Texture2D(w, h, IntArray(count)),
-            emissive = Texture2D(w, h, IntArray(count)),
-            normal = Texture2D(w, h, IntArray(count)),
-            udimCols = stack.udimCols,
-            udimRows = stack.udimRows,
-            hasGlowStrength = true,
-        )
-        known[set] = created
-        return created to true
     }
 
     internal companion object {
@@ -934,19 +912,69 @@ private fun Ditto3dPaintController.layDabs(
             val path = laid.ahead?.let {
                 dm_mat_stack_brush_path_angle(stack.ptr, sc, spec.set.mesh.toULong(), x, y, z, it.x, it.y, it.z, spec.baseDab.radius)
             } ?: 0f
-            stack.setBrushTip(tip, path + laid.turn)
+            syncBrushTip(spec.set, stack, tip, path + laid.turn)
         }
         lay(laid)
     }
-    if (tip != null) stack.setBrushTip(tip, brush.angleRad)
+    if (tip != null) syncBrushTip(spec.set, stack, tip, brush.angleRad)
 }
 
-private fun NativeMaterialStackHandle.setBrushTip(tip: BrushTip?, angle: Float) {
+private fun readNativeLayerIdKinds(stack: NativeMaterialStackHandle): List<MaterialLayerItem> {
+    val count = dm_mat_stack_layer_count(stack.ptr).toInt()
+    if (count <= 0) return emptyList()
+    return memScoped {
+        val outId = alloc<UIntVar>()
+        val outKind = alloc<UIntVar>()
+        List(count) { idx ->
+            dm_mat_stack_layer_info(stack.ptr, idx.toUInt(), outId.ptr, outKind.ptr, null, null, null, null, null, 0u)
+            MaterialLayerItem(outId.value.toInt(), "", ScenePaintLayers.kindLabel(outKind.value.toInt()))
+        }
+    }
+}
+
+private const val KEEP_CACHED_BRUSH_ALPHA = 0xFFFF_FFFFu
+
+private fun resolveOrCreateTextureSet(
+    known: MutableMap<PaintSet, PbrTextureSet>,
+    set: PaintSet,
+    stack: NativeMaterialStackHandle,
+): Pair<PbrTextureSet, Boolean> {
+    val (w, h) = stack.width to stack.height
+    val count = w * h
+    val existing = known[set]
+    val matches = existing != null &&
+        existing.baseColor?.width == w &&
+        existing.baseColor?.height == h &&
+        existing.udimCols == stack.udimCols &&
+        existing.udimRows == stack.udimRows
+    if (matches) return existing to false
+    val created = PbrTextureSet(
+        baseColor = Texture2D(w, h, IntArray(count)),
+        aorm = Texture2D(w, h, IntArray(count)),
+        emissive = Texture2D(w, h, IntArray(count)),
+        normal = Texture2D(w, h, IntArray(count)),
+        udimCols = stack.udimCols,
+        udimRows = stack.udimRows,
+        hasGlowStrength = true,
+    )
+    known[set] = created
+    return created to true
+}
+
+internal fun Ditto3dPaintController.syncBrushTip(set: PaintSet, stack: NativeMaterialStackHandle, tip: BrushTip?, angle: Float) {
     if (tip == null || tip.pixels.isEmpty()) {
-        dm_mat_stack_set_brush_alpha(ptr, 0u, 0u, null, angle)
+        dm_mat_stack_set_brush_alpha(stack.ptr, 0u, 0u, null, angle)
+        pushedBrushAlphas[set] = null
         return
     }
-    tip.pixels.usePinned { pin -> dm_mat_stack_set_brush_alpha(ptr, tip.width.toUInt(), tip.height.toUInt(), pin.addressOf(0), angle) }
+    if (pushedBrushAlphas[set] === tip.pixels) {
+        dm_mat_stack_set_brush_alpha(stack.ptr, KEEP_CACHED_BRUSH_ALPHA, 0u, null, angle)
+        return
+    }
+    tip.pixels.usePinned { pin ->
+        dm_mat_stack_set_brush_alpha(stack.ptr, tip.width.toUInt(), tip.height.toUInt(), pin.addressOf(0), angle)
+    }
+    pushedBrushAlphas[set] = tip.pixels
 }
 
 private fun Ditto3dPaintController.syncCachedBrushStamp(set: PaintSet, stack: NativeMaterialStackHandle, link: MaterialLink?): Boolean {
@@ -1191,7 +1219,7 @@ private fun Ditto3dPaintController.packOpenPbrLobes(
 ): PbrTextureSet {
     val existing = textures.openPbr
     if (existing == null) {
-        val hasCustom = doc.paint.customChannels.isNotEmpty() || doc.state.projectSettings.customChannels().isNotEmpty()
+        val hasCustom = doc.paint.customChannels.isNotEmpty() || doc.state.projectSettings.channels.any { !it.builtIn }
         if (!hasCustom || set in openPbrInactiveSets) return textures
     }
     val baseTex = requireNotNull(textures.baseColor)

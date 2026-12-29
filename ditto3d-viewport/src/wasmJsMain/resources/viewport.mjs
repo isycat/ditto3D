@@ -128,7 +128,9 @@ class Surface {
     }
     add(mesh) {
         const buffers = mesh.patches ? mesh.patches.map(p => p.bytes.buffer) : [mesh.vertices, mesh.indices];
-        this.worker.postMessage({ op: "add", mesh }, [...buffers, mesh.points, mesh.seams]);
+        const transfer = [...buffers, mesh.points, mesh.seams];
+        if (mesh.runs?.buffer) transfer.push(mesh.runs.buffer);
+        this.worker.postMessage({ op: "add", mesh }, transfer);
         this.versions.set(mesh.id, mesh.version);
         this.active = mesh.id;
         this.invalidate();

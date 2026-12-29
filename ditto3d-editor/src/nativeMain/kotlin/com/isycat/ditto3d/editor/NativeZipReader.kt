@@ -149,30 +149,45 @@ private class BitStream(private val data: ByteArray, private var pos: Int, priva
     }
 
     fun readBits(n: Int): Int {
-        var v = 0
-        for (i in 0 until n) v = v or (readBit() shl i)
+        while (bitCount < n) {
+            val next = if (pos < end) data[pos++].toInt() and BYTE_MASK else 0
+            bitBuf = bitBuf or (next shl bitCount)
+            bitCount += BYTE_BITS
+        }
+        val v = bitBuf and ((1 shl n) - 1)
+        bitBuf = bitBuf ushr n
+        bitCount -= n
         return v
     }
 
     fun alignByte() {
-        bitBuf = 0
-        bitCount = 0
+        val drop = bitCount and ALIGN_MASK
+        bitBuf = bitBuf ushr drop
+        bitCount -= drop
     }
 
-    fun readU16Aligned(): Int {
-        val lo = if (pos < end) data[pos++].toInt() and BYTE_MASK else 0
-        val hi = if (pos < end) data[pos++].toInt() and BYTE_MASK else 0
-        return lo or (hi shl BYTE_BITS)
-    }
+    fun readU16Aligned(): Int = readBits(U16_BITS)
 
     fun copyBytes(dst: ByteArray, dstOff: Int, len: Int) {
-        data.copyInto(dst, dstOff, pos, (pos + len).coerceAtMost(end))
-        pos += len
+        var outIdx = dstOff
+        var remaining = len
+        while (remaining > 0 && bitCount >= BYTE_BITS) {
+            dst[outIdx++] = (bitBuf and BYTE_MASK).toByte()
+            bitBuf = bitBuf ushr BYTE_BITS
+            bitCount -= BYTE_BITS
+            remaining--
+        }
+        if (remaining > 0) {
+            data.copyInto(dst, outIdx, pos, (pos + remaining).coerceAtMost(end))
+            pos += remaining
+        }
     }
 
     private companion object {
         const val BYTE_MASK = 0xFF
         const val BYTE_BITS = 8
+        const val ALIGN_MASK = 7
+        const val U16_BITS = 16
     }
 }
 
@@ -258,8 +273,13 @@ private class RawInflater(data: ByteArray, start: Int, end: Int, expectedSize: I
                     val dist = DIST_BASE[distIdx] + bits.readBits(DIST_EXTRA[distIdx])
                     ensureCap(length)
                     var src = outLen - dist
-                    repeat(length) {
-                        out[outLen++] = out[src++]
+                    if (dist >= length) {
+                        out.copyInto(out, outLen, src, src + length)
+                        outLen += length
+                    } else {
+                        repeat(length) {
+                            out[outLen++] = out[src++]
+                        }
                     }
                 }
             }

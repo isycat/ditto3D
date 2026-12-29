@@ -9,9 +9,9 @@ skiko = "0.156.1"
 kotlinx-coroutines = "1.10.2"
 kotlinx-atomicfu = "0.28.0"
 kotlinx-serialization = "1.9.0"
-isycat-host = "0.52.0"
-# Ahead of the one the host brings, whose rows of choices light the wrong one. Goes once a host brings this or a later one.
-compose-lib = "1.0.27"
+isycat-host = "0.54.0"
+# Ahead of the one the host brings, which has no movable view cube beside panels docked low. Goes once a host brings this or a later one.
+compose-lib = "1.0.48"
 isycat-fluent = "0.2.0"
 dittomesh-kernel = "0.1.0-SNAPSHOT"
 ditto3d-renderer = "0.1.0-SNAPSHOT"

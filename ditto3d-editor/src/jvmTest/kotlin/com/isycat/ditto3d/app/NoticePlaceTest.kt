@@ -8,6 +8,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.layout.boundsInParent
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.unit.Density
+import com.isycat.compose.ditto.CubePlace
 import com.isycat.ditto3d.core.TopMenuPlacement
 import com.isycat.ditto3d.editor.Ditto3dDocument
 import com.isycat.ditto3d.editor.FloatingTopBarCluster
@@ -64,6 +65,7 @@ class NoticePlaceTest {
                             leftInset = FLOATING_PANEL_GAP,
                             rightInset = FLOATING_PANEL_GAP,
                             cubeRoom = FLOATING_PANEL_GAP,
+                            cubeAt = CubePlace.TopRight,
                             placement = TopMenuPlacement.NextToModePill,
                             modifier = Modifier
                                 .fillMaxWidth()

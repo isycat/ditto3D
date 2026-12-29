@@ -14,17 +14,31 @@ data class PlaneCut(val origin: Vec3, val normal: Vec3, val color: Color, val me
 
     /** Where the plane crosses the triangle. One that lies in the plane counts as in front of it. */
     internal fun through(a: Vec3, b: Vec3, c: Vec3): Pair<Vec3, Vec3>? {
-        val heights = floatArrayOf(heightOf(a), heightOf(b), heightOf(c))
-        if (heights.all { it >= 0f } || heights.all { it < 0f }) return null
-        val corners = arrayOf(a, b, c)
-        val ends = corners.indices.mapNotNull { at ->
-            val next = (at + 1) % corners.size
-            if ((heights[at] < 0f) == (heights[next] < 0f)) return@mapNotNull null
-            val part = heights[at] / (heights[at] - heights[next])
-            corners[at] + (corners[next] - corners[at]) * part
-        }
-        return ends[0] to ends[1]
+        val ha = heightOf(a)
+        val hb = heightOf(b)
+        val hc = heightOf(c)
+        val na = ha < 0f
+        val nb = hb < 0f
+        val nc = hc < 0f
+        if (na == nb && nb == nc) return null
+        val ab = na != nb
+        val bc = nb != nc
+        val first = if (ab) lerpEdge(a, ha, b, hb) else lerpEdge(b, hb, c, hc)
+        val second = if (ab && bc) lerpEdge(b, hb, c, hc) else lerpEdge(c, hc, a, ha)
+        return first to second
     }
 
-    private fun heightOf(point: Vec3): Float = (point - origin).dot(normal).let { if (abs(it) < ON_PLANE_EPS) 0f else it }
+    private fun heightOf(point: Vec3): Float {
+        val d = (point.x - origin.x) * normal.x + (point.y - origin.y) * normal.y + (point.z - origin.z) * normal.z
+        return if (abs(d) < ON_PLANE_EPS) 0f else d
+    }
+
+    private fun lerpEdge(p0: Vec3, h0: Float, p1: Vec3, h1: Float): Vec3 {
+        val part = h0 / (h0 - h1)
+        return Vec3(
+            p0.x + (p1.x - p0.x) * part,
+            p0.y + (p1.y - p0.y) * part,
+            p0.z + (p1.z - p0.z) * part,
+        )
+    }
 }

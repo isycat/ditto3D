@@ -92,9 +92,15 @@ internal object Ditto3dImageCodec {
         return try {
             val w = img.width
             val h = img.height
-            val bmp = Bitmap().apply { allocPixels(ImageInfo(w, h, ColorType.RGBA_8888, ColorAlphaType.UNPREMUL)) }
-            val rgba = if (w > 0 && h > 0 && img.readPixels(bmp)) bmp.readPixels() else null
-            rgba?.let { Triple(w, h, it) }
+            if (w <= 0 || h <= 0) return null
+            val bmp = Bitmap()
+            try {
+                bmp.allocPixels(ImageInfo(w, h, ColorType.RGBA_8888, ColorAlphaType.UNPREMUL))
+                val rgba = if (img.readPixels(bmp)) bmp.readPixels() else null
+                rgba?.let { Triple(w, h, it) }
+            } finally {
+                bmp.close()
+            }
         } finally {
             img.close()
         }

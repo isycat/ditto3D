@@ -61,7 +61,7 @@ class StrokeModelTest {
         val painted = List(2) { model.paint(listOf(run), null, SIDE, SIDE)[0][0] }.last()
         assertEquals(3, painted.components)
         val middle = painted.texels.indexOf(32 * SIDE + 32)
-        assertContentEquals(floatArrayOf(1f, 0f, 0.2f), painted.colors.copyOfRange(middle * 3, middle * 3 + 3))
+        listOf(1f, 0f, 0.2f).forEachIndexed { at, part -> assertEquals(part, painted.colors[middle * 3 + at], 1e-6f) }
     }
 
     @Test

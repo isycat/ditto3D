@@ -31,11 +31,17 @@ internal data class CustomBrushChannel(val name: String, val value: Float, val s
 
 /** The custom channels that a stroke paints: those switched on for the brush, or else the soloed one when it paints no other. */
 internal fun ScenePaintLayers.customBrushChannels(standardMask: Int): List<CustomBrushChannel> {
+    val solo = doc.customChannelSolo.takeIf { standardMask == 0 }
+    if (customBrushEnabled.isEmpty() && solo == null) return emptyList()
     val storages = channelStorages()
-    val enabled = storages.keys.filter { customBrushEnabled[it] == true }
-    val painted = enabled.ifEmpty { listOfNotNull(doc.customChannelSolo.takeIf { standardMask == 0 }) }
-    return painted.map { name ->
-        val storage = storages[name] ?: ChannelStorage()
-        CustomBrushChannel(name, (customBrushValues[name] ?: storage.default).coerceIn(0f, 1f), storage)
+    val enabled = if (storages.isEmpty()) emptyList() else storages.keys.filter { customBrushEnabled[it] == true }
+    val painted = enabled.ifEmpty { listOfNotNull(solo) }
+    return if (painted.isEmpty()) {
+        emptyList()
+    } else {
+        painted.map { name ->
+            val storage = storages[name] ?: ChannelStorage()
+            CustomBrushChannel(name, (customBrushValues[name] ?: storage.default).coerceIn(0f, 1f), storage)
+        }
     }
 }

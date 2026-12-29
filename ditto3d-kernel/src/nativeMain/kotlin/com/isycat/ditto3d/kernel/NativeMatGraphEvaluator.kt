@@ -17,11 +17,13 @@ import kotlinx.cinterop.CPointer
 import kotlinx.cinterop.FloatVar
 import kotlinx.cinterop.IntVar
 import kotlinx.cinterop.MemScope
+import kotlinx.cinterop.Pinned
 import kotlinx.cinterop.addressOf
 import kotlinx.cinterop.alloc
 import kotlinx.cinterop.allocArray
 import kotlinx.cinterop.get
 import kotlinx.cinterop.memScoped
+import kotlinx.cinterop.pin
 import kotlinx.cinterop.ptr
 import kotlinx.cinterop.reinterpret
 import kotlinx.cinterop.set
@@ -44,27 +46,35 @@ class NativeMatGraphEvaluator {
         val h = ensureHandle() ?: return null
         if (req.size <= 0) return null
         val count = req.size * req.size
+        val outs = IntArray(MAT_GRAPH_OUTPUT_SLOTS) { i -> req.outputs.getOrElse(i) { -1 } }
+        val nodeRange = req.nodes.indices
+        val needEmissive = outs[OUT_EMISSIVE] in nodeRange
+        val needNormal = outs[OUT_NORMAL] in nodeRange || outs[OUT_HEIGHT] in nodeRange
         val base = IntArray(count)
         val aorm = IntArray(count)
-        val em = IntArray(count)
-        val norm = IntArray(count)
-        val outs = IntArray(MAT_GRAPH_OUTPUT_SLOTS) { i -> req.outputs.getOrElse(i) { -1 } }
-        val flags = memScoped {
-            val nodesPtr = allocNodes(req.nodes)
-            val sources = Sources(
-                nodes = nodesPtr,
-                programs = allocFloats(req.programs),
-                meshMaps = allocMeshMaps(req.meshMaps),
-            )
-            invoke(h, req, sources, OutputBufs(outs, base, aorm, em, norm))
+        val em = if (needEmissive) IntArray(count) else null
+        val norm = if (needNormal) IntArray(count) else null
+        val pins = ArrayList<Pinned<FloatArray>>(req.meshMaps.size + 1)
+        val flags = try {
+            memScoped {
+                val nodesPtr = allocNodes(req.nodes)
+                val sources = Sources(
+                    nodes = nodesPtr,
+                    programs = pinFloats(req.programs, pins),
+                    meshMaps = allocMeshMaps(req.meshMaps, pins),
+                )
+                invoke(h, req, sources, OutputBufs(outs, base, aorm, em, norm))
+            }
+        } finally {
+            pins.forEach { it.unpin() }
         }
         if (flags < 0) return null
         return MatGraphEvalResult(
             size = req.size,
             basePixels = base,
             aormPixels = aorm,
-            emissivePixels = if ((flags and MatGraphKernelFlags.HAS_EMISSIVE) != 0) em else null,
-            normalPixels = if ((flags and MatGraphKernelFlags.HAS_NORMAL) != 0) norm else null,
+            emissivePixels = if (em != null && (flags and MatGraphKernelFlags.HAS_EMISSIVE) != 0) em else null,
+            normalPixels = if (norm != null && (flags and MatGraphKernelFlags.HAS_NORMAL) != 0) norm else null,
         )
     }
 
@@ -93,7 +103,7 @@ class NativeMatGraphEvaluator {
         return res
     }
 
-    private class OutputBufs(val nodes: IntArray, val base: IntArray, val aorm: IntArray, val em: IntArray, val norm: IntArray)
+    private class OutputBufs(val nodes: IntArray, val base: IntArray, val aorm: IntArray, val em: IntArray?, val norm: IntArray?)
 
     private class Sources(
         val nodes: CPointer<DmMatGraphNodeDesc>?,
@@ -115,8 +125,8 @@ class NativeMatGraphEvaluator {
         stop: CPointer<IntVar>,
     ): Int = bufs.base.usePinned { basePin ->
         bufs.aorm.usePinned { aormPin ->
-            bufs.em.usePinned { emPin ->
-                bufs.norm.usePinned { normPin ->
+            (bufs.em ?: EMPTY_INTS).usePinned { emPin ->
+                (bufs.norm ?: EMPTY_INTS).usePinned { normPin ->
                     bufs.nodes.usePinned { outPin ->
                         dm_mat_graph_eval(
                             h,
@@ -131,8 +141,8 @@ class NativeMatGraphEvaluator {
                             stop,
                             basePin.addressOf(0).reinterpret(),
                             aormPin.addressOf(0).reinterpret(),
-                            emPin.addressOf(0).reinterpret(),
-                            normPin.addressOf(0).reinterpret(),
+                            if (bufs.em != null) emPin.addressOf(0).reinterpret() else null,
+                            if (bufs.norm != null) normPin.addressOf(0).reinterpret() else null,
                         )
                     }
                 }
@@ -140,14 +150,14 @@ class NativeMatGraphEvaluator {
         }
     }
 
-    private fun MemScope.allocFloats(values: FloatArray): CPointer<FloatVar>? {
+    private fun pinFloats(values: FloatArray, pins: MutableList<Pinned<FloatArray>>): CPointer<FloatVar>? {
         if (values.isEmpty()) return null
-        val array = allocArray<FloatVar>(values.size)
-        values.forEachIndexed { index, value -> array[index] = value }
-        return array
+        val pinned = values.pin()
+        pins.add(pinned)
+        return pinned.addressOf(0)
     }
 
-    private fun MemScope.allocMeshMaps(maps: List<MatGraphMeshMap>): CPointer<DmMatGraphMeshMap>? {
+    private fun MemScope.allocMeshMaps(maps: List<MatGraphMeshMap>, pins: MutableList<Pinned<FloatArray>>): CPointer<DmMatGraphMeshMap>? {
         if (maps.isEmpty()) return null
         val array = allocArray<DmMatGraphMeshMap>(maps.size)
         maps.forEachIndexed { index, map ->
@@ -155,7 +165,7 @@ class NativeMatGraphEvaluator {
             target.kind = map.kind.toUInt()
             target.width = map.width.toUInt()
             target.height = map.height.toUInt()
-            target.rgba = allocFloats(map.rgba)
+            target.rgba = pinFloats(map.rgba, pins)
         }
         return array
     }
@@ -174,5 +184,12 @@ class NativeMatGraphEvaluator {
             }
         }
         return arr
+    }
+
+    private companion object {
+        const val OUT_HEIGHT = 3
+        const val OUT_NORMAL = 4
+        const val OUT_EMISSIVE = 6
+        val EMPTY_INTS = IntArray(1)
     }
 }

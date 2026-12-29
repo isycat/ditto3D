@@ -2,6 +2,7 @@ package com.isycat.ditto3d.viewport
 
 import androidx.compose.runtime.snapshots.Snapshot
 import com.isycat.compose.ditto.BarPlace
+import com.isycat.compose.ditto.CubePlace
 import com.isycat.compose.ditto.PanelPlaces
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -27,6 +28,24 @@ class KeptLayoutTest {
         assertEquals(setOf("Dynamics", "Stroke"), next.folds.folded)
         next.reset()
         assertEquals(layout().saved, next.saved)
+    }
+
+    @Test fun theViewCubeStandsWhereItWasLeft() {
+        val kept = mutableMapOf<String, String>()
+        layout().apply {
+            keepIn(kept::get) { key, text -> synchronized(kept) { kept[key] = text } }
+            Thread.sleep(200)
+            cube = CubePlace.BottomLeft
+            Snapshot.sendApplyNotifications()
+        }
+        val end = System.currentTimeMillis() + WAIT_MS
+        while (synchronized(kept) { kept.isEmpty() } && System.currentTimeMillis() < end) Thread.sleep(20)
+
+        val next = layout().apply { keepIn(kept::get) { _, _ -> } }
+        assertEquals(CubePlace.BottomLeft, next.cube)
+        next.reset()
+        assertEquals(CubePlace.TopRight, next.cube)
+        assertEquals(CubePlace.TopRight, layout().apply { keepIn({ "Nowhere" }) { _, _ -> } }.cube)
     }
 
     /** The panels were kept here before the host kept them. The host's text only holds while the first places stay the same. */

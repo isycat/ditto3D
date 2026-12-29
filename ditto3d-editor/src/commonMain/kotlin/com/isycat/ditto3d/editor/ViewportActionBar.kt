@@ -15,7 +15,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.DpRect
+import androidx.compose.ui.unit.DpSize
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.width
 import com.isycat.compose.ditto.ActionBar
 import com.isycat.compose.ditto.Along
 import com.isycat.compose.ditto.BarPlace
@@ -25,8 +29,12 @@ import com.isycat.compose.ditto.Menu
 import com.isycat.compose.ditto.Side
 import com.isycat.compose.ditto.Tool
 import com.isycat.compose.ditto.ToolStock
+import com.isycat.ditto3d.viewport.FLOATING_GAP
 import com.isycat.ditto3d.viewport.FLOATING_PANEL_GAP
 import com.isycat.ditto3d.viewport.ViewportHudInsets
+import com.isycat.ditto3d.viewport.atTop
+import com.isycat.ditto3d.viewport.buttonAt
+import com.isycat.ditto3d.viewport.cubeAt
 import com.isycat.ditto3d.viewport.menuEntries
 import toolkit.appshell.keys.KeyDeclaration
 import toolkit.ui.MenuItem
@@ -36,6 +44,7 @@ private val MENU_GAP = 10.dp
 
 /** What the longest bar needs, with the brushes that are on it at first. */
 private val BAR_ROOM = 520.dp
+private val BAR_THICK = 46.dp
 
 private val AT_FOOT = setOf(BarPlace.At.Bottom, BarPlace.At.BottomLeft, BarPlace.At.BottomRight)
 
@@ -55,6 +64,7 @@ internal fun ModeActionBar(
     val ending: (@Composable () -> Unit)? = end?.let { { BarEnd(place, it) } }
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val margins = barMargins(maxWidth, hudInsets, atFoot = place.at in AT_FOOT)
+            .clearOfCube(place.at, DpSize(maxWidth, maxHeight), hudInsets)
         if (stock == null) {
             ActionBar(groups, place, Modifier.fillMaxSize(), margins, ending)
         } else {
@@ -76,6 +86,40 @@ internal fun barMargins(width: Dp, insets: ViewportHudInsets, atFoot: Boolean): 
         top = insets.headsUpTop,
         end = if (narrow) end else side,
         bottom = FLOATING_PANEL_GAP,
+    )
+}
+
+/** These margins, and more at the top or at the foot where the bar would lie over the view cube or the button at the top right. */
+internal fun PaddingValues.clearOfCube(at: BarPlace.At, window: DpSize, insets: ViewportHudInsets): PaddingValues {
+    val place = insets.cube?.place ?: return this
+    val clearOfButton = insets.buttonAt(window)?.let { clearOf(it, true, at, window) } ?: this
+    return clearOfButton.clearOf(insets.cubeAt(place, window), place.atTop, at, window)
+}
+
+private fun PaddingValues.clearOf(thing: DpRect, atTop: Boolean, at: BarPlace.At, window: DpSize): PaddingValues {
+    val clear = DpRect(
+        left = calculateLeftPadding(LayoutDirection.Ltr),
+        top = calculateTopPadding(),
+        right = window.width - calculateRightPadding(LayoutDirection.Ltr),
+        bottom = window.height - calculateBottomPadding(),
+    )
+    val long = minOf(BAR_ROOM, clear.width)
+    val middle = (clear.left + clear.right - long) / 2
+    val bar = when (at) {
+        BarPlace.At.Top -> clear.copy(left = middle, right = middle + long, bottom = clear.top + BAR_THICK)
+        BarPlace.At.TopLeft -> clear.copy(right = clear.left + long, bottom = clear.top + BAR_THICK)
+        BarPlace.At.TopRight -> clear.copy(left = clear.right - long, bottom = clear.top + BAR_THICK)
+        BarPlace.At.Left -> clear.copy(right = clear.left + BAR_THICK)
+        BarPlace.At.Right -> clear.copy(left = clear.right - BAR_THICK)
+        BarPlace.At.Bottom, BarPlace.At.BottomLeft, BarPlace.At.BottomRight, BarPlace.At.Free -> return this
+    }
+    val apart = bar.right <= thing.left || bar.left >= thing.right || bar.bottom <= thing.top || bar.top >= thing.bottom
+    if (apart) return this
+    return PaddingValues(
+        start = clear.left,
+        top = if (atTop) thing.bottom + FLOATING_GAP else clear.top,
+        end = window.width - clear.right,
+        bottom = if (atTop) window.height - clear.bottom else window.height - thing.top + FLOATING_GAP,
     )
 }
 

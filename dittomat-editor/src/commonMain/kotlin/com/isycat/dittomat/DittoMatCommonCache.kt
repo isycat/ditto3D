@@ -232,8 +232,10 @@ internal object DittoMatCommonCache {
         h = mix(h, l.maskContrast.toRawBits().toLong())
         h = mix(h, if (l.maskInvert) 1L else 0L)
         h = mix(h, enableFlagsOf(l).toLong())
-        for ((k, v) in l.customValues.entries.sortedBy { it.key }) {
-            h = mix(mix(h, k.hashCode().toLong()), v.toRawBits().toLong())
+        if (l.customValues.isNotEmpty()) {
+            for ((k, v) in l.customValues.entries.sortedBy { it.key }) {
+                h = mix(mix(h, k.hashCode().toLong()), v.toRawBits().toLong())
+            }
         }
         return h
     }

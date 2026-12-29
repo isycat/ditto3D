@@ -18,6 +18,7 @@ sealed class DittoMatEvaluatorHandle {
     private val lock = Any()
     private val bindings: Bindings? by lazy { loadBindings() }
     private var handle: MemorySegment = MemorySegment.NULL
+    private val outputStage = DittoMatOutputStage()
 
     val isAvailable: Boolean get() = bindings != null
 
@@ -37,6 +38,7 @@ sealed class DittoMatEvaluatorHandle {
     fun clearCache() {
         val b = bindings ?: return
         synchronized(lock) {
+            outputStage.release()
             if (handle != MemorySegment.NULL) {
                 b.clearCache.invokeExact(handle)
             }
@@ -78,13 +80,7 @@ sealed class DittoMatEvaluatorHandle {
         val slotsSeg = marshalCustomSlots(arena, req.customSlots)
         val rolesSeg = marshalRoles(arena, req.roleIndices)
         val isSolo = req.soloCustomIndex >= 0
-        val out = OutputSegs(
-            base = arena.allocate(ValueLayout.JAVA_INT, count.toLong()),
-            aorm = if (isSolo) MemorySegment.NULL else arena.allocate(ValueLayout.JAVA_INT, count.toLong()),
-            emissive = if (isSolo) MemorySegment.NULL else arena.allocate(ValueLayout.JAVA_INT, count.toLong()),
-            normal = if (isSolo) MemorySegment.NULL else arena.allocate(ValueLayout.JAVA_INT, count.toLong()),
-            openPbr = if (isSolo) MemorySegment.NULL else arena.allocate(ValueLayout.JAVA_INT, count.toLong()),
-        )
+        val out = outputStage.acquire(count, isSolo)
 
         val flags = b.evalStack.invokeExact(
             h,
@@ -107,15 +103,7 @@ sealed class DittoMatEvaluatorHandle {
         return unpackResult(req.size, count, isSolo, flags, out)
     }
 
-    private class OutputSegs(
-        val base: MemorySegment,
-        val aorm: MemorySegment,
-        val emissive: MemorySegment,
-        val normal: MemorySegment,
-        val openPbr: MemorySegment,
-    )
-
-    private fun unpackResult(size: Int, count: Int, isSolo: Boolean, flags: Int, out: OutputSegs): DittoMatKernelEvalResult {
+    private fun unpackResult(size: Int, count: Int, isSolo: Boolean, flags: Int, out: DittoMatOutputSegs): DittoMatKernelEvalResult {
         val base = copyInts(out.base, count)
         if (isSolo) {
             return DittoMatKernelEvalResult(size, base, null, null, null, null)
@@ -321,3 +309,56 @@ object DittoMatNativeEvaluator : DittoMatEvaluatorHandle()
 
 /** Evaluates large maps in the background. Previews never wait for it, because each evaluator has its own lock and cache. */
 object DittoMatDetailEvaluator : DittoMatEvaluatorHandle()
+
+private class DittoMatOutputSegs(
+    val base: MemorySegment,
+    val aorm: MemorySegment,
+    val emissive: MemorySegment,
+    val normal: MemorySegment,
+    val openPbr: MemorySegment,
+)
+
+private class DittoMatOutputStage {
+    private var arena: Arena? = null
+    private var seg: MemorySegment = MemorySegment.NULL
+    private var capInts: Long = 0L
+
+    fun acquire(count: Int, isSolo: Boolean): DittoMatOutputSegs {
+        val countL = count.toLong()
+        val needed = if (isSolo) countL else countL * OUT_PLANES
+        if (needed > capInts || seg == MemorySegment.NULL) {
+            arena?.close()
+            val newArena = Arena.ofShared()
+            arena = newArena
+            seg = newArena.allocate(ValueLayout.JAVA_INT, needed)
+            capInts = needed
+        }
+        val planeBytes = countL * INT_BYTES
+        val base = seg.asSlice(0L, planeBytes)
+        if (isSolo) {
+            return DittoMatOutputSegs(base, MemorySegment.NULL, MemorySegment.NULL, MemorySegment.NULL, MemorySegment.NULL)
+        }
+        return DittoMatOutputSegs(
+            base = base,
+            aorm = seg.asSlice(planeBytes, planeBytes),
+            emissive = seg.asSlice(planeBytes * EMISSIVE_PLANE, planeBytes),
+            normal = seg.asSlice(planeBytes * NORMAL_PLANE, planeBytes),
+            openPbr = seg.asSlice(planeBytes * OPENPBR_PLANE, planeBytes),
+        )
+    }
+
+    fun release() {
+        arena?.close()
+        arena = null
+        seg = MemorySegment.NULL
+        capInts = 0L
+    }
+
+    private companion object {
+        private const val INT_BYTES = 4L
+        private const val OUT_PLANES = 5L
+        private const val EMISSIVE_PLANE = 2L
+        private const val NORMAL_PLANE = 3L
+        private const val OPENPBR_PLANE = 4L
+    }
+}

@@ -1,6 +1,22 @@
 // The kernel merges 64px tiles and flips Y for WebGPU. Keep immutable tile
 // references for CPU sampling without retaining a chain of earlier snapshots.
 const tile = 64;
+let cachedPreviewSrcW = 0;
+let cachedPreviewDstW = 0;
+let cachedPreviewSrcX = null;
+
+function previewSrcX(srcW, dstW) {
+    if (cachedPreviewSrcX && cachedPreviewSrcW === srcW && cachedPreviewDstW === dstW) {
+        return cachedPreviewSrcX;
+    }
+    const srcX = new Int32Array(dstW);
+    const denX = 2 * dstW;
+    for (let x = 0; x < dstW; x++) srcX[x] = (((x * 2 + 1) * srcW) / denX) | 0;
+    cachedPreviewSrcW = srcW;
+    cachedPreviewDstW = dstW;
+    cachedPreviewSrcX = srcX;
+    return srcX;
+}
 
 class PaintMap {
     constructor(previous, width, height, rects, data) {
@@ -42,6 +58,68 @@ class PaintMap {
         const page = row ? row[x >> 6] : undefined;
         const c = page ? page.data[page.offset + (y - page.rect.y) * page.rect.width + x - page.rect.x] : this.base[index];
         return (c & 0xff00ff00) | ((c & 255) << 16) | ((c >>> 16) & 255);
+    }
+
+    copyArgbRange(dst, start, count) {
+        const w = this.width;
+        const h = this.height;
+        const rows = this.rows;
+        const base = this.base;
+        let idx = start;
+        let remaining = count;
+        let out = 0;
+        let y = (idx / w) | 0;
+        let x = idx - y * w;
+        while (remaining > 0) {
+            const take = Math.min(remaining, w - x);
+            const row = rows[(h - 1 - y) >> 6];
+            if (!row) {
+                for (let i = 0; i < take; i++) {
+                    const c = base[idx + i];
+                    dst[out + i] = (c & 0xff00ff00) | ((c & 255) << 16) | ((c >>> 16) & 255);
+                }
+            } else {
+                for (let i = 0; i < take; i++) {
+                    const cx = x + i;
+                    const page = row[cx >> 6];
+                    const c = page ? page.data[page.offset + (y - page.rect.y) * page.rect.width + cx - page.rect.x] : base[idx + i];
+                    dst[out + i] = (c & 0xff00ff00) | ((c & 255) << 16) | ((c >>> 16) & 255);
+                }
+            }
+            idx += take;
+            out += take;
+            remaining -= take;
+            x = 0;
+            y++;
+        }
+    }
+
+    copyPreviewRows(dst, dstW, dstH, rowStart, rowCount) {
+        const srcW = this.width;
+        const srcH = this.height;
+        const rows = this.rows;
+        const base = this.base;
+        const srcX = previewSrcX(srcW, dstW);
+        const denY = 2 * dstH;
+        let out = 0;
+        for (let dy = 0; dy < rowCount; dy++) {
+            const sy = ((((rowStart + dy) * 2 + 1) * srcH) / denY) | 0;
+            const rowOff = sy * srcW;
+            const row = rows[(srcH - 1 - sy) >> 6];
+            if (!row) {
+                for (let x = 0; x < dstW; x++) {
+                    const c = base[rowOff + srcX[x]];
+                    dst[out++] = (c & 0xff00ff00) | ((c & 255) << 16) | ((c >>> 16) & 255);
+                }
+            } else {
+                for (let x = 0; x < dstW; x++) {
+                    const sx = srcX[x];
+                    const page = row[sx >> 6];
+                    const c = page ? page.data[page.offset + (sy - page.rect.y) * page.rect.width + sx - page.rect.x] : base[rowOff + sx];
+                    dst[out++] = (c & 0xff00ff00) | ((c & 255) << 16) | ((c >>> 16) & 255);
+                }
+            }
+        }
     }
 
     upload(version) {

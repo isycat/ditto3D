@@ -284,7 +284,10 @@ class DittoSceneMaterialStack internal constructor(
         }
     }
 
+    internal val scratch: MaterialStackScratch = MaterialStackScratch()
+
     override fun close() {
+        scratch.close()
         scene.native.creative.dmMatStackDestroy.invokeExact(stackPtr)
     }
 
@@ -292,6 +295,51 @@ class DittoSceneMaterialStack internal constructor(
         const val ALL_CHANNELS_MASK = 0xFF
         const val MAX_UDIM_COLS = 10
         const val MAX_UDIM_ROWS = 4
+    }
+}
+
+internal class MaterialStackScratch : AutoCloseable {
+    private var stencilArena: Arena? = null
+    private var stencilSeg: MemorySegment = MemorySegment.NULL
+    private var hierarchyArena: Arena? = null
+    var hierarchyDepthSeg: MemorySegment = MemorySegment.NULL
+        private set
+    var hierarchyParentSeg: MemorySegment = MemorySegment.NULL
+        private set
+    var hierarchyAnchorSeg: MemorySegment = MemorySegment.NULL
+        private set
+
+    fun ensureHierarchy(anchorCap: Long) {
+        if (hierarchyArena != null) return
+        val arena = Arena.ofConfined()
+        hierarchyArena = arena
+        hierarchyDepthSeg = arena.allocate(ValueLayout.JAVA_INT)
+        hierarchyParentSeg = arena.allocate(ValueLayout.JAVA_INT)
+        hierarchyAnchorSeg = arena.allocate(anchorCap)
+    }
+
+    fun stageStencil(bytes: ByteArray): MemorySegment {
+        if (bytes.isEmpty()) return MemorySegment.NULL
+        val needed = bytes.size.toLong()
+        if (stencilArena == null || stencilSeg.byteSize() < needed) {
+            stencilArena?.close()
+            val arena = Arena.ofConfined()
+            stencilArena = arena
+            stencilSeg = arena.allocate(needed)
+        }
+        MemorySegment.copy(bytes, 0, stencilSeg, ValueLayout.JAVA_BYTE, 0L, bytes.size)
+        return stencilSeg
+    }
+
+    override fun close() {
+        stencilArena?.close()
+        stencilArena = null
+        stencilSeg = MemorySegment.NULL
+        hierarchyArena?.close()
+        hierarchyArena = null
+        hierarchyDepthSeg = MemorySegment.NULL
+        hierarchyParentSeg = MemorySegment.NULL
+        hierarchyAnchorSeg = MemorySegment.NULL
     }
 }
 

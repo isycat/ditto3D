@@ -16,6 +16,7 @@ import com.isycat.ditto3d.kernel.cinterop.dm_mesh_sync_render_view
 import com.isycat.ditto3d.kernel.cinterop.dm_mesh_tri_to_face
 import kotlinx.cinterop.CPointer
 import kotlinx.cinterop.UIntVar
+import kotlinx.cinterop.ULongVar
 import kotlinx.cinterop.alloc
 import kotlinx.cinterop.get
 import kotlinx.cinterop.memScoped
@@ -294,6 +295,13 @@ internal object NativeOverlayBatch {
         }
     }
 
+    private fun hasAnyBit(words: CPointer<ULongVar>, wordCount: Int): Boolean {
+        for (w in 0 until wordCount) {
+            if (words[w] != 0uL) return true
+        }
+        return false
+    }
+
     /** Fills the chosen faces, and gives back their edges. */
     private fun appendSelectedFaces(
         out: FloatBatch,
@@ -303,9 +311,10 @@ internal object NativeOverlayBatch {
         col: Rgba,
     ): EdgeTally {
         val outline = EdgeTally()
-        val words = views.ov.face_select_words ?: return outline
+        val words = views.ov.face_select_words
         val wordCount = views.ov.face_select_word_count.toInt()
-        val tris = views.rv.tri_indices ?: return outline
+        val tris = views.rv.tri_indices
+        if (words == null || tris == null || !hasAnyBit(words, wordCount)) return outline
         val triCount = views.rv.tri_count.toInt()
         for (t in 0 until triCount) {
             val faceIdx = if (t2fPtr != null && t < t2fCount) t2fPtr[t].toInt() else t

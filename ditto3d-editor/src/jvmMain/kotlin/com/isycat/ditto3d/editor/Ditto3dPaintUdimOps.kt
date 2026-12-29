@@ -44,6 +44,8 @@ internal fun Ditto3dPaintController.syncAfterUvChangeSync(scene: DittoScene, set
     stack.reprojectStrokes(ReprojectStrokesParams(set.mesh, tileRes, tileRes, cols, rows))
     reusableTextures.remove(set)
     pushedBrushStamps.remove(set)
+    pushedBrushAlphas.remove(set)
+    openPbrInactiveSets.remove(set)
     return packStackTextures(set, stack)
 }
 
@@ -55,6 +57,8 @@ internal fun Ditto3dPaintController.remeshSync(
     val report = remesh(moved.values.toList())
     if (report.outcome != RemeshOutcome.Done) return PaintedRemesh(report, emptyMap())
     pushedBrushStamps -= moved.keys
+    pushedBrushAlphas -= moved.keys
+    openPbrInactiveSets -= moved.keys
     return PaintedRemesh(report, moved.filterKeys(doc::shows).mapValues { (set, stack) -> packStackTextures(set, stack) })
 }
 
@@ -64,6 +68,8 @@ internal fun Ditto3dPaintController.copyLayersSync(from: PaintSet, to: PaintSet)
     reusableTextures.remove(to)
     packBuffers.remove(to)
     pushedBrushStamps.remove(to)
+    pushedBrushAlphas.remove(to)
+    openPbrInactiveSets.remove(to)
     registeredCustomChannels.keys.removeAll { it.first == to }
     registeredCustomChannels += registeredCustomChannels.filterKeys { it.first == from }.mapKeys { to to it.key.second }
     stacks[to] = copy
@@ -146,15 +152,20 @@ private fun Ditto3dPaintController.packOpenPbrLobes(
     packed: PackedDirtyTilesResult,
     isFullRect: Boolean,
 ): PbrTextureSet {
-    val hasCustom = doc.paint.customChannels.isNotEmpty() || doc.state.projectSettings.customChannels().isNotEmpty()
-    val staging = packBuffers[set]
-    if ((!hasCustom && textures.openPbr == null) || staging == null) return textures
-    val count = stack.width * stack.height
-    val lobeSeg = staging.openPbrArgbSeg ?: allocatePixels(count).also {
-        staging.openPbrArgbSeg = it
-    }
-    if (!stack.packOpenPbrLobes(lobeSeg, staging.targets.baseArgbSeg, count, tileRectsSeg, packed.rectCount)) return textures
     val existing = textures.openPbr
+    val hasCustom = doc.paint.customChannels.isNotEmpty() || doc.state.projectSettings.channels.any { !it.builtIn }
+    val staging = packBuffers[set]
+    val inactive = existing == null && (!hasCustom || set in openPbrInactiveSets)
+    if (staging == null || inactive) return textures
+    val count = stack.width * stack.height
+    val lobeSeg = staging.openPbrArgbSeg ?: allocatePixels(count).also { staging.openPbrArgbSeg = it }
+    if (!stack.packOpenPbrLobes(lobeSeg, staging.targets.baseArgbSeg, count, tileRectsSeg, packed.rectCount)) {
+        if (existing == null) {
+            openPbrInactiveSets.add(set)
+            staging.openPbrArgbSeg = null
+        }
+        return textures
+    }
     val lobeTex = existing ?: nativeTexture2D(stack.width, stack.height, lobeSeg)
     markChannelTilesDirty(true, lobeTex, packed, isFullRect || existing == null)
     return if (existing != null) textures else textures.copy(openPbr = lobeTex).also { reusableTextures[set] = it }

@@ -2,6 +2,8 @@ package com.isycat.ditto3d.editor
 
 import com.isycat.ditto3d.core.ModelToolMode
 import com.isycat.ditto3d.core.SceneObjectInfo
+import com.isycat.ditto3d.core.withAddedObjects
+import com.isycat.ditto3d.core.withUpdatedObjects
 import com.isycat.ditto3d.kernel.SelectionDomain
 import kotlinx.coroutines.launch
 import com.isycat.ditto3d.i18n.Ditto3dStrings as Labels
@@ -31,8 +33,8 @@ internal fun SceneEditorDocument.setHidden(ids: Set<Long>, hidden: Boolean) {
     val changed = ids.mapNotNull(state::objectById).filter { it.visible == hidden }
     if (changed.isEmpty()) return
     history.edit(if (hidden) Labels.actionHide() else Labels.actionShow(), EditScope()) {
+        state = state.withUpdatedObjects(changed.map { it.id }) { it.copy(visible = !hidden) }
         for (obj in changed) {
-            state = state.withUpdatedObject(obj.id) { it.copy(visible = !hidden) }
             if (obj.isMesh) primitives.setVisible(obj.id, !hidden)
         }
         requestRender()
@@ -51,7 +53,7 @@ internal fun SceneEditorDocument.addObjects(
     label: String,
     select: Set<Long> = added.mapTo(LinkedHashSet()) { it.id },
 ) {
-    state = added.fold(state) { next, info -> next.withAddedObject(info, select = false) }.withSelection(select)
+    state = state.withAddedObjects(added).withSelection(select)
     announce(label)
     requestRender()
     refreshUvPreview()

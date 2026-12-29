@@ -215,7 +215,7 @@ internal class PaintingLayers(
             } else {
                 val width = if (canvas.hasTiles) canvas.tileSize else maxOf(pixels.width, covered.width)
                 val height = if (canvas.hasTiles) canvas.tileSize else maxOf(pixels.height, covered.height)
-                fun PaintingPixels.placed() = resizedTo(width, height).bottomUp().inFirstTile(canvas.columns, canvas.rows)
+                fun PaintingPixels.placed() = resizedTo(width, height).bottomUpInFirstTile(canvas.columns, canvas.rows)
                 LayerEdit.Pixels(id, channel, pixels.placed(), covered.placed())
             }
         }

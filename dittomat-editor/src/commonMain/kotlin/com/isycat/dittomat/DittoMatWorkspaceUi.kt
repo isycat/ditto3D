@@ -7,17 +7,15 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
 import com.isycat.compose.ditto.Edge
-import com.isycat.compose.ditto.Menu
+import com.isycat.compose.ditto.FloatingMenu
+import com.isycat.compose.ditto.FloatingMenus
 import com.isycat.compose.ditto.MenuEntry
 import com.isycat.compose.ditto.MenuItem
 import com.isycat.compose.ditto.MenuLine
@@ -30,17 +28,20 @@ import com.isycat.compose.ditto.ViewEye
 import com.isycat.ditto3d.core.flown
 import com.isycat.ditto3d.core.turnedTo
 import com.isycat.ditto3d.core.zoomToward
+import com.isycat.ditto3d.viewport.CUBE_ROOM
 import com.isycat.ditto3d.viewport.Ditto3dViewport
-import com.isycat.ditto3d.viewport.DittoFloatingTopPill
 import com.isycat.ditto3d.viewport.FLOATING_GAP
 import com.isycat.ditto3d.viewport.FLOATING_PANEL_GAP
-import com.isycat.ditto3d.viewport.FlatMenuTab
+import com.isycat.ditto3d.viewport.FollowPanels
 import com.isycat.ditto3d.viewport.GraphView
 import com.isycat.ditto3d.viewport.KeptLayout
+import com.isycat.ditto3d.viewport.MovableViewCube
 import com.isycat.ditto3d.viewport.PANELS_CLEAR_OF_FOOT
+import com.isycat.ditto3d.viewport.PanelCorners
 import com.isycat.ditto3d.viewport.PbrChannelSolo
 import com.isycat.ditto3d.viewport.SwapView
 import com.isycat.ditto3d.viewport.TwoViewsArea
+import com.isycat.ditto3d.viewport.UnderBar
 import com.isycat.ditto3d.viewport.ViewStatus
 import com.isycat.ditto3d.viewport.ViewportHudInsets
 import com.isycat.ditto3d.viewport.ViewportInteractions
@@ -50,6 +51,7 @@ import com.isycat.ditto3d.viewport.entry
 import com.isycat.ditto3d.viewport.eyeEnd
 import com.isycat.ditto3d.viewport.eyePadding
 import com.isycat.ditto3d.viewport.keepsPointer
+import com.isycat.ditto3d.viewport.rememberCubeStand
 import com.isycat.ditto3d.viewport.withEyeRoom
 import com.isycat.dittomat.i18n.DittoMatStrings
 import toolkit.ui.Icons
@@ -58,7 +60,6 @@ import toolkit.ui.LocalColors
 private val LAYERS_WIDTH = 272.dp
 private val SETTINGS_WIDTH = 324.dp
 private val MAT_HEADS_UP_TOP = 58.dp
-private val MAT_MENU_GAP = 6.dp
 private val PREVIEW_SIZE = DpSize(264.dp, 260.dp)
 private val GRAPH_SIZE = DpSize(580.dp, 264.dp)
 private val MAT_PANEL_MARGINS = PaddingValues(
@@ -85,11 +86,15 @@ internal fun DittoMatWorkspace(doc: DittoMatDocument, modifier: Modifier = Modif
     val panels = matPanels(doc)
     val shown = panels.mapTo(HashSet()) { it.key }
     val end = places.clearOf(Edge.Right, shown)
+    val corners = remember { PanelCorners() }
+    val cube = rememberCubeStand(materialLayout).takeIf { doc.showsCube() }
     val insets = ViewportHudInsets(
         headsUpTop = MAT_HEADS_UP_TOP,
         start = places.clearOf(Edge.Left, shown),
         end = end,
-        eyeEnd = places.eyeEnd(end),
+        eyeEnd = corners.eyeEnd(cube?.place),
+        cube = cube,
+        corners = corners,
     )
     Box(modifier.fillMaxSize().background(LocalColors.current.window)) {
         if (doc.data.useGraph) {
@@ -98,10 +103,19 @@ internal fun DittoMatWorkspace(doc: DittoMatDocument, modifier: Modifier = Modif
             MaterialPreview(doc, insets)
             ViewStatus(layerStatus(doc))
         }
-        MaterialTopBar(doc, Modifier.fillMaxWidth().padding(top = FLOATING_PANEL_GAP))
+        MaterialTopBar(doc, Modifier.fillMaxWidth().padding(top = FLOATING_PANEL_GAP), insets)
+        FollowPanels(places, corners)
+        MovableViewCube(
+            camera = { doc.camera },
+            onTurn = { facing, right -> doc.updateCamera { it.turnedTo(facing, right) } },
+            insets = insets,
+        )
         PanelArea(places, panels, Modifier.fillMaxSize(), MAT_PANEL_MARGINS)
     }
 }
+
+/** Whether the large view is the 3D one, which has the view cube. */
+fun DittoMatDocument.showsCube(): Boolean = !data.useGraph || graphViews.swapped
 
 private fun matPanels(doc: DittoMatDocument): List<PanelSpec> =
     if (doc.data.useGraph) graphPanels(doc) else listOf(layerStackPanel(doc)) + layerPanels(doc)
@@ -186,7 +200,7 @@ private fun channelEntries(doc: DittoMatDocument): List<MenuEntry> = PbrChannelS
 
 /** The switch between layers and nodes in the middle of the window, and the material's menu beside it. */
 @Composable
-private fun MaterialTopBar(doc: DittoMatDocument, modifier: Modifier) {
+private fun MaterialTopBar(doc: DittoMatDocument, modifier: Modifier, insets: ViewportHudInsets) {
     Layout(
         content = {
             ModeSelector(
@@ -200,8 +214,14 @@ private fun MaterialTopBar(doc: DittoMatDocument, modifier: Modifier) {
         modifier = modifier,
     ) { measurables, constraints ->
         val (modes, menu) = measurables.map { it.measure(constraints.copy(minWidth = 0, minHeight = 0)) }
+        val left = ((constraints.maxWidth - modes.width) / 2).coerceAtLeast(0)
+        val right = left + modes.width + FLOATING_GAP.roundToPx() + menu.width
+        val beside = (CUBE_ROOM + FLOATING_GAP).roundToPx()
+        insets.cube?.underBar = UnderBar(
+            topLeft = left < insets.start.roundToPx() + beside,
+            topRight = right > constraints.maxWidth - insets.end.roundToPx() - beside,
+        )
         layout(constraints.maxWidth, maxOf(modes.height, menu.height)) {
-            val left = ((constraints.maxWidth - modes.width) / 2).coerceAtLeast(0)
             modes.placeRelative(left, 0)
             menu.placeRelative(left + modes.width + FLOATING_GAP.roundToPx(), 0)
         }
@@ -210,13 +230,8 @@ private fun MaterialTopBar(doc: DittoMatDocument, modifier: Modifier) {
 
 @Composable
 private fun MaterialMenu(doc: DittoMatDocument) {
-    var open by remember { mutableStateOf(false) }
-    DittoFloatingTopPill {
-        Box {
-            FlatMenuTab(DittoMatStrings.matDocType(), open, { open = !open }, Icons.Material)
-            if (open) Menu(onClose = { open = false }, gap = MAT_MENU_GAP) { materialMenu(doc) }
-        }
-    }
+    val menu = FloatingMenu(DittoMatStrings.matDocType(), Icons.Material) { materialMenu(doc) }
+    FloatingMenus(listOf(menu), Modifier.keepsPointer())
 }
 
 /** Nodes are added to the graph alone, as adding one to a stack of layers would put the graph in its place. */

@@ -21,56 +21,93 @@ const rigs = new Map();
 const surfaces = new Map();
 let nextVersion = 0;
 const maxRanges = 512;
+const SCENE_SCRATCH_BYTES = 80 + maxRanges * 8;
+const sceneScratchByKernel = new WeakMap();
+
+function sceneScratch(k) {
+    let ptr = sceneScratchByKernel.get(k);
+    if (!ptr) {
+        ptr = k.dm_wasm_alloc(SCENE_SCRATCH_BYTES) >>> 0;
+        if (!ptr) throw Error("Kernel allocation failed");
+        sceneScratchByKernel.set(k, ptr);
+    }
+    return ptr;
+}
+
+function popcount32(x) {
+    x -= (x >>> 1) & 0x55555555;
+    x = (x & 0x33333333) + ((x >>> 2) & 0x33333333);
+    return (((x + (x >>> 4)) & 0x0f0f0f0f) * 0x01010101) >>> 24;
+}
+
+function countBits(words, limit) {
+    const full = limit >>> 5;
+    let total = 0;
+    for (let w = 0; w < full; w++) {
+        const v = words[w];
+        if (v) total += popcount32(v);
+    }
+    const rem = limit & 31;
+    if (rem && full < words.length) {
+        const v = words[full] & ((1 << rem) - 1);
+        if (v) total += popcount32(v);
+    }
+    return total;
+}
+
 function snapshot(k, id, accepted = 0) {
-    return withAllocation(k, 80 + maxRanges * 8, ptr => {
-        if (!k.dm_mesh_sync_surface_render_view(scene, id, ptr)) throw Error("Invalid mesh");
-        const ranges = k.dm_mesh_surface_consume_dirty_ranges(scene, id, ptr + 80, maxRanges);
-        const memory = k.memory.buffer;
-        const view = new DataView(memory, ptr, 80);
-        const previous = surfaces.get(id);
-        const version = ++nextVersion;
-        const topology = view.getBigUint64(64, true);
-        const vertices = view.getUint32(12, true);
-        const triangles = view.getUint32(16, true);
-        surfaces.set(id, {version, topology, vertices, triangles});
-        if (ranges >= 0 && previous?.version === accepted && previous.topology === topology &&
-            previous.vertices === vertices && previous.triangles === triangles) {
-            const spans = new Uint32Array(memory, ptr + 80, ranges * 2);
-            const source = view.getUint32(0, true);
-            const patches = [];
-            for (let i = 0; i < spans.length; i += 2) {
-                const offset = spans[i] * 48;
-                const bytes = new Uint8Array(memory, source + offset, spans[i + 1] * 48).slice();
-                patches.push({offset, bytes});
-            }
-            return {id, version, patches};
+    const key = BigInt(id);
+    const ptr = sceneScratch(k);
+    if (!k.dm_mesh_sync_surface_render_view(scene, key, ptr)) throw Error("Invalid mesh");
+    const ranges = k.dm_mesh_surface_consume_dirty_ranges(scene, key, ptr + 80, maxRanges);
+    const memory = k.memory.buffer;
+    const view = new DataView(memory, ptr, 80);
+    const previous = surfaces.get(key);
+    const version = ++nextVersion;
+    const topology = view.getBigUint64(64, true);
+    const vertices = view.getUint32(12, true);
+    const triangles = view.getUint32(16, true);
+    surfaces.set(key, {version, topology, vertices, triangles});
+    if (ranges >= 0 && previous?.version === accepted && previous.topology === topology &&
+        previous.vertices === vertices && previous.triangles === triangles) {
+        const spans = new Uint32Array(memory, ptr + 80, ranges * 2);
+        const source = view.getUint32(0, true);
+        const patches = [];
+        for (let i = 0; i < spans.length; i += 2) {
+            const offset = spans[i] * 48;
+            const bytes = new Uint8Array(memory, source + offset, spans[i + 1] * 48).slice();
+            patches.push({offset, bytes});
         }
-        const copy = (offset, size) => new Uint8Array(memory, view.getUint32(offset, true), size).slice()
-        .buffer;
-        return {
-            id, version,
-            vertices: copy(0, view.getUint32(12, true) * 48),
-            ...surfaceTriangles(memory, view),
-        };
-    });
+        return {id: key, version, patches};
+    }
+    const copy = (offset, size) => new Uint8Array(memory, view.getUint32(offset, true), size).slice()
+    .buffer;
+    return {
+        id: key, version,
+        vertices: copy(0, view.getUint32(12, true) * 48),
+        ...surfaceTriangles(memory, view),
+    };
+}
+
+function surfaceSnapshot(k, id, accepted = 0) {
+    return { ...snapshot(k, id, accepted), points: new ArrayBuffer(0), seams: new ArrayBuffer(0) };
 }
 
 function summary(k, id) {
     // wasm32 DmSurfaceRenderView (80 bytes including alignment) followed by DmEditOverlayView.
-    return withAllocation(k, 136, surface => {
-        const edit = surface + 80;
-        if (!k.dm_mesh_sync_surface_render_view(scene, id, surface) || !k.dm_mesh_sync_edit_overlay(scene, id, edit))
-            throw Error("Invalid mesh");
-        const view = new DataView(k.memory.buffer);
-        const f32 = at => view.getFloat32(surface + at, true);
-        return {
-            vertexCount: view.getUint32(edit + 48, true) || view.getUint32(surface + 12, true),
-            triangleCount: view.getUint32(surface + 16, true), edgeCount: view.getUint32(edit + 8, true),
-            minX: f32(28), minY: f32(32), minZ: f32(36),
-            maxX: f32(40), maxY: f32(44), maxZ: f32(48),
-            materials: materialNames(k, scene, id), hidesBacks: hiddenBacks(k, scene, id),
-        };
-    });
+    const surface = sceneScratch(k);
+    const edit = surface + 80;
+    if (!k.dm_mesh_sync_surface_render_view(scene, id, surface) || !k.dm_mesh_sync_edit_overlay(scene, id, edit))
+        throw Error("Invalid mesh");
+    const view = new DataView(k.memory.buffer);
+    const f32 = at => view.getFloat32(surface + at, true);
+    return {
+        vertexCount: view.getUint32(edit + 48, true) || view.getUint32(surface + 12, true),
+        triangleCount: view.getUint32(surface + 16, true), edgeCount: view.getUint32(edit + 8, true),
+        minX: f32(28), minY: f32(32), minZ: f32(36),
+        maxX: f32(40), maxY: f32(44), maxZ: f32(48),
+        materials: materialNames(k, scene, id), hidesBacks: hiddenBacks(k, scene, id),
+    };
 }
 
 function ingestCad(k, { bodyId, positions, normals, indices, faces }) {
@@ -181,7 +218,7 @@ function execute(k, op, bytes) {
     scene ??= k.dm_scene_create();
     switch (op) {
         case "sceneMenu": return String(sceneMenu(k, scene, bytes));
-        case "input": return sceneInput(k, scene, bytes);
+        case "input": return sceneInput(k, scene, bytes, (id, accepted) => surfaceSnapshot(k, id, accepted));
         case "meshTool": return meshTool(k, scene, bytes);
         case "assignFaceGroup": return withAllocation(k, 4, ptr => {
             const count = k.dm_mesh_assign_face_group_from_selection(scene, bytes.id, bytes.group, ptr);
@@ -271,7 +308,7 @@ function execute(k, op, bytes) {
             return id.toString();
         }
         case "surfaceSnapshot":
-            return { ...snapshot(k, BigInt(bytes.id ?? bytes), bytes.version), points: new ArrayBuffer(0), seams: new ArrayBuffer(0) };
+            return surfaceSnapshot(k, bytes.id ?? bytes, bytes.version);
         case "editSnapshot":
             return { ...snapshot(k, bytes.id, bytes.version), ...overlays(k, bytes.id, bytes.op) };
         case "snapshot":
@@ -320,24 +357,24 @@ function execute(k, op, bytes) {
             });
         }
         case "remove":
-            surfaces.delete(bytes);
+            surfaces.delete(BigInt(bytes));
             releasePaint(k, bytes);
             return k.dm_scene_remove_mesh(scene, bytes);
         case "paintCommand":
             return paintCommand(k, scene, bytes);
-        case "raycast":
-            return withAllocation(k, 56, ptr => {
-                k.dm_scene_raycast(ptr, scene, ...bytes);
-                const view = new DataView(k.memory.buffer, ptr, 56);
-                if (!view.getUint32(28, true)) return null;
-                return {
-                    meshId: view.getBigUint64(0, true).toString(),
-                    t: view.getFloat32(8, true),
-                    triIndex: view.getUint32(20, true), faceIndex: view.getUint32(24, true),
-                    posX: view.getFloat32(32, true), posY: view.getFloat32(36, true), posZ: view.getFloat32(40, true),
-                    normX: view.getFloat32(44, true), normY: view.getFloat32(48, true), normZ: view.getFloat32(52, true)
-                };
-            });
+        case "raycast": {
+            const ptr = sceneScratch(k);
+            k.dm_scene_raycast(ptr, scene, ...bytes);
+            const view = new DataView(k.memory.buffer, ptr, 56);
+            if (!view.getUint32(28, true)) return null;
+            return {
+                meshId: view.getBigUint64(0, true).toString(),
+                t: view.getFloat32(8, true),
+                triIndex: view.getUint32(20, true), faceIndex: view.getUint32(24, true),
+                posX: view.getFloat32(32, true), posY: view.getFloat32(36, true), posZ: view.getFloat32(40, true),
+                normX: view.getFloat32(44, true), normY: view.getFloat32(48, true), normZ: view.getFloat32(52, true)
+            };
+        }
         case "export": {
             const skeleton = bytes.skeletonId == null ? 0 : rigs.get(BigInt(bytes.skeletonId)) ?? 0;
             return withPaint(k, bytes.sets ?? [], (...stacks) => writeSceneFile(k, scene, skeleton, bytes.id, bytes.format, stacks, bytes));
@@ -830,126 +867,155 @@ function faceGroupFill(k, [mesh, group, ...rgba]) {
 }
 
 function overlays(k, id, context = "Vertex") {
-    return withAllocation(k, 144, ptr => {
-        const edit = ptr + 80;
-        if (!k.dm_mesh_sync_render_view(scene, id, ptr) || !k.dm_mesh_sync_edit_overlay(scene, id, edit))
-            throw Error("Invalid overlay");
-        const faceMap = k.dm_mesh_tri_to_face(scene, id, ptr + 136) >>> 0;
-        const mem = k.memory.buffer, view = new DataView(mem);
-        const word = p => view.getUint32(p, true);
-        const count = word(ptr + 36);
-        const ax0 = new Float32Array(mem, word(ptr), count);
-        const ax1 = new Float32Array(mem, word(ptr + 4), count);
-        const ax2 = new Float32Array(mem, word(ptr + 8), count);
-        const vertexWords = word(edit + 20), vertexLimit = vertexWords * 64;
-        const vertexBytes = new Uint8Array(mem, word(edit + 16), vertexWords * 8);
-        const faceWords = word(edit + 24), faceLimit = faceWords * 64;
-        const faceBytes = new Uint8Array(mem, word(edit + 28), faceWords * 8);
-        const vertexSelected = i => i < vertexLimit && !!(vertexBytes[i >>> 3] & (1 << (i & 7)));
-        const faceSelected = i => i < faceLimit && !!(faceBytes[i >>> 3] & (1 << (i & 7)));
-        const selection = { vertices: 0, edges: 0, faces: 0, center: null };
-        let x = 0, y = 0, z = 0, n = 0;
-        function accumulate(i) {
-            x += ax0[i]; y += ax1[i]; z += ax2[i]; n++;
-        }
-        // Match desktop's bounded idle markers and full-resolution highlighted points.
-        const step = Math.max(1, Math.ceil(count / 16384));
-        const isVertexCtx = context === "Vertex";
-        let markers = 0;
-        for (let i = 0; i < count; i++) {
-            if (vertexSelected(i)) {
-                selection.vertices++;
-                if (isVertexCtx) accumulate(i);
-                markers++;
-            } else if (isVertexCtx && i % step === 0) markers++;
-        }
-        const points = new Float32Array(markers * 60);
-        let offset = 0;
-        for (let i = 0; i < count; i++) {
-            const on = vertexSelected(i);
-            if (!on && (!isVertexCtx || i % step !== 0)) continue;
-            const px = ax0[i], py = ax1[i], pz = ax2[i];
-            const cr = on ? 1 : .68, cg = on ? .22 : .64, cb = on ? .84 : .98, ca = on ? 1 : .8, sz = on ? 9 : 5.5;
-            // Six billboard quad corners: (-1,-1), (1,-1), (-1,1), (-1,1), (1,-1), (1,1).
-            points[offset] = px; points[offset + 1] = py; points[offset + 2] = pz; points[offset + 3] = -1; points[offset + 4] = -1;
-            points[offset + 5] = cr; points[offset + 6] = cg; points[offset + 7] = cb; points[offset + 8] = ca; points[offset + 9] = sz;
-            points[offset + 10] = px; points[offset + 11] = py; points[offset + 12] = pz; points[offset + 13] = 1; points[offset + 14] = -1;
-            points[offset + 15] = cr; points[offset + 16] = cg; points[offset + 17] = cb; points[offset + 18] = ca; points[offset + 19] = sz;
-            points[offset + 20] = px; points[offset + 21] = py; points[offset + 22] = pz; points[offset + 23] = -1; points[offset + 24] = 1;
-            points[offset + 25] = cr; points[offset + 26] = cg; points[offset + 27] = cb; points[offset + 28] = ca; points[offset + 29] = sz;
-            points[offset + 30] = px; points[offset + 31] = py; points[offset + 32] = pz; points[offset + 33] = -1; points[offset + 34] = 1;
-            points[offset + 35] = cr; points[offset + 36] = cg; points[offset + 37] = cb; points[offset + 38] = ca; points[offset + 39] = sz;
-            points[offset + 40] = px; points[offset + 41] = py; points[offset + 42] = pz; points[offset + 43] = 1; points[offset + 44] = -1;
-            points[offset + 45] = cr; points[offset + 46] = cg; points[offset + 47] = cb; points[offset + 48] = ca; points[offset + 49] = sz;
-            points[offset + 50] = px; points[offset + 51] = py; points[offset + 52] = pz; points[offset + 53] = 1; points[offset + 54] = 1;
-            points[offset + 55] = cr; points[offset + 56] = cg; points[offset + 57] = cb; points[offset + 58] = ca; points[offset + 59] = sz;
-            offset += 60;
-        }
-        const edges = word(edit + 8), flags = new Uint8Array(mem, word(edit + 4), edges);
-        const pairs = new Uint32Array(mem, word(edit), 2 * edges);
-        const isEdgeCtx = context === "Edge";
-        let edgeLines = 0;
-        for (let i = 0; i < edges; i++) {
-            const fl = flags[i];
-            if (fl & 1) {
-                selection.edges++;
-                if (isEdgeCtx) { accumulate(pairs[2 * i]); accumulate(pairs[2 * i + 1]); }
-                edgeLines++;
-            } else if (fl & 18) edgeLines++;
-        }
-        const faceCount = word(edit + 52);
-        for (let i = 0; i < faceCount; i++) if (faceSelected(i)) selection.faces++;
-        let boundary = null;
-        if (selection.faces && context === "Face") {
-            const triangles = word(ptr + 40);
-            const indices = new Uint32Array(mem, word(ptr + 24), 3 * triangles);
-            const faceMapLen = faceMap ? word(ptr + 136) : 0;
-            const faceMapArr = faceMapLen ? new Uint32Array(mem, faceMap, faceMapLen) : null;
-            boundary = new Set();
-            for (let t = 0; t < triangles; t++) {
-                const f = faceMapArr && t < faceMapLen ? faceMapArr[t] : t;
-                if (!faceSelected(f)) continue;
-                const tb = t * 3;
-                const v0 = indices[tb], v1 = indices[tb + 1], v2 = indices[tb + 2];
-                accumulate(v0); accumulate(v1); accumulate(v2);
-                const k0 = (v0 < v1 ? v0 * count + v1 : v1 * count + v0);
-                if (!boundary.delete(k0)) boundary.add(k0);
-                const k1 = (v1 < v2 ? v1 * count + v2 : v2 * count + v1);
-                if (!boundary.delete(k1)) boundary.add(k1);
-                const k2 = (v2 < v0 ? v2 * count + v0 : v0 * count + v2);
-                if (!boundary.delete(k2)) boundary.add(k2);
-            }
-        }
-        const seams = new Float32Array((edgeLines + (boundary ? boundary.size : 0)) * 14);
-        let lineOff = 0;
-        const pushLine = (a, b, r, g, bl, al) => {
-            seams[lineOff] = ax0[a]; seams[lineOff + 1] = ax1[a]; seams[lineOff + 2] = ax2[a];
-            seams[lineOff + 3] = r; seams[lineOff + 4] = g; seams[lineOff + 5] = bl; seams[lineOff + 6] = al;
-            seams[lineOff + 7] = ax0[b]; seams[lineOff + 8] = ax1[b]; seams[lineOff + 9] = ax2[b];
-            seams[lineOff + 10] = r; seams[lineOff + 11] = g; seams[lineOff + 12] = bl; seams[lineOff + 13] = al;
-            lineOff += 14;
-        };
-        if (edgeLines) {
-            for (let i = 0; i < edges; i++) {
-                const fl = flags[i];
-                if (fl & 1) pushLine(pairs[2 * i], pairs[2 * i + 1], 1, .22, .84, 1);
-                else if (fl & 18) {
-                    const a = pairs[2 * i], b = pairs[2 * i + 1];
-                    if (fl & 2) pushLine(a, b, 1, .22, .22, 1);
-                    else pushLine(a, b, 1, .56, .22, .92);
+    const ptr = sceneScratch(k);
+    const edit = ptr + 80;
+    if (!k.dm_mesh_sync_render_view(scene, id, ptr) || !k.dm_mesh_sync_edit_overlay(scene, id, edit))
+        throw Error("Invalid overlay");
+    const faceMap = k.dm_mesh_tri_to_face(scene, id, ptr + 136) >>> 0;
+    const mem = k.memory.buffer, view = new DataView(mem);
+    const word = p => view.getUint32(p, true);
+    const count = word(ptr + 36);
+    const ax0 = new Float32Array(mem, word(ptr), count);
+    const ax1 = new Float32Array(mem, word(ptr + 4), count);
+    const ax2 = new Float32Array(mem, word(ptr + 8), count);
+    const vertexWords = word(edit + 20), vertexLimit = Math.min(count, vertexWords * 64);
+    const vertexPtr = word(edit + 16);
+    const vertexU32 = vertexWords ? new Uint32Array(mem, vertexPtr, vertexWords * 2) : null;
+    const faceWords = word(edit + 24), faceLimit = faceWords * 64;
+    const facePtr = word(edit + 28);
+    const faceU32 = faceWords ? new Uint32Array(mem, facePtr, faceWords * 2) : null;
+    const vertexSelected = i => i < vertexLimit && !!((vertexU32[i >>> 5] >>> (i & 31)) & 1);
+    const faceSelected = i => i < faceLimit && !!((faceU32[i >>> 5] >>> (i & 31)) & 1);
+    const selection = { vertices: 0, edges: 0, faces: 0, center: null };
+    let x = 0, y = 0, z = 0, n = 0;
+    function accumulate(i) {
+        x += ax0[i]; y += ax1[i]; z += ax2[i]; n++;
+    }
+    // Match desktop's bounded idle markers and full-resolution highlighted points.
+    const step = Math.max(1, Math.ceil(count / 16384));
+    const isVertexCtx = context === "Vertex";
+    selection.vertices = vertexU32 ? countBits(vertexU32, vertexLimit) : 0;
+    const writePoint = (points, offset, i, on) => {
+        const px = ax0[i], py = ax1[i], pz = ax2[i];
+        const cr = on ? 1 : .68, cg = on ? .22 : .64, cb = on ? .84 : .98, ca = on ? 1 : .8, sz = on ? 9 : 5.5;
+        // Six billboard quad corners: (-1,-1), (1,-1), (-1,1), (-1,1), (1,-1), (1,1).
+        points[offset] = px; points[offset + 1] = py; points[offset + 2] = pz; points[offset + 3] = -1; points[offset + 4] = -1;
+        points[offset + 5] = cr; points[offset + 6] = cg; points[offset + 7] = cb; points[offset + 8] = ca; points[offset + 9] = sz;
+        points[offset + 10] = px; points[offset + 11] = py; points[offset + 12] = pz; points[offset + 13] = 1; points[offset + 14] = -1;
+        points[offset + 15] = cr; points[offset + 16] = cg; points[offset + 17] = cb; points[offset + 18] = ca; points[offset + 19] = sz;
+        points[offset + 20] = px; points[offset + 21] = py; points[offset + 22] = pz; points[offset + 23] = -1; points[offset + 24] = 1;
+        points[offset + 25] = cr; points[offset + 26] = cg; points[offset + 27] = cb; points[offset + 28] = ca; points[offset + 29] = sz;
+        points[offset + 30] = px; points[offset + 31] = py; points[offset + 32] = pz; points[offset + 33] = -1; points[offset + 34] = 1;
+        points[offset + 35] = cr; points[offset + 36] = cg; points[offset + 37] = cb; points[offset + 38] = ca; points[offset + 39] = sz;
+        points[offset + 40] = px; points[offset + 41] = py; points[offset + 42] = pz; points[offset + 43] = 1; points[offset + 44] = -1;
+        points[offset + 45] = cr; points[offset + 46] = cg; points[offset + 47] = cb; points[offset + 48] = ca; points[offset + 49] = sz;
+        points[offset + 50] = px; points[offset + 51] = py; points[offset + 52] = pz; points[offset + 53] = 1; points[offset + 54] = 1;
+        points[offset + 55] = cr; points[offset + 56] = cg; points[offset + 57] = cb; points[offset + 58] = ca; points[offset + 59] = sz;
+        return offset + 60;
+    };
+    let points;
+    if (!isVertexCtx) {
+        points = new Float32Array(selection.vertices * 60);
+        if (selection.vertices > 0 && vertexU32) {
+            let offset = 0;
+            const totalWords = (vertexLimit + 31) >>> 5;
+            for (let w = 0; w < totalWords; w++) {
+                let bits = vertexU32[w];
+                if (!bits) continue;
+                const base = w << 5;
+                while (bits) {
+                    const lsb = bits & -bits;
+                    const i = base + 31 - Math.clz32(lsb);
+                    if (i < vertexLimit) offset = writePoint(points, offset, i, true);
+                    bits ^= lsb;
                 }
             }
         }
-        if (boundary) {
-            for (const key of boundary) {
-                const a = Math.floor(key / count);
-                const b = key - a * count;
-                pushLine(a, b, 1, .22, .84, 1);
+    } else if (selection.vertices === 0) {
+        const markers = count ? Math.floor((count - 1) / step) + 1 : 0;
+        points = new Float32Array(markers * 60);
+        let offset = 0;
+        for (let i = 0; i < count; i += step) offset = writePoint(points, offset, i, false);
+    } else {
+        let markers = 0;
+        for (let i = 0; i < count; i++) {
+            if (vertexSelected(i)) {
+                accumulate(i);
+                markers++;
+            } else if (i % step === 0) markers++;
+        }
+        points = new Float32Array(markers * 60);
+        let offset = 0;
+        for (let i = 0; i < count; i++) {
+            const on = vertexSelected(i);
+            if (!on && i % step !== 0) continue;
+            offset = writePoint(points, offset, i, on);
+        }
+    }
+    const edges = word(edit + 8), flags = new Uint8Array(mem, word(edit + 4), edges);
+    const pairs = new Uint32Array(mem, word(edit), 2 * edges);
+    const isEdgeCtx = context === "Edge";
+    let edgeLines = 0;
+    for (let i = 0; i < edges; i++) {
+        const fl = flags[i];
+        if (fl & 1) {
+            selection.edges++;
+            if (isEdgeCtx) { accumulate(pairs[2 * i]); accumulate(pairs[2 * i + 1]); }
+            edgeLines++;
+        } else if (fl & 18) edgeLines++;
+    }
+    const faceCount = word(edit + 52);
+    selection.faces = faceU32 ? countBits(faceU32, Math.min(faceCount, faceLimit)) : 0;
+    let boundary = null;
+    if (selection.faces && context === "Face") {
+        const triangles = word(ptr + 40);
+        const indices = new Uint32Array(mem, word(ptr + 24), 3 * triangles);
+        const faceMapLen = faceMap ? word(ptr + 136) : 0;
+        const faceMapArr = faceMapLen ? new Uint32Array(mem, faceMap, faceMapLen) : null;
+        boundary = new Set();
+        for (let t = 0; t < triangles; t++) {
+            const f = faceMapArr && t < faceMapLen ? faceMapArr[t] : t;
+            if (!faceSelected(f)) continue;
+            const tb = t * 3;
+            const v0 = indices[tb], v1 = indices[tb + 1], v2 = indices[tb + 2];
+            accumulate(v0); accumulate(v1); accumulate(v2);
+            const k0 = (v0 < v1 ? v0 * count + v1 : v1 * count + v0);
+            if (!boundary.delete(k0)) boundary.add(k0);
+            const k1 = (v1 < v2 ? v1 * count + v2 : v2 * count + v1);
+            if (!boundary.delete(k1)) boundary.add(k1);
+            const k2 = (v2 < v0 ? v2 * count + v0 : v0 * count + v2);
+            if (!boundary.delete(k2)) boundary.add(k2);
+        }
+    }
+    const seams = new Float32Array((edgeLines + (boundary ? boundary.size : 0)) * 14);
+    let lineOff = 0;
+    const pushLine = (a, b, r, g, bl, al) => {
+        seams[lineOff] = ax0[a]; seams[lineOff + 1] = ax1[a]; seams[lineOff + 2] = ax2[a];
+        seams[lineOff + 3] = r; seams[lineOff + 4] = g; seams[lineOff + 5] = bl; seams[lineOff + 6] = al;
+        seams[lineOff + 7] = ax0[b]; seams[lineOff + 8] = ax1[b]; seams[lineOff + 9] = ax2[b];
+        seams[lineOff + 10] = r; seams[lineOff + 11] = g; seams[lineOff + 12] = bl; seams[lineOff + 13] = al;
+        lineOff += 14;
+    };
+    if (edgeLines) {
+        for (let i = 0; i < edges; i++) {
+            const fl = flags[i];
+            if (fl & 1) pushLine(pairs[2 * i], pairs[2 * i + 1], 1, .22, .84, 1);
+            else if (fl & 18) {
+                const a = pairs[2 * i], b = pairs[2 * i + 1];
+                if (fl & 2) pushLine(a, b, 1, .22, .22, 1);
+                else pushLine(a, b, 1, .56, .22, .92);
             }
         }
-        if (n) selection.center = {x:x/n, y:y/n, z:z/n};
-        return {points: points.buffer, seams: seams.buffer, selection};
-    });
+    }
+    if (boundary) {
+        for (const key of boundary) {
+            const a = Math.floor(key / count);
+            const b = key - a * count;
+            pushLine(a, b, 1, .22, .84, 1);
+        }
+    }
+    if (n) selection.center = {x:x/n, y:y/n, z:z/n};
+    return {points: points.buffer, seams: seams.buffer, selection};
 }
 
 async function fitConstruction(k, { id, context, kind }) {

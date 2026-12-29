@@ -315,9 +315,13 @@ class WasmSceneActor :
 
     override suspend fun raycastScene(ray: RayQuery): SceneRayHit? {
         val args = JsArray<JsNumber>()
-        with(ray) {
-            floatArrayOf(ox, oy, oz, dx, dy, dz, tMax).forEachIndexed { index, value -> args[index] = value.toDouble().toJsNumber() }
-        }
+        args[0] = ray.ox.toDouble().toJsNumber()
+        args[1] = ray.oy.toDouble().toJsNumber()
+        args[2] = ray.oz.toDouble().toJsNumber()
+        args[RAY_DX_IDX] = ray.dx.toDouble().toJsNumber()
+        args[RAY_DY_IDX] = ray.dy.toDouble().toJsNumber()
+        args[RAY_DZ_IDX] = ray.dz.toDouble().toJsNumber()
+        args[RAY_TMAX_IDX] = ray.tMax.toDouble().toJsNumber()
         val hit = worker.raycast(args).await<WorkerRayHit?>() ?: return null
         return with(hit) { SceneRayHit(meshId.toLong(), RayHit(t, triIndex, faceIndex, posX, posY, posZ, normX, normY, normZ)) }
     }
@@ -409,6 +413,10 @@ class ThreeMfOptions(val maxColors: Int, val scaleToMm: Float, val maxSubdiv: In
 private const val MOD_PREFIX_ARGS = 3
 private const val MOD_PARAM_SLOTS = 8
 private const val UV_PAIR_FLOATS = 4
+private const val RAY_DX_IDX = 3
+private const val RAY_DY_IDX = 4
+private const val RAY_DZ_IDX = 5
+private const val RAY_TMAX_IDX = 6
 
 internal external interface WorkerFileMesh : JsAny {
     val id: String

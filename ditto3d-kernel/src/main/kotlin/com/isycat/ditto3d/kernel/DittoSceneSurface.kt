@@ -3,6 +3,7 @@ package com.isycat.ditto3d.kernel
 import java.lang.foreign.Arena
 import java.lang.foreign.MemorySegment
 import java.lang.foreign.ValueLayout
+import java.nio.ByteOrder
 
 data class SurfaceBounds(val min: FloatArray, val max: FloatArray)
 
@@ -269,7 +270,7 @@ object DittoNativeImages {
     private var sharedNative: DittoMeshNative? = null
 
     private fun native(): DittoMeshNative = sharedNative ?: synchronized(this) {
-        sharedNative ?: DittoMeshNative(DittoMeshLibrary.locate()).also { sharedNative = it }
+        sharedNative ?: DittoMeshNative.shared(DittoMeshLibrary.locate()).also { sharedNative = it }
     }
 
     fun decodePngArgb(pngBytes: ByteArray): DecodedRgba8Image? {
@@ -293,35 +294,29 @@ object DittoNativeImages {
             val w = outW.get(ValueLayout.JAVA_INT, 0L)
             val h = outH.get(ValueLayout.JAVA_INT, 0L)
             try {
-                val rgba = ptr.reinterpret(byteLen).toArray(ValueLayout.JAVA_BYTE)
-                DecodedRgba8Image(w, h, rgbaToArgb(rgba, w * h))
+                val pixelCount = w * h
+                val argb = IntArray(pixelCount)
+                val seg = ptr.reinterpret(byteLen)
+                MemorySegment.copy(seg, RGBA_INT_LE, 0L, argb, 0, pixelCount)
+                rgbaLeToArgbInPlace(argb)
+                DecodedRgba8Image(w, h, argb)
             } finally {
                 n.dmBytesFree.invokeExact(ptr, byteLen)
             }
         }
     }
 
-    private fun rgbaToArgb(rgba: ByteArray, pixelCount: Int): IntArray {
-        val out = IntArray(pixelCount)
-        var bi = 0
-        for (i in 0 until pixelCount) {
-            val r = rgba[bi].toInt() and BYTE_MASK
-            val g = rgba[bi + 1].toInt() and BYTE_MASK
-            val b = rgba[bi + 2].toInt() and BYTE_MASK
-            val a = rgba[bi + ALPHA_OFFSET].toInt() and BYTE_MASK
-            out[i] = (a shl SHIFT_A) or (r shl SHIFT_R) or (g shl SHIFT_G) or b
-            bi += RGBA_STRIDE
+    private fun rgbaLeToArgbInPlace(pixels: IntArray) {
+        for (i in pixels.indices) {
+            val c = pixels[i]
+            pixels[i] = (c and KEEP_AG_MASK) or ((c and BYTE_MASK) shl SHIFT_R) or ((c ushr SHIFT_R) and BYTE_MASK)
         }
-        return out
     }
 
-    private const val ALPHA_OFFSET = 3
-    private const val RGBA_STRIDE = 4
-
+    private val RGBA_INT_LE: ValueLayout.OfInt = ValueLayout.JAVA_INT_UNALIGNED.withOrder(ByteOrder.LITTLE_ENDIAN)
+    private const val KEEP_AG_MASK = 0xFF00FF00.toInt()
     private const val BYTE_MASK = 0xFF
-    private const val SHIFT_A = 24
     private const val SHIFT_R = 16
-    private const val SHIFT_G = 8
 }
 
 fun DittoSceneSurface.hasUvs(meshId: Long): Boolean = (scene.native.surface.dmMeshHasUvs.invokeExact(scene.scenePtr, meshId) as Int) != 0
