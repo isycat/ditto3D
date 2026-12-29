@@ -4,6 +4,7 @@ package com.isycat.dittomat
 
 import cnames.structs.DmScene
 import com.isycat.ditto3d.core.ShadingMode
+import com.isycat.ditto3d.kernel.MatGraphCancel
 import com.isycat.ditto3d.kernel.cinterop.dm_mesh_create_quad_sphere
 import com.isycat.ditto3d.kernel.cinterop.dm_mesh_create_torus
 import com.isycat.ditto3d.kernel.cinterop.dm_scene_create
@@ -14,8 +15,11 @@ import com.isycat.ditto3d.viewport.NativeViewportRenderRequest
 import com.isycat.ditto3d.viewport.NativeViewportShading
 import com.isycat.ditto3d.viewport.PbrTextureSet
 import kotlinx.cinterop.CPointer
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.IO
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -28,7 +32,12 @@ private class NativeMaterialPreview : MaterialPreview {
     override val presentation = NativeViewportBridge()
     override val hasRenderedFrame: Boolean get() = presentation.hasFrame
 
-    private fun ensureScene(): CPointer<DmScene> = scene ?: requireNotNull(dm_scene_create()).also { scene = it }
+    private var closed = false
+
+    private fun ensureScene(): CPointer<DmScene> {
+        if (closed) throw CancellationException("The preview is closed")
+        return scene ?: requireNotNull(dm_scene_create()).also { scene = it }
+    }
 
     override suspend fun quadSphere(radius: Float, subdivisions: Int): Long = lock.withLock {
         withContext(Dispatchers.IO) {
@@ -42,9 +51,10 @@ private class NativeMaterialPreview : MaterialPreview {
         }
     }
 
-    override suspend fun evaluate(data: DittoMatData, customChannel: String?): PbrTextureSet = withContext(Dispatchers.IO) {
-        DittoMatEvaluator.evaluate(data, soloCustomChannel = customChannel)
-    }
+    override suspend fun evaluate(data: DittoMatData, customChannel: String?, cancel: MatGraphCancel): PbrTextureSet =
+        withContext(Dispatchers.IO) {
+            DittoMatEvaluator.evaluate(data, soloCustomChannel = customChannel, cancel = cancel)
+        }
 
     override suspend fun render(meshId: Long, textures: PbrTextureSet, view: MaterialView) {
         lock.withLock {
@@ -74,9 +84,15 @@ private class NativeMaterialPreview : MaterialPreview {
         }
     }
 
+    /** Frees the preview as soon as nothing draws with it any more, and never waits for that. */
     override fun close() {
-        presentation.close()
-        scene?.let { dm_scene_destroy(it) }
-        scene = null
+        CoroutineScope(Dispatchers.IO).launch {
+            lock.withLock {
+                closed = true
+                presentation.close()
+                scene?.let { dm_scene_destroy(it) }
+                scene = null
+            }
+        }
     }
 }

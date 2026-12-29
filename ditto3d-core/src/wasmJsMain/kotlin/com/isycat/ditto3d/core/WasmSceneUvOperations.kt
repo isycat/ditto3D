@@ -1,7 +1,9 @@
 package com.isycat.ditto3d.core
 
+import com.isycat.ditto3d.kernel.SelectionDomain
 import com.isycat.ditto3d.kernel.SelectionOp
 import com.isycat.ditto3d.kernel.UvSculptDabSpec
+import com.isycat.ditto3d.kernel.UvSelectionBox
 
 internal class WasmSceneUvOperations(private val actor: WasmSceneActor) : SceneUvOperations {
     override suspend fun autoSeams(meshId: Long, angleDeg: Float) = actor.meshOperation("autoSeams", meshId, angleDeg.toDouble())
@@ -35,12 +37,13 @@ internal class WasmSceneUvOperations(private val actor: WasmSceneActor) : SceneU
     override suspend fun packUdim(meshId: Long, tileCount: Int, margin: Float) =
         actor.meshOperation("packUdim", meshId, tileCount.toDouble(), margin.toDouble())
 
-    override suspend fun selectIslandAt(meshId: Long, u: Float, v: Float, additive: Boolean) =
-        actor.meshOperation("selectIslandAt", meshId, u.toDouble(), v.toDouble(), if (additive) 1.0 else 0.0)
+    override suspend fun selectIslandAt(meshId: Long, domain: SelectionDomain, u: Float, v: Float, additive: Boolean) =
+        actor.meshOperation("selectIslandAt", meshId, domain.code.toDouble(), u.toDouble(), v.toDouble(), if (additive) 1.0 else 0.0)
 
-    override suspend fun selectBox(meshId: Long, box: UvSelectionBox, op: SelectionOp) = actor.meshOperation(
+    override suspend fun selectBox(meshId: Long, domain: SelectionDomain, box: UvSelectionBox, op: SelectionOp) = actor.meshOperation(
         "selectBox",
         meshId,
+        domain.code.toDouble(),
         box.minU.toDouble(),
         box.minV.toDouble(),
         box.maxU.toDouble(),

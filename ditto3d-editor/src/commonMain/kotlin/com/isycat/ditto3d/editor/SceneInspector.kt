@@ -1,253 +1,119 @@
 package com.isycat.ditto3d.editor
 
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.RowScope
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.CompositionLocalProvider
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.rotate
-import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.unit.dp
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.graphics.Color
+import com.isycat.compose.ditto.AxisField
+import com.isycat.compose.ditto.Ditto
+import com.isycat.compose.ditto.DittoIcons
+import com.isycat.compose.ditto.IconButton
+import com.isycat.compose.ditto.PanelSpec
+import com.isycat.compose.ditto.Part
+import com.isycat.compose.ditto.SubSection
+import com.isycat.compose.ditto.SwitchRow
+import com.isycat.ditto3d.core.SceneObjectInfo
+import com.isycat.ditto3d.core.Vec3
 import com.isycat.ditto3d.i18n.Ditto3dStrings
-import com.isycat.ditto3d.viewport.DittoNumberField
-import com.isycat.ditto3d.viewport.DittoSliderField
-import com.isycat.ditto3d.viewport.HintedScrollColumn
-import com.isycat.ditto3d.viewport.TippedFieldRow
-import com.isycat.ditto3d.viewport.trackFocusedInput
-import toolkit.ui.EmptyMessage
-import toolkit.ui.Icon
-import toolkit.ui.Icons
-import toolkit.ui.Label
-import toolkit.ui.LabelColumn
-import toolkit.ui.LocalColors
-import toolkit.ui.LocalLabelColumn
-import toolkit.ui.LocalType
-import toolkit.ui.Section
-import toolkit.ui.TextInput
+
+private const val SCALE_STEP = 0.05
+private const val UNLOCKED_ALPHA = 0.4f
+
+/** Headed by the active object itself, and its place, turn and size if it is a mesh. */
+internal fun transformPanel(doc: SceneEditorDocument, active: SceneObjectInfo): PanelSpec = workspacePanel(
+    key = PanelKey.Transform,
+    title = active.name,
+    icon = hierarchyKindIcon(active.kind),
+    actions = { LockButton(active) { doc.toggleLock(active.id) } },
+    onRename = { doc.renameObject(active.id, it) },
+    empty = !active.isMesh,
+) { if (active.isMesh) TransformRows(doc, active) }
+
+/** Faint while [thing] is not locked. */
+@Composable
+private fun LockButton(thing: SceneObjectInfo, onToggle: () -> Unit) = IconButton(
+    icon = DittoIcons.Lock,
+    name = if (thing.locked) Ditto3dStrings.actionUnlock() else Ditto3dStrings.actionLock(),
+    onClick = onToggle,
+    modifier = Modifier.alpha(if (thing.locked) 1f else UNLOCKED_ALPHA),
+    tint = if (thing.locked) Ditto.colors.primary else Color.Unspecified,
+)
 
 @Composable
-internal fun InspectorScrollArea(modifier: Modifier, content: @Composable () -> Unit) {
-    var labelWidth by remember { mutableStateOf(112.dp) }
-    val labelColumn = remember(labelWidth) { LabelColumn(labelWidth, 96.0..180.0) { labelWidth = it } }
+private fun TransformRows(doc: SceneEditorDocument, active: SceneObjectInfo) {
+    val steps = remember(active.id) { LiveSteps() }
+    val length = doc.sceneLength()
+    val meshes = doc.transformed
 
-    CompositionLocalProvider(LocalLabelColumn provides labelColumn) {
-        HintedScrollColumn(modifier, Modifier.padding(top = 0.dp, bottom = 8.dp)) {
-            content()
-        }
+    // A locked mesh alone still shows its numbers, and says why they stay when one of them is set.
+    fun set(to: SceneEditorDocument.(List<Long>, Any?, (Vec3) -> Vec3) -> Unit): (Any, (Vec3) -> Vec3) -> Unit = { step, change ->
+        if (!active.locked || meshes.size > 1 || !doc.refusesEdits(active)) doc.to(meshes.map { it.id }, step, change)
     }
-}
-
-object InspectorPanel {
-    val SECTION_ORDER: List<String> = listOf("controls", "readouts")
-}
-
-@Composable
-internal fun InspectorSection(
-    title: String,
-    icon: ImageVector,
-    defaultCollapsed: Boolean = false,
-    headerActions: (@Composable RowScope.() -> Unit)? = null,
-    content: @Composable () -> Unit,
-) {
-    var collapsed by remember { mutableStateOf(defaultCollapsed) }
-    Box(Modifier.fillMaxWidth()) {
-        Section(title = title, icon = icon, collapsed = collapsed, onToggle = { collapsed = !collapsed }) {
-            Column(
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 4.dp),
-                verticalArrangement = Arrangement.spacedBy(4.dp),
-            ) {
-                content()
-            }
-        }
-        if (headerActions != null) {
-            Row(
-                modifier = Modifier
-                    .align(Alignment.TopEnd)
-                    .height(SECTION_HEADER_ACTION_HEIGHT)
-                    .padding(end = 6.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(2.dp),
-                content = headerActions,
-            )
-        }
-    }
-}
-
-private val SECTION_HEADER_ACTION_HEIGHT = 26.dp
-
-/** Collapsible group nested inside a section, for settings that belong to the section's subject. */
-@Composable
-internal fun InspectorSubsection(title: String, defaultCollapsed: Boolean = true, content: @Composable () -> Unit) {
-    var collapsed by remember { mutableStateOf(defaultCollapsed) }
-    val colors = LocalColors.current
-    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(SECTION_HEADER_ACTION_HEIGHT)
-                .clickable { collapsed = !collapsed },
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-        ) {
-            Icon(
-                Icons.ChevronDown,
-                size = 10.dp,
-                tint = colors.textMuted,
-                modifier = Modifier.rotate(if (collapsed) -90f else 0f),
-            )
-            Label(title, style = LocalType.current.small, color = colors.textSecondary)
-        }
-        if (!collapsed) {
-            Column(Modifier.fillMaxWidth().padding(start = 12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                content()
-            }
-        }
-    }
-}
-
-@Composable
-internal fun DpiMatchedSlider(
-    value: Float,
-    range: ClosedFloatingPointRange<Double>,
-    onChange: (Float) -> Unit,
-    modifier: Modifier = Modifier,
-    decimals: Int = 2,
-    suffix: String = "",
-    logScale: Boolean = false,
-) {
-    DittoSliderField(
-        value = value,
-        range = range.start.toFloat()..range.endInclusive.toFloat(),
-        onChange = onChange,
-        modifier = modifier,
-        decimals = decimals,
-        suffix = suffix,
-        logScale = logScale,
+    TransformField(
+        name = Ditto3dStrings.inspectorFieldLocation(),
+        values = meshes.map { it.location },
+        steps = steps,
+        reading = length.reading,
+        onSet = set(SceneEditorDocument::translateTo),
     )
-}
-
-@Composable
-internal fun DpiPercentSlider(
-    value: Float,
-    onChange: (Float) -> Unit,
-    modifier: Modifier = Modifier,
-    range: ClosedFloatingPointRange<Double> = 0.0..1.0,
-) {
-    DittoSliderField(
-        value = (value * PERCENT_SCALE).toFloat(),
-        range = (range.start * PERCENT_SCALE).toFloat()..(range.endInclusive * PERCENT_SCALE).toFloat(),
-        onChange = { pct -> onChange((pct / PERCENT_SCALE).toFloat().coerceIn(range.start.toFloat(), range.endInclusive.toFloat())) },
-        modifier = modifier,
-        decimals = 0,
-        suffix = "%",
+    TransformField(
+        name = Ditto3dStrings.inspectorFieldRotation(),
+        values = meshes.map { it.rotationDeg },
+        steps = steps,
+        reading = Reading.Degrees,
+        onSet = set(SceneEditorDocument::rotateTo),
     )
+    TransformField(
+        name = Ditto3dStrings.inspectorFieldScale(),
+        values = meshes.map { it.scale },
+        steps = steps,
+        reading = Reading.Plain,
+        step = SCALE_STEP,
+        onSet = set(SceneEditorDocument::scaleTo),
+    )
+    BackFaceRows(doc, active)
 }
 
-private const val PERCENT_SCALE = 100.0
-
+/** A switch for the only material, or one for each. */
 @Composable
-internal fun MeshEditInspectorSections(doc: SceneEditorDocument) {
-    val colors = LocalColors.current
-    val active = doc.state.activeObject()
-    if (active == null) {
-        EmptyMessage(Ditto3dStrings.inspectorNoSelection(), Modifier.fillMaxWidth().padding(20.dp))
+private fun BackFaceRows(doc: SceneEditorDocument, active: SceneObjectInfo) {
+    fun set(slot: Int, on: Boolean) = doc.setHidesBacks(active.id, slot, on)
+    val materials = active.materials
+    if (materials.size < 2) {
+        SwitchRow(Ditto3dStrings.actionHideBackFaces(), materials.any { it.hidesBacks }, { set(0, it) })
         return
     }
-    InspectorSection(title = Ditto3dStrings.inspectorSectionTransform(), icon = Icons.Move) {
-        TippedFieldRow(Ditto3dStrings.inspectorFieldName(), "Display name of the selected object in the scene hierarchy.") {
-            TextInput(
-                value = active.name,
-                onCommit = { next -> doc.renameObject(active.id, next) },
-                selectOnFocus = true,
-                modifier = Modifier.weight(1f).trackFocusedInput(),
-            )
-        }
-        TippedFieldRow(
-            Ditto3dStrings.inspectorFieldLocation(),
-            "World-space center position (X, Y, Z). Drag to scrub or click to type an exact value.",
-        ) {
-            XyzNumberRow(
-                x = active.location.x,
-                y = active.location.y,
-                z = active.location.z,
-                step = 0.05,
-                onChange = { nx, ny, nz -> doc.translateActiveTo(nx, ny, nz) },
-                modifier = Modifier.weight(1f),
-            )
-        }
-        TippedFieldRow(
-            Ditto3dStrings.inspectorFieldRotation(),
-            "Object orientation in degrees (X, Y, Z). Drag to scrub or click to type.",
-        ) {
-            XyzNumberRow(
-                x = active.rotationDeg.x,
-                y = active.rotationDeg.y,
-                z = active.rotationDeg.z,
-                step = 1.0,
-                onChange = { rx, ry, rz -> doc.rotateActiveTo(rx, ry, rz) },
-                modifier = Modifier.weight(1f),
-            )
-        }
-        TippedFieldRow(Ditto3dStrings.inspectorFieldScale(), "Object scale multipliers along X, Y, and Z.") {
-            XyzNumberRow(
-                x = active.scale.x,
-                y = active.scale.y,
-                z = active.scale.z,
-                step = 0.05,
-                onChange = { sx, sy, sz -> doc.scaleActiveTo(sx, sy, sz) },
-                modifier = Modifier.weight(1f),
-            )
-        }
-        if (colors.text.alpha < 0f) Spacer(Modifier.height(0.dp))
-    }
-    if (active.isMesh) {
-        if (doc is Ditto3dDocument) ObjectOrganicSection(doc, active.id)
-        if (doc is Ditto3dDocument) ObjectModelingToolsSection(doc, active.id)
-        ObjectModifiersSection(doc, active.id)
-        if (doc is Ditto3dDocument) ObjectRetopoSection(doc, active.id)
-        ObjectShapeKeysSection(doc, active.id)
-        ObjectDataTransferSection(doc, active.id)
-        if (doc is Ditto3dDocument) {
-            ObjectPrintAuditSection(doc, active.id)
-            ObjectLookdevSection(doc)
-            ObjectCadBridgeSection(doc, active.id)
+    SubSection(Ditto3dStrings.actionHideBackFaces(), Ditto3dActionIcons.domainFace) {
+        materials.forEachIndexed { slot, material ->
+            val name = material.name.ifBlank { Ditto3dStrings.inspectorMaterialNumber(slot + 1) }
+            SwitchRow(name, material.hidesBacks, { set(slot, it) })
         }
     }
 }
 
+/** Three numbers of the selected meshes, each of which reads Mixed where they differ in it, and sets all of them. A drag of one of them, or what is typed in it, is one undo step. */
 @Composable
-private fun XyzNumberRow(
-    x: Float,
-    y: Float,
-    z: Float,
-    step: Double,
-    onChange: (Float, Float, Float) -> Unit,
-    modifier: Modifier = Modifier,
+private fun TransformField(
+    name: String,
+    values: List<Vec3>,
+    steps: LiveSteps,
+    reading: Reading,
+    step: Double = reading.step,
+    onSet: (step: Any, change: (Vec3) -> Vec3) -> Unit,
 ) {
-    val colors = LocalColors.current
-    val stepF = step.toFloat()
-    Row(modifier, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-        DittoNumberField(value = x, onChange = {
-            onChange(it, y, z)
-        }, step = stepF, decimals = 2, accent = colors.axisX, modifier = Modifier.weight(1f))
-        DittoNumberField(value = y, onChange = {
-            onChange(x, it, z)
-        }, step = stepF, decimals = 2, accent = colors.axisY, modifier = Modifier.weight(1f))
-        DittoNumberField(value = z, onChange = {
-            onChange(x, y, it)
-        }, step = stepF, decimals = 2, accent = colors.axisZ, modifier = Modifier.weight(1f))
+    fun part(of: (Vec3) -> Float, with: Vec3.(Float) -> Vec3): Part {
+        fun set(shown: Double, undoStep: Any) = reading.kept(shown).let { number -> onSet(undoStep) { it.with(number) } }
+        val number = values.map { reading.shown(of(it)) }.distinct().singleOrNull()
+        return Part(number, onSet = { set(it, steps.kept()) }, onLive = { set(it, steps.live()) })
     }
+    AxisField(
+        name = name,
+        x = part(Vec3::x) { copy(x = it) },
+        y = part(Vec3::y) { copy(y = it) },
+        z = part(Vec3::z) { copy(z = it) },
+        unit = reading.unit,
+        step = step,
+        decimals = reading.decimals,
+    )
 }

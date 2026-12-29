@@ -17,12 +17,10 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
-import toolkit.ui.Icons
 import java.lang.reflect.Proxy
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
-import kotlin.test.assertNotEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
@@ -129,7 +127,6 @@ class Ditto3dRound9FixesTest {
 
     @Test
     fun sculptBrushIconsAndBarCustomizationCoverAllBrushes() {
-        assertNotEquals(Icons.Plus, Ditto3dSculptBrushIcons.moreEllipsis)
         val distinctVectors = BrushKind.entries.map { Ditto3dSculptBrushIcons.forBrush(it) }.toSet()
         assertEquals(BrushKind.entries.size, distinctVectors.size, "Every sculpt brush must have its own distinct icon")
         for (kind in BrushKind.entries) {
@@ -140,6 +137,7 @@ class Ditto3dRound9FixesTest {
         try {
             val initial = Ditto3dPreferencesPages.pinnedSculptBrushes
             assertEquals(10, initial.size)
+            assertFalse(Ditto3dPreferencesPages.SCULPT_BAR_CATALOG.any { it == BrushKind.Boundary || it == BrushKind.SceneProject })
             assertEquals(Ditto3dPreferencesPages.SCULPT_BAR_CATALOG.size - 10, Ditto3dPreferencesPages.overflowSculptBrushes().size)
 
             val first = initial[0]

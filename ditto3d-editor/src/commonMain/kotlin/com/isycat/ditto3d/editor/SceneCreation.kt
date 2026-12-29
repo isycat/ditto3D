@@ -1,9 +1,9 @@
 package com.isycat.ditto3d.editor
 
 import com.isycat.ditto3d.core.createPrimitiveInfo
+import com.isycat.ditto3d.i18n.Ditto3dStrings
 import com.isycat.editormodule.extension.EditorDocument
 import kotlinx.coroutines.launch
-import toolkit.ui.model.Edit
 
 fun SceneEditorDocument.loadInitialPrimitive(kind: String = "cube") {
     context.scope.launch {
@@ -35,29 +35,12 @@ fun SceneEditorDocument.ingestCadTessellation(input: CadTessellationInput) {
 }
 
 internal fun SceneEditorDocument.addPrimitive(kind: String) {
-    context.scope.launch {
-        val label = "${primitiveDisplayName(kind)} ${state.stats.objectCount + 1}"
-        val info = primitives.createPrimitiveInfo(kind, label)
-        undo.perform(
-            object : Edit {
-                override val name: String = "Add ${info.name}"
-                override fun apply() {
-                    state = state.withAddedObject(info, select = true)
-                    requestRender()
-                    refreshUvPreview()
-                }
-
-                override fun revert() {
-                    state = state.withRemovedObject(info.id)
-                    requestRender()
-                }
-            },
-        )
-        announce("Add ${info.name}")
-    }
+    val name = "${primitiveDisplayName(kind)} ${state.stats.objectCount + 1}"
+    val label = Ditto3dStrings.objectAdd(name)
+    history.edit(label, EditScope()) { addObjects(listOf(primitives.createPrimitiveInfo(kind, name)), label) }
 }
 
 private fun primitiveDisplayName(kind: String): String = when (kind) {
-    "quadsphere" -> "Quad Sphere"
+    "quadsphere" -> "Quad sphere"
     else -> kind.replaceFirstChar { it.uppercase() }
 }

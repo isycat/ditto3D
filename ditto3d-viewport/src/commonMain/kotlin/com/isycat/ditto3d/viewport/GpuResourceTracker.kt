@@ -5,7 +5,7 @@ package com.isycat.ditto3d.viewport
  * no longer referenced by the scene, keeping VRAM strictly bounded across resizes and deletions.
  */
 internal class GpuResourceTracker {
-    class TexEntry(val key: Long, var uploadedRev: Long, val width: Int, val height: Int)
+    class TexEntry(val key: Long, var uploadedRev: Long, val width: Int, val height: Int, var primed: Boolean = false)
 
     private val textures = HashMap<Texture2D, TexEntry>()
     private val residentMeshes = HashSet<Long>()
@@ -26,18 +26,28 @@ internal class GpuResourceTracker {
         residentMeshes.add(meshId)
     }
 
-    inline fun resolveTextureKey(tex: Texture2D, upload: (key: Long, existing: TexEntry?, sameSize: Boolean) -> Long?): Long {
-        seenTextures.add(tex)
+    fun evictTexture(tex: Texture2D): Long? = textures.remove(tex)?.key
+
+    inline fun resolveTextureKey(
+        tex: Texture2D,
+        markSeen: Boolean = true,
+        upload: (key: Long, existing: TexEntry?, sameSize: Boolean) -> Long?,
+    ): Long {
+        if (markSeen) seenTextures.add(tex)
         val existing = textures[tex]
         val sameSize = existing != null && existing.width == tex.width && existing.height == tex.height
-        if (sameSize && existing.uploadedRev == tex.revision) return existing.key
+        if (sameSize && existing.uploadedRev == tex.revision) {
+            if (markSeen) existing.primed = false
+            return existing.key
+        }
         val key = existing?.key ?: nextTextureKey++
         val uploadedRev = upload(key, existing, sameSize)
         if (uploadedRev != null) {
             if (sameSize) {
                 existing.uploadedRev = uploadedRev
+                if (markSeen) existing.primed = false else existing.primed = true
             } else {
-                textures[tex] = TexEntry(key, uploadedRev, tex.width, tex.height)
+                textures[tex] = TexEntry(key, uploadedRev, tex.width, tex.height, primed = !markSeen)
             }
         }
         return key
@@ -47,7 +57,7 @@ internal class GpuResourceTracker {
         val texIter = textures.entries.iterator()
         while (texIter.hasNext()) {
             val entry = texIter.next()
-            if (entry.key !in seenTextures) {
+            if (entry.key !in seenTextures && !entry.value.primed) {
                 onRemoveTexture(entry.value.key)
                 texIter.remove()
             }

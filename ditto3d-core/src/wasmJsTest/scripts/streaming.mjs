@@ -1,5 +1,4 @@
 import {applyPaintUpdate} from "../../wasmJsMain/resources/paint-snapshot.mjs";
-import {writeRects, writeVertices} from "../../../../ditto3d-viewport/src/wasmJsMain/resources/viewport-gpu.mjs";
 
 const wasm = readbuffer(arguments[0]);
 globalThis.self = globalThis;
@@ -23,23 +22,39 @@ function send(op, bytes) {
 function check(test, why) { if (!test) throw Error(why); }
 function same(a, b) { return a.length === b.length && a.every((v, i) => v === b[i]); }
 
-const queue = {
-    writeBuffer(buffer, offset, data) {
-        uploaded += data.byteLength;
-        buffer.set(data, offset);
-    },
-    writeTexture({texture, origin: [x,y]}, data, {bytesPerRow}, [w,h]) {
-        check(data.byteLength === w*h*4 && bytesPerRow === w*4, "texture layout");
-        uploaded += data.byteLength;
-        const stride = Math.sqrt(texture.length / 4) * 4;
-        for (let row = 0; row < h; row++) {
-            const start = row * bytesPerRow;
-            texture.set(data.subarray(start, start + bytesPerRow), (y + row) * stride + x * 4);
+// What the renderer keeps on the GPU, as plain arrays.
+function writeVertices(vertices, patches) {
+    for (const {offset, bytes} of patches) {
+        uploaded += bytes.byteLength;
+        vertices.set(bytes, offset);
+    }
+}
+function writeRects(texture, bytes, rects) {
+    const stride = Math.sqrt(texture.length / 4) * 4;
+    let start = 0;
+    for (const {x, y, width, height} of rects) {
+        for (let row = 0; row < height; row++, start += width * 4) {
+            texture.set(bytes.subarray(start, start + width * 4), (y + row) * stride + x * 4);
         }
     }
-};
+    check(start === bytes.byteLength, "texture layout");
+    uploaded += start;
+}
 for (const size of [512, 1024]) {
     await checkPaint(size);
+}
+
+// The page takes the small copy of a slider's live preview as textures that the renderer can upload.
+async function checkLivePreview(mesh) {
+    globalThis.Worker = class {
+        postMessage(data) {
+            self.postMessage = reply => this.onmessage({data: reply});
+            self.onmessage({data});
+        }
+    };
+    const {WorkerScene} = await import("../../wasmJsMain/resources/scene-actor.mjs");
+    const {width, height, maps} = await new WorkerScene().paintCommand(String(mesh), "liveRgba", [64]);
+    check(maps.length && maps.every(map => map.upload().bytes.length === width * height * 4), "live preview textures");
 }
 
 async function checkPaint(size) {
@@ -55,14 +70,14 @@ async function checkPaint(size) {
     const original = maps[0];
     for (const x of [.2, .4]) {
         await send("paintCommand", {mesh, command:"dabs2d",
-            args:[layer,0,0,0,0,1,0,1,0,0,.4,.5,.015,1,0,0,0,1], maps:[Float32Array.of(x,.2,.8,.8)]});
+            args:[layer,0,0,0,0,0,1,0,1,0,0,.4,.5,.015,1,0,0,0,1], maps:[Float32Array.of(x,.2,.8,.8)]});
         const update = await paint("streamRgba");
         const next = applyPaintUpdate(maps, update);
         uploaded = 0;
         next.forEach((m, slot) => {
             if (m === maps[slot]) return;
             const {rects, bytes} = m.upload(maps[slot].version);
-            writeRects(queue, gpu[slot], bytes, rects);
+            writeRects(gpu[slot], bytes, rects);
         });
         print("Paint bytes worker/GPU/full", transferred, uploaded, fullBytes);
         check(uploaded > 0 && uploaded === transferred && uploaded < fullBytes/4, "paint transfer budget");
@@ -105,6 +120,7 @@ async function checkPaint(size) {
     await send("paintCommand", {mesh, command:"fillCustom", args:[fill,.8,.8,.8,1], maps:[coat]});
     const lobes = await paint("streamRgba");
     check(lobes.maps.length === 5 && (lobes.maps[4][0] & 255) === 204, "OpenPBR baseline");
+    await checkLivePreview(mesh);
     await paint("release");
 }
 
@@ -120,7 +136,7 @@ await send("input", {op:"sculpt", id, args:brush});
 const changed = await surface(clean.version);
 check(changed.patches && !changed.indices, "sculpt replaced geometry");
 uploaded = 0;
-writeVertices(queue, vertices, changed.patches);
+writeVertices(vertices, changed.patches);
 print("Sculpt bytes worker/GPU/full VBO", transferred, uploaded, vertices.length);
 check(uploaded > 0 && uploaded === transferred && uploaded < vertices.length/4, "mesh transfer budget");
 const restored = await surface(clean.version);

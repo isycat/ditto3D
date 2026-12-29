@@ -93,7 +93,7 @@ fun OrbitCamera.flown(motion: SixAxis, seconds: Double, pivot: Vec3, flight: Fli
     val factor = exp(-pushed.ty * zoom).toFloat()
     val clampedDist = (panned.distance * factor).coerceIn(OrbitCamera.MIN_DISTANCE, OrbitCamera.MAX_DISTANCE)
     val eff = clampedDist / panned.distance.coerceAtLeast(OrbitCamera.EPSILON)
-    return panned.copy(target = pivot + (panned.target - pivot) * eff, distance = clampedDist)
+    return panned.zoomedTo(clampedDist, pivot + (panned.target - pivot) * eff)
 }
 
 private fun Flight.taken(axis: MotionAxis, value: Double): Double = when (axis) {

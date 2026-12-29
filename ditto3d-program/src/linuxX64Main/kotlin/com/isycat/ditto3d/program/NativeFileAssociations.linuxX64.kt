@@ -47,33 +47,12 @@ private fun registerLinuxAssociations() {
         null
     }
 
-    val mimeXml = buildString {
-        append("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n")
-        append("<mime-info xmlns=\"http://www.freedesktop.org/standards/shared-mime-info\">\n")
-        for (type in Ditto3dFiles.fileTypes) {
-            append("  <mime-type type=\"").append(type.mimeType).append("\">\n")
-            append("    <comment>").append(type.description).append("</comment>\n")
-            if (docPng != null) append("    <icon name=\"").append(DOC_ICON_NAME).append("\"/>\n")
-            append("    <glob pattern=\"*.").append(type.extension).append("\"/>\n")
-            append("  </mime-type>\n")
-        }
-        append("</mime-info>\n")
-    }
+    val mimeXml = mimeTypes(hasIcon = docPng != null)
     runBlocking { systemFiles.write(FilePath.of("$data/mime/packages/ditto3d-ditto3d.xml"), mimeXml.encodeToByteArray()) }
     runQuiet(listOf("update-mime-database", "$data/mime"))
 
     val mimes = Ditto3dFiles.fileTypes.joinToString(";", postfix = ";") { it.mimeType }
-    val thumb = buildString {
-        append("[Thumbnailer Entry]\n")
-        if (helperPath != null) {
-            append("TryExec=").append(helperPath).append('\n')
-            append("Exec=\"").append(helperPath).append("\" \"").append(launcher).append("\" %i %o %s\n")
-        } else {
-            append("TryExec=").append(launcher).append('\n')
-            append("Exec=\"").append(launcher).append("\" --thumbnail %i %o %s\n")
-        }
-        append("MimeType=").append(mimes).append('\n')
-    }
+    val thumb = thumbnailerEntry(launcher, helperPath, mimes)
     runBlocking { systemFiles.write(FilePath.of("$data/thumbnailers/ditto3d-ditto3d.thumbnailer"), thumb.encodeToByteArray()) }
 
     val desktop = listOf(
@@ -93,6 +72,32 @@ private fun registerLinuxAssociations() {
         runQuiet(listOf("xdg-mime", "default", "ditto3d-ditto3d.desktop", type.mimeType))
     }
     runBlocking { systemFiles.write(stampPath, launcher.encodeToByteArray()) }
+}
+
+/** The shared-mime-info package that names ditto3D's file types. */
+private fun mimeTypes(hasIcon: Boolean): String = buildString {
+    append("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n")
+    append("<mime-info xmlns=\"http://www.freedesktop.org/standards/shared-mime-info\">\n")
+    for (type in Ditto3dFiles.fileTypes) {
+        append("  <mime-type type=\"").append(type.mimeType).append("\">\n")
+        append("    <comment>").append(type.description).append("</comment>\n")
+        if (hasIcon) append("    <icon name=\"").append(DOC_ICON_NAME).append("\"/>\n")
+        append("    <glob pattern=\"*.").append(type.extension).append("\"/>\n")
+        append("  </mime-type>\n")
+    }
+    append("</mime-info>\n")
+}
+
+private fun thumbnailerEntry(launcher: String, helperPath: String?, mimes: String): String = buildString {
+    append("[Thumbnailer Entry]\n")
+    if (helperPath != null) {
+        append("TryExec=").append(helperPath).append('\n')
+        append("Exec=\"").append(helperPath).append("\" \"").append(launcher).append("\" %i %o %s\n")
+    } else {
+        append("TryExec=").append(launcher).append('\n')
+        append("Exec=\"").append(launcher).append("\" --thumbnail %i %o %s\n")
+    }
+    append("MimeType=").append(mimes).append('\n')
 }
 
 private fun runQuiet(cmd: List<String>) {

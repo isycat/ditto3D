@@ -19,7 +19,7 @@ import kotlin.math.exp
 
 /**
  * Six-axis controller input state ported directly from dittoCAD's `Motion.kt`.
- * Updated on a dedicated HID daemon thread; only still/moving transitions touch Compose state.
+ * Updated on a dedicated thread ([MotionReader]); only still/moving transitions touch Compose state.
  */
 class MotionInput {
     var device: String? by mutableStateOf(null)
@@ -77,7 +77,12 @@ class MotionInput {
 
 class Motion(val input: MotionInput, val flight: Flight = Flight())
 
-val LocalMotion = staticCompositionLocalOf<Motion?> { null }
+/** The controller of the program that runs the editor, set before its window opens; none where it reads no such device. */
+object HostMotion {
+    var motion: Motion? = null
+}
+
+val LocalMotion = staticCompositionLocalOf<Motion?> { HostMotion.motion }
 
 /**
  * Drives smooth per-frame SpaceMouse flight while the cap is pushed and the window is active.

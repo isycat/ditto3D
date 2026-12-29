@@ -14,7 +14,7 @@ import java.lang.invoke.MethodHandle
  * Process-wide 16-core Rust `.dittomat` layer-stack evaluator (Java 25 Panama FFM bindings over
  * `dm_dittomat_eval_*` in `dittomesh.dll`) with bounded full-result, prefix-DAG, and pattern caching.
  */
-object DittoMatNativeEvaluator {
+sealed class DittoMatEvaluatorHandle {
     private val lock = Any()
     private val bindings: Bindings? by lazy { loadBindings() }
     private var handle: MemorySegment = MemorySegment.NULL
@@ -48,7 +48,7 @@ object DittoMatNativeEvaluator {
         synchronized(lock) {
             val h = ensureHandle(b) ?: return DittoMatEvalStats()
             val out = Arena.ofConfined().use { arena ->
-                val seg = arena.allocate(STATS_LAYOUT)
+                val seg = arena.allocate(statsLayout)
                 val ok = (b.stats.invokeExact(h, seg) as Int) != 0
                 if (!ok) DittoMatEvalStats() else decodeStats(seg)
             }
@@ -180,8 +180,8 @@ object DittoMatNativeEvaluator {
 
     private fun marshalLayers(arena: Arena, layers: List<DittoMatKernelLayer>): MemorySegment {
         if (layers.isEmpty()) return MemorySegment.NULL
-        val stride = LAYER_LAYOUT.byteSize()
-        val seg = arena.allocate(LAYER_LAYOUT, layers.size.toLong())
+        val stride = layerLayout.byteSize()
+        val seg = arena.allocate(layerLayout, layers.size.toLong())
         for (i in layers.indices) {
             val l = layers[i]
             val b = i.toLong() * stride
@@ -218,8 +218,8 @@ object DittoMatNativeEvaluator {
 
     private fun marshalCustomSlots(arena: Arena, slots: List<DittoMatKernelCustomSlot>): MemorySegment {
         if (slots.isEmpty()) return MemorySegment.NULL
-        val stride = CUSTOM_SLOT_LAYOUT.byteSize()
-        val seg = arena.allocate(CUSTOM_SLOT_LAYOUT, slots.size.toLong())
+        val stride = customSlotLayout.byteSize()
+        val seg = arena.allocate(customSlotLayout, slots.size.toLong())
         for (i in slots.indices) {
             val b = i.toLong() * stride
             seg.set(ValueLayout.JAVA_INT, b, slots[i].channelIndex)
@@ -245,12 +245,12 @@ object DittoMatNativeEvaluator {
         packsComputed = seg.get(ValueLayout.JAVA_LONG, STAT_PACKS_COMPUTED),
     )
 
-    private val CUSTOM_SLOT_LAYOUT: StructLayout = MemoryLayout.structLayout(
+    private val customSlotLayout: StructLayout = MemoryLayout.structLayout(
         ValueLayout.JAVA_INT.withName("channel_index"),
         ValueLayout.JAVA_FLOAT.withName("value"),
     )
 
-    private val LAYER_LAYOUT: StructLayout = MemoryLayout.structLayout(
+    private val layerLayout: StructLayout = MemoryLayout.structLayout(
         ValueLayout.JAVA_INT.withName("kind"),
         ValueLayout.JAVA_INT.withName("blend_mode"),
         ValueLayout.JAVA_INT.withName("generator"),
@@ -273,7 +273,7 @@ object DittoMatNativeEvaluator {
         ValueLayout.JAVA_INT.withName("_pad"),
     )
 
-    private val STATS_LAYOUT: StructLayout = MemoryLayout.structLayout(
+    private val statsLayout: StructLayout = MemoryLayout.structLayout(
         ValueLayout.JAVA_LONG.withName("cache_hits"),
         ValueLayout.JAVA_LONG.withName("prefix_layers_reused"),
         ValueLayout.JAVA_LONG.withName("patterns_computed"),
@@ -282,35 +282,42 @@ object DittoMatNativeEvaluator {
         ValueLayout.JAVA_LONG.withName("packs_computed"),
     )
 
-    private const val INT_BYTES = 4L
-    private const val SLOT_VAL_OFF = 4L
-    private const val ROLE_COUNT = 5
+    private companion object {
+        private const val INT_BYTES = 4L
+        private const val SLOT_VAL_OFF = 4L
+        private const val ROLE_COUNT = 5
 
-    private const val OFF_KIND = 0L
-    private const val OFF_BLEND = 4L
-    private const val OFF_GEN = 8L
-    private const val OFF_MASK_KIND = 12L
-    private const val OFF_ENABLE = 16L
-    private const val OFF_MASK_INV = 20L
-    private const val OFF_OPACITY = 24L
-    private const val OFF_BASE_R = 28L
-    private const val OFF_BASE_G = 32L
-    private const val OFF_BASE_B = 36L
-    private const val OFF_ROUGH = 40L
-    private const val OFF_METAL = 44L
-    private const val OFF_HEIGHT = 48L
-    private const val OFF_EMISSIVE = 52L
-    private const val OFF_SCALE = 56L
-    private const val OFF_MASK_BAL = 60L
-    private const val OFF_MASK_CON = 64L
-    private const val OFF_CUSTOM_OFF = 68L
-    private const val OFF_CUSTOM_CNT = 72L
-    private const val OFF_PAD = 76L
+        private const val OFF_KIND = 0L
+        private const val OFF_BLEND = 4L
+        private const val OFF_GEN = 8L
+        private const val OFF_MASK_KIND = 12L
+        private const val OFF_ENABLE = 16L
+        private const val OFF_MASK_INV = 20L
+        private const val OFF_OPACITY = 24L
+        private const val OFF_BASE_R = 28L
+        private const val OFF_BASE_G = 32L
+        private const val OFF_BASE_B = 36L
+        private const val OFF_ROUGH = 40L
+        private const val OFF_METAL = 44L
+        private const val OFF_HEIGHT = 48L
+        private const val OFF_EMISSIVE = 52L
+        private const val OFF_SCALE = 56L
+        private const val OFF_MASK_BAL = 60L
+        private const val OFF_MASK_CON = 64L
+        private const val OFF_CUSTOM_OFF = 68L
+        private const val OFF_CUSTOM_CNT = 72L
+        private const val OFF_PAD = 76L
 
-    private const val STAT_CACHE_HITS = 0L
-    private const val STAT_PREFIX_REUSED = 8L
-    private const val STAT_PATTERNS_COMPUTED = 16L
-    private const val STAT_PATTERNS_REUSED = 24L
-    private const val STAT_LAYERS_BLENDED = 32L
-    private const val STAT_PACKS_COMPUTED = 40L
+        private const val STAT_CACHE_HITS = 0L
+        private const val STAT_PREFIX_REUSED = 8L
+        private const val STAT_PATTERNS_COMPUTED = 16L
+        private const val STAT_PATTERNS_REUSED = 24L
+        private const val STAT_LAYERS_BLENDED = 32L
+        private const val STAT_PACKS_COMPUTED = 40L
+    }
 }
+
+object DittoMatNativeEvaluator : DittoMatEvaluatorHandle()
+
+/** Evaluates large maps in the background. Previews never wait for it, because each evaluator has its own lock and cache. */
+object DittoMatDetailEvaluator : DittoMatEvaluatorHandle()

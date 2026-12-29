@@ -2,8 +2,6 @@
 
 package com.isycat.ditto3d.core
 
-import kotlinx.coroutines.await
-
 private const val WASM_LASSO_MIN = 3
 private const val WASM_PIVOT_LEN = 3
 

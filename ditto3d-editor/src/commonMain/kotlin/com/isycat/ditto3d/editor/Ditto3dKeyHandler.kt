@@ -8,6 +8,7 @@ import androidx.compose.ui.input.key.isCtrlPressed
 import androidx.compose.ui.input.key.isShiftPressed
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.type
+import androidx.compose.ui.input.key.utf16CodePoint
 import com.isycat.ditto3d.core.EditContext
 import com.isycat.ditto3d.core.GizmoMode
 import com.isycat.ditto3d.core.MacroMode
@@ -20,40 +21,11 @@ import com.isycat.ditto3d.viewport.PbrChannelSolo
 import toolkit.ui.TextFocus
 import com.isycat.ditto3d.i18n.Ditto3dStrings as Labels
 
-private val NUMERIC_KEY_CHARS: Map<Key, Char> = mapOf(
-    Key.Zero to '0',
-    Key.NumPad0 to '0',
-    Key.One to '1',
-    Key.NumPad1 to '1',
-    Key.Two to '2',
-    Key.NumPad2 to '2',
-    Key.Three to '3',
-    Key.NumPad3 to '3',
-    Key.Four to '4',
-    Key.NumPad4 to '4',
-    Key.Five to '5',
-    Key.NumPad5 to '5',
-    Key.Six to '6',
-    Key.NumPad6 to '6',
-    Key.Seven to '7',
-    Key.NumPad7 to '7',
-    Key.Eight to '8',
-    Key.NumPad8 to '8',
-    Key.Nine to '9',
-    Key.NumPad9 to '9',
-    Key.Period to '.',
-    Key.NumPadDot to '.',
-    Key.Minus to '-',
-    Key.NumPadSubtract to '-',
-)
-
 private const val BRUSH_RADIUS_STEP = 1.15f
-private const val MIN_PAINT_RADIUS = 0.002f
-private const val MAX_PAINT_RADIUS = 2.5f
 private const val MIN_BRUSH_SELECT_PX = 8f
 private const val MAX_BRUSH_SELECT_PX = 200f
-
-private val AXIS_KEYS: Map<Key, Char> = mapOf(Key.X to 'X', Key.Y to 'Y', Key.Z to 'Z')
+private const val NUMBER_SIGNS = "-.,"
+internal val PRINTED = 32..126
 
 internal fun handleDitto3dKeyEvent(doc: Ditto3dDocument, ev: KeyEvent): Boolean {
     if (ev.type != KeyEventType.KeyDown) return false
@@ -64,20 +36,27 @@ internal fun handleDitto3dKeyEvent(doc: Ditto3dDocument, ev: KeyEvent): Boolean 
     val alt = ev.isAltPressed
     return when {
         ev.key == Key.Escape -> handleEscapeStack(doc)
-        (ev.key == Key.Enter || ev.key == Key.NumPadEnter) && doc.modelingSession.isActive -> true.also {
-            Ditto3dModelingTool.commitActive(doc)
-        }
-        (ev.key == Key.Enter || ev.key == Key.NumPadEnter) &&
-            doc.sculptToolkitSession.tool == SculptToolkitTool.LassoTrim -> true.also {
-            Ditto3dSculptToolkit.commitLassoTrim(doc)
-        }
+        // Other shortcuts would edit the scene under the brush, or change the brush, in the middle of a stroke.
+        doc.history.inGesture -> !ctrl && !alt && handleTransformKey(doc, ev)
+        (ev.key == Key.Enter || ev.key == Key.NumPadEnter) && commitOpenTool(doc) -> true
+        doc.listKeys?.hears(ev) == true -> true
         ctrl && alt -> handleCtrlAltShortcut(doc, ev.key)
-        !ctrl && !alt && handleNumericTransformKey(doc, ev.key) -> true
+        !ctrl && !alt && handleTransformKey(doc, ev) -> true
         ctrl -> handleCtrlShortcut(doc, ev.key, shift)
         alt -> handleAltShortcut(doc, ev.key)
         shift -> handleShiftShortcut(doc, ev.key)
         else -> handlePlainShortcut(doc, ev.key)
     }
+}
+
+/** Enter finishes the tool that is open, but ends a number that is typed for a handle first. False with none. */
+private fun commitOpenTool(doc: Ditto3dDocument): Boolean = when {
+    doc.constructionTool != null -> true.also { ConstructionTool.apply(doc) }
+    doc.shownTransformField() != null -> true.also { doc.closeTransformField() }
+    doc.retopoSession.isActive -> true.also { Ditto3dRetopoTool.end(doc) }
+    doc.hasOperation -> true.also { doc.applyOperation() }
+    doc.shownEditTool() != null -> true.also { doc.confirmEditTool() }
+    else -> false
 }
 
 private fun handleCtrlAltShortcut(doc: Ditto3dDocument, key: Key): Boolean = when (key) {
@@ -97,7 +76,11 @@ private fun handleCtrlShortcut(doc: Ditto3dDocument, key: Key, shift: Boolean): 
         Key.V -> true.also { if (doc.state.macroMode != MacroMode.Uv) doc.actions.pasteClipboard() }
         Key.A -> true.also { doc.actions.selectAllInContext() }
         Key.I -> true.also {
-            if (doc.state.toolMode == ModelToolMode.Sculpt) doc.actions.sculptMaskOp("invert") else doc.actions.invertSelection()
+            if (doc.state.macroMode == MacroMode.Model && doc.state.toolMode == ModelToolMode.Sculpt) {
+                doc.actions.sculptMaskOp("invert")
+            } else {
+                doc.actions.invertSelection()
+            }
         }
         Key.G -> true.also { if (doc.state.macroMode != MacroMode.Uv) Ditto3dHierarchyOps.groupSelected(doc) }
         else -> handleCtrlMeshShortcut(doc, key)
@@ -165,9 +148,7 @@ internal fun handlePlainShortcut(doc: Ditto3dDocument, key: Key): Boolean = when
 private fun handleSculptShortcut(doc: Ditto3dDocument, key: Key): Boolean {
     if (doc.state.macroMode != MacroMode.Model || doc.state.toolMode != ModelToolMode.Sculpt) return false
     if (key == Key.X && doc.activeBrush == BrushKind.Mask) {
-        val nextErase = !doc.state.brushPrefs.maskErase
-        doc.updateBrushPrefs { it.copy(maskErase = nextErase) }
-        doc.announce(if (nextErase) Labels.sculptMaskModeErase() else Labels.sculptMaskModePaint())
+        doc.setMaskErase(!doc.state.brushPrefs.maskErase)
         return true
     }
     val brush = when (key) {
@@ -270,10 +251,10 @@ private fun handleBrushRadiusShortcut(doc: Ditto3dDocument, key: Key): Boolean {
     return when (doc.state.toolMode) {
         ModelToolMode.Sculpt -> true.also {
             val maxRadius = maxSculptRadiusFor(doc)
-            doc.updateBrushPrefs { it.copy(radius = (it.radius * factor).coerceIn(MIN_SCULPT_RADIUS, maxRadius)) }
+            doc.updateBrushPrefs { it.copy(radius = (it.radius * factor).coerceIn(MIN_BRUSH_RADIUS, maxRadius)) }
         }
         ModelToolMode.Paint -> true.also {
-            doc.paint.updateBrush { it.copy(radius = (it.radius * factor).coerceIn(MIN_PAINT_RADIUS, MAX_PAINT_RADIUS)) }
+            doc.paint.updateBrush { it.copy(radius = (it.radius * factor).coerceIn(MIN_BRUSH_RADIUS, MAX_PAINT_RADIUS)) }
         }
         ModelToolMode.MeshEdit -> if (doc.state.selectTool == SelectToolKind.Circle) {
             val next = (doc.state.viewportPrefs.brushSelectRadiusPx * factor).coerceIn(MIN_BRUSH_SELECT_PX, MAX_BRUSH_SELECT_PX)
@@ -291,6 +272,7 @@ private fun handleModelPlainShortcut(doc: Ditto3dDocument, key: Key): Boolean {
         Key.Delete -> doc.actions::deleteInContext
         Key.Tab -> doc.studio::toggleEditSculptMode
         Key.F -> doc.view::frameSelection
+        Key.F2 -> doc::renameActiveObject
         else -> if (inMeshEdit) meshEditPlainAction(doc, key) else null
     }
     action?.invoke()
@@ -374,69 +356,54 @@ private fun togglePaintEraserOrMask(doc: Ditto3dDocument) {
     }
 }
 
-private fun handleNumericTransformKey(doc: Ditto3dDocument, key: Key): Boolean {
+/** Digits go to the number beside the handle, and a letter says which axis it is of. */
+private fun handleTransformKey(doc: Ditto3dDocument, event: KeyEvent): Boolean {
     val canType = doc.state.macroMode == MacroMode.Model &&
         doc.state.toolMode == ModelToolMode.MeshEdit &&
         doc.state.gizmoMode != GizmoMode.Select
     if (!canType) return false
-    val mode = doc.state.gizmoMode
-    val tool = doc.state.activeTool
-    val digit = NUMERIC_KEY_CHARS[key]
-    val axis = AXIS_KEYS[key]
-    return when {
-        digit != null -> {
-            val next = tool.numericDelta + digit
-            doc.state = doc.state.copy(activeTool = tool.copy(numericDelta = next))
-            doc.liveHeadsUp = formatNumericPrompt(mode, tool.axisLock, next)
-            true
-        }
-        axis != null -> {
-            doc.state = doc.state.copy(activeTool = tool.copy(axisLock = axis))
-            doc.liveHeadsUp = formatNumericPrompt(mode, axis, tool.numericDelta)
-            true
-        }
-        key == Key.Backspace && tool.numericDelta.isNotEmpty() -> {
-            val next = tool.numericDelta.dropLast(1)
-            doc.state = doc.state.copy(activeTool = tool.copy(numericDelta = next))
-            doc.liveHeadsUp = if (next.isEmpty() && tool.axisLock == null) "" else formatNumericPrompt(mode, tool.axisLock, next)
-            true
-        }
-        (key == Key.Enter || key == Key.NumPadEnter) && tool.numericDelta.isNotEmpty() -> {
-            val value = tool.numericDelta.toFloatOrNull()
-            doc.state = doc.state.copy(activeTool = tool.copy(numericDelta = "", axisLock = null))
-            doc.liveHeadsUp = ""
-            if (value != null) doc.actions.applyNumericTransform(mode, tool.axisLock, value)
-            true
-        }
-        else -> false
+    val part = handleOf(event.key)
+    val sign = event.utf16CodePoint.takeIf { it in PRINTED }?.toChar()
+    val types = sign != null && (sign.isDigit() || sign in NUMBER_SIGNS)
+    if (part == null && (!types || doc.transformFieldClosed)) return false
+    // A number that is typed in the middle of a drag goes on from where the drag has got to.
+    doc.interaction.finishHandleDrag()
+    if (part != null) {
+        doc.openTransformField(part)
+    } else if (doc.shownTransformField() != null || doc.openTransformField()) {
+        doc.transformKeys.typed(event)
     }
+    return true
 }
 
-private fun formatNumericPrompt(mode: GizmoMode, axis: Char?, digits: String): String {
-    val axisPart = axis?.let { " $it" }.orEmpty()
-    val unit = if (mode == GizmoMode.Rotate) "°" else ""
-    return Labels.inputNumeric(tool = mode.toolLabel() + axisPart, value = digits.ifEmpty { "0" } + unit)
+private fun handleEscapeStack(doc: Ditto3dDocument): Boolean = when {
+    doc.interaction.cancelActiveDrag() -> true
+    doc.shownTransformField() != null -> true.also { doc.closeTransformField() }
+    doc.constructionTool != null -> true.also { ConstructionTool.cancel(doc) }
+    doc.modelingSession.isActive -> true.also { Ditto3dModelingTool.close(doc) }
+    doc.retopoSession.pendingPoints.isNotEmpty() -> true.also {
+        doc.retopoSession = doc.retopoSession.copy(pendingPoints = emptyList())
+    }
+    doc.retopoSession.isActive -> true.also { Ditto3dRetopoTool.end(doc) }
+    doc.activeActionTool != null -> true.also { doc.cancelActionTool() }
+    doc.shownEditTool() != null -> true.also { doc.cancelEditTool() }
+    doc.weightTransfer != null -> true.also { Ditto3dWeightTransfer.cancel(doc) }
+    doc.measureSession.active -> true.also { Ditto3dMeasureTool.close(doc) }
+    doc.state.gizmoMode != GizmoMode.Select -> true.also { doc.view.setGizmoMode(GizmoMode.Select) }
+    else -> escapeSelection(doc)
 }
 
-private fun handleEscapeStack(doc: Ditto3dDocument): Boolean {
-    val hasNumeric = doc.state.activeTool.numericDelta.isNotEmpty() || doc.state.activeTool.axisLock != null
-    val inSubEdit = doc.state.editContext in setOf(EditContext.Vertex, EditContext.Edge, EditContext.Face)
+/** Lets go of the chosen parts, then of vertex, edge or face mode, then of the objects, one at each press. */
+private fun escapeSelection(doc: Ditto3dDocument): Boolean {
+    val inSubEdit = doc.state.isInMeshSubEdit
     return when {
-        doc.interaction.cancelActiveDrag() -> true
-        doc.modelingSession.isActive -> true.also { Ditto3dModelingTool.close(doc) }
-        doc.sculptToolkitSession.isActive -> true.also { Ditto3dSculptToolkit.close(doc) }
-        doc.activeActionTool != null -> true.also { doc.cancelActionTool() }
-        doc.measureSession.active -> true.also { Ditto3dMeasureTool.close(doc) }
-        hasNumeric -> true.also {
-            doc.state = doc.state.copy(activeTool = doc.state.activeTool.copy(numericDelta = "", axisLock = null))
-            doc.liveHeadsUp = ""
-        }
-        doc.state.gizmoMode != GizmoMode.Select -> true.also { doc.view.setGizmoMode(GizmoMode.Select) }
+        inSubEdit && doc.subSelectionCounts != SubSelectionCounts() -> true.also { Ditto3dSelectMenuOps.selectNoneInContext(doc) }
         inSubEdit -> true.also { doc.view.setEditContext(EditContext.Object) }
         doc.state.selectedIds.isNotEmpty() -> true.also {
             doc.state = doc.state.withSelection(emptySet())
             doc.requestRender()
         }
+        doc.isIsolating -> true.also { doc.toggleIsolation() }
         else -> false
     }
 }

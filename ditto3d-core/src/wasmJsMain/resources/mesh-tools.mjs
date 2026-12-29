@@ -22,6 +22,7 @@ export function meshTool(k, scene, { op, id, parameters, data }) {
         case "selectFaceGroup":
             k.dm_mesh_set_mode(scene, id, EDIT_MODE);
             return k.dm_mesh_select_face_group(scene, id, first, second);
+        case "faceGroupAt": return k.dm_mesh_face_group_at_tri(scene, id, first);
         case "maskFaceGroup":
             k.dm_mesh_set_mode(scene, id, SCULPT_MODE);
             return k.dm_sculpt_mask_by_face_set(scene, id, first, 1);

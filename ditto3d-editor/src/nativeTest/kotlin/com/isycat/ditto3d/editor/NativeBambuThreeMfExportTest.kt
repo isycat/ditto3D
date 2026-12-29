@@ -91,17 +91,11 @@ class NativeBambuThreeMfExportTest {
         val parsed = runBlocking { parseThreeMf("Fallback", bytes, null) }
         assertEquals(1, parsed.size)
         assertEquals("NativeFigurine", parsed[0].name)
-        val colors = assertNotNull(parsed[0].vertexColorsRgba)
-        var redVerts = 0
-        var blueVerts = 0
-        for (i in 0 until colors.size / 4) {
-            val r = colors[i * 4]
-            val g = colors[i * 4 + 1]
-            val b = colors[i * 4 + 2]
-            if (r > 0.65f && g < 0.35f && b < 0.35f) redVerts++
-            if (b > 0.65f && r < 0.35f) blueVerts++
-        }
-        assertTrue(redVerts > 0, "Native 3MF round-trip must preserve painted red vertices")
-        assertTrue(blueVerts > 0, "Native 3MF round-trip must preserve painted blue vertices")
+        val colors = assertNotNull(parsed[0].triangleColors)
+        val rgb = colors.map { color -> List(3) { (color shr (16 - 8 * it) and 0xFF) / 255f } }
+        val reds = rgb.count { (r, g, b) -> r > 0.65f && g < 0.35f && b < 0.35f }
+        val blues = rgb.count { (r, _, b) -> b > 0.65f && r < 0.35f }
+        assertTrue(reds > 0, "Native 3MF round-trip must preserve painted red vertices")
+        assertTrue(blues > 0, "Native 3MF round-trip must preserve painted blue vertices")
     }
 }

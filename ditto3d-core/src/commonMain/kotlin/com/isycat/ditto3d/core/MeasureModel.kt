@@ -58,6 +58,9 @@ data class MeasurementResult(
         return parts.joinToString("  ·  ")
     }
 
+    /** The length of the line between the two features, as it is written beside it. */
+    fun formatLine(unit: LengthUnit): String = formatLen((lineB - lineA).length(), unit)
+
     private fun formatLen(meters: Float, unit: LengthUnit): String {
         val v = meters.toDouble() / unit.metersPerUnit
         return "${NumberFormatter.decimal(v, LEN_DECIMALS)} ${unit.suffix}"

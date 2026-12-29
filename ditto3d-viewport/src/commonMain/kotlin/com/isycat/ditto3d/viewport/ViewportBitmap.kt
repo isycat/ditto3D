@@ -7,50 +7,73 @@ import org.jetbrains.skia.ColorType
 import org.jetbrains.skia.ImageInfo
 import org.jetbrains.skia.Image as SkiaImage
 
-fun IntArray.toViewportImageBitmap(width: Int, height: Int): ImageBitmap = rasterBitmap(width, height) { this[it] }
+fun IntArray.toViewportImageBitmap(width: Int, height: Int): ImageBitmap =
+    rasterBitmapInto(width, height, ByteArray(width * height * BYTES_PER_PIXEL)) { this[it] }
 
-/** Sample texel centers directly, bounding both source reads and BGRA scratch space (1 MiB). */
-fun Texture2D.previewBitmap(): ImageBitmap {
+/** Sample texel centers directly, bounding both source reads and BGRA scratch space. [opaque] leaves the alpha out. */
+fun Texture2D.previewBitmap(maxEdge: Int = PREVIEW_EDGE, opaque: Boolean = false): ImageBitmap {
     val longest = maxOf(width, height)
-    val edge = minOf(longest, PREVIEW_EDGE)
+    val edge = minOf(longest, maxEdge.coerceAtLeast(1))
     val w = (width * edge / longest).coerceAtLeast(1)
     val h = (height * edge / longest).coerceAtLeast(1)
+    val srcX = IntArray(w) { ((it * 2 + 1) * width) / (2 * w) }
+    val alpha = if (opaque) OPAQUE_ALPHA_MASK else 0
     return withTextureLock(this) {
         val source = previewSource()
-        rasterBitmap(w, h) { index ->
-            val x = ((index % w) * 2 + 1) * width / (2 * w)
-            val y = ((index / w) * 2 + 1) * height / (2 * h)
-            source.argbAt(y * width + x)
+        val scratch = scratchBuffer(w * h * BYTES_PER_PIXEL)
+        rasterGridInto(w, h, scratch) { y ->
+            val rowOff = (((y * 2 + 1) * height) / (2 * h)) * width
+            var dst = y * w * BYTES_PER_PIXEL
+            for (x in 0 until w) {
+                writeBgra(scratch, dst, source.argbAt(rowOff + srcX[x]) or alpha)
+                dst += BYTES_PER_PIXEL
+            }
         }
     }
 }
 
-/** Extracts a single 0..255 channel byte as an opaque grayscale preview bitmap (bounded to [PREVIEW_EDGE]). */
-fun Texture2D.channelPreviewBitmap(extractByte: (Int) -> Int): ImageBitmap {
+/** Extracts a single 0..255 channel byte as an opaque grayscale preview bitmap (bounded to [maxEdge]). */
+fun Texture2D.channelPreviewBitmap(maxEdge: Int = PREVIEW_EDGE, extractByte: (Int) -> Int): ImageBitmap {
     val longest = maxOf(width, height)
-    val edge = minOf(longest, PREVIEW_EDGE)
+    val edge = minOf(longest, maxEdge.coerceAtLeast(1))
     val w = (width * edge / longest).coerceAtLeast(1)
     val h = (height * edge / longest).coerceAtLeast(1)
+    val srcX = IntArray(w) { ((it * 2 + 1) * width) / (2 * w) }
     return withTextureLock(this) {
         val source = previewSource()
-        rasterBitmap(w, h) { index ->
-            val x = ((index % w) * 2 + 1) * width / (2 * w)
-            val y = ((index / w) * 2 + 1) * height / (2 * h)
-            val v = extractByte(source.argbAt(y * width + x)) and BYTE_MASK
-            OPAQUE_ALPHA_MASK or (v shl Short.SIZE_BITS) or (v shl Byte.SIZE_BITS) or v
+        val scratch = scratchBuffer(w * h * BYTES_PER_PIXEL)
+        rasterGridInto(w, h, scratch) { y ->
+            val rowOff = (((y * 2 + 1) * height) / (2 * h)) * width
+            var dst = y * w * BYTES_PER_PIXEL
+            for (x in 0 until w) {
+                val v = extractByte(source.argbAt(rowOff + srcX[x])) and BYTE_MASK
+                val gray = OPAQUE_ALPHA_MASK or (v shl Short.SIZE_BITS) or (v shl Byte.SIZE_BITS) or v
+                writeBgra(scratch, dst, gray)
+                dst += BYTES_PER_PIXEL
+            }
         }
     }
 }
 
-private inline fun rasterBitmap(width: Int, height: Int, pixel: (Int) -> Int): ImageBitmap {
-    val bytes = ByteArray(width * height * BYTES_PER_PIXEL)
+private fun Texture2D.scratchBuffer(size: Int): ByteArray =
+    previewScratch?.takeIf { it.size == size } ?: ByteArray(size).also { previewScratch = it }
+
+private inline fun rasterGridInto(width: Int, height: Int, bytes: ByteArray, writeRow: (y: Int) -> Unit): ImageBitmap {
+    for (y in 0 until height) writeRow(y)
+    val info = ImageInfo(width, height, ColorType.BGRA_8888, ColorAlphaType.PREMUL)
+    return SkiaImage.makeRaster(info, bytes, width * BYTES_PER_PIXEL).toComposeImageBitmap()
+}
+
+private fun writeBgra(bytes: ByteArray, offset: Int, argb: Int) {
+    bytes[offset] = argb.toByte()
+    bytes[offset + 1] = (argb ushr Byte.SIZE_BITS).toByte()
+    bytes[offset + 2] = (argb ushr Short.SIZE_BITS).toByte()
+    bytes[offset + ALPHA_BYTE] = (argb ushr (Int.SIZE_BITS - Byte.SIZE_BITS)).toByte()
+}
+
+private inline fun rasterBitmapInto(width: Int, height: Int, bytes: ByteArray, pixel: (Int) -> Int): ImageBitmap {
     repeat(width * height) { index ->
-        val argb = pixel(index)
-        val offset = index * BYTES_PER_PIXEL
-        bytes[offset] = argb.toByte()
-        bytes[offset + 1] = (argb ushr Byte.SIZE_BITS).toByte()
-        bytes[offset + 2] = (argb ushr Short.SIZE_BITS).toByte()
-        bytes[offset + ALPHA_BYTE] = (argb ushr (Int.SIZE_BITS - Byte.SIZE_BITS)).toByte()
+        writeBgra(bytes, index * BYTES_PER_PIXEL, pixel(index))
     }
     val info = ImageInfo(width, height, ColorType.BGRA_8888, ColorAlphaType.PREMUL)
     return SkiaImage.makeRaster(info, bytes, width * BYTES_PER_PIXEL).toComposeImageBitmap()

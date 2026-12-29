@@ -25,18 +25,21 @@ class PaintMap {
             const page = {data, offset, rect};
             const bottom = height - rect.y;
             for (let y = bottom - rect.height; y < bottom; y += tile) {
-                const row = y / tile;
+                const row = y >> 6;
                 if (this.rows[row] === previous.rows[row]) this.rows[row] = previous.rows[row]?.slice() ?? [];
-                for (let x = rect.x; x < rect.x + rect.width; x += tile) this.rows[row][x / tile] = page;
+                const targetRow = this.rows[row];
+                for (let x = rect.x; x < rect.x + rect.width; x += tile) targetRow[x >> 6] = page;
             }
             offset += rect.width * rect.height;
         }
     }
 
     argbAt(index) {
-        const x = index % this.width;
-        const y = Math.floor(index / this.width);
-        const page = this.rows[Math.floor((this.height - 1 - y) / tile)]?.[Math.floor(x / tile)];
+        const w = this.width;
+        const y = (index / w) | 0;
+        const x = index - y * w;
+        const row = this.rows[(this.height - 1 - y) >> 6];
+        const page = row ? row[x >> 6] : undefined;
         const c = page ? page.data[page.offset + (y - page.rect.y) * page.rect.width + x - page.rect.x] : this.base[index];
         return (c & 0xff00ff00) | ((c & 255) << 16) | ((c >>> 16) & 255);
     }
@@ -47,15 +50,27 @@ class PaintMap {
             return {bytes: new Uint8Array(this.data.slice().buffer), rects: this.rects};
         }
         const pixels = this.base.slice();
-        this.rows.forEach((row, ty) => row.forEach(({data, offset, rect}, tx) => {
-            const x = tx * tile;
-            const bottom = this.height - ty * tile;
-            const length = Math.min(tile, this.width - x);
-            for (let y = Math.max(0, bottom - tile); y < bottom; y++) {
-                const start = offset + (y - rect.y) * rect.width + x - rect.x;
-                pixels.set(data.subarray(start, start + length), y * this.width + x);
+        const rows = this.rows;
+        const w = this.width;
+        const h = this.height;
+        for (let ty = 0; ty < rows.length; ty++) {
+            const row = rows[ty];
+            if (!row) continue;
+            const bottom = h - (ty << 6);
+            const y0 = bottom > tile ? bottom - tile : 0;
+            for (let tx = 0; tx < row.length; tx++) {
+                const page = row[tx];
+                if (!page) continue;
+                const {data, offset, rect} = page;
+                const x = tx << 6;
+                const length = Math.min(tile, w - x);
+                const xOff = x - rect.x;
+                for (let y = y0; y < bottom; y++) {
+                    const start = offset + (y - rect.y) * rect.width + xOff;
+                    pixels.set(data.subarray(start, start + length), y * w + x);
+                }
             }
-        }));
+        }
         return {bytes: new Uint8Array(pixels.buffer)};
     }
 }

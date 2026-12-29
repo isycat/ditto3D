@@ -58,10 +58,10 @@ class GpuPaintSeamAndBumpTest {
             )
             scene.studio.createMaterialStack(size, size).use { stack ->
                 paintMultiDabAcrossSeam(SeamTestCtx(scene, stack, sphereId, req, targets, pbr))
-                GpuViewportRenderer().use { gpu ->
-                    val baseOnly = gpu.renderToImageBitmap(req.copy(channelSolo = PbrChannelSolo.BaseColor))
+                VulkanViewportRenderer(scene).use { gpu ->
+                    val baseOnly = gpu.frame(req.copy(channelSolo = PbrChannelSolo.BaseColor))
                     assertNoWhiteSeamInsideDarkDisc(baseOnly, maxAllowedLum = 120)
-                    assertNoWhiteSeamInsideDarkDisc(gpu.renderToImageBitmap(req), maxAllowedLum = 175)
+                    assertNoWhiteSeamInsideDarkDisc(gpu.frame(req), maxAllowedLum = 175)
                 }
             }
         }
@@ -176,9 +176,9 @@ class GpuPaintSeamAndBumpTest {
                 shading = ShadingMode.StudioPbr,
                 showGrid = false,
             )
-            GpuViewportRenderer().use { gpu ->
-                assertMattePurpleSphere(gpu.renderToImageBitmap(req))
-                val matcapFrame = gpu.renderToImageBitmap(req.copy(shading = ShadingMode.MatCap))
+            VulkanViewportRenderer(scene).use { gpu ->
+                assertMattePurpleSphere(gpu.frame(req))
+                val matcapFrame = gpu.frame(req.copy(shading = ShadingMode.MatCap))
                 val matcapPixels = IntArray(matcapFrame.width * matcapFrame.height)
                 matcapFrame.readPixels(matcapPixels)
                 val centerPx = matcapPixels[(matcapFrame.height / 2) * matcapFrame.width + (matcapFrame.width / 2)]
@@ -214,23 +214,23 @@ class GpuPaintSeamAndBumpTest {
     }
 
     @Test
-    fun fiveHundredFullHdSculptFramesThroughRingBridgeDoNotLeakOrCrash() {
+    fun fullHdSculptFramesThroughRingBridgeDoNotLeakOrCrash() {
         val bridge = DirectViewportBridge()
-        val gpu = GpuViewportRenderer()
-        try {
-            DittoScene.open().use { scene ->
+        DittoScene.open().use { scene ->
+            val gpu = VulkanViewportRenderer(scene)
+            try {
                 val seenCount = runFullHdDyntopoStressFrames(scene, gpu, bridge)
                 assertTrue(
                     seenCount <= 3,
                     "Recycled ring must allocate at most 3 ImageBitmaps across 250 1080p frames, saw $seenCount",
                 )
+            } finally {
+                gpu.close(bridge)
             }
-        } finally {
-            gpu.close(bridge)
         }
     }
 
-    private fun runFullHdDyntopoStressFrames(scene: DittoScene, gpu: GpuViewportRenderer, bridge: DirectViewportBridge): Int {
+    private fun runFullHdDyntopoStressFrames(scene: DittoScene, gpu: VulkanViewportRenderer, bridge: DirectViewportBridge): Int {
         val id = scene.primitives.createIcosphere(1.2f, subdivisions = 3)
         scene.setMode(id, com.isycat.ditto3d.kernel.MeshMode.Sculpt)
         scene.sculpt.beginStroke(id, com.isycat.ditto3d.kernel.BrushKind.Draw, 0f, 0f, 1.2f)
@@ -265,7 +265,7 @@ class GpuPaintSeamAndBumpTest {
                 shading = ShadingMode.StudioPbr,
                 showGrid = true,
             )
-            gpu.renderToBridge(req, bridge, asyncPbo = true)
+            gpu.renderToBridge(req, bridge, asyncReadback = i > 0)
             val frame = assertNotNull(bridge.currentFrame)
             assertEquals(1920, frame.width)
             assertEquals(1080, frame.height)
@@ -325,10 +325,11 @@ class GpuPaintSeamAndBumpTest {
                 copyAll(targets, pbr, assertNotNull(stack.packDirtyPbr(targets, count, fullRepack = true)), isFull = true)
             }
         }
-        verifyHeightBumpAndSoloOnGl(sphereId, surface, pbr, cam)
+        verifyHeightBumpAndSolo(scene, sphereId, surface, pbr, cam)
     }
 
-    private fun verifyHeightBumpAndSoloOnGl(
+    private fun verifyHeightBumpAndSolo(
+        scene: DittoScene,
         sphereId: Long,
         surface: com.isycat.ditto3d.kernel.SurfaceRenderView,
         pbr: PbrTextureSet,
@@ -342,20 +343,20 @@ class GpuPaintSeamAndBumpTest {
             shading = ShadingMode.StudioPbr,
             showGrid = false,
         )
-        GpuViewportRenderer().use { gpu ->
-            val flatPx = IntArray(160 * 160).also { gpu.renderToImageBitmap(req.copy(showMaterialBumps = false)).readPixels(it) }
-            val bumpPx = IntArray(160 * 160).also { gpu.renderToImageBitmap(req.copy(showMaterialBumps = true)).readPixels(it) }
+        VulkanViewportRenderer(scene).use { gpu ->
+            val flatPx = IntArray(160 * 160).also { gpu.frame(req.copy(showMaterialBumps = false)).readPixels(it) }
+            val bumpPx = IntArray(160 * 160).also { gpu.frame(req.copy(showMaterialBumps = true)).readPixels(it) }
             val maxDelta = flatPx.indices.maxOf { i ->
                 kotlin.math.abs(((bumpPx[i] ushr 16) and 0xFF) - ((flatPx[i] ushr 16) and 0xFF))
             }
-            assertTrue(maxDelta >= 16, "OpenGL Studio PBR must render height bump relief (maxDelta=$maxDelta)")
+            assertTrue(maxDelta >= 16, "Studio PBR must render height bump relief (maxDelta=$maxDelta)")
 
-            val htPx = IntArray(160 * 160).also { gpu.renderToImageBitmap(req.copy(channelSolo = PbrChannelSolo.Height)).readPixels(it) }
+            val htPx = IntArray(160 * 160).also { gpu.frame(req.copy(channelSolo = PbrChannelSolo.Height)).readPixels(it) }
             val centerLum = (htPx[80 * 160 + 80] ushr 16) and 0xFF
             val edgeLum = (htPx[80 * 160 + 115] ushr 16) and 0xFF
             assertTrue(
                 centerLum > edgeLum + 35,
-                "OpenGL Height solo must render painted height brighter than neutral fill (center=$centerLum, edge=$edgeLum)",
+                "Height solo must render painted height brighter than neutral fill (center=$centerLum, edge=$edgeLum)",
             )
         }
     }
@@ -366,7 +367,7 @@ class GpuPaintSeamAndBumpTest {
             val sphereId = scene.primitives.createIcosphere(1.2f, subdivisions = 4)
             val surface = scene.surface.syncSurfaceRenderView(sphereId)
             val topDownCam = OrbitCamera(yawRad = 0.2f, pitchRad = 1.54f, distance = 3.0f)
-            GpuViewportRenderer().use { gpu ->
+            VulkanViewportRenderer(scene).use { gpu ->
                 val baseReq = ViewportRenderRequest(
                     width = 200,
                     height = 200,
@@ -376,7 +377,7 @@ class GpuPaintSeamAndBumpTest {
                     showGrid = false,
                 )
                 for (mode in listOf(ShadingMode.SculptClay, ShadingMode.MatCap)) {
-                    val maxStep = maxCenterRowLumaStep(gpu.renderToImageBitmap(baseReq.copy(shading = mode)))
+                    val maxStep = maxCenterRowLumaStep(gpu.frame(baseReq.copy(shading = mode)))
                     assertTrue(
                         maxStep < 14,
                         "$mode top-down sphere must shade smoothly without a circular discontinuity (maxStep=$maxStep)",

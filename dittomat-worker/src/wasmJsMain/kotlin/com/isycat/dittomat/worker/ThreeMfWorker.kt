@@ -16,7 +16,7 @@ fun readsThreeMfEntry(path: String): Boolean = ThreeMfImporter.reads(path)
 fun parseThreeMfArchive(name: String, entries: JsArray<JsString>, readEntry: (String) -> String): JsArray<JsAny> {
     val result = JsArray<JsAny>()
     ThreeMfImporter.parse(name, WorkerArchive(entries, readEntry)).forEachIndexed { index, mesh ->
-        result[index] = meshData(mesh.name, mesh.positionsXyz.toJsFloats(), mesh.triIndices.toJsInts(), mesh.vertexColorsRgba?.toJsFloats())
+        result[index] = meshData(mesh.name, mesh.positionsXyz.toJsFloats(), mesh.triIndices.toJsInts(), mesh.triangleColors?.toJsInts())
     }
     return result
 }

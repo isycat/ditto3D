@@ -2,8 +2,6 @@
 
 package com.isycat.ditto3d.core
 
-import kotlinx.coroutines.await
-
 internal class WasmMultiresOperations(private val actor: WasmSceneActor) : SceneMultiresOperations {
     private fun strPayload(vararg items: String): JsArray<JsString> {
         val arr = JsArray<JsString>()

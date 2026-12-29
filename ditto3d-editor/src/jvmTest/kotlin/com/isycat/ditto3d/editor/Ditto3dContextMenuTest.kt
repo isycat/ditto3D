@@ -1,6 +1,7 @@
 package com.isycat.ditto3d.editor
 
 import com.isycat.ditto3d.core.ConstructionData
+import com.isycat.ditto3d.core.Ditto3dKeys
 import com.isycat.ditto3d.core.EditContext
 import com.isycat.ditto3d.core.MacroMode
 import com.isycat.ditto3d.core.ModelToolMode
@@ -13,11 +14,14 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import toolkit.appshell.keys.KeyChord
+import toolkit.appshell.keys.KeyCodes
 import toolkit.ui.MenuItem
 import java.lang.reflect.Proxy
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 
 class Ditto3dContextMenuTest {
@@ -28,20 +32,20 @@ class Ditto3dContextMenuTest {
         doc.subSelectionCounts = SubSelectionCounts(vertices = 3)
 
         val labels = Ditto3dContextMenu.meshEditMenu(doc).labels()
-        assertEquals("Plane from 3 Points", labels[0])
-        assertTrue("Make Face" in labels)
-        assertTrue("Connect Vertices" in labels)
-        assertTrue("Bevel Vertices" in labels)
+        assertEquals("Plane", labels[0])
+        assertTrue("Make face" in labels)
+        assertTrue("Connect vertices" in labels)
+        assertTrue("Bevel vertices" in labels)
         assertTrue("Select" in labels)
-        for (forbidden in listOf("Extrude", "Inset", "Inset Faces", "Boolean", "Edge", "Face", "Add")) {
+        for (forbidden in listOf("Extrude", "Inset", "Inset faces", "Boolean", "Edge", "Face", "Add")) {
             assertFalse(forbidden in labels, "Vertex menu must exclude '$forbidden' (got=$labels)")
         }
 
         doc.subSelectionCounts = SubSelectionCounts(vertices = 5)
-        assertEquals("Plane from 5 Points", Ditto3dContextMenu.meshEditMenu(doc).labels()[0])
+        assertEquals("Plane", Ditto3dContextMenu.meshEditMenu(doc).labels()[0])
 
         doc.subSelectionCounts = SubSelectionCounts(vertices = 1)
-        assertEquals("Point from Vertex", Ditto3dContextMenu.meshEditMenu(doc).labels()[0])
+        assertEquals("Point", Ditto3dContextMenu.meshEditMenu(doc).labels()[0])
     }
 
     @Test
@@ -51,8 +55,8 @@ class Ditto3dContextMenuTest {
         doc.subSelectionCounts = SubSelectionCounts(vertices = 2)
 
         val labels = Ditto3dContextMenu.meshEditMenu(doc).labels()
-        assertEquals("Line from 2 Points", labels[0])
-        assertTrue("Connect Vertices" in labels)
+        assertEquals("Line / ray", labels[0])
+        assertTrue("Connect vertices" in labels)
     }
 
     @Test
@@ -62,19 +66,19 @@ class Ditto3dContextMenuTest {
         doc.subSelectionCounts = SubSelectionCounts(edges = 1)
 
         val labels = Ditto3dContextMenu.meshEditMenu(doc).labels()
-        assertEquals("Line from Edge", labels[0])
-        assertTrue("Bevel Edges" in labels)
-        assertTrue("Loop Cut" in labels)
-        assertTrue("Edge Slide" in labels)
-        for (forbidden in listOf("Vertex", "Face", "Inset", "Inset Faces", "Extrude", "Boolean", "Add")) {
+        assertEquals("Line / ray", labels[0])
+        assertTrue("Bevel edges" in labels)
+        assertTrue("Loop cut" in labels)
+        assertTrue("Edge slide" in labels)
+        for (forbidden in listOf("Vertex", "Face", "Inset", "Inset faces", "Extrude", "Boolean", "Add")) {
             assertFalse(forbidden in labels, "Edge menu must exclude '$forbidden' (got=$labels)")
         }
 
         doc.subSelectionCounts = SubSelectionCounts(edges = 2)
         val multiLabels = Ditto3dContextMenu.meshEditMenu(doc).labels()
-        assertEquals("Plane from Edges", multiLabels[0])
-        assertTrue("Bridge Edge Loops" in multiLabels)
-        assertTrue("Make Face" in multiLabels)
+        assertEquals("Plane", multiLabels[0])
+        assertTrue("Bridge edge loops" in multiLabels)
+        assertTrue("Make face" in multiLabels)
     }
 
     @Test
@@ -84,15 +88,15 @@ class Ditto3dContextMenuTest {
         doc.subSelectionCounts = SubSelectionCounts(faces = 1)
 
         val labels = Ditto3dContextMenu.meshEditMenu(doc).labels()
-        assertEquals(listOf("Extrude", "Inset Faces", "Bevel", "Plane from Face"), labels.take(4))
-        assertTrue("Flip Normals" in labels)
-        assertTrue("Convert Faces" in labels)
+        assertEquals(listOf("Extrude", "Inset faces", "Bevel", "Plane"), labels.take(4))
+        assertTrue("Flip normals" in labels)
+        assertTrue("Convert faces" in labels)
         for (forbidden in listOf("Vertex", "Edge", "Boolean", "Add")) {
             assertFalse(forbidden in labels, "Face menu must exclude '$forbidden' (got=$labels)")
         }
 
         doc.subSelectionCounts = SubSelectionCounts(faces = 2)
-        assertEquals("Plane from Faces", Ditto3dContextMenu.meshEditMenu(doc).labels()[3])
+        assertEquals("Plane", Ditto3dContextMenu.meshEditMenu(doc).labels()[3])
     }
 
     @Test
@@ -109,11 +113,22 @@ class Ditto3dContextMenuTest {
         assertTrue("Duplicate" in labels)
         assertTrue("Copy" in labels)
         assertTrue("Add" in labels)
-        for (forbidden in listOf("Shading", "Normals", "Origin & Transform", "Clean Up", "Vertex", "Edge", "Face")) {
+        val excluded = listOf(
+            "Shading",
+            "Normals",
+            "Origin & transform",
+            "Clean up",
+            "Topology",
+            "Remesh and subdivision",
+            "Vertex",
+            "Edge",
+            "Face",
+        )
+        for (forbidden in excluded) {
             assertFalse(forbidden in labels, "Plane-only object menu must exclude '$forbidden' (got=$labels)")
         }
         assertFalse(Ditto3dMeshMenus.shadingSubmenu(doc).enabled)
-        assertFalse(Ditto3dModeMenus.sculptMaskMenu(doc).enabled)
+        assertFalse(Ditto3dSculptMenus.sculptMaskMenu(doc).enabled)
     }
 
     @Test
@@ -140,21 +155,77 @@ class Ditto3dContextMenuTest {
         val meshB = SceneObjectInfo(id = 5L, name = "Cube B", kind = SceneObjectKind.Mesh)
 
         doc.state = meshEditState(EditContext.Object, listOf(planeA, planeB), setOf(planeA.id, planeB.id), planeA.id)
-        assertEquals("Line from Plane Intersection", Ditto3dContextMenu.meshEditMenu(doc).labels()[0])
+        assertEquals("Line / ray", Ditto3dContextMenu.meshEditMenu(doc).labels()[0])
 
         doc.state = meshEditState(EditContext.Object, listOf(planeA, line), setOf(planeA.id, line.id), planeA.id)
-        assertEquals("Point from Line & Plane", Ditto3dContextMenu.meshEditMenu(doc).labels()[0])
+        assertEquals("Point", Ditto3dContextMenu.meshEditMenu(doc).labels()[0])
 
         doc.state = meshEditState(EditContext.Object, listOf(meshA, meshB), setOf(meshA.id, meshB.id), meshA.id)
         val meshLabels = Ditto3dContextMenu.meshEditMenu(doc).labels()
         assertEquals("Boolean", meshLabels[0])
         assertTrue("Shading" in meshLabels)
         assertTrue("Normals" in meshLabels)
-        assertTrue("Origin & Transform" in meshLabels)
-        assertTrue("Clean Up" in meshLabels)
+        assertTrue("Origin & transform" in meshLabels)
+        assertTrue("Clean up" in meshLabels)
+        assertTrue("Topology" in meshLabels)
+        assertTrue("Remesh and subdivision" in meshLabels)
         for (forbidden in listOf("Vertex", "Edge", "Face")) {
             assertFalse(forbidden in meshLabels, "Object menu must exclude '$forbidden' (got=$meshLabels)")
         }
+    }
+
+    @Test
+    fun allFourModesIncludeMeshSubmenusWithNonEmptyChildrenAndNormalsShortcut() = withTestDoc { doc ->
+        val mesh = SceneObjectInfo(id = 1L, name = "Cube", kind = SceneObjectKind.Mesh)
+        val requiredSubmenus = listOf("Normals", "Shading", "Clean up", "Topology", "Remesh and subdivision")
+        val modes = listOf(EditContext.Vertex, EditContext.Edge, EditContext.Face, EditContext.Object)
+
+        for (mode in modes) {
+            doc.state = meshEditState(mode, listOf(mesh), setOf(mesh.id), mesh.id)
+            doc.subSelectionCounts = SubSelectionCounts(vertices = 1, edges = 1, faces = 1)
+
+            val menu = Ditto3dContextMenu.meshEditMenu(doc)
+            for (submenuLabel in requiredSubmenus) {
+                val matches = menu.filter { it.label == submenuLabel }
+                assertEquals(
+                    1,
+                    matches.size,
+                    "Expected '$submenuLabel' exactly once in $mode right-click menu (got=${menu.labels()})",
+                )
+                assertFalse(
+                    matches.single().children.isNullOrEmpty(),
+                    "Expected '$submenuLabel' submenu in $mode to have non-empty children",
+                )
+            }
+            val normalsItem = menu.single { it.label == "Normals" }
+            assertEquals("N", normalsItem.shortcut, "Normals submenu in $mode must display the N shortcut hint")
+        }
+    }
+
+    @Test
+    fun openNormalsMenuKeyIsRegisteredOnNWithoutConflictsAndOpensCursorPopup() = withTestDoc { doc ->
+        val decl = Ditto3dKeys.openNormalsMenu
+        assertTrue(decl in Ditto3dKeys.declarations, "openNormalsMenu must be registered in Ditto3dKeys.declarations")
+        assertEquals("ditto3d.edit.open_normals_menu", decl.id)
+        assertEquals(Ditto3dKeys.editContext, decl.context)
+        assertEquals(listOf(KeyChord(KeyCodes.N)), decl.defaults)
+
+        val sharedContextDecls = Ditto3dKeys.declarations.filter {
+            it.context == Ditto3dKeys.editContext || it.context == Ditto3dKeys.viewportContext
+        }
+        val allChords = sharedContextDecls.flatMap { d -> d.defaults.map { it to d.id } }
+        val duplicates = allChords.groupBy({ it.first }, { it.second }).filterValues { it.size > 1 }
+        assertTrue(duplicates.isEmpty(), "Duplicate key chords in edit/viewport contexts: $duplicates")
+
+        val mesh = SceneObjectInfo(id = 1L, name = "Cube", kind = SceneObjectKind.Mesh)
+        doc.state = meshEditState(EditContext.Face, listOf(mesh), setOf(mesh.id), mesh.id)
+        val normalsAction = doc.keyActions.singleOrNull { it.id == decl.id }
+        assertNotNull(normalsAction, "MeshEdit keyActions must include openNormalsMenu")
+
+        normalsAction.run()
+        val popup = doc.cursorPopupMenu
+        assertNotNull(popup, "Triggering openNormalsMenu must populate cursorPopupMenu")
+        assertTrue("Flip normals" in popup.labels(), "Normals cursor popup must contain normals actions (got=${popup.labels()})")
     }
 
     private fun meshEditState(

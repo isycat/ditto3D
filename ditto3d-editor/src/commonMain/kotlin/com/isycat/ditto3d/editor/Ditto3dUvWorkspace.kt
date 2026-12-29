@@ -1,51 +1,100 @@
 package com.isycat.ditto3d.editor
 
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.unit.Dp
-import com.isycat.ditto3d.core.BasicQuickAction
-import com.isycat.ditto3d.core.EditContext
+import androidx.compose.ui.unit.DpSize
+import androidx.compose.ui.unit.dp
+import com.isycat.compose.ditto.BarPlace
+import com.isycat.compose.ditto.LabelColumn
+import com.isycat.compose.ditto.Limits
+import com.isycat.compose.ditto.Measure
+import com.isycat.compose.ditto.MenuEntry
+import com.isycat.compose.ditto.MenuItem
+import com.isycat.compose.ditto.MenuLine
+import com.isycat.compose.ditto.NumberField
+import com.isycat.compose.ditto.Option
+import com.isycat.compose.ditto.PanelSpec
+import com.isycat.compose.ditto.PropertyRow
+import com.isycat.compose.ditto.PropertyRows
+import com.isycat.compose.ditto.SelectField
+import com.isycat.compose.ditto.ViewEye
+import com.isycat.ditto3d.core.NumberFormatter
 import com.isycat.ditto3d.core.UvBackdropMode
 import com.isycat.ditto3d.core.UvPreferencesState
-import com.isycat.ditto3d.core.UvToolKind
 import com.isycat.ditto3d.core.UvTransformStep
 import com.isycat.ditto3d.core.UvUnwrapMethod
 import com.isycat.ditto3d.i18n.Ditto3dStrings
 import com.isycat.ditto3d.kernel.UvSculptDabSpec
-import com.isycat.ditto3d.viewport.DittoDropdown
-import com.isycat.ditto3d.viewport.FLOATING_PANEL_GAP
+import com.isycat.ditto3d.viewport.FLOATING_GAP
+import com.isycat.ditto3d.viewport.PANELS_CLEAR_OF_FOOT
+import com.isycat.ditto3d.viewport.SecondViewEntry
+import com.isycat.ditto3d.viewport.SwapView
+import com.isycat.ditto3d.viewport.TwoViewsArea
 import com.isycat.ditto3d.viewport.UvCanvasInteractions
 import com.isycat.ditto3d.viewport.UvEditorCanvas
 import com.isycat.ditto3d.viewport.ViewportHudInsets
-import toolkit.ui.FieldRow
+import com.isycat.ditto3d.viewport.choiceMenu
+import com.isycat.ditto3d.viewport.entry
+import com.isycat.ditto3d.viewport.eyePadding
+import com.isycat.ditto3d.viewport.islandCount
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import toolkit.ui.Icons
-import toolkit.ui.LocalColors
-import toolkit.ui.MenuItem
-import toolkit.ui.Separator
+import kotlin.math.roundToInt
+import toolkit.ui.MenuItem as BarMenuItem
+
+private val UV_VIEW_SIZE = DpSize(264.dp, 260.dp)
+private val UV_CLEAR_OF_BARS = PaddingValues(top = HEADS_UP_BELOW_PILL + FLOATING_GAP, bottom = PANELS_CLEAR_OF_FOOT + FLOATING_GAP)
+private val UV_CLEAR_IN_SMALL_VIEW = 12.dp
+private val UV_LABEL_WIDTH = 116.dp
 
 /**
- * Full RizomUV-grade interactive UV workspace:
- * - Left pane: Interactive 2D [UvEditorCanvas] (click/marquee island selection, Move/Rotate/Scale
- *   island dragging, pan/zoom toward cursor, checker or live painted texture backdrop) + floating
- *   bottom UV Action Bar (Select/Move/Rotate/Scale | Mark/Clear/Auto Seams | SLIM/LSCM/Smart/Project
- *   | Orient/Equalize/Pack/Relax).
- * - Right pane: Live 3D viewport in Edge Selection mode so seams can be cut directly on the 3D mesh.
+ * UV mode: the flat view, where islands are chosen, moved, turned and scaled, and the model, on whose edges seams are cut.
+ * One fills the window and the other floats over it, and they swap.
  */
 @Composable
-internal fun UvWorkspaceContent(doc: Ditto3dDocument, leftClearance: Dp, hudInsets: ViewportHudInsets) {
-    val uvPrefs = doc.state.uvPrefs
-    val activeId = doc.state.activeObjectId
-    val texSet = activeId?.let { doc.texturesByMesh[it]?.firstOrNull() }
-    val backdropTex = texSet?.baseColor
+internal fun UvWorkspaceContent(doc: Ditto3dDocument, barPlace: BarPlace, hudInsets: ViewportHudInsets, onResetLayout: () -> Unit) {
+    val views = doc.uvViews
+    val flatName = Ditto3dStrings.viewUvEditor()
+    val modelName = Ditto3dStrings.viewModel()
+    val entry = views.entry(flatName, modelName)
+    TwoViewsArea(
+        views = views,
+        first = SwapView(flatName, UV_VIEW_SIZE) { small -> UvFlatView(doc, hudInsets, small, entry, onResetLayout) },
+        second = SwapView(modelName, UV_VIEW_SIZE) { small ->
+            SharedViewportArea(
+                doc,
+                showHandles = false,
+                hudInsets = if (small) ViewportHudInsets() else hudInsets,
+                onResetLayout = onResetLayout.takeUnless { small },
+                small = small,
+                secondView = entry.takeUnless { small },
+            )
+        },
+        insets = hudInsets,
+        status = doc.justDone ?: uvStatus(doc),
+        bar = barPlace,
+    ) { ModeActionBar(uvTools(doc), barPlace, hudInsets) }
+}
 
+@Composable
+private fun UvFlatView(
+    doc: Ditto3dDocument,
+    hudInsets: ViewportHudInsets,
+    small: Boolean,
+    secondView: SecondViewEntry,
+    onResetLayout: () -> Unit,
+) {
+    val uvPrefs = doc.state.uvPrefs
+    val texSet = doc.activePaintSet?.let(doc.paint::texturesOf)
     val interactions = remember(doc) {
         UvCanvasInteractions(
             onClickSelect = { u, v, add -> doc.selectUvIslandAt(u, v, add) },
@@ -62,305 +111,230 @@ internal fun UvWorkspaceContent(doc: Ditto3dDocument, leftClearance: Dp, hudInse
         )
     }
     val contextMenuProvider = remember(doc) { { uvCanvasContextMenu(doc) } }
-
-    Box(Modifier.fillMaxSize()) {
-        Row(Modifier.fillMaxSize()) {
-            Box(
-                modifier = Modifier
-                    .weight(1.25f)
-                    .fillMaxHeight()
-                    .background(LocalColors.current.window),
-            ) {
-                UvEditorCanvas(
-                    snapshot = doc.uvOverlaySnapshot,
-                    backdropTexture = backdropTex,
-                    textureRevision = doc.textureRevision,
-                    texUdimCols = texSet?.udimCols ?: 1,
-                    texUdimRows = texSet?.udimRows ?: 1,
-                    backdropMode = uvPrefs.backdrop,
-                    activeTool = uvPrefs.activeTool,
-                    udimTiles = uvPrefs.udimTiles,
-                    interactions = interactions,
-                    contextMenuItems = contextMenuProvider,
-                    leftClearance = leftClearance,
-                    modifier = Modifier.fillMaxSize(),
-                )
-            }
-            Separator(vertical = true)
-            Box(Modifier.weight(1f).fillMaxHeight()) {
-                SharedViewportArea(doc, showHandles = false, showActionBar = false, hudInsets = hudInsets)
-            }
-        }
-        UvFloatingActionBar(
-            doc = doc,
-            modifier = Modifier
-                .align(Alignment.BottomCenter)
-                .padding(bottom = FLOATING_PANEL_GAP),
+    val clear = if (small) {
+        PaddingValues(UV_CLEAR_IN_SMALL_VIEW)
+    } else {
+        PaddingValues(
+            start = hudInsets.start,
+            top = UV_CLEAR_OF_BARS.calculateTopPadding(),
+            end = hudInsets.end,
+            bottom = UV_CLEAR_OF_BARS.calculateBottomPadding(),
         )
+    }
+    Box(Modifier.fillMaxSize()) {
+        UvEditorCanvas(
+            snapshot = doc.uvOverlaySnapshot,
+            backdropTexture = texSet?.baseColor,
+            textureRevision = doc.textureRevision,
+            texUdimCols = texSet?.udimCols ?: 1,
+            texUdimRows = texSet?.udimRows ?: 1,
+            backdropMode = uvPrefs.backdrop,
+            activeTool = uvPrefs.activeTool,
+            udimTiles = uvPrefs.udimTiles,
+            interactions = interactions,
+            contextMenuItems = contextMenuProvider,
+            clear = clear,
+            gridOpacity = Ditto3dPreferencesPages.viewportPrefs.gridOpacity,
+        )
+        ViewEye(Modifier.align(Alignment.BottomEnd).padding(eyePadding(hudInsets, small)), small) {
+            uvViewEntries(doc, secondView.takeUnless { small }, onResetLayout)
+        }
     }
 }
 
-private fun uvUnwrapMenuItems(doc: Ditto3dDocument): List<MenuItem> {
+/** What the flat view shows behind the islands, and what stands beside it. */
+private fun uvViewEntries(doc: Ditto3dDocument, secondView: SecondViewEntry?, onResetLayout: () -> Unit): List<MenuEntry> = buildList {
+    val backdrops = UvBackdropMode.entries.map { mode ->
+        MenuItem(uvBackdropLabel(mode), checked = doc.state.uvPrefs.backdrop == mode) {
+            doc.updateUvPrefs { it.copy(backdrop = mode) }
+        }
+    }
+    if (secondView == null) {
+        addAll(backdrops)
+    } else {
+        add(choiceMenu(Ditto3dStrings.uvBackdrop(), backdrops))
+        add(MenuLine)
+        add(MenuItem(secondView.name, checked = secondView.shown, onClick = secondView.onToggle))
+        add(MenuLine)
+        add(MenuItem(Ditto3dStrings.viewResetLayout(), onClick = onResetLayout))
+    }
+}
+
+@Composable
+private fun uvStatus(doc: Ditto3dDocument): String {
+    val active = doc.state.activeObject() ?: return ""
+    val snapshot = doc.uvOverlaySnapshot
+    val counted by produceState<Int?>(null, snapshot) {
+        value = snapshot?.let { withContext(Dispatchers.Default) { it.islandCount() } } ?: 0
+    }
+    val islands = counted ?: return ""
+    val triangles = NumberFormatter.count(active.triangleCount)
+    return if (islands == 1) {
+        Ditto3dStrings.uvStatusOneIsland(active.name, triangles)
+    } else {
+        Ditto3dStrings.uvStatus(active.name, NumberFormatter.count(islands), triangles)
+    }
+}
+
+private fun uvUnwrapMenuItems(doc: Ditto3dDocument): List<BarMenuItem> {
     val active = doc.state.uvPrefs.unwrapMethod
     return listOf(
-        MenuItem(Ditto3dStrings.uvUnwrapPelt(), checked = active == UvUnwrapMethod.Pelt) {
+        BarMenuItem(Ditto3dStrings.uvUnwrapPelt(), checked = active == UvUnwrapMethod.Pelt) {
             doc.runUvUnwrap(UvUnwrapMethod.Pelt)
         },
-        MenuItem(Ditto3dStrings.uvUnwrapSlim(), checked = active == UvUnwrapMethod.MinimumStretch) {
+        BarMenuItem(Ditto3dStrings.uvUnwrapSlim(), checked = active == UvUnwrapMethod.MinimumStretch) {
             doc.runUvUnwrap(UvUnwrapMethod.MinimumStretch)
         },
-        MenuItem(Ditto3dStrings.uvUnwrapLscm(), checked = active == UvUnwrapMethod.AngleBased) {
+        BarMenuItem(Ditto3dStrings.uvUnwrapLscm(), checked = active == UvUnwrapMethod.AngleBased) {
             doc.runUvUnwrap(UvUnwrapMethod.AngleBased)
         },
-        MenuItem(Ditto3dStrings.uvSmartProject(), checked = active == UvUnwrapMethod.SmartProject) {
+        BarMenuItem(Ditto3dStrings.uvSmartProject(), checked = active == UvUnwrapMethod.SmartProject) {
             doc.runUvUnwrap(UvUnwrapMethod.SmartProject)
         },
-        MenuItem(Ditto3dStrings.uvFollowQuads(), checked = active == UvUnwrapMethod.FollowActiveQuads) {
+        BarMenuItem(Ditto3dStrings.uvFollowQuads(), checked = active == UvUnwrapMethod.FollowActiveQuads) {
             doc.runUvUnwrap(UvUnwrapMethod.FollowActiveQuads)
         },
-        MenuItem.SEPARATOR,
-        MenuItem(Ditto3dStrings.uvProjectBox(), checked = active == UvUnwrapMethod.Cube) {
+        BarMenuItem.SEPARATOR,
+        BarMenuItem(Ditto3dStrings.uvProjectBox(), checked = active == UvUnwrapMethod.Cube) {
             doc.runUvUnwrap(UvUnwrapMethod.Cube)
         },
-        MenuItem(Ditto3dStrings.uvProjectCyl(), checked = active == UvUnwrapMethod.Cylinder) {
+        BarMenuItem(Ditto3dStrings.uvProjectCyl(), checked = active == UvUnwrapMethod.Cylinder) {
             doc.runUvUnwrap(UvUnwrapMethod.Cylinder)
         },
-        MenuItem(Ditto3dStrings.uvProjectSph(), checked = active == UvUnwrapMethod.Sphere) {
+        BarMenuItem(Ditto3dStrings.uvProjectSph(), checked = active == UvUnwrapMethod.Sphere) {
             doc.runUvUnwrap(UvUnwrapMethod.Sphere)
         },
-        MenuItem.SEPARATOR,
-        MenuItem(Ditto3dStrings.uvMirrorU()) { Ditto3dRound3Actions.mirrorSelectedUvs(doc, axis = 0) },
-        MenuItem(Ditto3dStrings.uvMirrorV()) { Ditto3dRound3Actions.mirrorSelectedUvs(doc, axis = 1) },
-        MenuItem(Ditto3dStrings.uvReset()) { doc.runUvAction("reset") },
+        BarMenuItem.SEPARATOR,
+        BarMenuItem(Ditto3dStrings.uvMirrorU()) { Ditto3dRound3Actions.mirrorSelectedUvs(doc, axis = 0) },
+        BarMenuItem(Ditto3dStrings.uvMirrorV()) { Ditto3dRound3Actions.mirrorSelectedUvs(doc, axis = 1) },
+        BarMenuItem(Ditto3dStrings.uvReset()) { doc.runUvAction("reset") },
     )
 }
 
-private fun uvCanvasContextMenu(doc: Ditto3dDocument): List<MenuItem> = listOf(
-    MenuItem(Ditto3dStrings.actionSelectAll(), shortcut = "Ctrl+A") { doc.actions.selectAllInContext() },
-    MenuItem.SEPARATOR,
-    MenuItem(Ditto3dStrings.uvMarkSeam(), shortcut = "C") { doc.runUvAction("mark-seam") },
-    MenuItem(Ditto3dStrings.uvClearSeam(), shortcut = "Del") { doc.runUvAction("clear-seam") },
-    MenuItem(Ditto3dStrings.uvAutoSeams()) { doc.runUvAction("seams") },
-    MenuItem.SEPARATOR,
-    MenuItem("${Ditto3dStrings.uvUnwrap()} (${uvUnwrapMethodLabel(doc.state.uvPrefs.unwrapMethod)})", shortcut = "U") {
+private fun uvCanvasContextMenu(doc: Ditto3dDocument): List<BarMenuItem> = listOf(
+    BarMenuItem(Ditto3dStrings.actionSelectAll(), shortcut = "Ctrl+A") { doc.actions.selectAllInContext() },
+    BarMenuItem.SEPARATOR,
+    BarMenuItem(Ditto3dStrings.uvMarkSeam(), shortcut = "C") { doc.runUvAction("mark-seam") },
+    BarMenuItem(Ditto3dStrings.uvClearSeam(), shortcut = "Del") { doc.runUvAction("clear-seam") },
+    BarMenuItem(Ditto3dStrings.uvAutoSeams()) { doc.runUvAction("seams") },
+    BarMenuItem.SEPARATOR,
+    BarMenuItem("${Ditto3dStrings.uvUnwrap()} (${uvUnwrapMethodLabel(doc.state.uvPrefs.unwrapMethod)})", shortcut = "U") {
         doc.runUvUnwrap()
     },
-    MenuItem(label = Ditto3dStrings.uvUnwrapMethod(), children = uvUnwrapMenuItems(doc)),
-    MenuItem.SEPARATOR,
-    MenuItem(Ditto3dStrings.uvOrient()) { doc.runUvAction("orient") },
-    MenuItem(Ditto3dStrings.uvEqualize()) { doc.runUvAction("avg-scale") },
-    MenuItem(Ditto3dStrings.uvPackUdim(), shortcut = "P") { doc.runUvAction("pack") },
-    MenuItem(Ditto3dStrings.uvRelax()) { doc.runUvAction("relax") },
+    BarMenuItem(label = Ditto3dStrings.uvUnwrapMethod(), children = uvUnwrapMenuItems(doc)),
+    BarMenuItem.SEPARATOR,
+    BarMenuItem(Ditto3dStrings.uvOrient()) { doc.runUvAction("orient") },
+    BarMenuItem(Ditto3dStrings.uvEqualize()) { doc.runUvAction("avg-scale") },
+    BarMenuItem(Ditto3dStrings.uvPackUdim(), shortcut = "P") { doc.runUvAction("pack") },
+    BarMenuItem(Ditto3dStrings.uvRelax()) { doc.runUvAction("relax") },
 )
 
-private val UV_SCULPT_TOOLS = setOf(UvToolKind.SculptGrab, UvToolKind.SculptRelax, UvToolKind.SculptPinch)
-private val UV_EDIT_DOMAINS = setOf(EditContext.Vertex, EditContext.Edge, EditContext.Face)
+/** UV mode's panels hold settings alone. What is done stands on the tool bar and in the menus. */
+internal fun uvPanels(doc: Ditto3dDocument): List<PanelSpec> = listOf(uvSettingsPanel(doc))
+
+private fun uvSettingsPanel(doc: Ditto3dDocument): PanelSpec =
+    workspacePanel(PanelKey.UvSettings, Ditto3dStrings.uvSectionSettings(), Icons.Grid) { UvSettingsPanelRows(doc) }
 
 @Composable
-private fun UvFloatingActionBar(doc: Ditto3dDocument, modifier: Modifier = Modifier) {
-    val prefs = doc.state.uvPrefs
-    val hasActive = doc.state.activeObject() != null
-
-    FloatingActionBarRow(modifier = modifier) {
-        BarIcon(Ditto3dActionIcons.selectTool, Ditto3dStrings.uvToolSelect(), prefs.activeTool == UvToolKind.Select) {
-            doc.updateUvPrefs { it.copy(activeTool = UvToolKind.Select) }
-        }
-        BarIcon(Icons.Move, Ditto3dStrings.uvToolMove(), prefs.activeTool == UvToolKind.Move) {
-            doc.updateUvPrefs { it.copy(activeTool = UvToolKind.Move) }
-        }
-        BarIcon(Icons.Rotate, Ditto3dStrings.uvToolRotate(), prefs.activeTool == UvToolKind.Rotate) {
-            doc.updateUvPrefs { it.copy(activeTool = UvToolKind.Rotate) }
-        }
-        BarIcon(Icons.Scale, Ditto3dStrings.uvToolScale(), prefs.activeTool == UvToolKind.Scale) {
-            doc.updateUvPrefs { it.copy(activeTool = UvToolKind.Scale) }
-        }
-        val uvSculptActive = prefs.activeTool in UV_SCULPT_TOOLS
-        HoldMenuBarButton(
-            icon = Icons.Pen,
-            tooltip = Ditto3dStrings.uvToolSculptRelax(),
-            selected = uvSculptActive,
-            onClick = { doc.updateUvPrefs { it.copy(activeTool = UvToolKind.SculptRelax) } },
-            items = {
-                listOf(
-                    MenuItem(Ditto3dStrings.uvToolSculptGrab(), checked = prefs.activeTool == UvToolKind.SculptGrab) {
-                        doc.updateUvPrefs { it.copy(activeTool = UvToolKind.SculptGrab) }
-                    },
-                    MenuItem(Ditto3dStrings.uvToolSculptRelax(), checked = prefs.activeTool == UvToolKind.SculptRelax) {
-                        doc.updateUvPrefs { it.copy(activeTool = UvToolKind.SculptRelax) }
-                    },
-                    MenuItem(Ditto3dStrings.uvToolSculptPinch(), checked = prefs.activeTool == UvToolKind.SculptPinch) {
-                        doc.updateUvPrefs { it.copy(activeTool = UvToolKind.SculptPinch) }
-                    },
-                )
-            },
-        )
-        BarDivider()
-        val uvDomain = doc.state.editContext.takeIf { it in UV_EDIT_DOMAINS } ?: EditContext.Edge
-        BarIcon(Ditto3dActionIcons.domainVertex, Ditto3dStrings.editDomainVertex(), selected = uvDomain == EditContext.Vertex) {
-            doc.view.setEditContext(EditContext.Vertex)
-        }
-        BarIcon(Ditto3dActionIcons.domainEdge, Ditto3dStrings.editDomainEdge(), selected = uvDomain == EditContext.Edge) {
-            doc.view.setEditContext(EditContext.Edge)
-        }
-        BarIcon(Ditto3dActionIcons.domainFace, Ditto3dStrings.editDomainFace(), selected = uvDomain == EditContext.Face) {
-            doc.view.setEditContext(EditContext.Face)
-        }
-        BarDivider()
-        val seamToolActive = prefs.activeTool == UvToolKind.CutSeam || prefs.activeTool == UvToolKind.WeldSeam
-        HoldMenuBarButton(
-            icon = if (prefs.activeTool == UvToolKind.WeldSeam) Ditto3dActionIcons.weldSeam else Ditto3dActionIcons.cutSeam,
-            tooltip = if (prefs.activeTool == UvToolKind.WeldSeam) {
-                Ditto3dStrings.uvToolWeldSeam()
-            } else {
-                Ditto3dStrings.uvToolCutSeam()
-            },
-            selected = seamToolActive,
-            enabled = hasActive,
-            onClick = {
-                doc.view.setEditContext(EditContext.Edge)
-                val next = if (seamToolActive) UvToolKind.Select else UvToolKind.CutSeam
-                doc.updateUvPrefs { it.copy(activeTool = next) }
-            },
-            items = {
-                listOf(
-                    MenuItem(Ditto3dStrings.uvToolCutSeam(), checked = prefs.activeTool == UvToolKind.CutSeam) {
-                        doc.view.setEditContext(EditContext.Edge)
-                        doc.updateUvPrefs { it.copy(activeTool = UvToolKind.CutSeam) }
-                    },
-                    MenuItem(Ditto3dStrings.uvToolWeldSeam(), checked = prefs.activeTool == UvToolKind.WeldSeam) {
-                        doc.view.setEditContext(EditContext.Edge)
-                        doc.updateUvPrefs { it.copy(activeTool = UvToolKind.WeldSeam) }
-                    },
-                    MenuItem.SEPARATOR,
-                    MenuItem(Ditto3dStrings.uvMarkSeam(), shortcut = "C") { doc.runUvAction("mark-seam") },
-                    MenuItem(Ditto3dStrings.uvClearSeam(), shortcut = "Del") { doc.runUvAction("clear-seam") },
-                )
-            },
-        )
-        if (Ditto3dPreferencesPages.accessibilityPrefs.actionBar.isEnabled(BasicQuickAction.Delete)) {
-            BarIcon(Ditto3dActionIcons.weldSeam, "${Ditto3dStrings.uvClearSeam()} (Del)", enabled = hasActive) {
-                doc.runUvAction("clear-seam")
-            }
-        }
-        BarIcon(Icons.Spline, Ditto3dStrings.uvAutoSeams(), enabled = hasActive) {
-            doc.runUvAction("seams")
-        }
-        BarDivider()
-        HoldMenuBarButton(
-            icon = Icons.Grid,
-            tooltip = "${Ditto3dStrings.uvUnwrap()} (${uvUnwrapMethodLabel(prefs.unwrapMethod)})",
-            selected = false,
-            enabled = hasActive,
-            onClick = { doc.runUvUnwrap() },
-            items = { uvUnwrapMenuItems(doc) },
-        )
-        BarDivider()
-        BarIcon(Icons.Orbit, Ditto3dStrings.uvOrient(), enabled = hasActive) {
-            doc.runUvAction("orient")
-        }
-        BarIcon(Ditto3dActionIcons.subdivide, Ditto3dStrings.uvEqualize(), enabled = hasActive) {
-            doc.runUvAction("avg-scale")
-        }
-        BarIcon(Icons.Layers, Ditto3dStrings.uvPackUdim(), enabled = hasActive) {
-            doc.runUvAction("pack")
-        }
-        BarIcon(Icons.Smooth, Ditto3dStrings.uvRelax(), enabled = hasActive) {
-            doc.runUvAction("relax")
-        }
-    }
-}
-
-/**
- * Settings-only UV Inspector shown in the right floating panel when in UV mode (zero operations).
- */
-@Composable
-internal fun UvInspectorSections(doc: Ditto3dDocument) {
+private fun UvSettingsPanelRows(doc: Ditto3dDocument) {
     val prefs: UvPreferencesState = doc.state.uvPrefs
-    InspectorSection(title = Ditto3dStrings.uvSectionSettings(), icon = Icons.Grid) {
-        FieldRow(Ditto3dStrings.uvUnwrapMethod()) {
-            DittoDropdown(
-                selected = prefs.unwrapMethod,
-                options = UvUnwrapMethod.entries,
-                label = ::uvUnwrapMethodLabel,
-                onSelect = { method -> doc.updateUvPrefs { it.copy(unwrapMethod = method) } },
-                modifier = Modifier.weight(1f),
-            )
+    PropertyRows(column = remember { LabelColumn(UV_LABEL_WIDTH) }) {
+        UvChoiceRow(
+            Ditto3dStrings.uvUnwrapMethod(),
+            UvUnwrapMethod.entries,
+            prefs.unwrapMethod,
+            USUAL_UV.unwrapMethod,
+            ::uvUnwrapMethodLabel,
+        ) { method ->
+            doc.updateUvPrefs { it.copy(unwrapMethod = method) }
         }
         if (prefs.unwrapMethod == UvUnwrapMethod.Pelt) {
-            FieldRow(Ditto3dStrings.uvPeltTension()) {
-                DpiMatchedSlider(
-                    value = prefs.peltTension * PELT_TENSION_PERCENT,
-                    range = 0.0..100.0,
-                    onChange = { v ->
-                        doc.updateUvPrefs { it.copy(peltTension = (v / PELT_TENSION_PERCENT).coerceIn(0f, 1f)) }
-                    },
-                    modifier = Modifier.weight(1f),
-                    decimals = 0,
-                    suffix = "%",
-                )
+            UvNumberRow(
+                Ditto3dStrings.uvPeltTension(),
+                prefs.peltTension * PERCENT,
+                USUAL_UV.peltTension * PERCENT,
+                PELT_TENSION,
+                unit = Measure.Percent,
+            ) { v ->
+                doc.updateUvPrefs { it.copy(peltTension = (v / PERCENT).toFloat()) }
             }
         }
-        FieldRow(Ditto3dStrings.uvBackdrop()) {
-            DittoDropdown(
-                selected = prefs.backdrop,
-                options = UvBackdropMode.entries,
-                label = { mode ->
-                    when (mode) {
-                        UvBackdropMode.Checker -> Ditto3dStrings.uvBackdropChecker()
-                        UvBackdropMode.Texture -> Ditto3dStrings.uvBackdropTexture()
-                        UvBackdropMode.Stretch -> Ditto3dStrings.uvBackdropStretch()
-                        UvBackdropMode.None -> Ditto3dStrings.uvBackdropNone()
-                    }
-                },
-                onSelect = { mode -> doc.updateUvPrefs { it.copy(backdrop = mode) } },
-                modifier = Modifier.weight(1f),
-            )
+        UvChoiceRow(Ditto3dStrings.uvBackdrop(), UvBackdropMode.entries, prefs.backdrop, USUAL_UV.backdrop, ::uvBackdropLabel) { mode ->
+            doc.updateUvPrefs { it.copy(backdrop = mode) }
         }
-        FieldRow(Ditto3dStrings.uvAngleLimit()) {
-            DpiMatchedSlider(
-                value = prefs.angleLimitDeg,
-                range = 15.0..89.0,
-                onChange = { v -> doc.updateUvPrefs { it.copy(angleLimitDeg = v) } },
-                modifier = Modifier.weight(1f),
-                decimals = 0,
-                suffix = "°",
-            )
+        UvNumberRow(
+            Ditto3dStrings.uvAngleLimit(),
+            prefs.angleLimitDeg.toDouble(),
+            USUAL_UV.angleLimitDeg.toDouble(),
+            ANGLE_LIMIT,
+            unit = Measure.Degrees,
+        ) { v ->
+            doc.updateUvPrefs { it.copy(angleLimitDeg = v.toFloat()) }
         }
-        FieldRow(Ditto3dStrings.uvMargin()) {
-            DpiMatchedSlider(
-                value = prefs.islandMargin,
-                range = 0.002..0.10,
-                onChange = { v -> doc.updateUvPrefs { it.copy(islandMargin = v) } },
-                modifier = Modifier.weight(1f),
-                decimals = 3,
-            )
+        UvNumberRow(
+            Ditto3dStrings.uvMargin(),
+            prefs.islandMargin.toDouble(),
+            USUAL_UV.islandMargin.toDouble(),
+            MARGIN,
+            decimals = 3,
+            step = 0.001,
+        ) { v ->
+            doc.updateUvPrefs { it.copy(islandMargin = v.toFloat()) }
         }
-        FieldRow(Ditto3dStrings.uvRelaxIters()) {
-            DpiMatchedSlider(
-                value = prefs.relaxIterations.toFloat(),
-                range = 1.0..24.0,
-                onChange = { v -> doc.updateUvPrefs { it.copy(relaxIterations = v.toInt().coerceIn(1, 24)) } },
-                modifier = Modifier.weight(1f),
-                decimals = 0,
-            )
+        UvNumberRow(
+            Ditto3dStrings.uvRelaxIters(),
+            prefs.relaxIterations.toDouble(),
+            USUAL_UV.relaxIterations.toDouble(),
+            RELAX_ITERATIONS,
+        ) { v ->
+            doc.updateUvPrefs { it.copy(relaxIterations = v.roundToInt()) }
         }
-        FieldRow(Ditto3dStrings.uvUdimTiles()) {
-            DpiMatchedSlider(
-                value = prefs.udimTiles.toFloat(),
-                range = 1.0..4.0,
-                onChange = { v ->
-                    val nextTiles = v.toInt().coerceIn(1, 4)
-                    doc.updateUvPrefs { it.copy(udimTiles = nextTiles) }
-                    doc.syncPaintUdimGrid()
-                },
-                modifier = Modifier.weight(1f),
-                decimals = 0,
-            )
+        UvNumberRow(Ditto3dStrings.uvUdimTiles(), prefs.udimTiles.toDouble(), USUAL_UV.udimTiles.toDouble(), UDIM_TILES) { v ->
+            if (v.roundToInt() != doc.state.uvPrefs.udimTiles) {
+                doc.updateUvPrefs { it.copy(udimTiles = v.roundToInt()) }
+                doc.syncPaintUdimGrid()
+            }
         }
     }
 }
 
-private const val PELT_TENSION_PERCENT = 100f
+@Composable
+private fun <T> UvChoiceRow(name: String, options: List<T>, chosen: T, usual: T, label: (T) -> String, onChoose: (T) -> Unit) {
+    PropertyRow(name, changed = changedFrom(chosen, usual), onBack = { onChoose(usual) }) {
+        SelectField(options.map { Option(it, label(it)) }, chosen, onChoose, name, Modifier.weight(1f))
+    }
+}
+
+@Composable
+private fun UvNumberRow(
+    name: String,
+    value: Double,
+    usual: Double,
+    limits: Limits,
+    unit: Measure? = null,
+    decimals: Int = 0,
+    step: Double = 1.0,
+    onChange: (Double) -> Unit,
+) {
+    PropertyRow(name, changed = changedFrom(value, usual), onBack = { onChange(usual) }) {
+        NumberField(value, onChange, name, Modifier.weight(1f), unit, onChange, limits, step, decimals)
+    }
+}
+
+private const val PERCENT = 100.0
+private val USUAL_UV = UvPreferencesState()
+private val PELT_TENSION = Limits(0.0, PERCENT)
+private val ANGLE_LIMIT = Limits(15.0, 89.0)
+private val MARGIN = Limits(0.002, 0.10)
+private val RELAX_ITERATIONS = Limits(1.0, 24.0)
+private val UDIM_TILES = Limits(1.0, 4.0, fills = false)
+
+internal fun uvBackdropLabel(mode: UvBackdropMode): String = when (mode) {
+    UvBackdropMode.Checker -> Ditto3dStrings.uvBackdropChecker()
+    UvBackdropMode.Texture -> Ditto3dStrings.uvBackdropTexture()
+    UvBackdropMode.Stretch -> Ditto3dStrings.uvBackdropStretch()
+    UvBackdropMode.None -> Ditto3dStrings.uvBackdropNone()
+}
 
 internal fun uvUnwrapMethodLabel(method: UvUnwrapMethod): String = when (method) {
     UvUnwrapMethod.Pelt -> Ditto3dStrings.uvUnwrapPelt()

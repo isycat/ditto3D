@@ -2,8 +2,6 @@
 
 package com.isycat.ditto3d.core
 
-import kotlinx.coroutines.await
-
 internal class WasmSceneMeshTools(private val worker: WorkerScene) : SceneMeshTools {
     override suspend fun fitConstruction(meshId: Long, context: EditContext, kind: SceneObjectKind): ConstructionData? {
         val values = worker.fitConstruction(meshId.toString(), context.name, kind.name).await<JsArray<JsNumber>?>() ?: return null
@@ -44,11 +42,20 @@ internal class WasmSceneMeshTools(private val worker: WorkerScene) : SceneMeshTo
     }
     override suspend fun selectFaceGroup(meshId: Long, groupId: Int, additive: Boolean) =
         call("selectFaceGroup", meshId, groupId.toDouble(), additive.flag())
+    override suspend fun faceGroupAt(meshId: Long, triangle: Int) = call("faceGroupAt", meshId, triangle.toDouble())
     override suspend fun maskFaceGroup(meshId: Long, groupId: Int) {
         call("maskFaceGroup", meshId, groupId.toDouble())
     }
     override suspend fun setAlphaStencil(meshId: Long, width: Int, height: Int, alpha: FloatArray?) {
         call("alpha", meshId, width.toDouble(), height.toDouble(), data = alpha?.toJsFloats())
+    }
+    override suspend fun listSculptLayers(meshId: Long): SculptLayerStack {
+        val request = JsArray<JsString>()
+        request[0] = meshId.toString().toJsString()
+        val rows = worker.command("sculptLayers", request).await<JsArray<JsString>>()
+        val texts = List(rows.length) { rows[it].toString() }
+        val layers = texts.drop(1).chunked(3) { (name, strength, muted) -> SculptLayerInfo(name, strength.toFloat(), muted != "0") }
+        return SculptLayerStack(layers, texts.first().toInt())
     }
     override suspend fun addSculptLayer(meshId: Long, name: String) = call("addLayer", meshId, data = name.toJsString())
     override suspend fun setSculptLayerStrength(meshId: Long, index: Int, strength: Float) {

@@ -41,42 +41,85 @@ internal class FloatBatch(initialCap: Int = 256) {
     fun toArray(): FloatArray = if (size == buf.size) buf else buf.copyOf(size)
 }
 
-internal fun accentRgba(alpha: Float = 1f): Rgba = Ditto3dTheme.colors.accent.let { Rgba(it.red, it.green, it.blue, alpha) }
-private fun errorRgba(alpha: Float = 1f): Rgba = Ditto3dTheme.colors.error.let { Rgba(it.red, it.green, it.blue, alpha) }
+private val CURSOR_COS = FloatArray(CURSOR_SEGMENTS + 1) { i ->
+    cos(i.toDouble() / CURSOR_SEGMENTS * TWO_PI).toFloat()
+}
+private val CURSOR_SIN = FloatArray(CURSOR_SEGMENTS + 1) { i ->
+    sin(i.toDouble() / CURSOR_SEGMENTS * TWO_PI).toFloat()
+}
+
+internal fun accentRgba(alpha: Float = 1f): Rgba = ViewportPalette.accent.let { Rgba(it.red, it.green, it.blue, alpha) }
+private fun errorRgba(alpha: Float = 1f): Rgba = ViewportPalette.error.let { Rgba(it.red, it.green, it.blue, alpha) }
 internal fun brushCursorVertices(cursor: SculptCursorState?): FloatArray {
     if (cursor == null) return FloatArray(0)
-    val out = FloatBatch(1024)
-    appendSculptCursor(cursor, out)
+    val inner = cursor.innerRatio.coerceIn(0f, 1f)
+    val hasInner = inner in CURSOR_INNER_MIN_RATIO..CURSOR_INNER_MAX_RATIO
+    val rings = if (hasInner) 2 else 1
+    val out = FloatBatch((rings * CURSOR_SEGMENTS + 1) * 2 * LINE_COMPONENTS)
+    appendSculptCursor(cursor, inner, hasInner, out)
     return out.toArray()
 }
 
-private fun appendSculptCursor(cursor: SculptCursorState, out: FloatBatch) {
+private fun appendSculptCursor(cursor: SculptCursorState, inner: Float, hasInner: Boolean, out: FloatBatch) {
     val n = if (cursor.normal.length() > OVERLAY_NORMAL_EPS) cursor.normal.normalized() else Vec3.UNIT_Y
     val ref = if (abs(n.y) < 0.9f) Vec3.UNIT_Y else Vec3.UNIT_X
     val u = ref.cross(n).normalized()
     val v = n.cross(u).normalized()
-    val center = cursor.center + n * (cursor.radius * CURSOR_LIFT_RATIO)
+    val lift = cursor.shownRadius * CURSOR_LIFT_RATIO
+    val cx = cursor.center.x + n.x * lift
+    val cy = cursor.center.y + n.y * lift
+    val cz = cursor.center.z + n.z * lift
     val col = when {
         cursor.inverted -> errorRgba()
         cursor.stroking -> accentRgba(CURSOR_STROKE_ALPHA)
         else -> accentRgba()
     }
-    appendCircle(out, CircleFrame(center, u, v, cursor.radius), col)
-    val inner = cursor.innerRatio.coerceIn(0f, 1f)
-    if (inner in CURSOR_INNER_MIN_RATIO..CURSOR_INNER_MAX_RATIO) {
-        appendCircle(out, CircleFrame(center, u, v, cursor.radius * inner), accentRgba(CURSOR_INNER_ALPHA))
+    appendCircle(out, CircleFrame(Vec3(cx, cy, cz), u, v, cursor.shownRadius), col)
+    if (hasInner) {
+        appendCircle(out, CircleFrame(Vec3(cx, cy, cz), u, v, cursor.shownRadius * inner), accentRgba(CURSOR_INNER_ALPHA))
     }
-    pushLine(out, center, center + n * (cursor.radius * CURSOR_NORMAL_RATIO), col)
+    val tipLen = cursor.shownRadius * CURSOR_NORMAL_RATIO
+    out.ensure(2 * LINE_COMPONENTS)
+    putVertexUnchecked(out, cx, cy, cz, col)
+    putVertexUnchecked(out, cx + n.x * tipLen, cy + n.y * tipLen, cz + n.z * tipLen, col)
 }
 
 private fun appendCircle(out: FloatBatch, frame: CircleFrame, col: Rgba) {
-    var prev = frame.center + frame.u * frame.radius
+    val cx = frame.center.x
+    val cy = frame.center.y
+    val cz = frame.center.z
+    val ux = frame.u.x * frame.radius
+    val uy = frame.u.y * frame.radius
+    val uz = frame.u.z * frame.radius
+    val vx = frame.v.x * frame.radius
+    val vy = frame.v.y * frame.radius
+    val vz = frame.v.z * frame.radius
+    out.ensure(CURSOR_SEGMENTS * 2 * LINE_COMPONENTS)
+    var px = cx + ux
+    var py = cy + uy
+    var pz = cz + uz
     for (i in 1..CURSOR_SEGMENTS) {
-        val ang = (i.toDouble() / CURSOR_SEGMENTS * TWO_PI).toFloat()
-        val next = frame.center + frame.u * (cos(ang) * frame.radius) + frame.v * (sin(ang) * frame.radius)
-        pushLine(out, prev, next, col)
-        prev = next
+        val ca = CURSOR_COS[i]
+        val sa = CURSOR_SIN[i]
+        val nx = cx + ux * ca + vx * sa
+        val ny = cy + uy * ca + vy * sa
+        val nz = cz + uz * ca + vz * sa
+        putVertexUnchecked(out, px, py, pz, col)
+        putVertexUnchecked(out, nx, ny, nz, col)
+        px = nx
+        py = ny
+        pz = nz
     }
+}
+
+private fun putVertexUnchecked(out: FloatBatch, x: Float, y: Float, z: Float, col: Rgba) {
+    out.put(x)
+    out.put(y)
+    out.put(z)
+    out.put(col.r)
+    out.put(col.g)
+    out.put(col.b)
+    out.put(col.a)
 }
 
 internal fun pushLine(out: FloatBatch, a: Vec3, b: Vec3, col: Rgba) {

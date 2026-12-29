@@ -137,6 +137,17 @@ internal class DittoMeshSelectBoolNative(private val linker: Linker, private val
         ),
     )
 
+    val dmSceneEnforceSelectionInvariant: MethodHandle = downcall(
+        "dm_scene_enforce_selection_invariant",
+        FunctionDescriptor.of(
+            ValueLayout.JAVA_INT,
+            ValueLayout.ADDRESS,
+            ValueLayout.ADDRESS,
+            ValueLayout.JAVA_INT,
+            ValueLayout.JAVA_INT,
+        ),
+    )
+
     val dmBooleanSplit: MethodHandle = downcall(
         "dm_boolean_split",
         FunctionDescriptor.of(

@@ -4,7 +4,8 @@ import com.isycat.ditto3d.kernel.DittoMatEvalStats
 import com.isycat.ditto3d.kernel.DittoMatKernelEvalRequest
 import com.isycat.ditto3d.kernel.DittoMatKernelEvalResult
 
-internal expect fun evaluateNativeDittoMat(req: DittoMatKernelEvalRequest): DittoMatKernelEvalResult?
+/** [detail] evaluates apart from previews, which then never wait for it, and keeps nothing afterwards. */
+internal expect fun evaluateNativeDittoMat(req: DittoMatKernelEvalRequest, detail: Boolean): DittoMatKernelEvalResult?
 
 internal expect fun clearNativeDittoMatCache()
 

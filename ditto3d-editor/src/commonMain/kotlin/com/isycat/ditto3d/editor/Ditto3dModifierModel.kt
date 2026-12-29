@@ -1,5 +1,6 @@
 package com.isycat.ditto3d.editor
 
+import com.isycat.ditto3d.core.ScenePrimitives
 import com.isycat.ditto3d.i18n.Ditto3dStrings
 import kotlinx.coroutines.launch
 
@@ -21,26 +22,6 @@ internal enum class ObjectModifierKind(val code: Int) {
     EdgeSplit(MOD_CODE_EDGE_SPLIT),
     Screw(MOD_CODE_SCREW),
     Shrinkwrap(MOD_CODE_SHRINKWRAP),
-}
-
-internal fun ObjectModifierKind.localizedLabel(): String = when (this) {
-    ObjectModifierKind.Subdivision -> Ditto3dStrings.modKindSubdivision()
-    ObjectModifierKind.Mirror -> Ditto3dStrings.modKindMirror()
-    ObjectModifierKind.Solidify -> Ditto3dStrings.modKindSolidify()
-    ObjectModifierKind.Bevel -> Ditto3dStrings.modKindBevel()
-    ObjectModifierKind.Array -> Ditto3dStrings.modKindArray()
-    ObjectModifierKind.Displace -> Ditto3dStrings.modKindDisplace()
-    ObjectModifierKind.Smooth -> Ditto3dStrings.modKindSmooth()
-    ObjectModifierKind.Decimate -> Ditto3dStrings.modKindDecimate()
-    ObjectModifierKind.VoxelRemesh -> Ditto3dStrings.modKindVoxelRemesh()
-    ObjectModifierKind.SmoothByAngle -> Ditto3dStrings.modKindSmoothAngle()
-    ObjectModifierKind.WeightedNormal -> Ditto3dStrings.modKindWeightedNormal()
-    ObjectModifierKind.SimpleDeform -> Ditto3dStrings.modKindSimpleDeform()
-    ObjectModifierKind.Weld -> Ditto3dStrings.modKindWeld()
-    ObjectModifierKind.Triangulate -> Ditto3dStrings.modKindTriangulate()
-    ObjectModifierKind.EdgeSplit -> Ditto3dStrings.modKindEdgeSplit()
-    ObjectModifierKind.Screw -> Ditto3dStrings.modKindScrew()
-    ObjectModifierKind.Shrinkwrap -> Ditto3dStrings.modKindShrinkwrap()
 }
 
 internal data class ObjectModifierItem(
@@ -122,10 +103,18 @@ internal data class ObjectModifierItem(
 private fun boolFloat(v: Boolean): Float = if (v) 1f else 0f
 
 internal fun SceneEditorDocument.addObjectModifier(meshId: Long, kind: ObjectModifierKind, targetMeshId: Long = 0L) {
-    val defaultAxis = when (kind) {
+    val item = newObjectModifier(meshId, kind, targetMeshId)
+    editModifiers(EditScope.mesh(meshId), Ditto3dStrings.modAdd(), change = { it + item }) { appendModifier(meshId, item) }
+}
+
+/** The axis that a new modifier of this kind works along or round. */
+internal val ObjectModifierKind.usualAxis: Int
+    get() = when (this) {
         ObjectModifierKind.Array, ObjectModifierKind.SimpleDeform, ObjectModifierKind.Screw -> 1
         else -> 0
     }
+
+internal fun SceneEditorDocument.newObjectModifier(meshId: Long, kind: ObjectModifierKind, targetMeshId: Long): ObjectModifierItem {
     val resolvedTarget = if (kind == ObjectModifierKind.Shrinkwrap) {
         targetMeshId.takeIf { it != 0L && it != meshId }
             ?: state.order.mapNotNull { state.objectsById[it] }.firstOrNull { it.isMesh && it.id != meshId }?.id
@@ -133,94 +122,117 @@ internal fun SceneEditorDocument.addObjectModifier(meshId: Long, kind: ObjectMod
     } else {
         0L
     }
-    val item = ObjectModifierItem(
+    return ObjectModifierItem(
         uid = nextModifierUid++,
         kind = kind,
-        axis = defaultAxis,
+        axis = kind.usualAxis,
         shrinkwrapTargetId = resolvedTarget,
     )
-    val current = objectModifiers[meshId].orEmpty()
-    objectModifiers[meshId] = current + item
+}
+
+internal suspend fun ScenePrimitives.appendModifier(meshId: Long, item: ObjectModifierItem) =
+    setModifierSlot(meshId, -1, item.kind.code, item.enabled, item.toKernelParams())
+
+/** Shows a change of the modifiers of a mesh at once, and makes it in the kernel as one undo step. */
+internal fun SceneEditorDocument.editModifiers(
+    scope: EditScope,
+    label: String,
+    change: (List<ObjectModifierItem>) -> List<ObjectModifierItem>,
+    kernelChange: suspend ScenePrimitives.() -> Unit,
+) {
+    val meshId = scope.meshes.single()
+    val edit = Any()
+    val changeAll = { all: Map<Long, List<ObjectModifierItem>> -> all + (meshId to change(all[meshId].orEmpty())) }
+    history.modifiers.show(edit, changeAll)
     context.scope.launch {
-        primitives.setModifierSlot(meshId, -1, item.kind.code, item.enabled, item.toKernelParams())
-        refreshGeometryAfterEdit(meshId)
+        try {
+            history.run(label, scope) {
+                history.modifiers.change(changeAll)
+                primitives.kernelChange()
+                refreshGeometryAfterEdit(meshId)
+            }
+        } finally {
+            history.modifiers.done(edit)
+        }
     }
 }
 
-internal fun SceneEditorDocument.updateObjectModifier(
-    meshId: Long,
-    uid: Long,
-    syncKernel: Boolean = true,
-    transform: (ObjectModifierItem) -> ObjectModifierItem,
-) {
+/** What is set in the panel of the modifier is one step. */
+internal fun SceneEditorDocument.updateObjectModifier(meshId: Long, uid: Long, transform: (ObjectModifierItem) -> ObjectModifierItem) {
     val current = objectModifiers[meshId] ?: return
     val idx = current.indexOfFirst { it.uid == uid }
     if (idx < 0) return
+    val change = { items: List<ObjectModifierItem> -> items.map { if (it.uid == uid) transform(it) else it } }
     val updated = transform(current[idx])
-    objectModifiers[meshId] = current.toMutableList().also { it[idx] = updated }
-    if (!syncKernel) return
-    context.scope.launch {
-        primitives.setModifierSlot(meshId, idx, updated.kind.code, updated.enabled, updated.toKernelParams())
-        refreshGeometryAfterEdit(meshId)
+    val open = (editTool as? ModifierEdit)?.takeIf { it.meshId == meshId && it.uid == uid }
+    val scope = if (open != null) EditScope.liveMesh(meshId, open) else EditScope.mesh(meshId, merge = uid)
+    editModifiers(scope, updated.kind.localizedLabel(), change = change) {
+        setModifierSlot(meshId, idx, updated.kind.code, updated.enabled, updated.toKernelParams())
     }
 }
 
 internal fun SceneEditorDocument.toggleObjectModifier(meshId: Long, uid: Long) {
-    val current = objectModifiers[meshId] ?: return
-    val idx = current.indexOfFirst { it.uid == uid }
+    val idx = objectModifiers[meshId].orEmpty().indexOfFirst { it.uid == uid }
     if (idx < 0) return
-    val nextEnabled = !current[idx].enabled
-    objectModifiers[meshId] = current.toMutableList().also { it[idx] = current[idx].copy(enabled = nextEnabled) }
-    context.scope.launch {
-        primitives.setModifierEnabled(meshId, idx, nextEnabled)
-        refreshGeometryAfterEdit(meshId)
+    val enabled = !objectModifiers.getValue(meshId)[idx].enabled
+    val label = if (enabled) Ditto3dStrings.modShow() else Ditto3dStrings.modHide()
+    val change = { items: List<ObjectModifierItem> -> items.map { if (it.uid == uid) it.copy(enabled = enabled) else it } }
+    editModifiers(EditScope.mesh(meshId), label, change) {
+        setModifierEnabled(meshId, idx, enabled)
     }
+}
+
+/** Closes the settings of a modifier that goes. */
+private fun SceneEditorDocument.endModifierEdit(uid: Long) {
+    if ((editTool as? ModifierEdit)?.uid == uid) editTool = null
 }
 
 internal fun SceneEditorDocument.removeObjectModifier(meshId: Long, uid: Long) {
-    val current = objectModifiers[meshId] ?: return
-    val idx = current.indexOfFirst { it.uid == uid }
+    val idx = objectModifiers[meshId].orEmpty().indexOfFirst { it.uid == uid }
     if (idx < 0) return
-    objectModifiers[meshId] = current.toMutableList().also { it.removeAt(idx) }
-    context.scope.launch {
-        primitives.removeModifier(meshId, idx)
-        refreshGeometryAfterEdit(meshId)
-    }
+    endModifierEdit(uid)
+    editModifiers(EditScope.mesh(meshId), Ditto3dStrings.modRemove(), change = { items ->
+        items.filter { it.uid != uid }
+    }) { removeModifier(meshId, idx) }
 }
 
 internal fun SceneEditorDocument.moveObjectModifierTo(meshId: Long, fromIndex: Int, toIndex: Int) {
-    val current = objectModifiers[meshId]?.toMutableList() ?: return
+    val current = objectModifiers[meshId].orEmpty()
     if (fromIndex !in current.indices || toIndex !in current.indices || fromIndex == toIndex) return
-    val moved = current.removeAt(fromIndex)
-    current.add(toIndex, moved)
-    objectModifiers[meshId] = current
-    context.scope.launch {
-        primitives.moveModifier(meshId, fromIndex, toIndex)
-        refreshGeometryAfterEdit(meshId)
+    val moved = current.toMutableList().also { it.add(toIndex, it.removeAt(fromIndex)) }
+    val label = if (toIndex < fromIndex) Ditto3dStrings.modMoveUp() else Ditto3dStrings.modMoveDown()
+    editModifiers(EditScope.mesh(meshId), label, change = { items ->
+        items.sortedBy { item -> moved.indexOfFirst { it.uid == item.uid } }
+    }) {
+        moveModifier(meshId, fromIndex, toIndex)
     }
 }
 
-internal fun SceneEditorDocument.moveObjectModifier(meshId: Long, uid: Long, delta: Int) {
-    val current = objectModifiers[meshId] ?: return
-    val idx = current.indexOfFirst { it.uid == uid }
-    if (idx >= 0) moveObjectModifierTo(meshId, idx, idx + delta)
-}
-
 internal fun SceneEditorDocument.applyObjectModifier(meshId: Long, mod: ObjectModifierItem) {
-    val current = objectModifiers[meshId] ?: return
-    val idx = current.indexOfFirst { it.uid == mod.uid }
+    val idx = objectModifiers[meshId].orEmpty().indexOfFirst { it.uid == mod.uid }
     if (idx < 0) return
-    objectModifiers[meshId] = current.toMutableList().also { it.removeAt(idx) }
-    editGeometry(meshId, mod.kind.localizedLabel()) {
+    endModifierEdit(mod.uid)
+    val change = { items: List<ObjectModifierItem> -> items.filter { it.uid != mod.uid } }
+    if (mod.kind == ObjectModifierKind.VoxelRemesh) {
+        projectLayers.doc.applyModifiersWithPaint(meshId, mod.kind.localizedLabel(), idx, change)
+        return
+    }
+    editModifiers(EditScope.mesh(meshId), mod.kind.localizedLabel(), change = change) {
         applyModifierAt(meshId, idx)
+        announce(mod.kind.localizedLabel())
     }
 }
 
 internal fun SceneEditorDocument.applyAllObjectModifiers(meshId: Long) {
-    if (objectModifiers[meshId].isNullOrEmpty()) return
-    objectModifiers[meshId] = emptyList()
-    editGeometry(meshId, Ditto3dStrings.modApplyAll()) {
+    val all = objectModifiers[meshId].orEmpty()
+    if (all.isEmpty()) return
+    if (all.any { it.enabled && it.kind == ObjectModifierKind.VoxelRemesh }) {
+        projectLayers.doc.applyModifiersWithPaint(meshId, Ditto3dStrings.modApplyAll(), index = null, change = { emptyList() })
+        return
+    }
+    editModifiers(EditScope.mesh(meshId), Ditto3dStrings.modApplyAll(), change = { emptyList() }) {
         applyAllModifiers(meshId)
+        announce(Ditto3dStrings.modApplyAll())
     }
 }
 

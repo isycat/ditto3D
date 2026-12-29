@@ -15,6 +15,7 @@ interface ScenePrimitives :
     SceneObjectOperations {
     suspend fun evaluateNodes(preset: String): Long
     suspend fun evaluateGeoGraph(targetMeshId: Long, graph: GeoGraphBytecode): Long = 0L
+    val history: SceneMeshHistory
     val uv: SceneUvOperations
     val meshTools: SceneMeshTools
     val multires: SceneMultiresOperations get() = NoOpMultiresOperations
@@ -32,7 +33,9 @@ interface ScenePrimitives :
         indices: IntArray,
         cadFaceIds: IntArray,
     ): Long
-    suspend fun setVertexColors(meshId: Long, rgba: FloatArray): Boolean
+
+    /** Gives each triangle a 0xRRGGBB colour. Those with a negative number become white. */
+    suspend fun setTriangleColors(meshId: Long, colors: IntArray): Boolean
     suspend fun cube(size: Float = 2f): Long
     suspend fun sphere(radius: Float = 1f, segments: Int = 32, rings: Int = 16): Long
     suspend fun icosphere(radius: Float, subdivisions: Int): Long
@@ -47,11 +50,25 @@ interface SceneMeshModifiers {
     suspend fun mirror(meshId: Long, axis: Int, bisect: Boolean, weld: Float)
     suspend fun smooth(meshId: Long, factor: Float, iterations: Int)
     suspend fun decimate(meshId: Long, ratio: Float, preserveBoundaries: Boolean = true)
-    suspend fun remesh(meshId: Long, voxel: Float, iterations: Int)
     suspend fun transformWholeMesh(meshId: Long, matrix: FloatArray) = applyTransform(meshId, matrix, wholeMesh = true, drag = false)
 
     suspend fun applyTransform(meshId: Long, matrix: FloatArray, wholeMesh: Boolean, drag: Boolean)
-    suspend fun stepHistory(meshId: Long, forward: Boolean)
+}
+
+/** The undo history that the kernel keeps for each mesh. A position in it is the number of steps behind the mesh. */
+interface SceneMeshHistory {
+    /** Starts an edit. Everything up to [endEdit] is one step. */
+    suspend fun beginEdit(meshId: Long)
+
+    /** Ends an edit. Returns false when it changed nothing and so left no step. */
+    suspend fun endEdit(meshId: Long): Boolean
+    suspend fun position(meshId: Long): Long
+
+    /** Undoes or redoes up to [position], or as near to it as the history still reaches. */
+    suspend fun seek(meshId: Long, position: Long)
+
+    /** Takes back all steps after [position] as if they had never been done. */
+    suspend fun cancel(meshId: Long, position: Long)
 }
 
 interface SceneModifierStack {
@@ -70,12 +87,14 @@ interface SceneMeshSelection {
     suspend fun translateSelected(meshId: Long, x: Float, y: Float, z: Float)
     suspend fun clearSelection(meshId: Long, domain: SelectionDomain)
     suspend fun convertSelection(meshId: Long, from: SelectionDomain, to: SelectionDomain)
+    suspend fun enforceSelectionInvariant(allowedMeshIds: LongArray, allowedDomain: SelectionDomain?)
     suspend fun setWeightPreview(meshId: Long, boneId: Int)
 }
 
 interface SceneObjectOperations {
     suspend fun duplicate(meshId: Long): Long
     suspend fun setVisible(meshId: Long, visible: Boolean)
+    suspend fun setMaterialHidesBacks(meshId: Long, slot: Int, hides: Boolean)
     suspend fun listFaceGroups(meshId: Long): List<FaceGroupInfo>
     suspend fun smartProject(meshId: Long, angle: Float, margin: Float)
     suspend fun objectInfo(meshId: Long, name: String): SceneObjectInfo
@@ -94,10 +113,14 @@ suspend fun ScenePrimitives.createPrimitiveInfo(kind: String, name: String): Sce
     }
     val initial = objectInfo(id, name)
     if (kind == "grid" || initial.bounds.min.y >= 0f) return initial
-    setMode(id, MeshMode.Edit)
-    selectAll(id, SelectionDomain.Vertex)
-    translateSelected(id, 0f, -initial.bounds.min.y, 0f)
-    clearSelection(id, SelectionDomain.Vertex)
-    setMode(id, MeshMode.Object)
+    // In one step: every drawn frame clears selections on meshes that aren't chosen, as this one isn't yet.
+    transformWholeMesh(id, liftedBy(-initial.bounds.min.y))
     return objectInfo(id, name)
 }
+
+private fun liftedBy(height: Float): FloatArray = floatArrayOf(
+    1f, 0f, 0f, 0f,
+    0f, 1f, 0f, 0f,
+    0f, 0f, 1f, 0f,
+    0f, height, 0f, 1f,
+)

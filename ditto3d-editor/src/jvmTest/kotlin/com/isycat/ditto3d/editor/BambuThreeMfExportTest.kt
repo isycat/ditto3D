@@ -55,7 +55,7 @@ class BambuThreeMfExportTest {
             stack.evaluateDirty()
             scene.interchange.exportThreeMf(
                 meshId = meshId,
-                stack = stack,
+                paint = listOf(stack),
                 modelName = "PaintedFigurine",
                 maxColors = 4,
                 scaleToMm = 1000f,
@@ -115,18 +115,12 @@ class BambuThreeMfExportTest {
         val mesh = parsed[0]
         assertEquals("PaintedFigurine", mesh.name)
         assertTrue(mesh.triIndices.size >= 36)
-        val colors = assertNotNull(mesh.vertexColorsRgba)
-        var redVerts = 0
-        var blueVerts = 0
-        for (i in 0 until colors.size / 4) {
-            val r = colors[i * 4]
-            val g = colors[i * 4 + 1]
-            val b = colors[i * 4 + 2]
-            if (r > 0.65f && g < 0.35f && b < 0.35f) redVerts++
-            if (b > 0.65f && r < 0.35f) blueVerts++
-        }
-        assertTrue(redVerts > 0, "Round-tripped 3MF must retain painted red region")
-        assertTrue(blueVerts > 0, "Round-tripped 3MF must retain painted blue region")
+        val colors = assertNotNull(mesh.triangleColors)
+        val rgb = colors.map { color -> List(3) { (color shr (16 - 8 * it) and 0xFF) / 255f } }
+        val reds = rgb.count { (r, g, b) -> r > 0.65f && g < 0.35f && b < 0.35f }
+        val blues = rgb.count { (r, _, b) -> b > 0.65f && r < 0.35f }
+        assertTrue(reds > 0, "Round-tripped 3MF must retain painted red region")
+        assertTrue(blues > 0, "Round-tripped 3MF must retain painted blue region")
     }
 
     private fun readZipEntries(bytes: ByteArray): Map<String, String> {

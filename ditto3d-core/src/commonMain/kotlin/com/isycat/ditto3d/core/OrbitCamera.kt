@@ -42,6 +42,8 @@ data class OrbitCamera(
     val turnedToFace: Boolean = false,
     val orthoWhenFaceOn: Boolean = false,
     val faceOnWithinRad: Float = DEFAULT_FACE_ON_RAD,
+    /** The [distance] at the last zoom or fit, which the ground grid's spacing goes by. Turning, panning and [lookingAt] keep it. */
+    val gridDistance: Float = distance,
 ) {
     val eye: Vec3
         get() {
@@ -93,9 +95,7 @@ data class OrbitCamera(
         return copy(target = target + offset)
     }
 
-    fun zoom(factor: Float): OrbitCamera = copy(
-        distance = (distance * factor).coerceIn(MIN_DISTANCE, MAX_DISTANCE),
-    )
+    fun zoom(factor: Float): OrbitCamera = zoomedTo((distance * factor).coerceIn(MIN_DISTANCE, MAX_DISTANCE))
 
     fun snapTo(preset: ViewPreset): OrbitCamera = copy(
         yawRad = preset.yawRad,
@@ -107,9 +107,7 @@ data class OrbitCamera(
         val radius = max(bounds.radius, MIN_FRAME_RADIUS)
         val halfFovRad = (fovDegrees * HALF) * DEG_TO_RAD
         val dist = (radius / sin(halfFovRad)) * FRAME_PADDING
-        return copy(
-            target = bounds.center,
-            distance = dist.coerceIn(MIN_DISTANCE, MAX_DISTANCE),
+        return zoomedTo(dist.coerceIn(MIN_DISTANCE, MAX_DISTANCE), bounds.center).copy(
             nearPlane = (dist * NEAR_DISTANCE_RATIO).coerceIn(MIN_NEAR_PLANE, MAX_NEAR_PLANE),
             farPlane = max(dist * FAR_DISTANCE_RATIO, MIN_FAR_PLANE),
         )
@@ -141,7 +139,6 @@ data class OrbitCamera(
         internal const val SQUARE_EPS = 2e-4f
         internal const val HALF = 0.5f
         internal const val DEG_TO_RAD = (PI / 180.0).toFloat()
-        internal const val ALREADY_FACING_EPS = 1e-3f
         internal const val MIN_DISTANCE = 0.05f
         internal const val MAX_DISTANCE = 5000f
         private const val MIN_FRAME_RADIUS = 0.25f
@@ -158,6 +155,16 @@ data class OrbitCamera(
             else -> Vec3(0f, 0f, if (v.z >= 0f) 1f else -1f)
         }
     }
+}
+
+/** At [distance], with a grid to match. */
+internal fun OrbitCamera.zoomedTo(distance: Float, target: Vec3 = this.target): OrbitCamera =
+    copy(target = target, distance = distance, gridDistance = distance)
+
+/** How large a pixel is at [point], in a view [heightPx] tall. */
+fun OrbitCamera.worldPerPixel(point: Vec3, heightPx: Int): Float {
+    val depth = if (isOrthographic) distance else (point - eye).dot(forward()).coerceAtLeast(0f)
+    return 2f * depth * tan(fovDegrees * OrbitCamera.HALF * OrbitCamera.DEG_TO_RAD) / max(heightPx, 1)
 }
 
 object CameraMatrices {
@@ -264,10 +271,7 @@ fun OrbitCamera.zoomToward(factor: Float, normX: Float, normY: Float, aspect: Fl
         val denom = ray.direction.dot(forward())
         if (abs(denom) > OrbitCamera.EPSILON) ray.origin + ray.direction * (distance / denom) else target
     }
-    return copy(
-        target = point + (target - point) * effectiveFactor,
-        distance = clampedDist,
-    )
+    return zoomedTo(clampedDist, point + (target - point) * effectiveFactor)
 }
 
 internal fun OrbitCamera.lookFromDirect(dx: Float, dy: Float, dz: Float): OrbitCamera {
@@ -280,14 +284,3 @@ internal fun OrbitCamera.lookFromDirect(dx: Float, dy: Float, dz: Float): OrbitC
     val nextYaw = if (horizSq > OrbitCamera.EPSILON) atan2(dir.x, dir.z) else round(yawRad / HALF_PI_F) * HALF_PI_F
     return copy(yawRad = nextYaw, pitchRad = nextPitch, turnedToFace = isFace)
 }
-
-/** Turns the camera to look from direction `(dx, dy, dz)`, flipping to the opposite side if already there. */
-fun OrbitCamera.lookFrom(dx: Float, dy: Float, dz: Float): OrbitCamera {
-    val dir = Vec3(dx, dy, dz).normalized()
-    if (dir.length() <= OrbitCamera.EPSILON) return this
-    val targetDir = if (facing().dot(dir) >= 1f - OrbitCamera.ALREADY_FACING_EPS) dir * -1f else dir
-    return lookFromDirect(targetDir.x, targetDir.y, targetDir.z)
-}
-
-/** Spins the camera by [quarters] 90-degree increments about the world vertical axis. */
-fun OrbitCamera.spinQuarter(quarters: Int): OrbitCamera = copy(yawRad = yawRad + quarters * HALF_PI_F)

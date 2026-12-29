@@ -1,0 +1,5 @@
+package = com.isycat.ditto3d.program.hidapi
+headers = hidapi.h
+headerFilter = hidapi.h
+staticLibraries = libhidapi.a
+linkerOpts.osx = -framework IOKit -framework CoreFoundation -framework AppKit

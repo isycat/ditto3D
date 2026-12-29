@@ -3,15 +3,16 @@
 package com.isycat.ditto3d.core
 
 import cnames.structs.DmScene
+import cnames.structs.DmSkeleton
 import com.isycat.ditto3d.kernel.FaceGroupInfo
 import com.isycat.ditto3d.kernel.MeshExportFormat
-import com.isycat.ditto3d.kernel.MeshExporter
 import com.isycat.ditto3d.kernel.MeshMode
 import com.isycat.ditto3d.kernel.RayHit
 import com.isycat.ditto3d.kernel.RayQuery
 import com.isycat.ditto3d.kernel.SceneRayHit
 import com.isycat.ditto3d.kernel.SceneRaycaster
 import com.isycat.ditto3d.kernel.SelectionDomain
+import com.isycat.ditto3d.kernel.cinterop.DmBoneInfo
 import com.isycat.ditto3d.kernel.cinterop.DmEditOverlayView
 import com.isycat.ditto3d.kernel.cinterop.DmSurfaceRenderView
 import com.isycat.ditto3d.kernel.cinterop.dm_bytes_free
@@ -47,6 +48,8 @@ import com.isycat.ditto3d.kernel.cinterop.dm_io_import_glb_scene
 import com.isycat.ditto3d.kernel.cinterop.dm_io_import_usda
 import com.isycat.ditto3d.kernel.cinterop.dm_last_error_copy
 import com.isycat.ditto3d.kernel.cinterop.dm_last_error_len
+import com.isycat.ditto3d.kernel.cinterop.dm_mesh_begin_edit
+import com.isycat.ditto3d.kernel.cinterop.dm_mesh_cancel_history
 import com.isycat.ditto3d.kernel.cinterop.dm_mesh_create_cube
 import com.isycat.ditto3d.kernel.cinterop.dm_mesh_create_cylinder
 import com.isycat.ditto3d.kernel.cinterop.dm_mesh_create_icosphere
@@ -54,22 +57,26 @@ import com.isycat.ditto3d.kernel.cinterop.dm_mesh_create_sculpt_grid
 import com.isycat.ditto3d.kernel.cinterop.dm_mesh_create_torus
 import com.isycat.ditto3d.kernel.cinterop.dm_mesh_create_uv_sphere
 import com.isycat.ditto3d.kernel.cinterop.dm_mesh_decimate_qem
+import com.isycat.ditto3d.kernel.cinterop.dm_mesh_end_edit
 import com.isycat.ditto3d.kernel.cinterop.dm_mesh_export_3mf
 import com.isycat.ditto3d.kernel.cinterop.dm_mesh_export_stl
 import com.isycat.ditto3d.kernel.cinterop.dm_mesh_get_name
+import com.isycat.ditto3d.kernel.cinterop.dm_mesh_get_visible
+import com.isycat.ditto3d.kernel.cinterop.dm_mesh_history_position
 import com.isycat.ditto3d.kernel.cinterop.dm_mesh_import_obj
 import com.isycat.ditto3d.kernel.cinterop.dm_mesh_import_stl
 import com.isycat.ditto3d.kernel.cinterop.dm_mesh_list_face_groups
 import com.isycat.ditto3d.kernel.cinterop.dm_mesh_material_count
+import com.isycat.ditto3d.kernel.cinterop.dm_mesh_material_hides_backs
 import com.isycat.ditto3d.kernel.cinterop.dm_mesh_material_name
-import com.isycat.ditto3d.kernel.cinterop.dm_mesh_redo
+import com.isycat.ditto3d.kernel.cinterop.dm_mesh_seek_history
+import com.isycat.ditto3d.kernel.cinterop.dm_mesh_set_corner_colors
+import com.isycat.ditto3d.kernel.cinterop.dm_mesh_set_material_hides_backs
 import com.isycat.ditto3d.kernel.cinterop.dm_mesh_set_mode
-import com.isycat.ditto3d.kernel.cinterop.dm_mesh_set_vertex_colors
 import com.isycat.ditto3d.kernel.cinterop.dm_mesh_set_visible
+import com.isycat.ditto3d.kernel.cinterop.dm_mesh_split_imported_parts
 import com.isycat.ditto3d.kernel.cinterop.dm_mesh_sync_edit_overlay
 import com.isycat.ditto3d.kernel.cinterop.dm_mesh_sync_surface_render_view
-import com.isycat.ditto3d.kernel.cinterop.dm_mesh_undo
-import com.isycat.ditto3d.kernel.cinterop.dm_mesh_voxel_remesh
 import com.isycat.ditto3d.kernel.cinterop.dm_modifier_apply_all
 import com.isycat.ditto3d.kernel.cinterop.dm_modifier_apply_at
 import com.isycat.ditto3d.kernel.cinterop.dm_modifier_clear
@@ -80,12 +87,21 @@ import com.isycat.ditto3d.kernel.cinterop.dm_modifier_set_slot
 import com.isycat.ditto3d.kernel.cinterop.dm_scene_create
 import com.isycat.ditto3d.kernel.cinterop.dm_scene_destroy
 import com.isycat.ditto3d.kernel.cinterop.dm_scene_duplicate_mesh
-import com.isycat.ditto3d.kernel.cinterop.dm_scene_import_d3d
+import com.isycat.ditto3d.kernel.cinterop.dm_scene_enforce_selection_invariant
+import com.isycat.ditto3d.kernel.cinterop.dm_scene_import_project
+import com.isycat.ditto3d.kernel.cinterop.dm_scene_mesh_count
+import com.isycat.ditto3d.kernel.cinterop.dm_scene_mesh_ids
 import com.isycat.ditto3d.kernel.cinterop.dm_scene_raycast
+import com.isycat.ditto3d.kernel.cinterop.dm_scene_take_skeleton
 import com.isycat.ditto3d.kernel.cinterop.dm_select_convert
+import com.isycat.ditto3d.kernel.cinterop.dm_skeleton_bone_count
+import com.isycat.ditto3d.kernel.cinterop.dm_skeleton_get_bone_info
+import com.isycat.ditto3d.kernel.cinterop.dm_skeleton_get_bone_name
 import com.isycat.ditto3d.kernel.cinterop.dm_uv_smart_project
 import com.isycat.ditto3d.kernel.cinterop.dm_weight_preview_to_color0
+import kotlinx.cinterop.ByteVar
 import kotlinx.cinterop.CPointer
+import kotlinx.cinterop.CPointerVar
 import kotlinx.cinterop.UByteVar
 import kotlinx.cinterop.ULongVar
 import kotlinx.cinterop.addressOf
@@ -95,12 +111,18 @@ import kotlinx.cinterop.convert
 import kotlinx.cinterop.get
 import kotlinx.cinterop.memScoped
 import kotlinx.cinterop.ptr
+import kotlinx.cinterop.readBytes
 import kotlinx.cinterop.reinterpret
+import kotlinx.cinterop.toLong
 import kotlinx.cinterop.useContents
 import kotlinx.cinterop.usePinned
 import kotlinx.cinterop.value
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.IO
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -114,7 +136,6 @@ class NativeSceneActor :
     AutoCloseable,
     ScenePrimitives,
     SceneFileReader,
-    MeshExporter,
     SceneRaycaster {
     override val uv: SceneUvOperations = NativeSceneUvOperations(this)
     override val meshTools: SceneMeshTools = NativeSceneMeshTools(this)
@@ -131,19 +152,24 @@ class NativeSceneActor :
     private var scene: CPointer<DmScene>? = null
     private var revisionCounter: Long = 0L
 
-    private fun ensureScene(): CPointer<DmScene> = scene ?: requireNotNull(dm_scene_create()).also { scene = it }
+    private var closed = false
+
+    private fun ensureScene(): CPointer<DmScene> {
+        if (closed) throw CancellationException("The scene is closed")
+        return scene ?: requireNotNull(dm_scene_create()).also { scene = it }
+    }
 
     fun nextRevision(): Long = ++revisionCounter
 
     suspend fun <T> runOnKernel(block: (CPointer<DmScene>) -> T): T = mutex.withLock {
-        withContext(Dispatchers.IO) { block(ensureScene()) }
+        withContext(Dispatchers.IO) { SceneWork.during { block(ensureScene()) } }
     }
 
     suspend fun <T> runLatest(ticket: Long, block: (CPointer<DmScene>) -> T): T? {
         if (ticket < revisionCounter) return null
         return mutex.withLock {
             if (ticket < revisionCounter) return@withLock null
-            withContext(Dispatchers.IO) { block(ensureScene()) }
+            withContext(Dispatchers.IO) { SceneWork.during { block(ensureScene()) } }
         }
     }
 
@@ -208,10 +234,10 @@ class NativeSceneActor :
         }
     }
 
-    override suspend fun setVertexColors(meshId: Long, rgba: FloatArray): Boolean = runOnKernel { sc ->
-        if (rgba.size < RGBA_STRIDE) return@runOnKernel false
-        rgba.usePinned { pin ->
-            dm_mesh_set_vertex_colors(sc, meshId.toULong(), pin.addressOf(0), (rgba.size / RGBA_STRIDE).toUInt()) != 0
+    override suspend fun setTriangleColors(meshId: Long, colors: IntArray): Boolean = runOnKernel { sc ->
+        if (colors.isEmpty()) return@runOnKernel false
+        cornerColors(colors).usePinned { pin ->
+            dm_mesh_set_corner_colors(sc, meshId.toULong(), pin.addressOf(0), (colors.size * CORNERS).toUInt()) != 0
         }
     }
 
@@ -265,9 +291,6 @@ class NativeSceneActor :
     override suspend fun decimate(meshId: Long, ratio: Float, preserveBoundaries: Boolean) {
         runOnKernel { dm_mesh_decimate_qem(it, meshId.toULong(), ratio, if (preserveBoundaries) 1u else 0u) }
     }
-    override suspend fun remesh(meshId: Long, voxel: Float, iterations: Int) {
-        runOnKernel { dm_mesh_voxel_remesh(it, meshId.toULong(), voxel, iterations.toUInt()) }
-    }
 
     override suspend fun applyTransform(meshId: Long, matrix: FloatArray, wholeMesh: Boolean, drag: Boolean) {
         runOnKernel { sc ->
@@ -289,8 +312,20 @@ class NativeSceneActor :
         }
     }
 
-    override suspend fun stepHistory(meshId: Long, forward: Boolean) {
-        runOnKernel { if (forward) dm_mesh_redo(it, meshId.toULong()) else dm_mesh_undo(it, meshId.toULong()) }
+    override val history = object : SceneMeshHistory {
+        override suspend fun beginEdit(meshId: Long) {
+            runOnKernel { dm_mesh_begin_edit(it, meshId.toULong()) }
+        }
+
+        override suspend fun endEdit(meshId: Long): Boolean = runOnKernel { dm_mesh_end_edit(it, meshId.toULong()) != 0 }
+        override suspend fun position(meshId: Long): Long = runOnKernel { dm_mesh_history_position(it, meshId.toULong()).toLong() }
+        override suspend fun seek(meshId: Long, position: Long) {
+            runOnKernel { dm_mesh_seek_history(it, meshId.toULong(), position.toULong()) }
+        }
+
+        override suspend fun cancel(meshId: Long, position: Long) {
+            runOnKernel { dm_mesh_cancel_history(it, meshId.toULong(), position.toULong()) }
+        }
     }
 
     override suspend fun setModifierSlot(meshId: Long, index: Int, kind: Int, enabled: Boolean, params: FloatArray): Int =
@@ -347,12 +382,19 @@ class NativeSceneActor :
     override suspend fun convertSelection(meshId: Long, from: SelectionDomain, to: SelectionDomain) {
         runOnKernel { dm_select_convert(it, meshId.toULong(), from.code.toUInt(), to.code.toUInt(), 0u) }
     }
+    override suspend fun enforceSelectionInvariant(allowedMeshIds: LongArray, allowedDomain: SelectionDomain?) {
+        runOnKernel { sc -> enforceSelectionInvariantSync(sc, allowedMeshIds, allowedDomain) }
+    }
     override suspend fun setWeightPreview(meshId: Long, boneId: Int) {
         runOnKernel { dm_weight_preview_to_color0(it, meshId.toULong(), boneId) }
     }
     override suspend fun duplicate(meshId: Long) = runOnKernel { dm_scene_duplicate_mesh(it, meshId.toULong()).toLong() }
     override suspend fun setVisible(meshId: Long, visible: Boolean) {
         runOnKernel { dm_mesh_set_visible(it, meshId.toULong(), if (visible) 1u else 0u) }
+    }
+
+    override suspend fun setMaterialHidesBacks(meshId: Long, slot: Int, hides: Boolean) {
+        runOnKernel { dm_mesh_set_material_hides_backs(it, meshId.toULong(), slot.toUInt(), if (hides) 1u else 0u) }
     }
 
     override suspend fun listFaceGroups(meshId: Long): List<FaceGroupInfo> = runOnKernel { sc ->
@@ -398,6 +440,9 @@ class NativeSceneActor :
                 triangleCount = srv.tri_count.toInt(),
                 edgeCount = ov.edge_count.toInt(),
                 bounds = bounds,
+                materials = readMaterialNames(sc, meshId).ifEmpty { listOf("") }.mapIndexed { slot, material ->
+                    MaterialSlot(material, dm_mesh_material_hides_backs(sc, meshId.toULong(), slot.toUInt()) != 0u)
+                },
             )
         }
     }
@@ -426,72 +471,88 @@ class NativeSceneActor :
         }
     }
 
-    override suspend fun exportMesh(meshId: Long, format: MeshExportFormat): ByteArray = runOnKernel { sc ->
-        memScoped {
-            val lenVar = alloc<size_tVar>()
-            val ptr = when (format) {
-                MeshExportFormat.Stl -> dm_mesh_export_stl(sc, meshId.toULong(), lenVar.ptr)
-                MeshExportFormat.ThreeMf -> dm_mesh_export_3mf(
-                    sc,
-                    meshId.toULong(),
-                    null,
-                    null,
-                    DEFAULT_3MF_COLORS,
-                    DEFAULT_3MF_SCALE_MM,
-                    DEFAULT_3MF_SUBDIV,
-                    lenVar.ptr,
-                )
-                MeshExportFormat.Glb -> dm_io_export_glb_scene(sc, meshId.toULong(), null, lenVar.ptr)
-                MeshExportFormat.Fbx -> dm_io_export_fbx_binary(sc, meshId.toULong(), null, lenVar.ptr)
-                MeshExportFormat.Usda -> dm_io_export_usda(sc, meshId.toULong(), null, lenVar.ptr)
-            }
-            copyAndFreeBytes(ptr, lenVar.value.toLong())
-        }
-    }
-
-    override suspend fun readSceneFile(extension: String, bytes: ByteArray): List<SceneFileMesh> = runOnKernel { sc ->
-        val ids = importRawIds(sc, extension.lowercase(), bytes)
-        ids.map { id -> SceneFileMesh(id, readMeshName(sc, id), readMaterialNames(sc, id)) }
-    }
-
-    private fun importRawIds(sc: CPointer<DmScene>, ext: String, bytes: ByteArray): LongArray {
-        if (bytes.isEmpty()) return LongArray(0)
-        return bytes.usePinned { pin ->
-            val ptr = pin.addressOf(0)
-            val len = bytes.size.convert<platform.posix.size_t>()
-            if (ext == "ditto3d") {
-                memScoped {
-                    val outIds = allocArray<ULongVar>(MAX_IMPORT_MESHES)
-                    val count = dm_scene_import_d3d(sc, ptr.reinterpret(), len, outIds, MAX_IMPORT_MESHES.toUInt(), null).toInt()
-                    val err = readLastError()
-                    check(err.isEmpty()) { err }
-                    LongArray(count.coerceIn(0, MAX_IMPORT_MESHES)) { i -> outIds[i].toLong() }
+    suspend fun exportMesh(meshId: Long, format: MeshExportFormat, skeleton: (CPointer<DmScene>) -> CPointer<DmSkeleton>?): ByteArray =
+        runOnKernel { sc ->
+            memScoped {
+                val lenVar = alloc<size_tVar>()
+                val ptr = when (format) {
+                    MeshExportFormat.Stl -> dm_mesh_export_stl(sc, meshId.toULong(), lenVar.ptr)
+                    MeshExportFormat.ThreeMf -> dm_mesh_export_3mf(
+                        sc,
+                        meshId.toULong(),
+                        null,
+                        null,
+                        DEFAULT_3MF_COLORS,
+                        DEFAULT_3MF_SCALE_MM,
+                        DEFAULT_3MF_SUBDIV,
+                        lenVar.ptr,
+                    )
+                    MeshExportFormat.Glb -> dm_io_export_glb_scene(sc, meshId.toULong(), skeleton(sc), lenVar.ptr)
+                    MeshExportFormat.Fbx -> dm_io_export_fbx_binary(sc, meshId.toULong(), skeleton(sc), lenVar.ptr)
+                    MeshExportFormat.Usda -> dm_io_export_usda(sc, meshId.toULong(), skeleton(sc), lenVar.ptr)
                 }
-            } else {
-                val id = when (ext) {
-                    "obj" -> dm_mesh_import_obj(sc, bytes.decodeToString(), len)
-                    "stl" -> dm_mesh_import_stl(sc, ptr.reinterpret(), len)
-                    "glb", "gltf" -> dm_io_import_glb_scene(sc, ptr.reinterpret(), len, null)
-                    "fbx" -> dm_io_import_fbx_auto(sc, ptr.reinterpret(), len, null)
-                    "usd", "usda" -> dm_io_import_usda(sc, ptr.reinterpret(), len, null)
-                    else -> 0uL
-                }.toLong()
-                check(id > 0L) { readLastError().ifEmpty { "Failed to import .$ext" } }
-                longArrayOf(id)
+                copyAndFreeBytes(ptr, lenVar.value.toLong())
             }
         }
+
+    override suspend fun readSceneFile(extension: String, bytes: ByteArray): SceneFileContents = runOnKernel { sc ->
+        memScoped {
+            val skeleton = alloc<CPointerVar<DmSkeleton>>()
+            val id = importMesh(sc, extension.lowercase(), bytes, skeleton.ptr)
+            check(id > 0L) { readLastError().ifEmpty { "Failed to import .$extension" } }
+            val skeletons = listOfNotNull(skeleton.value).map { SceneFileSkeleton(it.toLong(), readBones(it)) }
+            val pictures = importedPictures(sc, id)
+            val meshes = splitImported(sc, id).map { part ->
+                val mesh = fileMesh(sc, part)
+                mesh.copy(materials = takeImportedMaterials(sc, part, mesh.materialNames.size, pictures))
+            }
+            SceneFileContents(meshes, skeletons)
+        }
     }
+
+    override suspend fun readProject(source: ProjectSource, length: Long): SceneFileContents {
+        val copy = NativeCopy.read(source, 0L, length)
+        try {
+            return runOnKernel { sc ->
+                val ids = importProject(sc, copy.ptr, length)
+                val skeletons = generateSequence { dm_scene_take_skeleton(sc) }
+                    .map { SceneFileSkeleton(it.toLong(), readBones(it)) }
+                    .toList()
+                SceneFileContents(ids.map { fileMesh(sc, it) }, skeletons)
+            }
+        } finally {
+            copy.free()
+        }
+    }
+
+    override suspend fun meshIds(): List<Long> = runOnKernel { sceneMeshIds(it) }
+
+    override suspend fun materialNames(meshId: Long): List<String> = runOnKernel { readMaterialNames(it, meshId) }
+
+    private fun fileMesh(sc: CPointer<DmScene>, id: Long) =
+        SceneFileMesh(id, readMeshName(sc, id), readMaterialNames(sc, id), dm_mesh_get_visible(sc, id.toULong()) != 0)
 
     override fun close() {
+        closed = true
         scene?.let { dm_scene_destroy(it) }
         scene = null
     }
 
+    /** Runs [release] and frees the scene as soon as nothing works on it any more. Never waits for that. */
+    fun closeWhenIdle(release: () -> Unit): Job = CoroutineScope(Dispatchers.IO).launch {
+        mutex.withLock {
+            try {
+                release()
+            } finally {
+                close()
+            }
+        }
+    }
+
     companion object {
         private const val VEC3_STRIDE = 3
-        private const val RGBA_STRIDE = 4
+        private const val CORNERS = 3
         private const val MAX_FACE_GROUPS = 256
-        private const val MAX_IMPORT_MESHES = 512
         private const val NAME_BUF_CAP = 256
         private const val HELIX_RADIUS = 1.0f
         private const val HELIX_HEIGHT = 2.4f
@@ -509,14 +570,82 @@ class NativeSceneActor :
         private const val NOISE_SCALE = 2.2f
         private const val NOISE_AMP = 0.28f
 
+        fun enforceSelectionInvariantSync(sc: CPointer<DmScene>, allowedMeshIds: LongArray, allowedDomain: SelectionDomain?): Int {
+            val domainCode = allowedDomain?.code ?: -1
+            return if (allowedMeshIds.isEmpty()) {
+                dm_scene_enforce_selection_invariant(sc, null, 0u, domainCode).toInt()
+            } else {
+                allowedMeshIds.usePinned { pin ->
+                    dm_scene_enforce_selection_invariant(
+                        sc,
+                        pin.addressOf(0).reinterpret(),
+                        allowedMeshIds.size.toUInt(),
+                        domainCode,
+                    ).toInt()
+                }
+            }
+        }
+
         fun copyAndFreeBytes(ptr: CPointer<UByteVar>?, length: Long): ByteArray {
-            if (ptr == null || length <= 0L) return ByteArray(0)
-            val size = length.toInt()
+            if (ptr == null) error(readLastError().ifEmpty { "The export failed" })
             return try {
-                ByteArray(size) { i -> ptr[i].toByte() }
+                check(length in 0..Int.MAX_VALUE) { "The file is too large" }
+                ptr.readBytes(length.toInt())
             } finally {
                 dm_bytes_free(ptr, length.convert())
             }
+        }
+
+        /** Adds the meshes of a project to the scene, in their order. The skeletons wait for `dm_scene_take_skeleton`. */
+        fun importProject(sc: CPointer<DmScene>, ptr: CPointer<UByteVar>, length: Long): List<Long> {
+            val count = dm_scene_import_project(sc, ptr, length.convert())
+            check(count >= 0) { readLastError().ifEmpty { "Failed to open the project" } }
+            return sceneMeshIds(sc).takeLast(count)
+        }
+
+        fun sceneMeshIds(sc: CPointer<DmScene>): List<Long> = memScoped {
+            val count = dm_scene_mesh_count(sc).toInt()
+            if (count <= 0) return emptyList()
+            val out = allocArray<ULongVar>(count)
+            val written = dm_scene_mesh_ids(sc, out, count.toUInt()).toInt()
+            List(written.coerceIn(0, count)) { out[it].toLong() }
+        }
+
+        private fun readBones(skeleton: CPointer<DmSkeleton>): List<SceneFileBone> = memScoped {
+            val info = alloc<DmBoneInfo>()
+            val name = allocArray<UByteVar>(NAME_BUF_CAP)
+            List(dm_skeleton_bone_count(skeleton).toInt()) { bone ->
+                check(dm_skeleton_get_bone_info(skeleton, bone.toUInt(), info.ptr) != 0)
+                val length = dm_skeleton_get_bone_name(skeleton, bone.toUInt(), name, NAME_BUF_CAP.toUInt()).toInt()
+                val utf8 = name.reinterpret<ByteVar>().readBytes(length.coerceIn(0, NAME_BUF_CAP))
+                SceneFileBone(utf8.decodeToString().trimEnd('\u0000'), info.parent)
+            }
+        }
+
+        /** Reads a file from another program and returns its mesh, or 0. The caller owns the skeleton. */
+        fun importMesh(sc: CPointer<DmScene>, ext: String, bytes: ByteArray, skeleton: CPointer<CPointerVar<DmSkeleton>>?): Long {
+            if (bytes.isEmpty()) return 0L
+            return bytes.usePinned { pin ->
+                val ptr = pin.addressOf(0).reinterpret<UByteVar>()
+                val len = bytes.size.convert<platform.posix.size_t>()
+                when (ext) {
+                    "obj" -> dm_mesh_import_obj(sc, ptr.reinterpret(), len)
+                    "stl" -> dm_mesh_import_stl(sc, ptr, len)
+                    "glb", "gltf" -> dm_io_import_glb_scene(sc, ptr, len, skeleton)
+                    "fbx" -> dm_io_import_fbx_auto(sc, ptr, len, skeleton)
+                    "usd", "usda" -> dm_io_import_usda(sc, ptr, len, skeleton)
+                    else -> 0uL
+                }.toLong()
+            }
+        }
+
+        /** Takes the mesh of a file apart into the objects of the file, and returns their meshes. */
+        private fun splitImported(sc: CPointer<DmScene>, meshId: Long): List<Long> = memScoped {
+            val count = dm_mesh_split_imported_parts(sc, meshId.toULong(), null, 0.convert())
+            if (count == 0uL) return listOf(meshId)
+            val ids = allocArray<ULongVar>(count.toInt())
+            val written = dm_mesh_split_imported_parts(sc, meshId.toULong(), ids, count)
+            if (written == count) List(count.toInt()) { ids[it].toLong() } else listOf(meshId)
         }
 
         fun readLastError(): String {

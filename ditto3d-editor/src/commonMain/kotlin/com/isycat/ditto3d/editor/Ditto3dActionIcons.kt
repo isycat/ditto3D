@@ -3,10 +3,16 @@ package com.isycat.ditto3d.editor
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.PathFillType
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.graphics.vector.addPathNodes
 import androidx.compose.ui.graphics.vector.path
 import androidx.compose.ui.unit.dp
 import toolkit.ui.Icons
+
+private const val GROUP_FILL = 0.45f
+private const val LINE_WIDTH = 1.8f
 
 /**
  * Vector icons for ditto3D:
@@ -53,6 +59,14 @@ object Ditto3dActionIcons {
     // Optically centered 24x24 select arrow (`x = 6.2..18.5`, `y = 4.5..19.5`, center `(12, 12)`).
     val selectTool: ImageVector = Icons.line(
         "M6.4,4.5 L18.6,11.6 L13.1,13.3 L10.5,19.4 Z",
+    )
+
+    val bone: ImageVector = Icons.line(
+        "M7,12 L17,12",
+        "M3.6,10 a1.9,1.9 0 1,0 3.8,0 a1.9,1.9 0 1,0 -3.8,0",
+        "M3.6,14 a1.9,1.9 0 1,0 3.8,0 a1.9,1.9 0 1,0 -3.8,0",
+        "M16.6,10 a1.9,1.9 0 1,0 3.8,0 a1.9,1.9 0 1,0 -3.8,0",
+        "M16.6,14 a1.9,1.9 0 1,0 3.8,0 a1.9,1.9 0 1,0 -3.8,0",
     )
 
     val organicMesh: ImageVector = Icons.line(
@@ -104,8 +118,6 @@ object Ditto3dActionIcons {
 
     val brushPinch: ImageVector get() = Ditto3dSculptBrushIcons.pinch
 
-    val brushSimplify: ImageVector get() = Ditto3dSculptBrushIcons.simplify
-
     val brushMask: ImageVector = Icons.line(
         "M12,12 m-7.5,0 a7.5,7.5 0 1,0 15,0 a7.5,7.5 0 1,0 -15,0",
         "M12,4.5 L12,19.5",
@@ -137,6 +149,42 @@ object Ditto3dActionIcons {
         "M4.5,6.0 L18.0,4.5 L19.5,18.0 L6.0,19.5 Z",
         "M6.0,19.5 L18.0,4.5",
         "M9.0,10.5 L15.0,13.5",
+    )
+
+    // A square cut into four, with the right half as a group of its own.
+    val faceGroups: ImageVector = ImageVector.Builder("FaceGroups", 24.dp, 24.dp, 24f, 24f).apply {
+        val ink = SolidColor(Color.White)
+        addPath(addPathNodes("M12,4 h8 v16 h-8 z"), fill = ink, fillAlpha = GROUP_FILL)
+        for (line in listOf("M4,4 h16 v16 H4 z", "M4,12 h16", "M12,4 v16")) {
+            addPath(
+                addPathNodes(line),
+                stroke = ink,
+                strokeLineWidth = LINE_WIDTH,
+                strokeLineCap = StrokeCap.Round,
+                strokeLineJoin = StrokeJoin.Round,
+            )
+        }
+    }.build()
+
+    // A curved surface under a clean grid of quads.
+    val retopology: ImageVector = Icons.line(
+        "M4,7 q8,-5 16,0 v10 q-8,5 -16,0 z",
+        "M12,4.6 v14.8",
+        "M4,12 q8,4 16,0",
+    )
+
+    // One shape on its way to another.
+    val shapeKeys: ImageVector = Icons.line(
+        "M4,9 h9 v11 H4 z",
+        "M15,4 a5.5,5.5 0 1 1 -1,10.4",
+        "M9.6,6.8 A5.5,5.5 0 0 1 15,4",
+    )
+
+    // Three loose dabs: how much a brush varies from one dab to the next.
+    val dynamics: ImageVector = Icons.line(
+        "M17.3,14.2 a3.1,3.1 0 1 0 0.01 0",
+        "M6.7,10.9 a3.1,3.1 0 1 0 0.01 0",
+        "M10.9,2.6 a3.1,3.1 0 1 0 0.01 0",
     )
 
     val measure: ImageVector = Icons.line(

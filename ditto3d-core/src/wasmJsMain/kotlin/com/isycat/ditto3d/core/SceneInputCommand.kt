@@ -2,8 +2,6 @@
 
 package com.isycat.ditto3d.core
 
-import kotlinx.coroutines.await
-
 private fun packet(op: String, id: String, args: JsArray<JsNumber>): JsAny = js("({op, id: BigInt(id), args})")
 
 private fun snapshotRequest(id: String, version: Int, op: String): JsAny = js("({id: BigInt(id), version, op})")

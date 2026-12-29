@@ -1,6 +1,8 @@
 package com.isycat.ditto3d.editor
 
+import com.isycat.ditto3d.core.BrushPreferencesState
 import com.isycat.ditto3d.core.MeasuredFeature
+import com.isycat.ditto3d.core.SymmetrySettings
 import com.isycat.ditto3d.core.Vec3
 import com.isycat.ditto3d.kernel.BoxSelectQuery
 import com.isycat.ditto3d.kernel.BrushDabParams
@@ -22,8 +24,30 @@ internal data class SculptStep(
     val initialHardness: Float?,
     val spacing: Float,
     val refine: List<Refinement>,
-    val rake: TopologyRakeParams?,
+    val rakes: List<TopologyRakeParams>,
 )
+
+internal data class SculptDragMotion(
+    val ray: RayQuery,
+    val grabTarget: Vec3?,
+    val prevDab: Vec3,
+    val prevNorm: Vec3,
+    val prevDyntopo: Vec3,
+    val minStep: Float,
+)
+
+internal data class SculptDragBrush(
+    val dabIndex: Long,
+    val effectiveRadius: Float,
+    val grabLike: Boolean,
+    val prefs: BrushPreferencesState,
+    val sym: SymmetrySettings,
+    val params: BrushDabParams,
+)
+
+internal data class SculptDragRequest(val meshId: Long, val motion: SculptDragMotion, val brush: SculptDragBrush)
+
+internal data class SculptDragOutcome(val targetPos: Vec3, val nextNorm: Vec3, val nextDyntopo: Vec3)
 
 internal class ElementPick(val vp: FloatArray, val x: Float, val y: Float, val radius: Float, val edge: Boolean)
 
@@ -36,7 +60,21 @@ internal interface SceneInput :
     SelectionChanges,
     SelectionGeometry,
     MeshPicking,
-    SurfaceInteraction
+    SurfaceInteraction {
+    suspend fun sculptDragStep(request: SculptDragRequest): SculptDragOutcome? {
+        val motion = request.motion
+        val (targetPos, nextNorm) = if (motion.grabTarget != null) {
+            motion.grabTarget to motion.prevNorm
+        } else {
+            val hit = raycastMesh(request.meshId, motion.ray) ?: return null
+            Vec3(hit.posX, hit.posY, hit.posZ) to smoothSculptNormal(motion.prevNorm, Vec3(hit.normX, hit.normY, hit.normZ))
+        }
+        if ((targetPos - motion.prevDab).length() < motion.minStep) return null
+        val (step, nextDyn) = buildFusedSculptStep(request, targetPos, nextNorm)
+        sculpt(request.meshId, step)
+        return SculptDragOutcome(targetPos, nextNorm, nextDyn)
+    }
+}
 
 internal interface SelectionFilters {
     suspend fun clearSelection(id: Long, domain: SelectionDomain)

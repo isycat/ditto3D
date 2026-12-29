@@ -126,7 +126,7 @@ fun DittoSceneMaterialStack.samplePbrAtWorld(meshId: Long, x: Float, y: Float, z
     }
 }
 
-fun DittoSceneMaterialStack.exportChannelPng(channelIndex: Int, srgb: Boolean = channelIndex == 0): ByteArray =
+fun DittoSceneMaterialStack.exportChannelPng(channelIndex: Int, srgb: Boolean = channelIndex == 0 || channelIndex == EMISSIVE): ByteArray =
     Arena.ofConfined().use { arena ->
         val outLen = arena.allocate(ValueLayout.JAVA_LONG)
         val ptr = scene.native.ops.dmMatStackExportPng.invokeExact(
@@ -153,3 +153,4 @@ private const val FLOAT_BYTES = 4L
 private const val IDX_METALLIC = 3L
 private const val IDX_ROUGHNESS = 4L
 private const val IDX_HEIGHT = 5L
+private const val EMISSIVE = 5

@@ -1,7 +1,6 @@
 package com.isycat.dittomat
 
 import androidx.compose.runtime.mutableStateListOf
-import androidx.compose.runtime.mutableStateMapOf
 import com.isycat.ditto3d.viewport.PbrTextureSet
 import com.isycat.editormodule.extension.DocumentContext
 import toolkit.files.FilePath
@@ -16,19 +15,28 @@ import toolkit.files.FilePath
 class DittoMatBridge(private val context: DocumentContext) {
     fun presets(): List<DittoMatData> = DittoMatRegistry.library.toList()
 
-    fun findByName(name: String): DittoMatData = DittoMatRegistry.findByName(name)
+    fun findByName(name: String): DittoMatData? = DittoMatRegistry.findByName(name)
 
     fun evaluateTextures(material: DittoMatData): PbrTextureSet = DittoMatEvaluator.evaluate(material)
 
-    fun openMaterialEditor(material: DittoMatData, onUpdated: (DittoMatData, PbrTextureSet) -> Unit = { _, _ -> }): DittoMatDocument {
+    /**
+     * Each edit goes to [onUpdated], with its textures if there are any yet. Edits stay out of the
+     * shared library when [inLibrary] is false, for a material that only one scene owns.
+     */
+    fun openMaterialEditor(
+        material: DittoMatData,
+        inLibrary: Boolean = true,
+        onUpdated: (DittoMatData, PbrTextureSet?) -> Unit = { _, _ -> },
+    ): DittoMatDocument {
         val doc = DittoMatDocument(
             context = context,
             initialFile = FilePath.of("${sanitizeFileName(material.name)}.dittomat"),
             isUntitled = true,
             initialData = material,
+            inLibrary = inLibrary,
             onLiveChanged = onUpdated,
         )
-        DittoMatRegistry.register(material)
+        if (inLibrary) DittoMatRegistry.register(material)
         DittoMatHostHooks.onOpenDocument?.invoke(doc)
         return doc
     }
@@ -36,10 +44,10 @@ class DittoMatBridge(private val context: DocumentContext) {
     fun exportSmartGroup(
         groupName: String,
         layers: List<MatLayer>,
-        onUpdated: (DittoMatData, PbrTextureSet) -> Unit = { _, _ -> },
+        onUpdated: (DittoMatData, PbrTextureSet?) -> Unit = { _, _ -> },
     ): DittoMatDocument {
         val exported = DittoMatData(name = groupName, layers = layers).asSmartGroupMaterial(groupName)
-        return openMaterialEditor(exported, onUpdated)
+        return openMaterialEditor(exported, onUpdated = onUpdated)
     }
 
     private fun sanitizeFileName(raw: String): String = raw.trim().replace(Regex("[^A-Za-z0-9._-]"), "_").ifBlank { "Material" }
@@ -54,26 +62,19 @@ object DittoMatRegistry {
         addAll(DittoMatData.defaultPresets())
     }
 
-    private val textureCache = mutableStateMapOf<DittoMatData, PbrTextureSet>()
+    fun findById(id: String): DittoMatData? = library.firstOrNull { it.id == id }
 
-    fun findByName(name: String): DittoMatData = library.firstOrNull { it.name.equals(name, ignoreCase = true) } ?: library.first()
+    /** The only material with this name, or null when there is none or when several share it. */
+    fun findByName(name: String): DittoMatData? = library.filter { it.name.equals(name, ignoreCase = true) }.singleOrNull()
 
-    fun register(material: DittoMatData, textures: PbrTextureSet? = null) {
-        val idx = library.indexOfFirst { it.name.equals(material.name, ignoreCase = true) }
-        if (idx >= 0) {
-            val previous = library.set(idx, material)
-            if (previous != material) textureCache.remove(previous)
-        } else {
-            library.add(material)
-        }
-        if (textures != null) textureCache[material] = textures
+    fun register(material: DittoMatData) {
+        val idx = library.indexOfFirst { it.id == material.id }
+        if (idx >= 0) library[idx] = material else library.add(material)
     }
-
-    fun cachedTextures(material: DittoMatData): PbrTextureSet = textureCache.getOrPut(material) { DittoMatEvaluator.evaluate(material) }
 }
 
 /**
- * Optional host hook wired by `ditto3d-app` / `dittoCAD` / `moonshine` so opening a `.dittomat`
+ * Optional host hook wired by `ditto3d-program` / `dittoCAD` / `moonshine` so opening a `.dittomat`
  * tab from `ditto3D`'s Paint mode immediately displays the tab in the host window.
  */
 object DittoMatHostHooks {

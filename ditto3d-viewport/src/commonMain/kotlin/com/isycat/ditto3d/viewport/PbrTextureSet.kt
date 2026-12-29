@@ -2,6 +2,7 @@ package com.isycat.ditto3d.viewport
 
 import kotlin.concurrent.Volatile
 import kotlin.math.floor
+import kotlin.math.roundToInt
 
 fun interface TexturePixelSource {
     fun argbAt(index: Int): Int
@@ -13,12 +14,17 @@ fun interface TexturePixelSource {
 
 internal expect inline fun <T> withTextureLock(texture: Texture2D, block: () -> T): T
 
+/** A picture as it was read from disk, so that a project can keep it unchanged. */
+class PictureFile(val name: String, val bytes: ByteArray)
+
 class Texture2D(
     val width: Int,
     val height: Int,
     pixels: IntArray = IntArray(0),
     initialRevision: Long = 0L,
     internal val pixelSource: TexturePixelSource? = null,
+    /** What this was decoded from, for a texture that came with a model. */
+    val file: PictureFile? = null,
 ) {
     private var cpuPixelsBacking: IntArray? = pixels.takeIf { it.isNotEmpty() || pixelSource == null }
 
@@ -48,6 +54,7 @@ class Texture2D(
     private var hasPartialDirty: Boolean = false
     private val dirtyRectList = IntArray(MAX_DIRTY_RECTS * RECT_STRIDE)
     private var dirtyRectCount: Int = 0
+    internal var previewScratch: ByteArray? = null
 
     internal fun previewSource(): TexturePixelSource {
         if (cpuPixelsDirty && pixelSource != null) return pixelSource
@@ -233,6 +240,16 @@ class Texture2D(
     }
 }
 
+/** The textures of a material that were found beside its model. Those of its surface may be a picture for each channel, in gray. */
+data class PicturesBeside(
+    val textures: PbrTextureSet = PbrTextureSet(),
+    val occlusion: Texture2D? = null,
+    val roughness: Texture2D? = null,
+    val metal: Texture2D? = null,
+) {
+    val hasAny: Boolean get() = textures.hasAny || occlusion != null || roughness != null || metal != null
+}
+
 data class PbrTextureSet(
     val baseColor: Texture2D? = null,
     val aorm: Texture2D? = null,
@@ -241,8 +258,20 @@ data class PbrTextureSet(
     val openPbr: Texture2D? = null,
     val udimCols: Int = 1,
     val udimRows: Int = 1,
+    /** Whether the alpha of [emissive] tells how bright it is: its colour as it is at 255, up to [STRONGEST_GLOW] times that at 0. */
+    val hasGlowStrength: Boolean = false,
 ) {
     val hasAny: Boolean get() = baseColor != null || aorm != null || emissive != null || normal != null || openPbr != null
+
+    /** With the strength that the name of the emissive picture tells, if it does. */
+    fun withNamedGlow(): PbrTextureSet {
+        val glow = emissive ?: return this
+        val strength = glow.file?.name?.let(::glowStrengthOf) ?: return this
+        val alpha = ((STRONGEST_GLOW - strength) / (STRONGEST_GLOW - 1f) * BYTE_MAX).roundToInt() shl ALPHA_SHIFT
+        val from = glow.pixels
+        val strong = IntArray(from.size) { (from[it] and COLOUR_MASK) or alpha }
+        return copy(emissive = Texture2D(glow.width, glow.height, strong, file = glow.file), hasGlowStrength = true)
+    }
 
     private data class TextureGroup(val key: String, val tokens: Set<String>, val files: List<String>)
 
@@ -258,7 +287,9 @@ data class PbrTextureSet(
             "metallicroughness",
             "roughness",
             "metallic",
+            "metalness",
             "ao",
+            "occlusion",
             "emissive",
             "emission",
             "glow",
@@ -272,34 +303,33 @@ data class PbrTextureSet(
 
         internal fun discoverBeside(pngs: List<String>, load: (String) -> Texture2D?): PbrTextureSet {
             if (pngs.isEmpty()) return PbrTextureSet()
-            val groups = groupCompanionPngs(pngs)
-            val primary = pickPrimaryGroup(groups, emptySet())
-            return buildTextureSet(primary?.files ?: pngs, mutableMapOf(), load)
+            val primary = pickPrimaryGroup(groupCompanionPngs(pngs), modelStemTokens = emptySet())
+            return picturesOf(primary?.files.orEmpty(), mutableMapOf(), load).textures
         }
 
         /**
          * Resolves companion PBR texture sets per FBX material slot name (for example mapping
          * `MI_bumblebear` -> `bumlebear_main_*` and `MI_bumblebear_accessories` -> `bumlebear_accessories_*`),
-         * sharing decoded [Texture2D] instances across slots.
+         * sharing decoded [Texture2D] instances across slots. A slot that no pictures belong to gets an empty set.
          */
         fun discoverMaterialSlots(
             modelFileName: String,
             pngs: List<String>,
             materialNames: List<String>,
             load: (String) -> Texture2D?,
-        ): List<PbrTextureSet> {
+        ): List<PicturesBeside> {
             if (pngs.isEmpty()) return emptyList()
             val cache = mutableMapOf<String, Texture2D?>()
             val groups = groupCompanionPngs(pngs)
             if (materialNames.isEmpty()) {
-                val primary = pickPrimaryGroup(groups, emptySet())
-                val single = buildTextureSet(primary?.files ?: pngs, cache, load)
+                val primary = pickPrimaryGroup(groups, tokenizeStem(modelFileName.substringBeforeLast('.')))
+                val single = picturesOf(primary?.files.orEmpty(), cache, load)
                 return if (single.hasAny) listOf(single) else emptyList()
             }
             val modelStemTokens = tokenizeStem(modelFileName.substringBeforeLast('.'))
             val matchedGroups = resolveGroupsForSlots(groups, materialNames, modelStemTokens)
             return matchedGroups.map { group ->
-                buildTextureSet(group?.files ?: pngs, cache, load)
+                picturesOf(group?.files.orEmpty(), cache, load)
             }
         }
 
@@ -319,52 +349,43 @@ data class PbrTextureSet(
             } else {
                 emptySet()
             }
-            val result = arrayOfNulls<TextureGroup>(materialNames.size)
-            val claimed = mutableSetOf<String>()
+            val specific = materialNames.map { specificTokens(it, modelStemTokens, commonGroupTokens) }
 
-            // Pass 1: match slots that carry specific descriptor tokens (e.g. accessories, wings, eyes).
-            materialNames.forEachIndexed { idx, raw ->
-                val specific = specificTokens(raw, modelStemTokens, commonGroupTokens)
-                if (specific.isNotEmpty()) {
-                    val best = groups
-                        .map { g -> g to (g.tokens - commonGroupTokens).count { it in specific } }
-                        .filter { it.second > 0 }
-                        .maxByOrNull { it.second }
-                        ?.first
-                    if (best != null) {
-                        result[idx] = best
-                        claimed += best.key
-                    }
-                }
+            // Slots with a word of their own (e.g. accessories, wings, eyes) take the pictures with the same word.
+            val named = specific.map { words ->
+                groups
+                    .map { group -> group to (group.tokens - commonGroupTokens).count { it in words } }
+                    .filter { it.second > 0 }
+                    .maxByOrNull { it.second }
+                    ?.first
             }
 
-            // Pass 2: assign primary/base slots (e.g. MI_bumblebear -> bumlebear_main) to primary or unclaimed groups.
-            materialNames.forEachIndexed { idx, _ ->
-                if (result[idx] == null) {
-                    val chosen = pickPrimaryGroup(groups, claimed) ?: groups.firstOrNull()
-                    result[idx] = chosen
-                    if (chosen != null) claimed += chosen.key
-                }
+            // The main pictures belong to the slots that are named most like the model itself (e.g. MI_bumblebear -> bumlebear_main).
+            // Any other slot is without pictures.
+            val primary = pickPrimaryGroup(groups, modelStemTokens)
+            val isTaken = primary in named
+            val spare = if (isTaken) pickPrimaryGroup(groups - named.filterNotNull().toSet(), modelStemTokens) ?: primary else primary
+            val fewest = specific.filterIndexed { index, _ -> named[index] == null }.minOfOrNull { it.size }
+            return named.mapIndexed { index, group ->
+                val words = specific[index].size
+                group ?: spare.takeIf { words == if (isTaken) 0 else fewest }
             }
-            return result.toList()
         }
 
-        private fun pickPrimaryGroup(groups: List<TextureGroup>, claimed: Set<String>): TextureGroup? {
-            val unclaimed = groups.filter { it.key !in claimed }
-            return unclaimed.firstOrNull { g -> g.tokens.any { it in PRIMARY_HINTS } }
-                ?: unclaimed.firstOrNull()
-                ?: groups.firstOrNull { g -> g.tokens.any { it in PRIMARY_HINTS } }
-                ?: groups.firstOrNull()
-        }
+        private fun pickPrimaryGroup(groups: List<TextureGroup>, modelStemTokens: Set<String>): TextureGroup? =
+            groups.firstOrNull { group -> group.tokens.any { it in PRIMARY_HINTS } }
+                ?: groups.maxByOrNull { group -> group.tokens.count { it in modelStemTokens } }
 
+        /** The pictures that show a channel of a material, by what else their names say. */
         private fun groupCompanionPngs(pngs: List<String>): List<TextureGroup> = pngs
+            .filter { name -> MAP_NAMES.any { it in name } }
             .groupBy(::extractGroupKey)
             .entries
             .sortedBy { it.key }
             .map { (key, files) -> TextureGroup(key = key, tokens = tokenizeStem(key), files = files) }
 
         private fun extractGroupKey(fileName: String): String {
-            val stem = fileName.substringBeforeLast('.').lowercase()
+            val stem = fileName.substringBeforeLast('.').lowercase().replace(GLOW_STRENGTH, "").replace(OPEN_PBR_ENDING, "")
             val parts = stem.split('_', '-', ' ', '.').filter { it.isNotEmpty() }
             val trimmed = parts.dropLastWhile { it in CHANNEL_TOKENS }
             return (if (trimmed.isNotEmpty()) trimmed else parts).joinToString("_")
@@ -416,26 +437,56 @@ data class PbrTextureSet(
             return diffs + (a.length - i) + (b.length - j) <= 2
         }
 
-        private fun buildTextureSet(
+        private fun picturesOf(
             candidates: List<String>,
             cache: MutableMap<String, Texture2D?>,
             load: (String) -> Texture2D?,
-        ): PbrTextureSet {
-            fun pick(vararg tokens: String): Texture2D? {
-                val match = candidates.firstOrNull { file ->
-                    val lower = file.lowercase()
-                    tokens.any { token -> token in lower }
-                } ?: return null
+        ): PicturesBeside {
+            fun pick(names: Regex): Texture2D? {
+                val match = candidates.firstOrNull { names in it } ?: return null
                 return cache.getOrPut(match) { load(match) }
             }
-            return PbrTextureSet(
-                baseColor = pick("basecolor", "base_color", "albedo", "diffuse"),
-                aorm = pick("aorm", "orm", "metallicroughness"),
-                emissive = pick("emissive", "emission", "glow"),
-                normal = pick("normal"),
-            )
+            val textures = PbrTextureSet(
+                baseColor = pick(BASE_NAMES),
+                aorm = pick(AORM_NAMES),
+                emissive = pick(EMISSIVE_NAMES),
+                normal = pick(NORMAL_NAMES),
+            ).withNamedGlow()
+            if (textures.aorm != null) return PicturesBeside(textures)
+            return PicturesBeside(textures, pick(OCCLUSION_NAMES), pick(ROUGHNESS_NAMES), pick(METAL_NAMES))
         }
 
+        /** Null for a glow whose name tells no strength above 1. */
+        private fun glowStrengthOf(name: String): Float? {
+            val strength = GLOW_STRENGTH.find(name.substringBeforeLast('.'))?.groupValues?.get(1)?.toFloatOrNull() ?: return null
+            return strength.coerceAtMost(STRONGEST_GLOW).takeIf { it > 1f }
+        }
+
+        /** The ending of the name of a glow that is [strength] times brighter than its picture. */
+        fun glowEnding(strength: String): String = "_x$strength"
+
+        const val STRONGEST_GLOW = 16f
+        private const val BYTE_MAX = 0xFF
+        private const val ALPHA_SHIFT = 24
+        private const val COLOUR_MASK = 0xFFFFFF
         private const val FUZZY_MIN_LEN = 5
+        private val BASE_NAMES = Regex("basecolor|base_color|albedo|diffuse", RegexOption.IGNORE_CASE)
+
+        /** "orm" has to be a word of its own, because it also lies in "normal" and "platform". */
+        private val AORM_NAMES = Regex("(?i:aorm|metallicroughness)|(?i:(?<![a-z])orm(?![a-z]))|(?<=[a-z])ORM(?![a-z])")
+        private val EMISSIVE_NAMES = Regex("emissive|emission|glow", RegexOption.IGNORE_CASE)
+        private val NORMAL_NAMES = Regex("(?<!coat)(?<!coat_)normal", RegexOption.IGNORE_CASE)
+
+        private val OCCLUSION_NAMES = Regex("(?i:occlusion)|(?i:(?<![a-z])ao(?![a-z]))|(?<=[a-z])AO(?![a-z])")
+
+        /** That of the surface itself, and not of a coat or fuzz on it. */
+        private val ROUGHNESS_NAMES = Regex("(?<!coat)(?<!coat_)(?<!fuzz_)(?<!sheen_)roughness(?!_aniso)", RegexOption.IGNORE_CASE)
+        private val METAL_NAMES = Regex("metalness|metallic", RegexOption.IGNORE_CASE)
+        private val MAP_NAMES =
+            listOf(BASE_NAMES, AORM_NAMES, EMISSIVE_NAMES, NORMAL_NAMES, OCCLUSION_NAMES, ROUGHNESS_NAMES, METAL_NAMES)
+
+        private val OPEN_PBR_ENDING =
+            Regex("[_. -](base_color|base_metalness|specular_roughness|geometry_normal|ambient_occlusion|emission_color)$")
+        private val GLOW_STRENGTH = Regex("_x(\\d+\\.\\d+)$")
     }
 }

@@ -3,61 +3,59 @@ package com.isycat.ditto3d.editor
 import com.isycat.ditto3d.core.BoundingBox
 import com.isycat.ditto3d.core.ConstructionData
 import com.isycat.ditto3d.core.ConstructionMath
+import com.isycat.ditto3d.core.EditContext
 import com.isycat.ditto3d.core.SceneDocumentState
 import com.isycat.ditto3d.core.SceneObjectInfo
 import com.isycat.ditto3d.core.SceneObjectKind
 import com.isycat.ditto3d.core.Vec3
 import com.isycat.ditto3d.core.isEffectivelyVisible
 import com.isycat.ditto3d.viewport.ConstructionOverlayItem
-import kotlinx.coroutines.launch
 import toolkit.ui.Icons
 import toolkit.ui.MenuItem
+import com.isycat.ditto3d.i18n.Ditto3dStrings as Labels
 
 private const val POINT_BOUNDS_PAD = 0.25f
 
-/**
- * Construction geometry creation (Plane, Line/Ray, Point) both from standard axes and directly
- * from selected mesh features (vertices, edges, faces) or intersections of other construction elements.
- */
+/** The three kinds of construction geometry. A click on a mesh picks [picks] of it where nothing else is being picked. */
+internal enum class ConstructionKind(val objectKind: SceneObjectKind, val picks: EditContext) {
+    Plane(SceneObjectKind.ConstructionPlane, EditContext.Face),
+    Line(SceneObjectKind.ConstructionLine, EditContext.Edge),
+    Point(SceneObjectKind.ConstructionPoint, EditContext.Vertex),
+    ;
+
+    val label: String
+        get() = when (this) {
+            Plane -> Labels.constructionPlane()
+            Line -> Labels.constructionLine()
+            Point -> Labels.constructionPoint()
+        }
+
+    /** What it can be made from. */
+    val wants: String
+        get() = when (this) {
+            Plane -> Labels.constructionPlaneWants()
+            Line -> Labels.constructionLineWants()
+            Point -> Labels.constructionPointWants()
+        }
+
+    /** The word is translated without its number, as a message with a value in it holds invisible marks. */
+    fun objectName(count: Int): String = "${if (this == Line) Labels.constructionLineName() else label} $count"
+}
+
+/** Construction geometry (Plane, Line / ray, Point) in the scene: how it is made from what is picked, added and drawn. */
 internal object Ditto3dConstructionOps {
-    fun constructionAddSubmenu(doc: SceneEditorDocument): MenuItem = MenuItem(
-        label = "Construction",
+    fun constructionAddSubmenu(doc: Ditto3dDocument): MenuItem = MenuItem(
+        label = Labels.constructionMenu(),
         icon = Icons.Grid,
-        children = listOf(
-            MenuItem("Plane (XY)") {
-                addConstruction(doc, SceneObjectKind.ConstructionPlane, ConstructionData.Plane(Vec3.ZERO, Vec3.UNIT_Z), "Plane XY")
-            },
-            MenuItem("Plane (XZ)") {
-                addConstruction(doc, SceneObjectKind.ConstructionPlane, ConstructionData.Plane(Vec3.ZERO, Vec3.UNIT_Y), "Plane XZ")
-            },
-            MenuItem("Plane (YZ)") {
-                addConstruction(doc, SceneObjectKind.ConstructionPlane, ConstructionData.Plane(Vec3.ZERO, Vec3.UNIT_X), "Plane YZ")
-            },
-            MenuItem.SEPARATOR,
-            MenuItem("Line / Ray (X)") {
-                addConstruction(doc, SceneObjectKind.ConstructionLine, ConstructionData.Line(Vec3.ZERO, Vec3.UNIT_X), "Line X")
-            },
-            MenuItem("Line / Ray (Y)") {
-                addConstruction(doc, SceneObjectKind.ConstructionLine, ConstructionData.Line(Vec3.ZERO, Vec3.UNIT_Y), "Line Y")
-            },
-            MenuItem("Line / Ray (Z)") {
-                addConstruction(doc, SceneObjectKind.ConstructionLine, ConstructionData.Line(Vec3.ZERO, Vec3.UNIT_Z), "Line Z")
-            },
-            MenuItem("Point (Origin)") {
-                addConstruction(doc, SceneObjectKind.ConstructionPoint, ConstructionData.Point(Vec3.ZERO), "Point")
-            },
-            MenuItem.SEPARATOR,
-            MenuItem("Plane from Selection") { createPlaneFromSelection(doc) },
-            MenuItem("Line from Selection") { createLineFromSelection(doc) },
-            MenuItem("Point from Selection") { createPointFromSelection(doc) },
-        ),
+        children = ConstructionKind.entries.map { kind -> menuItem(doc, kind) },
     )
 
-    fun addConstruction(doc: SceneEditorDocument, kind: SceneObjectKind, data: ConstructionData, baseName: String) {
+    fun menuItem(doc: Ditto3dDocument, kind: ConstructionKind, enabled: Boolean = true): MenuItem =
+        MenuItem(kind.label, enabled = enabled) { ConstructionTool.start(doc, kind) }
+
+    fun add(doc: SceneEditorDocument, kind: ConstructionKind, data: ConstructionData) {
         val prev = doc.state
-        val id = Ditto3dHierarchyOps.nextVirtualObjectId(prev)
-        val count = prev.objectsById.values.count { it.kind == kind } + 1
-        val name = "$baseName $count"
+        val name = kind.objectName(prev.objectsById.values.count { it.kind == kind.objectKind } + 1)
         val center = when (data) {
             is ConstructionData.Plane -> data.origin
             is ConstructionData.Line -> data.origin
@@ -65,87 +63,59 @@ internal object Ditto3dConstructionOps {
         }
         val pad = Vec3(POINT_BOUNDS_PAD, POINT_BOUNDS_PAD, POINT_BOUNDS_PAD)
         val info = SceneObjectInfo(
-            id = id,
+            id = doc.virtualIds.next(prev),
             name = name,
-            kind = kind,
+            kind = kind.objectKind,
             location = center,
             bounds = BoundingBox(center - pad, center + pad),
             construction = data,
         )
-        val next = prev.withAddedObject(info)
-        Ditto3dHierarchyOps.commitVirtualState(doc, "Add $name", prev, next)
+        Ditto3dHierarchyOps.commitVirtualState(doc, Labels.objectAdd(name), prev, prev.withAddedObject(info))
+        doc.announce(Labels.constructionAdded(name))
     }
 
-    fun createPlaneFromSelection(doc: SceneEditorDocument) {
-        val meshId = doc.state.selectedIds.firstOrNull { doc.state.objectById(it)?.isMesh == true }
-            ?: doc.state.activeObjectId?.takeIf { doc.state.objectById(it)?.isMesh == true }
-            ?: return doc.announce("Select a mesh face or 3+ vertices first")
-        val ctx = doc.state.editContext
-        doc.context.scope.launch {
-            val plane = doc.primitives.meshTools.fitConstruction(meshId, ctx, SceneObjectKind.ConstructionPlane)
-            if (plane == null) {
-                doc.announce("Select a face, 2 edges, or 3+ vertices to fit a Plane")
-            } else {
-                addConstruction(doc, SceneObjectKind.ConstructionPlane, plane, "Plane")
-            }
-        }
-    }
-
-    fun createLineFromSelection(doc: SceneEditorDocument) {
-        val planes = doc.state.selectedIds.mapNotNull { doc.state.objectById(it)?.construction as? ConstructionData.Plane }
-        if (planes.size >= 2) {
-            val line = ConstructionMath.intersectPlanes(planes[0], planes[1])
-            if (line != null) {
-                addConstruction(doc, SceneObjectKind.ConstructionLine, line, "Intersect Line")
-            } else {
-                doc.announce("Selected planes are parallel")
-            }
-            return
-        }
-        val meshId = doc.state.selectedIds.firstOrNull { doc.state.objectById(it)?.isMesh == true }
-            ?: doc.state.activeObjectId?.takeIf { doc.state.objectById(it)?.isMesh == true }
-            ?: return doc.announce("Select an edge, 2+ vertices, or 2 planes")
-        val ctx = doc.state.editContext
-        doc.context.scope.launch {
-            val line = doc.primitives.meshTools.fitConstruction(meshId, ctx, SceneObjectKind.ConstructionLine)
-            if (line == null) {
-                doc.announce("Select an edge or 2+ vertices to fit a Line")
-            } else {
-                addConstruction(doc, SceneObjectKind.ConstructionLine, line, "Line")
-            }
+    /** What [kind] is when it is made of what is picked in the scene, or null where that does not fit. */
+    suspend fun fit(doc: SceneEditorDocument, kind: ConstructionKind): ConstructionData? {
+        val picked = doc.pickedObjects()
+        val planes = picked.mapNotNull { it.construction as? ConstructionData.Plane }
+        val line = picked.firstNotNullOfOrNull { it.construction as? ConstructionData.Line }
+        val mesh = picked.firstOrNull { it.isMesh } ?: doc.state.activeObject()?.takeIf { it.isMesh }
+        return when {
+            kind == ConstructionKind.Line && planes.size >= 2 -> ConstructionMath.intersectPlanes(planes[0], planes[1])
+            kind == ConstructionKind.Point && line != null && planes.isNotEmpty() -> ConstructionMath.intersectLinePlane(line, planes[0])
+            doc.state.activeFeatureDomain != null ->
+                mesh?.let { doc.primitives.meshTools.fitConstruction(it.id, doc.state.editContext, kind.objectKind) }
+            kind == ConstructionKind.Point -> middleOf(mesh, picked)
+            else -> null
         }
     }
 
-    fun createPointFromSelection(doc: SceneEditorDocument) {
-        val lines = doc.state.selectedIds.mapNotNull { doc.state.objectById(it)?.construction as? ConstructionData.Line }
-        val planes = doc.state.selectedIds.mapNotNull { doc.state.objectById(it)?.construction as? ConstructionData.Plane }
-        if (lines.isNotEmpty() && planes.isNotEmpty()) {
-            val pt = ConstructionMath.intersectLinePlane(lines[0], planes[0])
-            if (pt != null) {
-                addConstruction(doc, SceneObjectKind.ConstructionPoint, pt, "Intersect Point")
-            } else {
-                doc.announce("Selected line is parallel to plane")
-            }
-            return
+    private fun middleOf(mesh: SceneObjectInfo?, picked: List<SceneObjectInfo>): ConstructionData.Point? = when {
+        mesh != null -> ConstructionData.Point(mesh.bounds.center)
+        picked.isNotEmpty() -> ConstructionData.Point(ConstructionMath.averagePoints(picked.map { it.location }))
+        else -> null
+    }
+
+    /** Whether what is picked can only be meant for [kind], so that it is made with no question. */
+    fun asksNothing(doc: SceneEditorDocument, kind: ConstructionKind): Boolean {
+        val shapes = doc.pickedObjects().mapNotNull { it.construction }
+        val planes = shapes.count { it is ConstructionData.Plane }
+        val picking = doc.state.editContext.takeIf { doc.state.activeFeatureDomain != null }
+        return when (kind) {
+            ConstructionKind.Plane -> picking != null
+            ConstructionKind.Line -> picking == EditContext.Vertex || picking == EditContext.Edge || planes >= 2
+            ConstructionKind.Point -> picking == EditContext.Vertex || (planes > 0 && shapes.any { it is ConstructionData.Line })
         }
-        val meshId = doc.state.selectedIds.firstOrNull { doc.state.objectById(it)?.isMesh == true }
-            ?: doc.state.activeObjectId?.takeIf { doc.state.objectById(it)?.isMesh == true }
-        if (meshId == null) {
-            val selOrigins = doc.state.selectedIds.mapNotNull { doc.state.objectById(it)?.location }
-            if (selOrigins.isEmpty()) return doc.announce("Select geometry or Line + Plane first")
-            addConstruction(
-                doc,
-                SceneObjectKind.ConstructionPoint,
-                ConstructionData.Point(ConstructionMath.averagePoints(selOrigins)),
-                "Point",
-            )
-            return
-        }
-        val ctx = doc.state.editContext
-        doc.context.scope.launch {
-            val point = doc.primitives.meshTools.fitConstruction(meshId, ctx, SceneObjectKind.ConstructionPoint)
-                ?: ConstructionData.Point(doc.state.objectById(meshId)?.bounds?.center ?: Vec3.ZERO)
-            addConstruction(doc, SceneObjectKind.ConstructionPoint, point, "Point")
+    }
+
+    /** Why nothing could be made of what is picked. */
+    fun misfit(doc: SceneEditorDocument, kind: ConstructionKind): String {
+        val shapes = doc.pickedObjects().mapNotNull { it.construction }
+        val planes = shapes.count { it is ConstructionData.Plane }
+        return when {
+            kind == ConstructionKind.Line && planes >= 2 -> Labels.constructionPlanesParallel()
+            kind == ConstructionKind.Point && planes > 0 && shapes.any { it is ConstructionData.Line } -> Labels.constructionLineParallel()
+            else -> Labels.constructionNeeds(kind.label, kind.wants)
         }
     }
 
@@ -156,3 +126,5 @@ internal object Ditto3dConstructionOps {
         ConstructionOverlayItem(data = data, selected = id in state.selectedIds)
     }
 }
+
+internal fun SceneEditorDocument.pickedObjects(): List<SceneObjectInfo> = state.selectedIds.mapNotNull(state::objectById)

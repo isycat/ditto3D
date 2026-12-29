@@ -18,7 +18,10 @@ concurrency:
 
 jobs:
   build-and-test:
-    runs-on: [self-hosted, linux, x64, gcp-spot]
+    # Agents run ./gradlew test jvmTest themselves, so their pull requests start no paid runner; a person's do.
+    if: ${{ !startsWith(github.head_ref, 'claude/') && !startsWith(github.head_ref, 'rbt/') }}
+    # A pull request from a fork runs on GitHub's own machine: a job on gcp-spot can act as that machine's Google account.
+    runs-on: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-latest' || fromJSON('["self-hosted", "linux", "x64", "gcp-spot"]') }}
     permissions:
       contents: read
     steps:
@@ -38,7 +41,8 @@ jobs:
 
       - name: Compile and run headless tests
         env:
-          ISYCAT_REPO_MASTER_TOKEN: ${{ secrets.ISYCAT_REPO_MASTER_TOKEN }}
+          # Not for pull requests: every package the build takes is public, and this token can publish.
+          ISYCAT_REPO_MASTER_TOKEN: ${{ github.event_name != 'pull_request' && secrets.ISYCAT_REPO_MASTER_TOKEN || '' }}
           XDG_RUNTIME_DIR: /tmp/xdg-runtime
         run: |
           mkdir -p "$XDG_RUNTIME_DIR"

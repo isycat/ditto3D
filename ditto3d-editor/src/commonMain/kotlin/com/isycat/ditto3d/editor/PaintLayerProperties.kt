@@ -7,12 +7,12 @@ internal fun ScenePaintLayers.toggleLayerVisible(layerId: Int) {
     val current = doc.materialLayers.firstOrNull { it.id == layerId } ?: return
     val next = current.copy(visible = !current.visible)
     doc.materialLayers = doc.materialLayers.map { if (it.id == layerId) next else it }
-    editActive(LayerEdit.Props(next))
+    editActive(LayerEdit.Props(next), if (next.visible) Ditto3dStrings.actionShow() else Ditto3dStrings.actionHide())
 }
 
 internal fun ScenePaintLayers.toggleLayerChannel(layerId: Int, channelBit: Int) {
     val layer = doc.materialLayers.firstOrNull { it.id == layerId } ?: return
-    editActive(LayerEdit.Props(layer.copy(channelMask = layer.channelMask xor channelBit)))
+    editActive(LayerEdit.Props(layer.copy(channelMask = layer.channelMask xor channelBit)), Ditto3dStrings.paintLayerChannels())
 }
 
 internal fun ScenePaintLayers.addMaskFill(layerId: Int, white: Boolean) = editActive(
@@ -28,26 +28,27 @@ internal fun Ditto3dPaintController.updateFillLayer(
     refreshMaterial: Boolean = false,
     transform: (FillLayerConfig) -> FillLayerConfig,
 ) {
-    val meshId = doc.state.activeObjectId ?: return
+    val set = doc.activePaintSet ?: return
     val previous = fillConfigFor(layerId)
     val next = transform(previous)
-    fillConfigs[meshId to layerId] = next
-    val edit = LayerEdit.ConfigureFill(layerId, next, refreshMaterial || previous.materialPresetName != next.materialPresetName)
-    updateLive(meshId, layerId, edit)
+    materials.keep(next.materialLink)
+    fills.show(set to layerId) { it + ((set to layerId) to next) }
+    val edit = LayerEdit.ConfigureFill(layerId, next, refreshMaterial || previous.materialLink != next.materialLink)
+    updateLive(set, layerId, edit)
 }
 
 internal fun ScenePaintLayers.updateLayerProps(layerId: Int, opacity: Float, blendMode: Int) {
-    val meshId = doc.state.activeObjectId ?: return
+    val set = doc.activePaintSet ?: return
     val current = doc.materialLayers.firstOrNull { it.id == layerId } ?: return
     val next = current.copy(opacity = opacity, blendMode = blendMode)
     doc.materialLayers = doc.materialLayers.map { if (it.id == layerId) next else it }
-    updateLive(meshId, -layerId, LayerEdit.Props(next))
+    updateLive(set, -layerId, LayerEdit.Props(next))
 }
 
 internal fun ScenePaintLayers.setSeamBlendPx(seamBlendPx: Int) {
     val clamped = seamBlendPx.coerceIn(0, 8)
     doc.state = doc.state.copy(paintBrush = doc.state.paintBrush.copy(seamBlendPx = clamped))
-    doc.state.activeObjectId?.let { updateLive(it, Int.MIN_VALUE, LayerEdit.SeamBlend(clamped)) }
+    doc.activePaintSet?.let { updateLive(it, Int.MIN_VALUE, LayerEdit.SeamBlend(clamped)) }
 }
 
 internal fun ScenePaintLayers.setPaintFaceGroup(next: Int?) = editActive(LayerEdit.ActiveFaceGroup(next))

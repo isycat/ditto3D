@@ -5,17 +5,10 @@ import com.isycat.ditto3d.kernel.BrushKind
 import toolkit.ui.Icons
 
 /**
- * Complete 24-brush sculpt icon set + overflow ellipsis, all built strictly with `Icons.line(...)`
+ * Complete 24-brush sculpt icon set, all built strictly with `Icons.line(...)`
  * on the 24x24 grid (`3.5..20.5`) so every single stroke width matches `toolkit.ui.Icons` identically.
  */
 object Ditto3dSculptBrushIcons {
-    /** Horizontal ellipsis (`•••`) for overflow brush menu — never a `+` sign. */
-    val moreEllipsis: ImageVector = Icons.line(
-        "M6.0,12.0 m-1.1,0 a1.1,1.1 0 1,0 2.2,0 a1.1,1.1 0 1,0 -2.2,0",
-        "M12.0,12.0 m-1.1,0 a1.1,1.1 0 1,0 2.2,0 a1.1,1.1 0 1,0 -2.2,0",
-        "M18.0,12.0 m-1.1,0 a1.1,1.1 0 1,0 2.2,0 a1.1,1.1 0 1,0 -2.2,0",
-    )
-
     /** Smooth dome rising from surface under an angled sculpting stylus. */
     val draw: ImageVector = Icons.line(
         "M3.5,18.8 C7.0,18.8 8.4,11.0 12.0,11.0 C15.6,11.0 17.0,18.8 20.5,18.8",
@@ -97,6 +90,12 @@ object Ditto3dSculptBrushIcons {
         "M8.0,11.8 L12.0,11.8",
         "M6.0,15.4 L12.0,15.4",
         "M8.0,11.8 L12.0,15.4",
+    )
+
+    /** A triangle split evenly into four: the same detail everywhere (Remesh). */
+    val remesh: ImageVector = Icons.line(
+        "M12.0,4.2 L20.5,19.2 L3.5,19.2 Z",
+        "M7.75,11.7 L16.25,11.7 L12.0,19.2 Z",
     )
 
     /** Half-hatched circle mask (matches Paint Mask for cross-mode recall). */
@@ -265,6 +264,7 @@ object Ditto3dSculptBrushIcons {
         BrushKind.Cloth -> cloth
         BrushKind.SlideRelax -> slideRelax
         BrushKind.Simplify -> simplify
+        BrushKind.Remesh -> remesh
         BrushKind.Mask -> mask
         BrushKind.Boundary -> boundary
         BrushKind.MultiPlaneScrape -> multiPlaneScrape

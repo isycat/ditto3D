@@ -5,6 +5,7 @@ package com.isycat.ditto3d.editor
 import com.isycat.ditto3d.core.MeasuredFeature
 import com.isycat.ditto3d.core.Vec3
 import com.isycat.ditto3d.core.inputCommand
+import com.isycat.ditto3d.core.inputCommandRaw
 import com.isycat.ditto3d.kernel.BoxSelectQuery
 import com.isycat.ditto3d.kernel.CircleSelectQuery
 import com.isycat.ditto3d.kernel.LassoSelectQuery
@@ -12,6 +13,7 @@ import com.isycat.ditto3d.kernel.ProportionalMoveSpec
 import com.isycat.ditto3d.kernel.RayHit
 import com.isycat.ditto3d.kernel.RayQuery
 import com.isycat.ditto3d.kernel.SelectionDomain
+import kotlin.math.max
 
 internal actual fun createSceneInput(doc: Ditto3dDocument): SceneInput = WasmSceneInput(doc)
 
@@ -177,33 +179,101 @@ private class WasmSceneInput(private val doc: Ditto3dDocument) : SceneInput {
     }
 
     override suspend fun drag(id: Long, matrix: FloatArray, move: ProportionalMoveSpec?, overlay: Boolean) {
+        val handles = doc.handleDrag
         if (move == null) {
             doc.actor.inputCommand("drag", id, matrix.asList())
         } else {
             with(move) { call("proportional", id, dx, dy, dz, radius, falloff.code, connectedOnly.bit()) }
         }
-        doc.platform.sceneView.refreshMesh(id)
+        doc.platform.sceneView.refreshMesh(id) { handles?.moved(matrix) }
     }
 
     override suspend fun endDrag(id: Long, commit: Boolean) {
+        val handles = doc.handleDrag
         call("endDrag", id, commit.bit())
+        if (!commit) handles?.cancelled()
     }
 
     override suspend fun sculpt(id: Long, step: SculptStep) {
-        val args = buildList<Number> {
-            with(step.point) { addAll(listOf(cx, cy, cz, nx, ny, nz)) }
-            with(step.params) {
-                addAll(listOf(kind.code, falloff.code, radius, strength, secondary, invert.bit(), symmetryMask, radialX, radialY, radialZ))
+        val args = buildSculptArgs(step)
+        val view = doc.platform.sceneView
+        if (!doc.state.isInMeshSubEdit) {
+            val revision = view.currentRevision()
+            val version = view.meshVersion(id)
+            val snap = doc.actor.inputCommandRaw("sculptAndSnapshot", id, listOf<Number>(version) + args)
+            if (snap != null) {
+                view.applyMeshSnapshot(id, snap, revision)
+                return
             }
-            with(step.origin) { addAll(listOf(x, y, z)) }
-            add(step.initialHardness ?: -1f)
-            add(step.spacing)
-            add(step.refine.size)
-            for ((pt, radius, detail) in step.refine) addAll(listOf(pt.cx, pt.cy, pt.cz, radius, detail))
-            step.rake?.run { addAll(listOf(cx, cy, cz, dx, dy, dz, radius, strength)) }
         }
         doc.actor.inputCommand("sculpt", id, args)
-        doc.platform.sceneView.refreshMesh(id)
+        view.refreshMesh(id)
+    }
+
+    override suspend fun sculptDragStep(request: SculptDragRequest): SculptDragOutcome? {
+        val view = doc.platform.sceneView
+        val revision = view.currentRevision()
+        val version = view.meshVersion(request.meshId)
+        val args = buildSculptDragArgs(request, version)
+        val raw = doc.actor.inputCommandRaw("sculptDragStep", request.meshId, args) ?: return null
+        val res = asSculptDragResult(raw)
+        val targetPos = Vec3(res.hitX, res.hitY, res.hitZ)
+        val nextNorm = Vec3(res.normX, res.normY, res.normZ)
+        val nextDyn = if (res.refined != 0) targetPos else request.motion.prevDyntopo
+        view.applyMeshSnapshot(request.meshId, raw, revision)
+        return SculptDragOutcome(targetPos, nextNorm, nextDyn)
+    }
+
+    private fun buildSculptArgs(step: SculptStep): List<Number> = buildList {
+        with(step.point) { addAll(listOf(cx, cy, cz, nx, ny, nz)) }
+        with(step.params) {
+            addAll(listOf(kind.code, falloff.code, radius, strength, secondary, invert.bit(), symmetryMask, radialX, radialY, radialZ))
+        }
+        with(step.origin) { addAll(listOf(x, y, z)) }
+        add(step.initialHardness ?: -1f)
+        add(step.spacing)
+        add(step.refine.size)
+        for ((pt, radius, detail) in step.refine) addAll(listOf(pt.cx, pt.cy, pt.cz, radius, detail))
+        for (rake in step.rakes) with(rake) { addAll(listOf(cx, cy, cz, dx, dy, dz, radius, strength)) }
+    }
+
+    private fun buildSculptDragArgs(request: SculptDragRequest, version: Int): List<Number> {
+        val m = request.motion
+        val b = request.brush
+        val grab = m.grabTarget
+        val allowDyntopo = b.prefs.dyntopoEnabled && allowsDynamicDetail(b.params.kind)
+        val dynStep = max(b.effectiveRadius * Ditto3dInteractionController.DYNTOPO_STEP_RATIO, b.prefs.detailEdge)
+        val dynDetail = dynamicDetailEdge(b.prefs.detailEdge, b.params.radius)
+        return buildList {
+            add(version)
+            add((grab != null).bit())
+            if (grab != null) {
+                addAll(listOf(grab.x, grab.y, grab.z, 0f, 0f, 0f, 0f))
+            } else {
+                with(m.ray) { addAll(listOf(ox, oy, oz, dx, dy, dz, tMax)) }
+            }
+            with(m.prevDab) { addAll(listOf(x, y, z)) }
+            with(m.prevNorm) { addAll(listOf(x, y, z)) }
+            with(m.prevDyntopo) { addAll(listOf(x, y, z)) }
+            add(m.minStep)
+            with(b.params) {
+                addAll(listOf(kind.code, falloff.code, radius, strength, secondary, invert.bit(), symmetryMask, radialX, radialY, radialZ))
+            }
+            with(b.sym.origin) { addAll(listOf(x, y, z)) }
+            add(b.prefs.strokeSpacing)
+            add(b.sym.radialAxis)
+            add(b.sym.effectiveRadialCount)
+            add(allowDyntopo.bit())
+            add(dynStep)
+            add(dynDetail)
+            add(b.rakeStrength)
+            add(b.effectiveRadius)
+            add(b.dabIndex.toInt())
+            add((b.dabIndex ushr LONG_HIGH_SHIFT).toInt())
+            add(b.prefs.sizeJitter.coerceIn(0f, 1f))
+            add(b.prefs.strengthJitter.coerceIn(0f, 1f))
+            add(b.prefs.scatter.coerceIn(0f, 1f))
+        }
     }
 
     override suspend fun endStroke(id: Long) {
@@ -212,3 +282,18 @@ private class WasmSceneInput(private val doc: Ditto3dDocument) : SceneInput {
 
     private fun DoubleArray.vec(offset: Int) = Vec3(this[offset].toFloat(), this[offset + 1].toFloat(), this[offset + 2].toFloat())
 }
+
+private const val LONG_HIGH_SHIFT = 32
+
+private external interface SculptDragResult : JsAny {
+    val hitX: Float
+    val hitY: Float
+    val hitZ: Float
+    val normX: Float
+    val normY: Float
+    val normZ: Float
+    val refined: Int
+}
+
+@JsFun("(value) => value")
+private external fun asSculptDragResult(value: JsAny): SculptDragResult

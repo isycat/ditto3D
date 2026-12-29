@@ -21,7 +21,6 @@ internal class ThreeMfPaletteData(
  * 2. Standard 3MF Materials Extension `<m:colorgroup>` and `<basematerials>` (`pid`/`p1`/`p2`/`p3`).
  */
 object ThreeMfColorDecoder {
-    private const val NIBBLE_MASK = 0xF
     private const val SPLIT_MASK = 0x3
     private const val STATE_SHIFT = 2
     private const val EXTENDED_STATE = 3
@@ -106,11 +105,14 @@ object ThreeMfColorDecoder {
         val clean = raw.trim().removePrefix("#")
         if (clean.length < RGB_LEN) return null
         val rgb = clean.substring(0, RGB_LEN).toIntOrNull(HEX_RADIX) ?: return null
-        // Cap pure white slightly below GpuViewportShaders' 0.98 default-clay sentinel so painted white stays bright.
-        val r = (((rgb ushr SHIFT_R) and BYTE_MASK) / HEX_BYTE_MAX).coerceAtMost(WHITE_SAFE_MAX)
-        val g = (((rgb ushr SHIFT_G) and BYTE_MASK) / HEX_BYTE_MAX).coerceAtMost(WHITE_SAFE_MAX)
-        val b = ((rgb and BYTE_MASK) / HEX_BYTE_MAX).coerceAtMost(WHITE_SAFE_MAX)
-        return floatArrayOf(r, g, b)
+        val color = floatArrayOf(
+            ((rgb ushr SHIFT_R) and BYTE_MASK) / HEX_BYTE_MAX,
+            ((rgb ushr SHIFT_G) and BYTE_MASK) / HEX_BYTE_MAX,
+            (rgb and BYTE_MASK) / HEX_BYTE_MAX,
+        )
+        // The viewport shows vertices of more than 98 % white as unpainted, so painted white stays just below that.
+        if (color.all { it > WHITE_SAFE_MAX }) color.fill(WHITE_SAFE_MAX)
+        return color
     }
 
     /**
@@ -133,8 +135,7 @@ object ThreeMfColorDecoder {
 
     private fun decodeSplitTreeDominant(hex: String, len: Int, defaultExtruder: Int): Int {
         val counts = IntArray(MAX_EXTRUDER_SLOTS)
-        val cursor = IntArray(1) { len - 1 }
-        accumulateSubtree(hex, cursor, defaultExtruder, counts, depth = 0)
+        accumulateSubtree(hex, len - 1, defaultExtruder, counts, depth = 0)
         var bestSlot = defaultExtruder
         var bestCount = 0
         for (slot in 1 until counts.size) {
@@ -159,18 +160,17 @@ object ThreeMfColorDecoder {
         }
     }
 
-    private fun accumulateSubtree(hex: String, cursor: IntArray, defaultExt: Int, counts: IntArray, depth: Int) {
-        val idx = cursor[0]
-        if (idx < 0 || depth > MAX_TREE_DEPTH) return
-        val nibble = hexNibble(hex[idx])
-        cursor[0] = idx - 1
-        if (nibble < 0) return
+    private fun accumulateSubtree(hex: String, startIdx: Int, defaultExt: Int, counts: IntArray, depth: Int): Int {
+        if (startIdx < 0 || depth > MAX_TREE_DEPTH) return startIdx
+        val nibble = hexNibble(hex[startIdx])
+        var idx = startIdx - 1
+        if (nibble < 0) return idx
         val split = nibble and SPLIT_MASK
         if (split == 0) {
             val state = (nibble ushr STATE_SHIFT) and SPLIT_MASK
-            val ext = if (state == EXTENDED_STATE && cursor[0] >= 0) {
-                val e = hexNibble(hex[cursor[0]])
-                cursor[0] = cursor[0] - 1
+            val ext = if (state == EXTENDED_STATE && idx >= 0) {
+                val e = hexNibble(hex[idx])
+                idx -= 1
                 if (e >= 0) e + EXTENDED_BASE else defaultExt
             } else if (state in 1..2) {
                 state
@@ -178,12 +178,13 @@ object ThreeMfColorDecoder {
                 defaultExt
             }
             if (ext in counts.indices) counts[ext]++
-            return
+            return idx
         }
         val children = split + 1
         repeat(children) {
-            accumulateSubtree(hex, cursor, defaultExt, counts, depth + 1)
+            idx = accumulateSubtree(hex, idx, defaultExt, counts, depth + 1)
         }
+        return idx
     }
 
     private fun hexNibble(ch: Char): Int = when (ch) {
@@ -191,5 +192,5 @@ object ThreeMfColorDecoder {
         in 'A'..'F' -> ch - 'A' + HEX_ALPHA_BASE
         in 'a'..'f' -> ch - 'a' + HEX_ALPHA_BASE
         else -> -1
-    } and NIBBLE_MASK.let { if (ch in '0'..'9' || ch in 'A'..'F' || ch in 'a'..'f') it else -1 }
+    }
 }

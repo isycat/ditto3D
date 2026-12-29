@@ -14,6 +14,9 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 private const val NATIVE_LOOP_CUTS = 3
+
+/** Four lines around the cube for each cut, of six numbers each. */
+private const val LOOPS_FLOATS = NATIVE_LOOP_CUTS * 4 * 6
 private const val NATIVE_BRIDGE_SEGS = 2
 private const val NATIVE_SNAP_DIST = 0.5f
 private const val NATIVE_SNAP_TOL = 0.01f
@@ -26,10 +29,14 @@ class NativeModelingToolsTest {
         val actor = NativeSceneActor()
         try {
             val cube = actor.cube(size = 2.0f)
+            assertEquals(0, actor.modeling.loopCutLines(cube, startEdge = -1, cuts = 1, offset = 0f).new.size)
+            assertEquals(LOOPS_FLOATS, actor.modeling.loopCutLines(cube, startEdge = 0, cuts = NATIVE_LOOP_CUTS, offset = 0f).new.size)
             val loopFaces = actor.modeling.loopCutMulti(cube, startEdge = -1, cuts = NATIVE_LOOP_CUTS, offset = 0f)
             assertTrue(loopFaces > 6)
 
             actor.selectAll(cube, SelectionDomain.Vertex)
+            val slid = actor.modeling.vertexSlideLines(cube, factor = NATIVE_SLIDE_FACTOR, guideDir = Vec3.UNIT_X, clamp = true)
+            assertTrue(slid.new.isNotEmpty() && slid.new.size == slid.old.size && !slid.new.contentEquals(slid.old))
             assertTrue(actor.modeling.vertexSlide(cube, factor = NATIVE_SLIDE_FACTOR, guideDir = Vec3.UNIT_X, clamp = true) > 0)
 
             val knifeCube = actor.cube(size = 2.0f)

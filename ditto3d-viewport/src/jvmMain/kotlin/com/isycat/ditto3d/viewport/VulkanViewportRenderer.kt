@@ -18,10 +18,12 @@ import com.isycat.ditto3d.kernel.GpuOverlayGenerations
 import com.isycat.ditto3d.kernel.GpuOverlayVerts
 import com.isycat.ditto3d.kernel.GpuPaletteFrame
 import com.isycat.ditto3d.kernel.GpuRenderFlags
-import com.isycat.ditto3d.kernel.GpuTextureRect
+import com.isycat.ditto3d.kernel.GpuTextureRectBatch
 import com.isycat.ditto3d.kernel.GpuViewportStats
 import com.isycat.ditto3d.kernel.flushReadbackToAddress
 import com.isycat.ditto3d.kernel.stats
+import com.isycat.ditto3d.kernel.uploadTextureRectsBgra
+import com.isycat.ditto3d.kernel.uploadTextureRectsBgraSegment
 import org.jetbrains.skia.Bitmap
 import org.jetbrains.skia.ColorAlphaType
 import org.jetbrains.skia.ColorType
@@ -30,8 +32,8 @@ import org.jetbrains.skia.ImageInfo
 import java.util.concurrent.locks.ReentrantLock
 
 /**
- * Hardware Vulkan (Windows/Linux) + Metal (macOS) 3D viewport renderer for JVM desktop,
- * powered directly by `dittomesh-gpu` (`wgpu`) with zero LWJGL, OpenGL, or GLFW dependencies.
+ * The Vulkan (Windows/Linux) and Metal (macOS) 3D viewport renderer behind the JVM tests,
+ * powered directly by `dittomesh-gpu` (`wgpu`).
  *
  * - Reads geometry zero-copy straight from [DittoScene] inside Rust (incremental dirty-range VBOs)
  * - Uploads painted textures zero-copy from off-heap `Texture2D.nativePixels` via dirty sub-rects
@@ -171,17 +173,19 @@ class VulkanViewportRenderer(private val scene: DittoScene) : AutoCloseable {
         val showOutline = !req.inSubEdit && req.shading != ShadingMode.Wireframe
         val opacity = if (req.shading == ShadingMode.XRay) XRAY_OPACITY else 1f
         resources.beginFrame()
-        val draws = req.meshes.map { mesh ->
+        // Selected meshes come last, so they show where another mesh has the same surface.
+        val draws = req.meshes.sortedBy { it.selected }.map { mesh ->
             resources.markMeshActive(mesh.id)
             val slots = mesh.materialTextures.map { pbr ->
                 GpuMaterialSlotSpec(
-                    baseTexKey = syncTexture(ctx, pbr.baseColor),
+                    baseTexKey = syncTexture(ctx, pbr.baseColor, colour = true),
                     aormTexKey = syncTexture(ctx, pbr.aorm),
-                    emissiveTexKey = syncTexture(ctx, pbr.emissive),
+                    emissiveTexKey = syncTexture(ctx, pbr.emissive, colour = true),
                     normalTexKey = if (req.showMaterialBumps) syncTexture(ctx, pbr.normal) else 0L,
                     openPbrTexKey = syncTexture(ctx, pbr.openPbr),
                     udimCols = pbr.udimCols.coerceAtLeast(1),
                     udimRows = pbr.udimRows.coerceAtLeast(1),
+                    hasGlowStrength = pbr.hasGlowStrength,
                 )
             }
             GpuMeshDrawSpec(
@@ -195,13 +199,15 @@ class VulkanViewportRenderer(private val scene: DittoScene) : AutoCloseable {
         return draws
     }
 
-    private fun syncTexture(ctx: DittoSceneGpuViewport, tex: Texture2D?): Long {
+    private fun syncTexture(ctx: DittoSceneGpuViewport, tex: Texture2D?, colour: Boolean = false): Long {
         if (tex == null || tex.width <= 0 || tex.height <= 0) return 0L
         return resources.resolveTextureKey(tex) { key, _, isSameSize ->
-            val (rev, dirtyRect) = tex.consumeRevisionAndDirty()
+            if (colour && !isSameSize) ctx.markColourTexture(key)
+            val (rev, dirtyRects) = tex.consumeRevisionAndDirtyRects()
             val nativeSeg = tex.nativePixels
             val uploaded = when {
-                isSameSize && dirtyRect != null -> uploadSubRect(ctx, key, tex, dirtyRect, rev)
+                isSameSize && dirtyRects != null && dirtyRects.size >= RECT_STRIDE ->
+                    uploadSubRects(ctx, key, tex, dirtyRects, rev)
                 nativeSeg != null -> ctx.uploadTextureBgraSegment(key, tex.width, tex.height, nativeSeg, rev)
                 else -> ctx.uploadTextureBgra(key, tex.width, tex.height, tex.pixels, rev)
             }
@@ -209,18 +215,18 @@ class VulkanViewportRenderer(private val scene: DittoScene) : AutoCloseable {
         }
     }
 
-    private fun uploadSubRect(ctx: DittoSceneGpuViewport, key: Long, tex: Texture2D, dirtyRect: IntArray, rev: Long): Boolean {
-        val rect = GpuTextureRect(tex.width, tex.height, dirtyRect[0], dirtyRect[1], dirtyRect[2], dirtyRect[RECT_H_IDX])
+    private fun uploadSubRects(ctx: DittoSceneGpuViewport, key: Long, tex: Texture2D, dirtyRects: IntArray, rev: Long): Boolean {
+        val batch = GpuTextureRectBatch(tex.width, tex.height, dirtyRects, dirtyRects.size / RECT_STRIDE)
         val nativeSeg = tex.nativePixels
         return if (nativeSeg != null) {
-            ctx.uploadTextureRectBgraSegment(key, rect, nativeSeg, rev)
+            ctx.uploadTextureRectsBgraSegment(key, batch, nativeSeg, rev)
         } else {
-            ctx.uploadTextureRectBgra(key, rect, tex.pixels, rev)
+            ctx.uploadTextureRectsBgra(key, batch, tex.pixels, rev)
         }
     }
 
     private fun buildOverlays(req: ViewportRenderRequest): GpuOverlayVerts {
-        val drawWire = req.shading == ShadingMode.Wireframe || req.showWireframeOverlay || req.inSubEdit
+        val drawWire = req.shading == ShadingMode.Wireframe || req.wireframe > 0f || req.inSubEdit
         val onSolid = req.shading != ShadingMode.Wireframe
         val depthLines = resolveDepthLines(req, drawWire, onSolid)
         val depthTris = resolveSelectedFaces(req)
@@ -228,13 +234,7 @@ class VulkanViewportRenderer(private val scene: DittoScene) : AutoCloseable {
         val overlayPoints = resolveSelectedPoints(req)
         val symPlanes = if (req.symmetryOverlay != null) GpuSymmetryPlaneBatch.buildTriangles(req.symmetryOverlay) else EMPTY_FLOATS
         val fgCursor = if (req.sculptCursor != null) brushCursorVertices(req.sculptCursor) else EMPTY_FLOATS
-        val hasExtras = req.constructionOverlays.isNotEmpty() || req.boneSegments.isNotEmpty() || req.measureOverlay != null
-        val fgExtras = if (hasExtras) {
-            GpuSceneExtrasOverlayBatch.build(req.constructionOverlays, req.boneSegments, req.measureOverlay)
-        } else {
-            EMPTY_FLOATS
-        }
-        val overlayLines = concatFloats(fgCursor, fgExtras)
+        val overlayLines = concatFloats(fgCursor, GpuSceneExtrasOverlayBatch.build(req.constructionOverlays))
         val gens = GpuOverlayGenerations(
             depthLines = if (depthLines.isNotEmpty()) nonZeroGen(cachedDepthLinesKey) else 0L,
             depthPoints = if (depthPoints.isNotEmpty()) nonZeroGen(cachedDepthPointsKey) else 0L,
@@ -255,17 +255,20 @@ class VulkanViewportRenderer(private val scene: DittoScene) : AutoCloseable {
     private fun nonZeroGen(key: Long): Long = if (key == 0L) 1L else key
 
     private fun resolveDepthLines(req: ViewportRenderRequest, drawWire: Boolean, onSolid: Boolean): FloatArray {
-        if (!drawWire && !req.inSubEdit) return EMPTY_FLOATS
-        val key = overlayKey(req.meshes, (if (drawWire) 1L else 0L) * 4L + (if (onSolid) 2L else 0L) + if (req.inSubEdit) 1L else 0L)
+        if (!drawWire && !req.inSubEdit && req.planeCuts.isEmpty()) return EMPTY_FLOATS
+        val flags = (if (drawWire) 1L else 0L) * 4L + (if (onSolid) 2L else 0L) + if (req.inSubEdit) 1L else 0L
+        val share = if (req.inSubEdit || req.shading == ShadingMode.Wireframe) 1f else req.wireframe
+        val key = overlayKey(req.meshes, (flags * CACHE_PRIME + req.planeCuts.hashCode()) * CACHE_PRIME + share.toRawBits())
         if (key == cachedDepthLinesKey) return cachedDepthLines
         val wire = if (drawWire) {
-            GpuOverlayBatch.buildWireframeLines(req.meshes, onSolidMesh = onSolid, showSelectedEdges = req.inSubEdit)
+            GpuOverlayBatch.buildWireframeLines(req.meshes, onSolidMesh = onSolid, showSelectedEdges = req.inSubEdit, share = share)
         } else {
             EMPTY_FLOATS
         }
         val seams = if (req.inSubEdit) GpuOverlayBatch.buildUvSeamEdges(req.meshes) else EMPTY_FLOATS
         val selEdges = if (req.inSubEdit) GpuOverlayBatch.buildSelectedEdges(req.meshes) else EMPTY_FLOATS
-        cachedDepthLines = concatFloats(concatFloats(wire, seams), selEdges)
+        val cuts = if (req.planeCuts.isEmpty()) EMPTY_FLOATS else GpuOverlayBatch.buildCuts(req.meshes, req.planeCuts)
+        cachedDepthLines = concatFloats(wire, seams, selEdges, cuts)
         cachedDepthLinesKey = key
         overlayRebuildCount++
         return cachedDepthLines
@@ -283,9 +286,10 @@ class VulkanViewportRenderer(private val scene: DittoScene) : AutoCloseable {
 
     private fun resolveIdlePoints(req: ViewportRenderRequest): FloatArray {
         if (!req.inSubEdit || req.editContext != EditContext.Vertex) return EMPTY_FLOATS
-        val key = overlayKey(req.meshes, KEY_TAG_IDLE_PTS)
+        val onSolid = req.shading != ShadingMode.Wireframe
+        val key = overlayKey(req.meshes, if (onSolid) KEY_TAG_IDLE_PTS else KEY_TAG_IDLE_PTS_VOID)
         if (key == cachedDepthPointsKey) return cachedDepthPoints
-        cachedDepthPoints = GpuOverlayBatch.buildIdleVertexPoints(req.meshes, req.editContext)
+        cachedDepthPoints = GpuOverlayBatch.buildIdleVertexPoints(req.meshes, req.editContext, onSolid)
         cachedDepthPointsKey = key
         overlayRebuildCount++
         return cachedDepthPoints
@@ -321,13 +325,28 @@ class VulkanViewportRenderer(private val scene: DittoScene) : AutoCloseable {
         return key
     }
 
-    private fun concatFloats(a: FloatArray, b: FloatArray): FloatArray = when {
-        a.isEmpty() -> b
-        b.isEmpty() -> a
-        else -> FloatArray(a.size + b.size).also { out ->
-            a.copyInto(out, 0)
-            b.copyInto(out, a.size)
+    private fun concatFloats(vararg arrays: FloatArray): FloatArray {
+        var total = 0
+        var nonEmpty: FloatArray? = null
+        var nonEmptyCount = 0
+        for (arr in arrays) {
+            if (arr.isNotEmpty()) {
+                total += arr.size
+                nonEmpty = arr
+                nonEmptyCount++
+            }
         }
+        if (nonEmptyCount == 0) return EMPTY_FLOATS
+        if (nonEmptyCount == 1) return requireNotNull(nonEmpty)
+        val out = FloatArray(total)
+        var offset = 0
+        for (arr in arrays) {
+            if (arr.isNotEmpty()) {
+                arr.copyInto(out, offset)
+                offset += arr.size
+            }
+        }
+        return out
     }
 
     private fun ensureRing(w: Int, h: Int, bridge: DirectViewportBridge) {
@@ -364,13 +383,13 @@ class VulkanViewportRenderer(private val scene: DittoScene) : AutoCloseable {
         val facing = cam.facing()
         val right = cam.right()
         val up = cam.up()
-        val grid = GroundGrid(cam, w, h)
+        val grid = GroundGrid(cam, w, h, req.grid.pixelsPerDp)
         val colors = Ditto3dTheme.colors
         val win = colors.window
         val accent = colors.accent
-        val line = colors.textSecondary
-        val axisX = colors.axisX
-        val axisZ = colors.axisZ
+        val line = req.grid.line
+        val axisX = req.grid.axisX
+        val axisZ = req.grid.axisZ
         return GpuFrameSpec(
             width = w,
             height = h,
@@ -387,7 +406,7 @@ class VulkanViewportRenderer(private val scene: DittoScene) : AutoCloseable {
             ),
             grid = GpuGridFrame(
                 minorStep = grid.minorStep,
-                fadeRadius = grid.fadeRadius,
+                fadeRadius = grid.reach,
                 halfSize = floatArrayOf(grid.halfW, grid.halfH),
                 centerXz = floatArrayOf(grid.centerX, grid.centerZ),
             ),
@@ -395,12 +414,12 @@ class VulkanViewportRenderer(private val scene: DittoScene) : AutoCloseable {
                 topColor = floatArrayOf(win.red, win.green, win.blue, 1f),
                 bottomColor = floatArrayOf(win.red, win.green, win.blue, 1f),
                 outlineColor = floatArrayOf(accent.red, accent.green, accent.blue, 1f),
-                gridLineColor = floatArrayOf(line.red, line.green, line.blue, 1f),
-                gridAxisXColor = floatArrayOf(axisX.red, axisX.green, axisX.blue, 1f),
-                gridAxisZColor = floatArrayOf(axisZ.red, axisZ.green, axisZ.blue, 1f),
+                gridLineColor = floatArrayOf(line.red, line.green, line.blue, line.alpha),
+                gridAxisXColor = floatArrayOf(axisX.red, axisX.green, axisX.blue, axisX.alpha),
+                gridAxisZColor = floatArrayOf(axisZ.red, axisZ.green, axisZ.blue, axisZ.alpha),
             ),
             flags = GpuRenderFlags(
-                shadingMode = req.shading.ordinal,
+                shadingMode = packShadingAndDisplacement(req.shading.ordinal, req.heightDisplacementScale),
                 channelSolo = req.channelSolo.ordinal,
                 showGrid = req.showGrid,
                 bloom = req.bloom,
@@ -425,7 +444,7 @@ class VulkanViewportRenderer(private val scene: DittoScene) : AutoCloseable {
         val EMPTY_FLOATS = FloatArray(0)
         const val BYTES_PER_PIXEL = 4
         const val RING_SIZE = 3
-        const val RECT_H_IDX = 3
+        const val RECT_STRIDE = 4
         const val XRAY_OPACITY = 0.55f
         const val NANOS_PER_MS = 1_000_000.0
         const val EMA_KEEP = 0.85
@@ -435,5 +454,6 @@ class VulkanViewportRenderer(private val scene: DittoScene) : AutoCloseable {
         const val KEY_TAG_FACES = 11L
         const val KEY_TAG_IDLE_PTS = 13L
         const val KEY_TAG_SEL_PTS = 19L
+        const val KEY_TAG_IDLE_PTS_VOID = 23L
     }
 }

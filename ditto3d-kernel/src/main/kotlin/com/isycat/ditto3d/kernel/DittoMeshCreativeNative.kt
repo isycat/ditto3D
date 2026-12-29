@@ -17,14 +17,36 @@ class DittoMeshCreativeNative internal constructor(private val linker: Linker, p
     )
 
     // Remesh & Edit modifiers
-    val dmMeshVoxelRemesh: MethodHandle = downcall(
-        "dm_mesh_voxel_remesh",
+    val dmModifierApplyWithStacks: MethodHandle = downcall(
+        "dm_modifier_apply_with_stacks",
         FunctionDescriptor.of(
-            DittoMeshNative.EDIT_RESULT_LAYOUT,
+            ValueLayout.JAVA_INT,
+            ValueLayout.ADDRESS,
+            ValueLayout.JAVA_LONG,
+            ValueLayout.JAVA_INT,
+            ValueLayout.ADDRESS,
+            ValueLayout.JAVA_INT,
+            ValueLayout.ADDRESS,
+        ),
+    )
+
+    val dmMatStackClone: MethodHandle =
+        downcall("dm_mat_stack_clone", FunctionDescriptor.of(ValueLayout.ADDRESS, ValueLayout.ADDRESS))
+
+    val dmMeshDynameshWithStacks: MethodHandle = downcall(
+        "dm_mesh_dynamesh_with_stacks",
+        FunctionDescriptor.of(
+            ValueLayout.JAVA_INT,
             ValueLayout.ADDRESS,
             ValueLayout.JAVA_LONG,
             ValueLayout.JAVA_FLOAT,
             ValueLayout.JAVA_INT,
+            ValueLayout.JAVA_FLOAT,
+            ValueLayout.JAVA_INT,
+            ValueLayout.JAVA_INT,
+            ValueLayout.ADDRESS,
+            ValueLayout.JAVA_INT,
+            ValueLayout.ADDRESS,
         ),
     )
     val dmMeshDecimateQem: MethodHandle = downcall(
@@ -149,23 +171,25 @@ class DittoMeshCreativeNative internal constructor(private val linker: Linker, p
         "dm_uv_mark_selected_seams",
         FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.JAVA_LONG, ValueLayout.JAVA_INT),
     )
-    val dmUvSelectIslandAt: MethodHandle = downcall(
-        "dm_uv_select_island_at",
+    val dmUvSelectIslandElements: MethodHandle = downcall(
+        "dm_uv_select_island_elements",
         FunctionDescriptor.of(
             ValueLayout.JAVA_INT,
             ValueLayout.ADDRESS,
             ValueLayout.JAVA_LONG,
+            ValueLayout.JAVA_INT,
             ValueLayout.JAVA_FLOAT,
             ValueLayout.JAVA_FLOAT,
             ValueLayout.JAVA_INT,
         ),
     )
-    val dmUvSelectBox: MethodHandle = downcall(
-        "dm_uv_select_box",
+    val dmUvSelectElementsBox: MethodHandle = downcall(
+        "dm_uv_select_elements_box",
         FunctionDescriptor.of(
             ValueLayout.JAVA_INT,
             ValueLayout.ADDRESS,
             ValueLayout.JAVA_LONG,
+            ValueLayout.JAVA_INT,
             ValueLayout.JAVA_FLOAT,
             ValueLayout.JAVA_FLOAT,
             ValueLayout.JAVA_FLOAT,
@@ -266,6 +290,25 @@ class DittoMeshCreativeNative internal constructor(private val linker: Linker, p
             ValueLayout.JAVA_LONG,
         ),
     )
+    val dmMatStackUdimGrid: MethodHandle = downcall(
+        "dm_mat_stack_udim_grid",
+        FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.ADDRESS, ValueLayout.ADDRESS),
+    )
+    val dmMatStackBakeMissingMeshMaps: MethodHandle = downcall(
+        "dm_mat_stack_bake_missing_mesh_maps",
+        FunctionDescriptor.of(
+            ValueLayout.JAVA_INT,
+            ValueLayout.ADDRESS,
+            ValueLayout.ADDRESS,
+            ValueLayout.JAVA_LONG,
+            ValueLayout.JAVA_INT,
+            ValueLayout.JAVA_INT,
+        ),
+    )
+    val dmMatStackBakeFaceGroups: MethodHandle = downcall(
+        "dm_mat_stack_bake_face_groups",
+        FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.ADDRESS, ValueLayout.JAVA_LONG),
+    )
     val dmMatStackBakeMeshMaps: MethodHandle = downcall(
         "dm_mat_stack_bake_mesh_maps",
         FunctionDescriptor.of(
@@ -292,6 +335,61 @@ class DittoMeshCreativeNative internal constructor(private val linker: Linker, p
             ValueLayout.JAVA_INT,
         ),
     )
+    val dmMatStackBakeMatched: MethodHandle = downcall(
+        "dm_mat_stack_bake_matched",
+        FunctionDescriptor.of(
+            ValueLayout.JAVA_INT,
+            ValueLayout.ADDRESS,
+            ValueLayout.ADDRESS,
+            ValueLayout.JAVA_LONG,
+            ValueLayout.ADDRESS,
+            ValueLayout.JAVA_INT,
+            ValueLayout.ADDRESS,
+            ValueLayout.JAVA_INT,
+            ValueLayout.JAVA_FLOAT,
+            ValueLayout.JAVA_INT,
+            ValueLayout.JAVA_INT,
+            ValueLayout.JAVA_INT,
+            ValueLayout.JAVA_INT,
+            ValueLayout.JAVA_INT,
+            ValueLayout.JAVA_INT,
+        ),
+    )
+    val dmMatStackBakeMatchedWithCage: MethodHandle by lazy {
+        downcall(
+            "dm_mat_stack_bake_matched_with_cage",
+            FunctionDescriptor.of(
+                ValueLayout.JAVA_INT,
+                ValueLayout.ADDRESS,
+                ValueLayout.ADDRESS,
+                ValueLayout.JAVA_LONG,
+                ValueLayout.ADDRESS,
+                ValueLayout.JAVA_INT,
+                ValueLayout.ADDRESS,
+                ValueLayout.JAVA_INT,
+                ValueLayout.JAVA_LONG,
+                ValueLayout.JAVA_FLOAT,
+                ValueLayout.JAVA_INT,
+                ValueLayout.JAVA_INT,
+                ValueLayout.JAVA_INT,
+                ValueLayout.JAVA_INT,
+                ValueLayout.JAVA_INT,
+                ValueLayout.JAVA_INT,
+            ),
+        )
+    }
+    val dmMatStackSetNormalFlipGreen: MethodHandle = downcall(
+        "dm_mat_stack_set_normal_flip_green",
+        FunctionDescriptor.ofVoid(ValueLayout.ADDRESS, ValueLayout.JAVA_INT),
+    )
+    val dmMatStackBakedHeightRange: MethodHandle = downcall(
+        "dm_mat_stack_baked_height_range",
+        FunctionDescriptor.of(ValueLayout.JAVA_FLOAT, ValueLayout.ADDRESS),
+    )
+    val dmMatStackGlowStrength: MethodHandle = downcall(
+        "dm_mat_stack_glow_strength",
+        FunctionDescriptor.of(ValueLayout.JAVA_FLOAT, ValueLayout.ADDRESS),
+    )
     val dmMatStackHasBakedMap: MethodHandle = downcall(
         "dm_mat_stack_has_baked_map",
         FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.JAVA_INT),
@@ -307,6 +405,8 @@ class DittoMeshCreativeNative internal constructor(private val linker: Linker, p
 
     // Skeleton & Skinning
     val dmSkeletonCreate: MethodHandle = downcall("dm_skeleton_create", FunctionDescriptor.of(ValueLayout.ADDRESS))
+    val dmSkeletonDuplicate: MethodHandle =
+        downcall("dm_skeleton_duplicate", FunctionDescriptor.of(ValueLayout.ADDRESS, ValueLayout.ADDRESS))
     val dmSkeletonDestroy: MethodHandle = downcall("dm_skeleton_destroy", FunctionDescriptor.ofVoid(ValueLayout.ADDRESS))
     val dmSkeletonAddBone: MethodHandle = downcall(
         "dm_skeleton_add_bone",

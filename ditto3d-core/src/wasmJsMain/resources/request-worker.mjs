@@ -1,3 +1,6 @@
+/** What a request fails with that its scene can no longer answer. Nobody is told about it. */
+const closed = () => Object.assign(Error("Scene closed"), { name: "AbortError" });
+
 export class RequestWorker {
     constructor(url) {
         this.requests = new Map();
@@ -18,7 +21,7 @@ export class RequestWorker {
         this.worker.onmessageerror = () => this.close(Error("Invalid worker response"));
     }
     command(op, bytes, transfers = ArrayBuffer.isView(bytes) ? [bytes.buffer] : []) {
-        if (!this.worker) return Promise.reject(Error("Scene closed"));
+        if (!this.worker) return Promise.reject(closed());
         return new Promise((resolve, reject) => {
             const request = ++this.sequence;
             this.requests.set(request, {
@@ -37,7 +40,7 @@ export class RequestWorker {
             }
         });
     }
-    close(reason = Error("Scene closed")) {
+    close(reason = closed()) {
         this.worker?.terminate();
         this.worker = null;
         for (const task of this.requests.values()) task.reject(reason);

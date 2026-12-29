@@ -1,26 +1,37 @@
 package com.isycat.dittomat
 
-import com.isycat.ditto3d.kernel.MAT_GRAPH_INPUT_SLOTS
-import com.isycat.ditto3d.kernel.MAT_GRAPH_OUTPUT_SLOTS
-import com.isycat.ditto3d.kernel.MAT_GRAPH_PARAM_SLOTS
+import com.isycat.ditto3d.kernel.MatGraphCancel
 import com.isycat.ditto3d.kernel.MatGraphEvalRequest
 import com.isycat.ditto3d.kernel.MatGraphEvalResult
 import com.isycat.ditto3d.kernel.MatGraphEvalStats
-import com.isycat.ditto3d.kernel.MatGraphNodeSpec
+import com.isycat.ditto3d.kernel.MatGraphMeshMap
 import com.isycat.ditto3d.viewport.PbrTextureSet
 import com.isycat.ditto3d.viewport.Texture2D
+import kotlin.math.roundToInt
 
 private const val FALLBACK_BASE_ARGB = 0xFF888888.toInt()
 private const val FALLBACK_AORM_ARGB = 0xFFFF8000.toInt()
 
 /**
- * Compiles [DittoMatGraphData] into dense indices for `dittomesh`'s incremental 16-core
- * `MaterialGraphRunner` (`dm_mat_graph_eval_sync`), returning live [PbrTextureSet] textures.
+ * Evaluates [DittoMatGraphData] in the kernel, which keeps the results of finished nodes and computes only
+ * those that changed.
  */
 object DittoMatGraphEvaluator {
-    fun evaluate(graph: DittoMatGraphData, size: Int = DittoMatEvaluator.DEFAULT_PREVIEW_SIZE): PbrTextureSet {
-        val req = buildRequest(graph, size)
-        val native = evaluateNativeMatGraph(req)
+    /** After [cancel] was cancelled, the returned textures are placeholders that must not be used. */
+    fun evaluate(
+        graph: DittoMatGraphData,
+        size: Int = DittoMatEvaluator.DEFAULT_PREVIEW_SIZE,
+        meshMaps: List<MatGraphMeshMap> = emptyList(),
+        cancel: MatGraphCancel? = null,
+    ): PbrTextureSet {
+        val req = buildRequest(graph, size, meshMaps, cancel)
+        val native = evaluateNativeMatGraph(req, detail = false)
+        return if (native != null) toPbrTextures(native) else fallbackTextures(size)
+    }
+
+    /** Like [DittoMatEvaluator.evaluateDetail]. */
+    internal fun evaluateDetail(graph: DittoMatGraphData, size: Int, meshMaps: List<MatGraphMeshMap>): PbrTextureSet {
+        val native = evaluateNativeMatGraph(buildRequest(graph, size, meshMaps, null), detail = true)
         return if (native != null) toPbrTextures(native) else fallbackTextures(size)
     }
 
@@ -28,22 +39,15 @@ object DittoMatGraphEvaluator {
 
     fun stats(reset: Boolean = false): MatGraphEvalStats = nativeMatGraphStats(reset) ?: MatGraphEvalStats()
 
-    internal fun buildRequest(graph: DittoMatGraphData, size: Int): MatGraphEvalRequest {
-        val idToIndex = HashMap<Int, Int>(graph.nodes.size)
-        graph.nodes.forEachIndexed { idx, node -> idToIndex[node.id] = idx }
-        val specs = graph.nodes.map { node ->
-            val inputs = IntArray(MAT_GRAPH_INPUT_SLOTS) { slot ->
-                val raw = node.inputs.getOrElse(slot) { -1 }
-                if (raw >= 0) (idToIndex[raw] ?: -1) else -1
-            }
-            val params = FloatArray(MAT_GRAPH_PARAM_SLOTS) { idx -> node.params.getOrElse(idx) { 0f } }
-            MatGraphNodeSpec(kind = node.kind.code, inputs = inputs, params = params)
-        }
-        val outputs = IntArray(MAT_GRAPH_OUTPUT_SLOTS) { slot ->
-            val raw = graph.outputs.getOrElse(slot) { -1 }
-            if (raw >= 0) (idToIndex[raw] ?: -1) else -1
-        }
-        return MatGraphEvalRequest(size = size, nodes = specs, outputs = outputs)
+    private fun buildRequest(
+        graph: DittoMatGraphData,
+        size: Int,
+        meshMaps: List<MatGraphMeshMap>,
+        cancel: MatGraphCancel?,
+    ): MatGraphEvalRequest {
+        val compiler = MatGraphCompiler()
+        val outputs = compiler.outputs(graph)
+        return MatGraphEvalRequest(size, compiler.nodes, outputs, compiler.programs, meshMaps, cancel)
     }
 
     private fun toPbrTextures(res: MatGraphEvalResult): PbrTextureSet = PbrTextureSet(
@@ -61,3 +65,11 @@ object DittoMatGraphEvaluator {
         )
     }
 }
+
+/** The kinds of baked maps that a material reads from its mesh. If there are any, it looks different on every mesh. */
+val DittoMatData.meshMapKinds: Set<Int>
+    get() {
+        val compiler = MatGraphCompiler()
+        compiler.outputs(graph?.takeIf { useGraph } ?: return emptySet())
+        return compiler.nodes.filter { it.kind == MatGraphNodeKind.MeshMap.code }.map { it.params[0].roundToInt() }.toSet()
+    }

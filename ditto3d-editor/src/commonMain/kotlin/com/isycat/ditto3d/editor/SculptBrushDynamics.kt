@@ -9,7 +9,9 @@ import kotlin.math.cos
 import kotlin.math.sin
 import kotlin.math.sqrt
 
-internal const val MIN_SCULPT_RADIUS = 0.002f
+/** The smallest radius of any brush, a hundredth of a millimetre. What it touches is at least a texel or an edge of the mesh wide. */
+internal const val MIN_BRUSH_RADIUS = 0.00001f
+internal const val MAX_PAINT_RADIUS = 2.5f
 internal const val DEFAULT_MAX_SCULPT_RADIUS = 3.0f
 internal const val SCULPT_RADIUS_DIAMETER_SCALE = 2.0f
 internal const val MIN_BRUSH_STRENGTH = 0.05f
@@ -84,7 +86,7 @@ internal fun applySculptBrushDynamics(input: SculptDabInput, prefs: BrushPrefere
         input.pos
     }
 
-    val nextRadius = (input.radius * radiusScale).coerceAtLeast(MIN_SCULPT_RADIUS)
+    val nextRadius = (input.radius * radiusScale).coerceAtLeast(MIN_BRUSH_RADIUS)
     val nextStrength = (input.strength * strengthScale).coerceIn(MIN_BRUSH_STRENGTH, 1f)
     return SculptDabDynamics(pos = scatteredPos, radius = nextRadius, strength = nextStrength)
 }

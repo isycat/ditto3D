@@ -1,0 +1,9 @@
+[workspace]
+members = ["engine", "importer"]
+resolver = "3"
+
+[profile.release]
+debug = 0
+strip = "symbols"
+# The engine reports what it can't do by panicking; the importer turns that into an answer.
+panic = "unwind"

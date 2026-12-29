@@ -9,10 +9,10 @@ import com.isycat.ditto3d.core.isEffectivelyVisible
 import com.isycat.ditto3d.core.skeletonBoundMeshIds
 import com.isycat.ditto3d.core.withReparented
 import com.isycat.ditto3d.core.withToggledCollapsed
-import com.isycat.ditto3d.viewport.BoneOverlaySegment
 import com.isycat.ditto3d.i18n.Ditto3dStrings as Labels
 
 private const val SKELETON_BOUNDS_PAD = 0.5f
+private const val BONE_JOINED_EPS = 1e-4f
 
 /**
  * Scene hierarchy directory groups (create, group selected, ungroup, reparent, collapse/expand)
@@ -21,7 +21,7 @@ private const val SKELETON_BOUNDS_PAD = 0.5f
 internal object Ditto3dHierarchyOps {
     fun addEmptyGroup(doc: SceneEditorDocument) {
         val prev = doc.state
-        val id = nextVirtualObjectId(prev)
+        val id = doc.virtualIds.next(prev)
         val count = prev.objectsById.values.count { it.kind == SceneObjectKind.Group } + 1
         val info = SceneObjectInfo(id = id, name = Labels.objectGroup(count), kind = SceneObjectKind.Group)
         commitVirtualState(doc, Labels.objectNewGroup(), prev, prev.withAddedObject(info))
@@ -37,7 +37,7 @@ internal object Ditto3dHierarchyOps {
         val commonParent = prev.objectById(targets.first())?.parentId?.takeIf { pid ->
             targets.all { prev.objectById(it)?.parentId == pid }
         }
-        val groupId = nextVirtualObjectId(prev)
+        val groupId = doc.virtualIds.next(prev)
         val count = prev.objectsById.values.count { it.kind == SceneObjectKind.Group } + 1
         val group = SceneObjectInfo(
             id = groupId,
@@ -86,20 +86,9 @@ internal object Ditto3dHierarchyOps {
             val k = prev.objectById(it)?.kind
             k == SceneObjectKind.Group || k == SceneObjectKind.Mesh
         }
-        val id = nextVirtualObjectId(prev)
+        val id = doc.virtualIds.next(prev)
         val count = prev.objectsById.values.count { it.kind == SceneObjectKind.Skeleton } + 1
-        val pad = Vec3(SKELETON_BOUNDS_PAD, SKELETON_BOUNDS_PAD, SKELETON_BOUNDS_PAD)
-        val targetObj = targetId?.let { prev.objectById(it) }
-        val center = targetObj?.bounds?.center ?: Vec3.ZERO
-        val info = SceneObjectInfo(
-            id = id,
-            name = Labels.objectSkeleton(count),
-            kind = SceneObjectKind.Skeleton,
-            parentId = if (targetObj?.kind == SceneObjectKind.Group) targetObj.id else targetObj?.parentId,
-            location = center,
-            bounds = BoundingBox(center - pad, center + pad),
-            targetGroupId = targetId,
-        )
+        val info = skeletonInfo(id, Labels.objectSkeleton(count), targetId?.let { prev.objectById(it) })
         val next = prev.withAddedObject(info)
         commitVirtualState(doc, Labels.objectAdd(info.name), prev, next)
         return id
@@ -138,25 +127,48 @@ internal object Ditto3dHierarchyOps {
         return listOfNotNull(activeMesh)
     }
 
-    fun collectBoneOverlays(doc: SceneEditorDocument): List<BoneOverlaySegment> {
+    fun bonesOnView(doc: SceneEditorDocument): List<BoneOnView> {
         val st = doc.state
         if (doc.bonesBySkeletonId.isEmpty()) return emptyList()
-        val out = ArrayList<BoneOverlaySegment>()
+        val out = ArrayList<BoneOnView>()
         val activeSkel = activeSkeletonId(doc, doc.bonesBySkeletonId.keys)
         val inRig = st.macroMode == com.isycat.ditto3d.core.MacroMode.Rig
         val activeBoneIdx = doc.selectedBoneIndex
         for ((id, bones) in doc.bonesBySkeletonId) {
             if (!st.isEffectivelyVisible(id)) continue
             val isActiveSkel = id == activeSkel
+            val byId = bones.associateBy { it.id }
             for ((idx, bone) in bones.withIndex()) {
                 val boneSelected = if (inRig && isActiveSkel) {
                     idx == activeBoneIdx
                 } else {
                     id in st.selectedIds || isActiveSkel
                 }
-                out.add(BoneOverlaySegment(head = bone.head, tail = bone.tail, selected = boneSelected))
+                val linkFrom = byId[bone.parentId]?.takeIf { (it.tail - bone.head).length() > BONE_JOINED_EPS }?.head
+                out.add(BoneOnView(head = bone.head, tail = bone.tail, chosen = boneSelected, linkFrom = linkFrom))
             }
         }
         return out
     }
+}
+
+/** The skeleton that a file of the mesh takes along: the one attached to it, or else the active one. */
+internal fun SceneEditorDocument.skeletonOf(meshId: Long): Long? {
+    val skeletons = state.order.filter { state.objectById(it)?.kind == SceneObjectKind.Skeleton }
+    return skeletons.firstOrNull { meshId in state.skeletonBoundMeshIds(it) } ?: Ditto3dHierarchyOps.activeSkeletonId(this)
+}
+
+/** A new skeleton object, attached to [target] and in the middle of it. */
+internal fun skeletonInfo(id: Long, name: String, target: SceneObjectInfo?): SceneObjectInfo {
+    val pad = Vec3(SKELETON_BOUNDS_PAD, SKELETON_BOUNDS_PAD, SKELETON_BOUNDS_PAD)
+    val center = target?.bounds?.center ?: Vec3.ZERO
+    return SceneObjectInfo(
+        id = id,
+        name = name,
+        kind = SceneObjectKind.Skeleton,
+        parentId = if (target?.kind == SceneObjectKind.Group) target.id else target?.parentId,
+        location = center,
+        bounds = BoundingBox(center - pad, center + pad),
+        targetGroupId = target?.id,
+    )
 }

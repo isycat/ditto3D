@@ -30,18 +30,38 @@ class DittoSceneUv internal constructor(internal val scene: DittoScene) {
 }
 
 class DittoSceneModifiers internal constructor(private val scene: DittoScene) {
-    fun voxelRemesh(meshId: Long, voxelSize: Float = DEFAULT_VOXEL_SIZE, smoothIters: Int = 2): EditResult =
+    /** Rebuilds a mesh as even quads. The layers in [paint] move to its new UVs, each as one step of its own history. */
+    fun voxelRemesh(meshId: Long, voxelSize: Float, smoothIters: Int, paint: List<DittoSceneMaterialStack>): RemeshReport =
         Arena.ofConfined().use { arena ->
-            readEdit(
-                scene.native.creative.dmMeshVoxelRemesh.invokeExact(
-                    arena as SegmentAllocator,
-                    scene.scenePtr,
-                    meshId,
-                    voxelSize,
-                    smoothIters,
-                ) as MemorySegment,
-            )
+            val report = arena.allocate(REMESH_REPORT_BYTES, Long.SIZE_BYTES.toLong())
+            scene.native.creative.dmMeshDynameshWithStacks.invokeExact(
+                scene.scenePtr,
+                meshId,
+                voxelSize,
+                0,
+                1f,
+                smoothIters,
+                0,
+                paint.pointers(arena),
+                paint.size,
+                report,
+            ) as Int
+            RemeshReport(report.get(ValueLayout.JAVA_INT, 0L), report.get(ValueLayout.JAVA_FLOAT, REMESH_FITTING_VOXEL))
         }
+
+    /** Applies the modifier at [index], or all of them. A Voxel Remesh among them moves the layers in [paint] to the new UVs. */
+    fun applyPainted(meshId: Long, index: Int?, paint: List<DittoSceneMaterialStack>): RemeshReport = Arena.ofConfined().use { arena ->
+        val report = arena.allocate(REMESH_REPORT_BYTES, Long.SIZE_BYTES.toLong())
+        scene.native.creative.dmModifierApplyWithStacks.invokeExact(
+            scene.scenePtr,
+            meshId,
+            index ?: -1,
+            paint.pointers(arena),
+            paint.size,
+            report,
+        ) as Int
+        RemeshReport(report.get(ValueLayout.JAVA_INT, 0L), report.get(ValueLayout.JAVA_FLOAT, REMESH_FITTING_VOXEL))
+    }
 
     fun decimate(meshId: Long, targetRatio: Float = DEFAULT_DECIMATE_RATIO, preserveBoundaries: Boolean = true): EditResult =
         Arena.ofConfined().use { arena ->
@@ -94,7 +114,8 @@ class DittoSceneModifiers internal constructor(private val scene: DittoScene) {
 
     private companion object {
         const val TRI_INDEX = 3L
-        const val DEFAULT_VOXEL_SIZE = 0.12f
+        const val REMESH_REPORT_BYTES = 96L
+        const val REMESH_FITTING_VOXEL = 32L
         const val DEFAULT_DECIMATE_RATIO = 0.5f
         const val DEFAULT_THICKNESS = 0.08f
         const val DEFAULT_WELD = 0.001f
@@ -213,6 +234,12 @@ class DittoSceneMaterialStack internal constructor(
         ) as MemorySegment
     }
 
+    /** A copy for the material [slot] of a mesh with the same UVs, or for all of it, without the undo history. */
+    fun copy(slot: Int? = null): DittoSceneMaterialStack {
+        val copy = scene.native.creative.dmMatStackClone.invokeExact(stackPtr) as MemorySegment
+        return DittoSceneMaterialStack(scene, tileWidth, tileHeight, udimCols, udimRows, copy).also { it.belongTo(slot) }
+    }
+
     fun addFillLayer(r: Float, g: Float, b: Float, metallic: Float = 0f, roughness: Float = 0.45f, height: Float = 0.5f): Int =
         scene.native.creative.dmMatStackAddFillLayer.invokeExact(stackPtr, r, g, b, 1f, metallic, roughness, height) as Int
 
@@ -263,8 +290,6 @@ class DittoSceneMaterialStack internal constructor(
 
     private companion object {
         const val ALL_CHANNELS_MASK = 0xFF
-        const val DEFAULT_AO_RAYS = 16
-        const val SEAM_DILATION_PX = 4
         const val MAX_UDIM_COLS = 10
         const val MAX_UDIM_ROWS = 4
     }
@@ -284,8 +309,13 @@ class DittoSceneStudio internal constructor(private val scene: DittoScene) {
     }
 }
 
-class DittoSceneRig internal constructor(internal val scene: DittoScene) : AutoCloseable {
-    internal val skelPtr: MemorySegment = scene.native.creative.dmSkeletonCreate.invokeExact() as MemorySegment
+class DittoSceneRig internal constructor(internal val scene: DittoScene, internal val skelPtr: MemorySegment) : AutoCloseable {
+    internal constructor(scene: DittoScene) : this(scene, scene.native.creative.dmSkeletonCreate.invokeExact() as MemorySegment)
+
+    fun duplicate(): DittoSceneRig = DittoSceneRig(
+        scene,
+        scene.native.creative.dmSkeletonDuplicate.invokeExact(skelPtr) as MemorySegment,
+    )
 
     fun boneCount(): Int = scene.native.surface.dmSkeletonBoneCount.invokeExact(skelPtr) as Int
 

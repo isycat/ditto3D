@@ -182,18 +182,11 @@ fun Ditto3dDocument.runSculptDemoSync() {
             edgeCount = info.edgeCount,
             bounds = info.bounds,
         )
-        val framed = camera.frameBounds(info.bounds).let { cam ->
-            cam.copy(
-                yawRad = DEMO_PORTRAIT_YAW,
-                pitchRad = DEMO_PORTRAIT_PITCH,
-                distance = cam.distance * DEMO_FRAME_ZOOM,
-            )
-        }
+        val framed = camera.frameBounds(info.bounds).zoom(DEMO_FRAME_ZOOM).copy(yawRad = DEMO_PORTRAIT_YAW, pitchRad = DEMO_PORTRAIT_PITCH)
         camera = framed
         state = state.withAddedObject(obj, select = true).copy(
             camera = framed,
             sceneSymmetry = state.sceneSymmetry.copy(mirrorX = true, showPlane = false),
-            viewportPrefs = state.viewportPrefs.copy(showFps = false),
         )
         studio.setToolMode(ModelToolMode.Sculpt)
         sculptCursor = SculptCursorState(
@@ -213,43 +206,42 @@ fun Ditto3dDocument.runSculptDemoSync() {
  */
 fun Ditto3dDocument.runPaintDemoStroke() {
     studio.setToolMode(ModelToolMode.Paint)
-    val id = state.activeObjectId ?: return
+    val set = activePaintSet ?: return
     runBlocking {
         var lastPos = DEMO_PAINT_FALLBACK_POS
         var lastNorm = DEMO_PAINT_FALLBACK_NORMAL
         var finalTex = actor.runOnKernel { scene ->
-            val stack = paint.ensureStackSync(scene, id)
-            paint.packStackTextures(id, stack)
+            val stack = paint.ensureStackSync(scene, set)
+            paint.packStackTextures(set, stack)
         }
-        for (stroke in SHOWCASE_PAINT_STROKES) {
-            val result = applyShowcasePaintStroke(id, stroke) ?: continue
-            lastPos = result.first
-            lastNorm = result.second
-            finalTex = result.third
+        history.run("Paint Showcase", EditScope.paint(set)) {
+            for (stroke in SHOWCASE_PAINT_STROKES) {
+                val result = applyShowcasePaintStroke(set, stroke) ?: continue
+                lastPos = result.first
+                lastNorm = result.second
+                finalTex = result.third
+            }
         }
         finalTex.baseColor?.bumpRevision()
         finalTex.aorm?.bumpRevision()
         finalTex.normal?.bumpRevision()
         finalTex.emissive?.bumpRevision()
-        paint.recordPaintEdit(id, "Paint Showcase")
         sculptCursor = SculptCursorState(
             center = lastPos,
             normal = lastNorm,
             radius = state.paintBrush.radius,
             stroking = false,
         )
-        attachMeshTexture(id, finalTex)
-        requestRender()
+        paint.attachTexture(set, finalTex)
     }
 }
 
 private suspend fun Ditto3dDocument.applyShowcasePaintStroke(
-    id: Long,
+    set: PaintSet,
     stroke: PaintStrokeSpec,
 ): Triple<Vec3, Vec3, com.isycat.ditto3d.viewport.PbrTextureSet>? {
     state = state.copy(
         sceneSymmetry = state.sceneSymmetry.copy(mirrorX = stroke.symX, showPlane = false),
-        viewportPrefs = state.viewportPrefs.copy(showFps = false),
     )
     paint.updateBrush { brush ->
         brush.copy(
@@ -275,16 +267,15 @@ private suspend fun Ditto3dDocument.applyShowcasePaintStroke(
     return actor.runOnKernel { scene ->
         val hits = projectStrokeOntoMesh(scene, stroke.points)
         if (hits.isEmpty()) return@runOnKernel null
-        paint.beginPaintStrokeSync(scene, id)
+        paint.beginPaintStrokeSync(scene, set)
         val packed = paint.paintRibbonSync(
             scene = scene,
-            meshId = id,
+            set = set,
             points = hits.map { it.first },
             triIndex = hits.first().third,
             recordUndo = true,
-            pressure = 1f,
         )
-        paint.endPaintStrokeSync(id)
+        paint.endPaintStrokeSync(set)
         Triple(hits.last().first, hits.last().second, packed)
     }
 }

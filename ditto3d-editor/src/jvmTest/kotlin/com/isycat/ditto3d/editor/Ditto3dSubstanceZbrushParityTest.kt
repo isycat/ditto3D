@@ -6,6 +6,7 @@ import com.isycat.ditto3d.core.PaintBlendMode
 import com.isycat.ditto3d.core.PbrExportPreset
 import com.isycat.ditto3d.core.PolygonFillModeKind
 import com.isycat.ditto3d.core.SculptAlphaPreset
+import com.isycat.ditto3d.core.brushes.drawTip
 import com.isycat.ditto3d.kernel.BoxSelectQuery
 import com.isycat.ditto3d.kernel.BrushDabParams
 import com.isycat.ditto3d.kernel.BrushKind
@@ -39,7 +40,7 @@ import com.isycat.ditto3d.kernel.assignFaceGroupFromSelection
 import com.isycat.ditto3d.kernel.bakeAllSculptLayers
 import com.isycat.ditto3d.kernel.beginPaintStroke
 import com.isycat.ditto3d.kernel.detectUdimGrid
-import com.isycat.ditto3d.kernel.displaceMeshFromHeight
+import com.isycat.ditto3d.kernel.displaceMesh
 import com.isycat.ditto3d.kernel.endPaintStroke
 import com.isycat.ditto3d.kernel.evaluateSculptLayers
 import com.isycat.ditto3d.kernel.exportPackedPresetPng
@@ -128,7 +129,7 @@ class Ditto3dSubstanceZbrushParityTest {
                 assertEquals(PaintBlendMode.Overlay.code, paintInfo.blendMode)
                 assertTrue(paintInfo.hasMask, "listLayers must report active mask status for thumbnail rendering")
 
-                val alpha = assertNotNull(generatePaintAlpha(PaintAlphaPreset.Bolts))
+                val alpha = assertNotNull(drawTip(PaintAlphaPreset.Bolts, size = 64))
                 assertTrue(stack.setBrushAlpha(64, 64, alpha, angleRad = 0.5f))
                 val hits = stack.paint3dDab(meshId, PaintDab3dParams(paintId, cx = 0f, cy = 1f, cz = 0f, radius = 0.5f, strength = 0.9f))
                 assertTrue(hits > 0, "Alpha-stamped 3D paint dab must touch texels")
@@ -303,7 +304,7 @@ class Ditto3dSubstanceZbrushParityTest {
                 assertEquals(256, stack.height)
                 assertTrue(stack.exportUdimTilePng(0, tileU = 0, tileV = 0).size > 64)
                 assertTrue(stack.exportUdimTilePng(0, tileU = 1, tileV = 0).size > 64)
-                assertTrue(stack.displaceMeshFromHeight(meshId, strength = 0.1f, midlevel = 0.5f) > 0)
+                assertTrue(scene.displaceMesh(meshId, listOf(stack), strength = 0.1f, midlevel = 0.5f) > 0)
             }
         }
     }

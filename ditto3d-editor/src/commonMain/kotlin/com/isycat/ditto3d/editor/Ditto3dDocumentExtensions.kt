@@ -23,58 +23,48 @@ internal fun Ditto3dDocumentActions.runMeshModifier(label: String, op: suspend (
 private fun Ditto3dDocumentActions.runTopologyOp(label: String, emptyHint: String, op: suspend (Ditto3dDocument, Long) -> Unit) {
     val id = doc.state.activeObjectId ?: return
     doc.context.scope.launch {
-        val before = doc.primitives.objectInfo(id, "")
-        op(doc, id)
-        val after = doc.primitives.objectInfo(id, "")
-        val sameCounts = before.vertexCount == after.vertexCount && before.triangleCount == after.triangleCount &&
-            before.edgeCount == after.edgeCount
-        if (sameCounts && before.bounds == after.bounds) {
-            doc.announce(emptyHint)
-            return@launch
+        val changed = doc.history.run(label, EditScope.mesh(id)) {
+            op(doc, id)
+            doc.refreshGeometryAfterEdit(id)
         }
-        doc.refreshGeometryAfterEdit(id, label)
-        doc.recordGeometryEdit(id, label)
+        if (changed) doc.announce(label) else doc.notice(emptyHint)
     }
 }
 
 fun Ditto3dDocumentActions.extrudeActive(distance: Float = 0.25f) {
     if (doc.state.editContext !in setOf(EditContext.Vertex, EditContext.Edge, EditContext.Face)) {
         doc.view.setEditContext(EditContext.Face)
-        doc.announce(Labels.actionSelectFacesFirst())
+        doc.notice(Labels.actionSelectFacesFirst())
         return
     }
     runTopologyOp(Labels.actionExtrude(), Labels.actionSelectFacesFirst()) { scene, id ->
-        scene.primitives.setMode(id, MeshMode.Edit)
-        scene.extrudeSelectedFaces(id, 0f, 0f, 0f, distance)
+        scene.withTemporaryMeshMode(id, MeshMode.Edit) { scene.extrudeSelectedFaces(id, 0f, 0f, 0f, distance) }
     }
 }
 
 fun Ditto3dDocumentActions.insetActive(thickness: Float = 0.12f) {
     runTopologyOp(Labels.actionInset(), Labels.actionSelectFacesFirst()) { scene, id ->
-        scene.primitives.setMode(id, MeshMode.Edit)
-        scene.insetSelectedFaces(id, thickness, 0f)
+        scene.withTemporaryMeshMode(id, MeshMode.Edit) { scene.insetSelectedFaces(id, thickness, 0f) }
     }
 }
 
 fun Ditto3dDocumentActions.bevelActive(width: Float = 0.08f) {
-    runTopologyOp(Labels.actionBevel(), Labels.actionSelectFacesFirst()) { scene, id ->
-        scene.primitives.setMode(id, MeshMode.Edit)
-        scene.bevelSelectedEdges(id, width)
+    runTopologyOp(Labels.actionBevel(), Labels.actionSelectEdgesFirst()) { scene, id ->
+        scene.withTemporaryMeshMode(id, MeshMode.Edit) { scene.bevelSelectedEdges(id, width) }
     }
 }
 
 fun Ditto3dDocumentActions.dyntopoFloodFill() {
-    val detail = doc.state.brushPrefs.dyntopoDetailSize
+    // What suits a tiny brush would cut the whole mesh into far too many triangles.
+    val detail = doc.state.brushPrefs.detailEdge.coerceAtLeast(LEAST_FLOOD_FILL_EDGE_M)
     runMeshModifier(Labels.brushFloodFill()) { scene, id ->
-        scene.primitives.setMode(id, MeshMode.Sculpt)
-        scene.dyntopoFloodFill(id, detail)
+        scene.withTemporaryMeshMode(id, MeshMode.Sculpt) { scene.dyntopoFloodFill(id, detail) }
     }
 }
 
 fun Ditto3dDocumentActions.sculptFairSurface() {
     runMeshModifier(Labels.brushFairSurface()) { scene, id ->
-        scene.primitives.setMode(id, MeshMode.Sculpt)
-        scene.meshFairing(id)
+        scene.withTemporaryMeshMode(id, MeshMode.Sculpt) { scene.meshFairing(id) }
     }
 }
 
@@ -91,22 +81,28 @@ fun Ditto3dDocumentActions.sculptMaskOp(kind: String) {
         doc.updateBrushPrefs { it.copy(maskEnabled = true) }
     }
     runMeshModifier(label) { scene, id ->
-        scene.primitives.setMode(id, MeshMode.Sculpt)
-        when (kind) {
-            "clear" -> scene.maskClear(id)
-            "invert" -> scene.maskInvert(id)
-            "smooth" -> scene.maskSmooth(id)
-            "grow" -> scene.maskGrowShrink(id, grow = true)
-            "shrink" -> scene.maskGrowShrink(id, grow = false)
-            else -> scene.maskByCavity(id)
+        scene.withTemporaryMeshMode(id, MeshMode.Sculpt) {
+            when (kind) {
+                "clear" -> scene.maskClear(id)
+                "invert" -> scene.maskInvert(id)
+                "smooth" -> scene.maskSmooth(id)
+                "grow" -> scene.maskGrowShrink(id, grow = true)
+                "shrink" -> scene.maskGrowShrink(id, grow = false)
+                else -> scene.maskByCavity(id)
+            }
         }
     }
 }
 
 fun Ditto3dDocumentActions.applyModifier(kind: String) {
-    val voxelSize = doc.state.brushPrefs.voxelRemeshSize
+    if (kind == "voxel") {
+        doc.state.activeObjectId?.let { id ->
+            val size = doc.state.brushPrefs.voxelRemeshSize ?: doc.voxelSizeFor(id)
+            doc.voxelRemesh(id, Labels.modVoxelRemesh(), size, 2)
+        }
+        return
+    }
     val label = when (kind) {
-        "voxel" -> Labels.modVoxelRemesh()
         "decimate" -> Labels.modDecimate()
         "solidify" -> Labels.modSolidify()
         "mirror" -> Labels.modMirror()
@@ -115,7 +111,6 @@ fun Ditto3dDocumentActions.applyModifier(kind: String) {
     }
     runMeshModifier(label) { scene, id ->
         when (kind) {
-            "voxel" -> scene.primitives.remesh(id, voxelSize, 2)
             "decimate" -> scene.primitives.decimate(id, ratio = 0.5f)
             "solidify" -> scene.primitives.solidify(id, thickness = 0.08f, offset = 0f)
             "mirror" -> scene.primitives.mirror(id, axis = 0, bisect = true, weld = 0.001f)

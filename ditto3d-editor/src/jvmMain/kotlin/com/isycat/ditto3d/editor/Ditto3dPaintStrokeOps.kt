@@ -14,50 +14,46 @@ import java.lang.foreign.ValueLayout
 
 internal fun Ditto3dPaintController.paintAtSync(
     scene: DittoScene,
-    meshId: Long,
+    set: PaintSet,
     hitPos: Vec3,
     triIndex: Int,
     recordUndo: Boolean,
-    pressure: Float = 1f,
-    isStylus: Boolean = false,
-    isEraser: Boolean = false,
+    pen: PaintPen = PaintPen(1f, false, false),
 ): PbrTextureSet = paintRibbonSync(
     scene = scene,
-    meshId = meshId,
+    set = set,
     points = listOf(hitPos),
     triIndex = triIndex,
     recordUndo = recordUndo,
-    pressure = pressure,
-    isStylus = isStylus,
-    isEraser = isEraser,
+    pen = pen,
 )
 
-internal fun Ditto3dPaintController.resolveTargetLayerId(stack: DittoSceneMaterialStack, tool: PaintToolKind): Int {
-    val chosen = doc.activePaintLayerId
-    val cachedHit = chosen?.let { id -> doc.materialLayers.firstOrNull { it.id == id } }
-        ?.takeIf { tool == PaintToolKind.MaskPaint || it.kind == "Paint" }
-    return when {
-        cachedHit != null -> cachedHit.id
-        tool == PaintToolKind.MaskPaint -> {
-            val existing = stack.listLayers()
-            if (chosen != null && existing.any { it.id == chosen }) {
-                chosen
-            } else {
-                (existing.lastOrNull()?.id ?: stack.addPaintLayer()).also { doc.activePaintLayerId = it }
-            }
-        }
-        else -> resolvePaintableLayerId(stack)
-    }
-}
+/** See [strokeLayer]. */
+internal fun Ditto3dPaintController.strokeLayer(
+    set: PaintSet,
+    stack: DittoSceneMaterialStack,
+    mask: Boolean,
+    chosen: Int? = chosenLayer(set),
+): Int = strokeLayer(
+    set,
+    chosen,
+    mask,
+    read = { stack.listLayers().map { MaterialLayerItem(it.id, it.name, ScenePaintLayers.kindLabel(it.kind)) } },
+    addPaintLayer = stack::addPaintLayer,
+)
 
-internal fun Ditto3dPaintController.beginPaintStrokeSync(scene: DittoScene, meshId: Long) {
-    val stack = ensureStackSync(scene, meshId)
-    val tool = doc.state.paintBrush.tool
-    val layerId = resolveTargetLayerId(stack, tool)
+internal fun Ditto3dPaintController.beginPaintStrokeSync(scene: DittoScene, set: PaintSet) {
+    val stack = ensureStackSync(scene, set)
+    livePreviews.release(set, stack)
+    val layerId = strokeLayer(set, stack, mask = doc.state.paintBrush.tool == PaintToolKind.MaskPaint)
     stack.beginPaintStroke(layerId)
 }
 
-internal fun Ditto3dPaintController.endPaintStrokeSync(meshId: Long): Boolean = stacks[meshId]?.endPaintStroke() ?: false
+internal fun Ditto3dPaintController.endPaintStrokeSync(set: PaintSet): Boolean {
+    val recorded = stacks[set]?.endPaintStroke() ?: false
+    memoryLimit.enforce()
+    return recorded
+}
 
 internal fun syncPackedTexture(srcSeg: MemorySegment, tex: Texture2D, dirty: IntArray, isFullRect: Boolean) {
     copyDirtyRectFromNative(srcSeg, tex.pixels, tex.width, dirty)

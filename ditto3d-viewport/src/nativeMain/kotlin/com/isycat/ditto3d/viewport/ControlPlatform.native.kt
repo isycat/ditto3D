@@ -1,15 +1,11 @@
 package com.isycat.ditto3d.viewport
 
-import androidx.compose.ui.Modifier
-import androidx.compose.ui.input.pointer.PointerIcon
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.input.pointer.PointerEvent
 import kotlin.math.abs
 import kotlin.math.pow
 import kotlin.math.roundToLong
 import kotlin.time.TimeSource
-
-actual val verticalResizeCursor: PointerIcon = PointerIcon.Hand
-
-actual val horizontalResizeCursor: PointerIcon = PointerIcon.Hand
 
 private val clockOrigin = TimeSource.Monotonic.markNow()
 
@@ -28,9 +24,10 @@ actual fun formatFixed(value: Float, decimals: Int): String {
 
 internal actual fun motionTimeNanos(): Long = clockOrigin.elapsedNow().inWholeNanoseconds
 
-internal actual fun platformWindowFocused(): Boolean = true
+private val penReader: PenReader? by lazy { openPenReader() }
 
-internal actual fun Modifier.hideBrushPointer(): Modifier = this
+internal actual fun PointerEvent.systemPen(): StylusReading? = penReader?.reading()
+internal actual fun PointerEvent.passedPoints(at: Offset): List<PenPoint> = emptyList()
 
 private const val MAX_DECIMALS = 6
 private const val TEN = 10.0

@@ -1,25 +1,5 @@
 package com.isycat.ditto3d.core
 
-private val ENV_NEUTRAL_TOP = floatArrayOf(0.18f, 0.20f, 0.24f)
-private val ENV_NEUTRAL_BOT = floatArrayOf(0.08f, 0.09f, 0.11f)
-private val ENV_WARM_TOP = floatArrayOf(0.28f, 0.23f, 0.18f)
-private val ENV_WARM_BOT = floatArrayOf(0.11f, 0.09f, 0.08f)
-private val ENV_OUTDOOR_TOP = floatArrayOf(0.32f, 0.46f, 0.68f)
-private val ENV_OUTDOOR_BOT = floatArrayOf(0.18f, 0.19f, 0.20f)
-private val ENV_SUNSET_TOP = floatArrayOf(0.42f, 0.25f, 0.18f)
-private val ENV_SUNSET_BOT = floatArrayOf(0.14f, 0.10f, 0.16f)
-private val ENV_DARK_TOP = floatArrayOf(0.07f, 0.08f, 0.11f)
-private val ENV_DARK_BOT = floatArrayOf(0.03f, 0.03f, 0.04f)
-
-/** HDRI / IBL Studio Lookdev lighting environment preset (`D3D-39`). */
-enum class EnvironmentLookdevPreset(val topRgb: FloatArray, val bottomRgb: FloatArray) {
-    StudioNeutral(ENV_NEUTRAL_TOP, ENV_NEUTRAL_BOT),
-    StudioWarm(ENV_WARM_TOP, ENV_WARM_BOT),
-    OutdoorDay(ENV_OUTDOOR_TOP, ENV_OUTDOOR_BOT),
-    SunsetGolden(ENV_SUNSET_TOP, ENV_SUNSET_BOT),
-    DarkRim(ENV_DARK_TOP, ENV_DARK_BOT),
-}
-
 /** 3D-Print / Manifold Audit metrics returned by `SceneProductionOperations.auditMesh`. */
 data class MeshAuditReport(
     val vertexCount: Int,

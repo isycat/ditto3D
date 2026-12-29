@@ -2,11 +2,19 @@
 
 package com.isycat.ditto3d.web
 
+import com.isycat.ditto3d.core.JsFailure
 import com.isycat.ditto3d.core.WasmBinaryBufferView
+import com.isycat.ditto3d.core.await
 import com.isycat.ditto3d.viewport.PerFrameCoalescer
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.promise
+import kotlin.js.Promise
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFails
+import kotlin.test.assertFailsWith
 import kotlin.test.assertNull
 
 class WebInteropTest {
@@ -35,7 +43,19 @@ class WebInteropTest {
         assertEquals(40_000f, step.wheelDeltaY)
         assertNull(input.flushFrame())
     }
+
+    /** A file that can't be read, for one, comes back from the worker like this. */
+    @Test
+    fun aRejectedPromiseIsAFailureThatIsCaught(): Promise<JsAny?> = CoroutineScope(Dispatchers.Unconfined).promise {
+        assertEquals("not a model", assertFailsWith<JsFailure> { rejected("not a model").await<JsAny?>() }.message)
+        assertEquals("not a model", assertFailsWith<JsFailure> { rejected("Error: not a model").await<JsAny?>() }.message)
+        assertFailsWith<CancellationException> { closed().await<JsAny?>() }
+        null
+    }
 }
+
+private fun rejected(message: String): Promise<JsAny?> = js("Promise.reject(Error(message))")
+private fun closed(): Promise<JsAny?> = js("Promise.reject(Object.assign(Error('closed'), { name: 'AbortError' }))")
 
 private fun makeMemory(): JsAny = js("new WebAssembly.Memory({initial:1, maximum:2})")
 private fun writeValues(memory: JsAny): Unit =

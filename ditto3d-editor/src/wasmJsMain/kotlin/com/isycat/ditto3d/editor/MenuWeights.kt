@@ -4,6 +4,10 @@ import com.isycat.ditto3d.core.sceneMenu
 
 private const val WEIGHT_SMOOTH_FACTOR = 0.5f
 
+internal actual suspend fun Ditto3dDocument.weightClearGroup(meshId: Long, group: Short, autoNormalize: Boolean) {
+    actor.sceneMenu("weightClearGroup", meshId, group, if (autoNormalize) 1 else 0)
+}
+
 internal actual suspend fun Ditto3dDocument.weightLimitTotal(meshId: Long, maxInfluences: Int) {
     actor.sceneMenu("weightLimitTotal", meshId, maxInfluences)
 }

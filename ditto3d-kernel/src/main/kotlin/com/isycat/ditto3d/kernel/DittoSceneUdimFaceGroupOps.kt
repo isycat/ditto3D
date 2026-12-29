@@ -76,14 +76,15 @@ fun DittoSceneMaterialStack.addFaceGroupMask(layerId: Int, groupId: Int, feather
     scene.native.udimFaceGroup.dmMatStackAddMaskFaceGroup.invokeExact(stackPtr, layerId, groupId, featherPx) as Int
     ) != 0
 
-fun DittoSceneMaterialStack.displaceMeshFromHeight(meshId: Long, strength: Float, midlevel: Float = DEFAULT_DISPLACE_MIDLEVEL): Int =
-    scene.native.udimFaceGroup.dmMatStackDisplaceMesh.invokeExact(
-        stackPtr,
-        scene.scenePtr,
-        meshId,
-        strength,
-        midlevel,
-    ) as Int
+/** Moves the vertices of a mesh along their normals by the painted height of [paint]. Returns how many moved. */
+fun DittoScene.displaceMesh(
+    meshId: Long,
+    paint: List<DittoSceneMaterialStack>,
+    strength: Float,
+    midlevel: Float = DEFAULT_DISPLACE_MIDLEVEL,
+): Int = Arena.ofConfined().use { arena ->
+    native.udimFaceGroup.dmMeshDisplaceByStacks.invokeExact(scenePtr, meshId, paint.pointers(arena), paint.size, strength, midlevel) as Int
+}
 
 fun DittoSceneMaterialStack.exportUdimTilePng(channelCode: Int, tileU: Int, tileV: Int): ByteArray {
     val size = scene.native.udimFaceGroup.dmMatStackExportUdimTilePng.invokeExact(

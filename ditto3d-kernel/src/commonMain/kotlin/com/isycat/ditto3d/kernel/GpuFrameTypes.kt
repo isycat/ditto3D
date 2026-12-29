@@ -8,6 +8,8 @@ data class GpuMaterialSlotSpec(
     val openPbrTexKey: Long = 0L,
     val udimCols: Int = 1,
     val udimRows: Int = 1,
+    /** Whether the alpha of the emissive texture tells how bright it is. The kernel's own renderer does not know it. */
+    val hasGlowStrength: Boolean = false,
 )
 
 data class GpuMeshDrawSpec(
@@ -17,13 +19,32 @@ data class GpuMeshDrawSpec(
     val slots: List<GpuMaterialSlotSpec> = emptyList(),
 )
 
+private const val RECT_STRIDE = 4
+
 data class GpuTextureRect(val fullWidth: Int, val fullHeight: Int, val x: Int, val y: Int, val rw: Int, val rh: Int)
+
+class GpuTextureRectBatch(
+    val fullWidth: Int,
+    val fullHeight: Int,
+    val rectsXywh: IntArray,
+    val rectCount: Int = rectsXywh.size / RECT_STRIDE,
+)
 
 class GpuCameraBasis(val viewDir: FloatArray, val right: FloatArray, val up: FloatArray)
 
 class GpuCameraFrame(val viewProj: FloatArray, val pos: FloatArray, val basis: GpuCameraBasis, val distance: Float, val ortho: Boolean)
 
-class GpuGridFrame(val minorStep: Float, val fadeRadius: Float, val halfSize: FloatArray, val centerXz: FloatArray)
+class GpuGridFrame(
+    val minorStep: Float,
+    val fadeRadius: Float,
+    val halfSize: FloatArray,
+    val centerXz: FloatArray,
+    /** Circles as x, z and radius. The grid shows only there. The kernel's own renderer does not know them. */
+    val spots: FloatArray? = null,
+)
+
+/** A round light. [center] is in shares of the picture, [reach] a share of the way from there to the farthest corner. */
+class GpuGlowFrame(val color: FloatArray, val center: FloatArray, val reach: Float)
 
 class GpuPaletteFrame(
     val topColor: FloatArray,
@@ -32,6 +53,8 @@ class GpuPaletteFrame(
     val gridLineColor: FloatArray,
     val gridAxisXColor: FloatArray,
     val gridAxisZColor: FloatArray,
+    /** A soft light behind the scene, or null for none. The kernel's own renderer does not know it. */
+    val glow: GpuGlowFrame? = null,
 )
 
 data class GpuRenderFlags(val shadingMode: Int, val channelSolo: Int = 0, val showGrid: Boolean = true, val bloom: Boolean = true)

@@ -1,117 +1,45 @@
 package com.isycat.ditto3d.editor
 
 import com.isycat.ditto3d.core.PaintAlphaPreset
+import com.isycat.ditto3d.core.PaintBrushState
+import com.isycat.ditto3d.core.brushes.TIP_SIZE
+import com.isycat.ditto3d.core.brushes.builtInTip
+import com.isycat.ditto3d.core.substance.SubstanceSource
 import com.isycat.ditto3d.i18n.Ditto3dStrings
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import toolkit.files.FilePath
 import kotlin.math.PI
-import kotlin.math.abs
-import kotlin.math.cos
-import kotlin.math.hypot
-import kotlin.math.max
-import kotlin.math.sin
 
-private const val PAINT_ALPHA_SIZE = 64
 private const val DEG_TO_RAD = (PI / 180.0).toFloat()
-private const val HALF_F = 0.5f
-private const val HASH_A = 12.9898f
-private const val HASH_B = 78.233f
-private const val HASH_C = 43758.547f
-private const val HARD_INNER = 0.85f
-private const val HARD_FEATHER = 0.15f
-private const val SQUARE_HALF = 0.78f
-private const val SQUARE_FEATHER = 0.08f
-private const val WEAVE_FREQ = 5.0f
-private const val BOLT_RADIUS = 0.76f
-private const val BOLT_HEX_FREQ = 6.0f
-private const val SCRATCH_FREQ = 11.0f
-private const val GRUNGE_LOW_FREQ = 5.0f
-private const val GRUNGE_HIGH_FREQ = 13.0f
-private const val GRUNGE_BIAS = 0.22f
-private const val GRUNGE_GAIN = 1.6f
-private const val SPLATTER_FREQ = 9.0f
-private const val SPLATTER_CORE_RADIUS = 0.55f
-private const val SPLATTER_CORE_GAIN = 3.5f
-private const val SPLATTER_DOT_LIMIT = 0.96f
-private const val SPLATTER_DOT_THRESHOLD = 0.72f
-private const val SCRATCH_WAVE_FREQ = 4.0f
-private const val SCRATCH_GAIN = 2.2f
-private const val SCRATCH_THRESHOLD = 0.86f
-private const val BOLT_HOLE_RADIUS = 0.34f
-private const val BOLT_HOLE_DEPTH = 0.25f
 
 internal fun ScenePaintLayers.applyPaintAlpha(preset: PaintAlphaPreset, angleDeg: Float = doc.state.paintBrush.angleDeg) {
     doc.paint.updateBrush { it.copy(alphaPreset = preset, customAlphaName = null, angleDeg = angleDeg) }
     customAlpha = null
-    val meshId = doc.state.activeObjectId ?: return
-    val data = generatePaintAlpha(preset)
-    val size = if (data == null) 0 else PAINT_ALPHA_SIZE
-    doc.context.scope.launch { setAlpha(meshId, size, size, data, angleDeg * DEG_TO_RAD) }
+    showBrushAlpha()
 }
 
-internal fun generatePaintAlpha(preset: PaintAlphaPreset): FloatArray? {
-    if (preset == PaintAlphaPreset.None) return null
-    val out = FloatArray(PAINT_ALPHA_SIZE * PAINT_ALPHA_SIZE)
-    val inv = 1f / (PAINT_ALPHA_SIZE - 1).toFloat()
-    for (y in 0 until PAINT_ALPHA_SIZE) {
-        val ny = y * inv * 2f - 1f
-        for (x in 0 until PAINT_ALPHA_SIZE) {
-            val nx = x * inv * 2f - 1f
-            out[y * PAINT_ALPHA_SIZE + x] = evalPaintAlpha(preset, nx, ny).coerceIn(0f, 1f)
-        }
-    }
-    return out
+/** Gives the brush of the active mesh its alpha. A mesh that can't have layers yet gets it with its first ones. */
+private fun ScenePaintLayers.showBrushAlpha() {
+    val set = doc.activePaintSet ?: return
+    doc.context.scope.launch { if (hasLayers(set) || createLayers(set)) sendBrushAlpha(set) }
 }
 
-private fun evalPaintAlpha(preset: PaintAlphaPreset, nx: Float, ny: Float): Float {
-    val r = hypot(nx, ny)
-    return when (preset) {
-        PaintAlphaPreset.None -> 1f
-        PaintAlphaPreset.HardRound -> ((1f - r) / HARD_FEATHER).coerceIn(0f, 1f).let { if (r < HARD_INNER) 1f else it }
-        PaintAlphaPreset.Square -> {
-            val d = max(abs(nx), abs(ny))
-            ((SQUARE_HALF + SQUARE_FEATHER - d) / SQUARE_FEATHER).coerceIn(0f, 1f)
-        }
-        PaintAlphaPreset.Grunge -> {
-            val mask = ((1f - r) / 0.25f).coerceIn(0f, 1f)
-            val n = pseudoNoise2d(nx * GRUNGE_LOW_FREQ, ny * GRUNGE_LOW_FREQ) * 0.6f +
-                pseudoNoise2d(nx * GRUNGE_HIGH_FREQ, ny * GRUNGE_HIGH_FREQ) * 0.4f
-            mask * ((n - GRUNGE_BIAS) * GRUNGE_GAIN).coerceIn(0f, 1f)
-        }
-        PaintAlphaPreset.Splatter -> {
-            val core = ((SPLATTER_CORE_RADIUS - r) * SPLATTER_CORE_GAIN).coerceIn(0f, 1f)
-            val dots = if (r < SPLATTER_DOT_LIMIT && pseudoNoise2d(nx * SPLATTER_FREQ, ny * SPLATTER_FREQ) > SPLATTER_DOT_THRESHOLD) {
-                1f
-            } else {
-                0f
-            }
-            max(core, dots)
-        }
-        PaintAlphaPreset.Scratches -> {
-            val mask = ((1f - r) * SCRATCH_GAIN).coerceIn(0f, 1f)
-            val stripe = abs(sin((nx * SCRATCH_FREQ + sin(ny * SCRATCH_WAVE_FREQ)) * HALF_F))
-            mask * if (stripe > SCRATCH_THRESHOLD) 1f else 0f
-        }
-        PaintAlphaPreset.Bolts -> {
-            val ang = kotlin.math.atan2(ny, nx)
-            val hexR = BOLT_RADIUS * (0.92f + 0.08f * cos(ang * BOLT_HEX_FREQ))
-            val body = if (r < hexR) 1f else 0f
-            val innerHole = if (r < BOLT_HOLE_RADIUS) BOLT_HOLE_DEPTH else 1f
-            body * innerHole
-        }
-        PaintAlphaPreset.Weave -> {
-            val mask = ((1f - r) / 0.2f).coerceIn(0f, 1f)
-            val u = sin(nx * PI.toFloat() * WEAVE_FREQ)
-            val v = sin(ny * PI.toFloat() * WEAVE_FREQ)
-            mask * (HALF_F + HALF_F * u * v)
-        }
-    }
+internal suspend fun ScenePaintLayers.sendBrushAlpha(set: PaintSet) {
+    withContext(Dispatchers.Default) { builtInTip(doc.state.paintBrush.alphaPreset) }
+    val tip = brushTip()
+    setAlpha(set, tip?.width ?: 0, tip?.height ?: 0, tip?.pixels, doc.state.paintBrush.angleRad)
 }
 
-private fun pseudoNoise2d(x: Float, y: Float): Float {
-    val s = sin(x * HASH_A + y * HASH_B) * HASH_C
-    return s - kotlin.math.floor(s)
-}
+/** The angle of the brush's tip as the kernel takes it. */
+internal val PaintBrushState.angleRad: Float get() = angleDeg * DEG_TO_RAD
+
+/** The tip of the brush as the kernel takes it, or null for a plain round dab. */
+internal class BrushTip(val width: Int, val height: Int, val pixels: FloatArray)
+
+internal fun ScenePaintLayers.brushTip(): BrushTip? = customAlpha?.run { BrushTip(width, height, pixels) }
+    ?: builtInTip(doc.state.paintBrush.alphaPreset)?.let { BrushTip(TIP_SIZE, TIP_SIZE, it) }
 
 internal data class DecodedBrushAlpha(
     val width: Int,
@@ -119,16 +47,21 @@ internal data class DecodedBrushAlpha(
     val pixels: FloatArray,
     val fileName: String,
     val rgba: ByteArray? = null,
+    /** The graph that the tip was made with, and its settings. */
+    val substance: SubstanceSource? = null,
 )
 
 internal expect suspend fun readBrushAlpha(doc: Ditto3dDocument, file: FilePath): DecodedBrushAlpha?
 
+/** Asks for a picture or a `.sbsar` file and makes a tip of it. [unreadable] says which picture could not be read. */
+internal suspend fun Ditto3dDocument.pickTip(unreadable: (String) -> String): DecodedBrushAlpha? {
+    val chosen = Ditto3dHostHooks.onPickImageFile?.invoke() ?: return null
+    if (chosen.isSubstance) return substanceTip(chosen)
+    return readBrushAlpha(this, chosen) ?: null.also { noticeFailure(unreadable(chosen.name)) }
+}
+
 internal fun ScenePaintLayers.pickAndLoadPaintAlpha() = doc.context.scope.launch {
-    val chosen = Ditto3dHostHooks.onPickImageFile?.invoke() ?: return@launch
-    val decoded = readBrushAlpha(doc, chosen) ?: run {
-        doc.announce(Ditto3dStrings.paintDecodeFailed(chosen.name))
-        return@launch
-    }
+    val decoded = doc.pickTip { Ditto3dStrings.paintDecodeFailed(it) } ?: return@launch
     loadedAlphas.removeAll { it.fileName.equals(decoded.fileName, ignoreCase = true) }
     loadedAlphas.add(decoded)
     selectLoadedPaintAlpha(decoded)
@@ -138,21 +71,12 @@ internal fun ScenePaintLayers.pickAndLoadPaintAlpha() = doc.context.scope.launch
 internal fun ScenePaintLayers.selectLoadedPaintAlpha(decoded: DecodedBrushAlpha) {
     customAlpha = decoded
     doc.paint.updateBrush { it.copy(alphaPreset = PaintAlphaPreset.None, customAlphaName = decoded.fileName) }
-    val meshId = doc.state.activeObjectId ?: return
-    doc.context.scope.launch {
-        setAlpha(meshId, decoded.width, decoded.height, decoded.pixels, doc.state.paintBrush.angleDeg * DEG_TO_RAD)
-    }
+    showBrushAlpha()
 }
 
-internal fun ScenePaintLayers.clearPaintAlpha() {
-    applyPaintAlpha(PaintAlphaPreset.None)
-}
-
-internal fun ScenePaintLayers.reapplyCustomPaintAlphaAngle(angleDeg: Float) {
+internal fun ScenePaintLayers.turnPaintAlpha(angleDeg: Float) {
     doc.paint.updateBrush { it.copy(angleDeg = angleDeg) }
-    val alpha = customAlpha ?: return
-    val meshId = doc.state.activeObjectId ?: return
-    doc.context.scope.launch { setAlpha(meshId, alpha.width, alpha.height, alpha.pixels, angleDeg * DEG_TO_RAD) }
+    showBrushAlpha()
 }
 
 internal fun brushAlphaPixels(argbPixels: IntArray): FloatArray = FloatArray(argbPixels.size) { i ->

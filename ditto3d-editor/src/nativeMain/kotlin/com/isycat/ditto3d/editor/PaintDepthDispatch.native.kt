@@ -15,21 +15,13 @@ import kotlinx.cinterop.usePinned
 private const val DEG_HALF_TURN = 180.0
 
 internal fun Ditto3dPaintController.dispatchCloneRibbon(sc: CPointer<DmScene>, stack: NativeMaterialStackHandle, spec: PaintRibbonSpec) {
-    val brush = doc.state.paintBrush
     val d = spec.baseDab
-    val srcOrigin = brush.cloneSource
-    val first = spec.points.firstOrNull() ?: return
-    for (i in spec.points.indices) {
-        val pt = spec.points[i]
-        val src = if (srcOrigin != null) {
-            srcOrigin + (pt - first)
-        } else {
-            if (i > 0) spec.points[i - 1] else pt
-        }
+    for (pt in spec.points) {
+        val src = pt + cloneOffset
         dm_mat_stack_paint_3d_clone(
             stack.ptr,
             sc,
-            spec.meshId.toULong(),
+            spec.set.mesh.toULong(),
             d.layerId.toUInt(),
             src.x,
             src.y,
@@ -56,7 +48,7 @@ internal fun Ditto3dPaintController.dispatchStencilRibbon(sc: CPointer<DmScene>,
         dm_mat_stack_paint_3d_stencil(
             stack.ptr,
             sc,
-            spec.meshId.toULong(),
+            spec.set.mesh.toULong(),
             d.layerId.toUInt(),
             pt.x,
             pt.y,

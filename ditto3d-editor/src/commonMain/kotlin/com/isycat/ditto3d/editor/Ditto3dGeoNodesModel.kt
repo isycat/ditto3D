@@ -142,6 +142,17 @@ internal data class GeoNodeItem(
     val params: List<Float> = kind.defaultParams(),
 )
 
+/** The key of the card that takes the graph's result, among the nodes' ids. */
+internal const val GEO_GROUP_OUTPUT = -1
+
+/** An input of a node, or of [GEO_GROUP_OUTPUT]. */
+internal data class GeoInput(val node: Int, val slot: Int)
+
+/** What the node [source] makes goes into [input]. */
+internal data class GeoLink(val source: Int, val input: GeoInput)
+
+internal enum class GeoRefusal { Kind, Loop }
+
 internal data class GeoNodesGraphState(
     val nodes: List<GeoNodeItem>,
     val outputNodeId: Int?,
@@ -153,6 +164,37 @@ internal data class GeoNodesGraphState(
     val outputY: Float = DEFAULT_OUT_Y,
 ) {
     fun nodeById(id: Int): GeoNodeItem? = nodes.firstOrNull { it.id == id }
+
+    fun inputType(input: GeoInput): GeoSocketType? = when {
+        input.node == GEO_GROUP_OUTPUT -> GeoSocketType.Mesh
+        input.slot == 0 -> nodeById(input.node)?.kind?.input0
+        else -> nodeById(input.node)?.kind?.input1
+    }
+
+    /** Why [link] can't be made, or null where it can. */
+    fun refusalOf(link: GeoLink): GeoRefusal? {
+        val given = nodeById(link.source)?.kind?.output
+        return when {
+            given == null || inputType(link.input)?.accepts(given) != true -> GeoRefusal.Kind
+            wouldCreateCycle(link.source, link.input.node) -> GeoRefusal.Loop
+            else -> null
+        }
+    }
+
+    /** With [source] going into [input], or nothing where it is null. */
+    fun wired(input: GeoInput, source: Int?): GeoNodesGraphState = if (input.node == GEO_GROUP_OUTPUT) {
+        copy(outputNodeId = source)
+    } else {
+        copy(
+            nodes = nodes.map { n ->
+                when {
+                    n.id != input.node -> n
+                    input.slot == 0 -> n.copy(in0 = source)
+                    else -> n.copy(in1 = source)
+                }
+            },
+        )
+    }
 
     fun wouldCreateCycle(sourceId: Int, targetId: Int): Boolean {
         if (sourceId == targetId) return true
@@ -170,7 +212,13 @@ internal data class GeoNodesGraphState(
         return false
     }
 
-    fun compileBytecode(): GeoGraphBytecode? {
+    /** The scene objects that the output is made from. */
+    fun sources(): List<Long> = outputNodeId?.let(::topologicalOrder).orEmpty()
+        .filter { it.kind == GeoNodeKind.SceneObject }
+        .map { decodeSceneMeshIdParams(it.params) }
+
+    /** With [keepsUvs], a Voxel Remesh in the graph goes on showing the texture of the mesh that goes into it. */
+    fun compileBytecode(keepsUvs: Boolean = false): GeoGraphBytecode? {
         val outId = outputNodeId ?: return null
         val ordered = topologicalOrder(outId) ?: return null
         val indexMap = ordered.withIndex().associate { (idx, item) -> item.id to idx }
@@ -184,6 +232,7 @@ internal data class GeoNodesGraphState(
             for (k in 0 until GEO_PARAM_STRIDE) {
                 params[i * GEO_PARAM_STRIDE + k] = p.getOrElse(k) { 0f }
             }
+            if (ordered[i].kind == GeoNodeKind.VoxelRemesh) params[i * GEO_PARAM_STRIDE + REMESH_KEEPS_UVS] = if (keepsUvs) 1f else 0f
         }
         return GeoGraphBytecode(kinds, in0s, in1s, params, indexMap[outId] ?: (n - 1))
     }
@@ -368,6 +417,9 @@ internal data class GeoNodesGraphState(
 
 internal const val GEO_PARAM_STRIDE = 9
 
+/** The parameter of a Voxel Remesh node that is no setting: whether the result keeps the UVs. */
+private const val REMESH_KEEPS_UVS = 2
+
 private const val GEO_SCENE_OBJECT = 29
 private const val ID_LANE_MASK = 0xFFFFL
 private const val ID_LANE_SHIFT_1 = 16
@@ -433,9 +485,9 @@ private const val BOOL_SPHERE_R = 1.25f
 
 internal const val LAYOUT_MARGIN_X = 24f
 internal const val LAYOUT_MARGIN_Y = 24f
-internal const val LAYOUT_COL_STEP = 196f
-internal const val LAYOUT_ROW_STEP = 112f
-internal const val DEFAULT_OUT_X = 416f
+internal const val LAYOUT_COL_STEP = 232f
+internal const val LAYOUT_ROW_STEP = 148f
+internal const val DEFAULT_OUT_X = 488f
 internal const val DEFAULT_OUT_Y = 24f
 private const val PRESET_SPHERE_R = 1.2f
 private const val PRESET_SUBDIV_HI = 3f

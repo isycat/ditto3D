@@ -100,6 +100,10 @@ class DittoMeshParityNative internal constructor(private val linker: Linker, pri
         "dm_mat_stack_export_packed_png",
         FunctionDescriptor.of(ValueLayout.ADDRESS, ValueLayout.ADDRESS, ValueLayout.JAVA_INT, ValueLayout.ADDRESS),
     )
+    val dmMatStackFillGaps: MethodHandle = downcall(
+        "dm_mat_stack_fill_gaps_argb_flipped",
+        FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.ADDRESS, ValueLayout.JAVA_INT),
+    )
     val dmSculptLayerSetMuted: MethodHandle = downcall(
         "dm_sculpt_layer_set_muted",
         FunctionDescriptor.of(

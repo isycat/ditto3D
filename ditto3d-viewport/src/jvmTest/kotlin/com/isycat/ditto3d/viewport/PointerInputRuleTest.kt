@@ -3,10 +3,12 @@ package com.isycat.ditto3d.viewport
 import com.isycat.ditto3d.core.OrbitCamera
 import com.isycat.ditto3d.core.ProjectionMode
 import com.isycat.ditto3d.core.Vec3
-import com.isycat.ditto3d.core.lookFrom
+import com.isycat.ditto3d.core.squareFacing
+import com.isycat.ditto3d.core.turnedTo
 import com.isycat.ditto3d.core.zoomToward
 import java.io.File
 import kotlin.test.Test
+import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
@@ -21,7 +23,7 @@ class PointerInputRuleTest {
     @Test
     fun noRawPointerInputOutsideInputGateway() {
         val root = findRepoRoot()
-        val modules = listOf("ditto3d-viewport", "ditto3d-editor", "dittomat-editor", "ditto3d-app")
+        val modules = listOf("ditto3d-viewport", "ditto3d-editor", "dittomat-editor", "ditto3d-program")
         val violations = modules.flatMap { scanModule(root, it) }
         assertTrue(violations.isEmpty(), "Raw pointer handlers found outside PointerSteps.kt:\n${violations.joinToString("\n")}")
     }
@@ -44,14 +46,19 @@ class PointerInputRuleTest {
         val iso = OrbitCamera(projection = ProjectionMode.PerspectiveWithOrthoFaces)
         assertFalse(iso.isOrthographic)
 
-        val front = iso.lookFrom(0f, 0f, 1f)
+        val front = iso.turnedTo(Vec3.UNIT_Z, right = Vec3.UNIT_X)
         assertTrue(front.isOrthographic)
 
         val orbited = front.orbit(0.25f, 0.1f)
         assertFalse(orbited.isOrthographic)
 
-        val corner = iso.lookFrom(1f, 1f, 1f)
+        val corner = iso.turnedTo(Vec3(1f, 1f, 1f), right = Vec3(1f, 0f, -1f))
         assertFalse(corner.isOrthographic)
+
+        val top = iso.turnedTo(Vec3.UNIT_Y, right = Vec3.UNIT_Z)
+        assertTrue(top.isOrthographic)
+        assertEquals(Vec3.UNIT_Y, top.squareFacing())
+        assertTrue((top.right() - Vec3.UNIT_Z).length() < 1e-5f)
     }
 
     @Test

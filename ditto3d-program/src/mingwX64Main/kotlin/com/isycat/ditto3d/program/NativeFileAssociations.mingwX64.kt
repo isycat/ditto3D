@@ -32,7 +32,7 @@ internal actual fun ensureNativeFileAssociations() {
 }
 
 private fun registerWindowsAssociations() {
-    val exePath = currentExePath() ?: return
+    val exePath = ownProgram() ?: return
     val progDir = programDirectory() ?: return
     val localAppData = getenv("LOCALAPPDATA")?.toKString()?.takeIf { it.isNotBlank() } ?: return
     val dittoDir = "$localAppData\\ditto"
@@ -64,7 +64,7 @@ private fun registerWindowsAssociations() {
     }
 }
 
-private fun currentExePath(): String? = memScoped {
+internal actual fun ownProgram(): String? = memScoped {
     val buf = allocArray<WCHARVar>(MAX_PATH * 4)
     val n = GetModuleFileNameW(null, buf, (MAX_PATH * 4).toUInt()).toInt()
     if (n <= 0) null else buf.toKString()

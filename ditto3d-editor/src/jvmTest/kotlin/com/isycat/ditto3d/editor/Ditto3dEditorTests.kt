@@ -1,6 +1,5 @@
 package com.isycat.ditto3d.editor
 
-import com.isycat.ditto3d.core.InterchangePreferencesState
 import com.isycat.editormodule.extension.DocumentContext
 import com.isycat.editormodule.extension.EditorExtension
 import com.isycat.editormodule.extension.EditorExtensionHost
@@ -30,10 +29,10 @@ class Ditto3dEditorTests {
 
         assertEquals(1, host.fileTypes.size)
         assertEquals(listOf("ditto3d"), host.fileTypes.first().extensions)
-        assertEquals(listOf("glb", "gltf", "usd", "usda", "fbx", "obj", "3mf", "stl"), host.fileTypes.first().imports)
+        assertEquals(listOf("glb", "gltf", "usd", "usda", "fbx", "obj", "3mf", "stl", "spp"), host.fileTypes.first().imports)
         assertTrue(host.panels.isEmpty(), "Ditto3dExtension must not leak empty panels onto the Home Page")
         assertTrue(host.keys.isNotEmpty())
-        assertEquals(4, host.preferences.size)
+        assertEquals(3, host.preferences.size)
         assertTrue(Ditto3dBridge::class in host.services)
     }
 
@@ -49,7 +48,7 @@ class Ditto3dEditorTests {
     @Test
     fun labelsWholeAndPreferencesPagesHaveNonEmptyMetadata() {
         val pages = Ditto3dPreferencesPages.all()
-        assertEquals(4, pages.size)
+        assertEquals(3, pages.size)
         assertTrue(pages.any { it.id == "ditto3d.pen" })
         assertTrue(pages.any { it.id == "ditto3d.accessibility" })
         for (page in pages) {
@@ -126,12 +125,6 @@ class Ditto3dEditorTests {
                 assertTrue(prev == null, "Mnemonic collision '&$ch' in ${bundle.name} between $prev and $key")
             }
         }
-    }
-
-    @Test
-    fun inspectorPlacesControlsStrictlyBeforeReadoutsAndAiDefaultsOff() {
-        assertEquals(listOf("controls", "readouts"), InspectorPanel.SECTION_ORDER)
-        assertFalse(InterchangePreferencesState().aiFeaturesEnabled)
     }
 
     private fun findFluentDir(): File {

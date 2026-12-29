@@ -97,6 +97,15 @@ fun DittoSceneMaterialStack.paint3dSmudge(meshId: Long, p: SmudgeDabParams): Int
     p.falloff.code,
 ) as Int
 
+/** A picture of the whole texture, in which the space between the UV islands shows the nearest pixel of one, as files need it. */
+fun DittoSceneMaterialStack.withoutGaps(argb: IntArray): IntArray = Arena.ofConfined().use { arena ->
+    val pixels = arena.allocate(ValueLayout.JAVA_INT, argb.size.toLong())
+    MemorySegment.copy(argb, 0, pixels, ValueLayout.JAVA_INT, 0L, argb.size)
+    val isFilled = scene.native.parity.dmMatStackFillGaps.invokeExact(stackPtr, pixels, argb.size) as Int
+    check(isFilled != 0) { "The picture is not as large as the texture" }
+    pixels.toArray(ValueLayout.JAVA_INT)
+}
+
 fun DittoSceneMaterialStack.exportPackedPresetPng(presetCode: Int): ByteArray = Arena.ofConfined().use { arena ->
     val outLen = arena.allocate(ValueLayout.JAVA_LONG)
     val ptr = scene.native.parity.dmMatStackExportPackedPng.invokeExact(stackPtr, presetCode, outLen) as MemorySegment

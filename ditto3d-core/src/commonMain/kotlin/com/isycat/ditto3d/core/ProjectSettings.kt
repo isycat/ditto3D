@@ -1,16 +1,18 @@
 package com.isycat.ditto3d.core
 
+import kotlinx.serialization.Serializable
+
 enum class ChannelDataFormat(val label: String, val isColor: Boolean) {
-    L8("L8 (8-bit Gray)", false),
-    L16("L16 (16-bit Gray)", false),
-    L16F("L16F (16-bit Float)", false),
-    L32F("L32F (32-bit Float)", false),
-    Srgb8("sRGB8 (8-bit Color)", true),
-    Rgb8("RGB8 (8-bit Linear)", true),
-    Rgb16("RGB16 (16-bit Color)", true),
+    L8("L8 (8-bit gray)", false),
+    L16("L16 (16-bit gray)", false),
+    L16F("L16F (16-bit float)", false),
+    L32F("L32F (32-bit float)", false),
+    Srgb8("sRGB8 (8-bit color)", true),
+    Rgb8("RGB8 (8-bit linear)", true),
+    Rgb16("RGB16 (16-bit color)", true),
     Rgb16F("RGB16F (16-bit HDR)", true),
     Rgb32F("RGB32F (32-bit HDR)", true),
-    Rgba8("RGBA8 (8-bit Alpha)", true),
+    Rgba8("RGBA8 (8-bit alpha)", true),
     Rgba16F("RGBA16F (16-bit HDR)", true),
 }
 
@@ -29,6 +31,7 @@ enum class NormalMixingMode(val label: String) {
     Replace("Replace"),
 }
 
+@Serializable
 data class ChannelSettings(
     val id: String,
     val name: String,
@@ -52,7 +55,7 @@ const val CHANNEL_ID_OPACITY = "opacity"
 fun defaultProjectChannels(): List<ChannelSettings> = listOf(
     ChannelSettings(
         id = CHANNEL_ID_BASE_COLOR,
-        name = "Base Color",
+        name = "Base color",
         builtIn = true,
         format = ChannelDataFormat.Srgb8,
         colorSpace = ChannelColorSpace.Srgb,
@@ -100,12 +103,20 @@ fun defaultProjectChannels(): List<ChannelSettings> = listOf(
     ),
 )
 
+@Serializable
 data class ProjectSettingsState(
     val channels: List<ChannelSettings> = defaultProjectChannels(),
     val normalMapFormat: NormalMapFormat = NormalMapFormat.OpenGl,
     val normalMixing: NormalMixingMode = NormalMixingMode.Combine,
     val lengthUnitOverride: LengthUnit? = null,
+    /** Whether the painted height moves the surface in the view. Without it, it only makes bumps. */
+    val heightMovesSurface: Boolean = true,
+    /** How far it moves the surface then. */
+    val heightDepth: Float = 0.04f,
 ) {
+    /** How far the painted height moves the surface now. */
+    val shownHeightDepth: Float get() = if (heightMovesSurface) heightDepth else 0f
+
     fun customChannels(): List<ChannelSettings> = channels.filterNot { it.builtIn }
 
     fun channelById(id: String): ChannelSettings? = channels.firstOrNull { it.id == id }
@@ -154,9 +165,12 @@ data class BrushStrokePresetParams(
     val sizeJitter: Float = 0f,
     val flowJitter: Float = 0f,
     val angleJitter: Float = 0f,
+    val followsPath: Boolean = false,
     val scatter: Float = 0f,
     val customAlphaName: String? = null,
     val frontFacesOnly: Boolean = true,
+    /** How often the material repeats, or null to leave it as it is on the brush. */
+    val materialTiling: Float? = null,
 )
 
 data class BrushChannelPresetParams(
@@ -185,6 +199,7 @@ data class BrushPreset(
     val emissionMode: BrushEmissionMode = BrushEmissionMode.Standard,
     val particleKind: ParticleBrushKind = ParticleBrushKind.RainDrips,
     val materialRef: String? = null,
+    val materialId: String? = null,
     val stroke: BrushStrokePresetParams = BrushStrokePresetParams(),
     val channels: BrushChannelPresetParams? = null,
 ) {
@@ -194,6 +209,7 @@ data class BrushPreset(
             emissionMode = emissionMode,
             particleKind = particleKind,
             materialPresetName = materialRef,
+            materialId = materialId,
             radius = stroke.radius,
             strength = stroke.strength,
             flow = stroke.flow,
@@ -206,9 +222,11 @@ data class BrushPreset(
             sizeJitter = stroke.sizeJitter,
             flowJitter = stroke.flowJitter,
             angleJitter = stroke.angleJitter,
+            followsPath = stroke.followsPath,
             scatter = stroke.scatter,
             customAlphaName = stroke.customAlphaName,
             frontFacesOnly = stroke.frontFacesOnly,
+            materialTiling = stroke.materialTiling ?: current.materialTiling,
         )
         val ch = channels ?: return base
         return base.copy(
@@ -239,6 +257,7 @@ data class BrushPreset(
             emissionMode = state.emissionMode,
             particleKind = state.particleKind,
             materialRef = state.materialPresetName,
+            materialId = state.materialId,
             stroke = BrushStrokePresetParams(
                 radius = state.radius,
                 strength = state.strength,
@@ -252,9 +271,11 @@ data class BrushPreset(
                 sizeJitter = state.sizeJitter,
                 flowJitter = state.flowJitter,
                 angleJitter = state.angleJitter,
+                followsPath = state.followsPath,
                 scatter = state.scatter,
                 customAlphaName = state.customAlphaName,
                 frontFacesOnly = state.frontFacesOnly,
+                materialTiling = state.materialTiling.takeIf { state.materialPresetName != null },
             ),
             channels = if (includeChannels) {
                 BrushChannelPresetParams(
@@ -293,6 +314,133 @@ private const val GRUNGE_ANGLE_JITTER = 180f
 private const val GRUNGE_SIZE_JITTER = 0.25f
 private const val PARTICLE_RADIUS = 0.32f
 private const val PARTICLE_STRENGTH = 0.75f
+
+/** Brushes for grime and dirt. The materials that they and [barkBrushPresets] paint are in the library of every scene. */
+private fun dirtBrushPresets(): List<BrushPreset> = listOf(
+    BrushPreset(
+        name = "Grunge Smears",
+        builtIn = true,
+        stroke = BrushStrokePresetParams(
+            spacing = 0.3f,
+            alphaPreset = PaintAlphaPreset.Smears,
+            sizeJitter = 0.25f,
+            flowJitter = 0.3f,
+            angleJitter = 12f,
+            scatter = 0.2f,
+        ),
+    ),
+    BrushPreset(
+        name = "Dirt",
+        builtIn = true,
+        materialRef = "Loose Dirt",
+        materialId = "preset-loose-dirt",
+        stroke = BrushStrokePresetParams(
+            strength = 1f,
+            spacing = 0.45f,
+            alphaPreset = PaintAlphaPreset.Dirt,
+            sizeJitter = 0.4f,
+            angleJitter = 180f,
+            scatter = 0.25f,
+            materialTiling = 3f,
+        ),
+    ),
+    BrushPreset(
+        name = "Fine Dirt",
+        builtIn = true,
+        materialRef = "Loose Dirt",
+        materialId = "preset-loose-dirt",
+        stroke = BrushStrokePresetParams(
+            strength = 1f,
+            spacing = 0.4f,
+            alphaPreset = PaintAlphaPreset.Specks,
+            sizeJitter = 0.3f,
+            angleJitter = 180f,
+            scatter = 0.3f,
+            materialTiling = 3f,
+        ),
+    ),
+)
+
+/** Brushes that build up from many weak dabs close together. */
+private fun smearBrushPresets(): List<BrushPreset> = listOf(
+    BrushPreset(
+        name = "Dirt Smear",
+        builtIn = true,
+        stroke = BrushStrokePresetParams(
+            strength = 1f,
+            spacing = 0.1f,
+            alphaPreset = PaintAlphaPreset.Blot,
+            sizeJitter = 1f,
+            flowJitter = 1f,
+            angleJitter = 180f,
+            scatter = 0.14f,
+        ),
+    ),
+    BrushPreset(
+        name = "Fur Lines",
+        builtIn = true,
+        stroke = BrushStrokePresetParams(
+            strength = 1f,
+            flow = 0.11f,
+            spacing = 0.04f,
+            alphaPreset = PaintAlphaPreset.FineLines,
+            followsPath = true,
+        ),
+    ),
+    BrushPreset(
+        name = "Sponge Blots",
+        builtIn = true,
+        stroke = BrushStrokePresetParams(
+            strength = 1f,
+            spacing = 0.23f,
+            alphaPreset = PaintAlphaPreset.SpongeBlots,
+            sizeJitter = 0.5f,
+            angleJitter = 180f,
+            scatter = 0.3f,
+        ),
+    ),
+    BrushPreset(
+        name = "Drops",
+        builtIn = true,
+        stroke = BrushStrokePresetParams(
+            strength = 1f,
+            spacing = 0.4f,
+            alphaPreset = PaintAlphaPreset.Drops,
+            sizeJitter = 0.2f,
+            angleJitter = 90f,
+            scatter = 0.62f,
+        ),
+    ),
+)
+
+private fun barkBrushPresets(): List<BrushPreset> = listOf(
+    BrushPreset(
+        name = "Bark",
+        builtIn = true,
+        materialRef = "Tree Bark",
+        materialId = "preset-tree-bark",
+        stroke = BrushStrokePresetParams(
+            strength = 1f,
+            spacing = 0.2f,
+            alphaPreset = PaintAlphaPreset.Grunge,
+            angleJitter = 180f,
+            materialTiling = 2f,
+        ),
+    ),
+    BrushPreset(
+        name = "Bark Cracks",
+        builtIn = true,
+        stroke = BrushStrokePresetParams(
+            strength = 1f,
+            spacing = 0.6f,
+            alphaPreset = PaintAlphaPreset.BarkCracks,
+            sizeJitter = 0.35f,
+            angleJitter = 15f,
+            scatter = 0.3f,
+        ),
+        channels = BrushChannelPresetParams(baseR = 0.13f, baseG = 0.09f, baseB = 0.065f, roughness = 0.95f, height = -0.02f),
+    ),
+)
 
 fun defaultBrushPresets(): List<BrushPreset> = listOf(
     BrushPreset(
@@ -351,14 +499,16 @@ fun defaultBrushPresets(): List<BrushPreset> = listOf(
         particleKind = ParticleBrushKind.Fracture,
         stroke = BrushStrokePresetParams(radius = PARTICLE_RADIUS, strength = PARTICLE_STRENGTH),
     ),
-)
+) + dirtBrushPresets() + smearBrushPresets() + barkBrushPresets() +
+    paintedBrushPresets() + drawnBrushPresets()
 
-enum class BasicQuickAction(val label: String, val description: String) {
-    ResetView("Reset View", "Frame the selection or scene in the viewport (F)"),
-    Delete("Delete", "Delete selected objects or mesh elements (Del)"),
-    Dissolve("Dissolve", "Dissolve selected vertices, edges, or faces (Ctrl+X)"),
+enum class BasicQuickAction {
+    ResetView,
+    Delete,
+    Dissolve,
 }
 
+@Serializable
 data class QuickActionSurfaceConfig(
     val items: List<BasicQuickAction> = BasicQuickAction.entries,
     val enabled: Set<BasicQuickAction> = emptySet(),
@@ -377,6 +527,7 @@ data class QuickActionSurfaceConfig(
         copy(items = items.filterNot { it == action }, enabled = enabled - action)
 }
 
+@Serializable
 data class AccessibilityPreferencesState(
     val actionBar: QuickActionSurfaceConfig = QuickActionSurfaceConfig(),
     val contextMenu: QuickActionSurfaceConfig = QuickActionSurfaceConfig(),

@@ -65,7 +65,7 @@ class NativePaintSparsePerformanceTest {
         val stack = assertNotNull(dm_mat_stack_create_udim(res.toUInt(), res.toUInt(), 1u, 1u))
         try {
             dm_mat_stack_set_seam_blend(stack, 0u)
-            dm_mat_stack_add_fill_layer(stack, FILL_R, FILL_G, FILL_B, 1f, 0f, FILL_ROUGH, 0f)
+            dm_mat_stack_add_fill_layer(stack, FILL_R, FILL_G, FILL_B, 1f, 0f, FILL_ROUGH, FLAT_HEIGHT)
             val paintLayer = dm_mat_stack_add_paint_layer(stack)
             dm_mat_stack_sync_uv_gutter(stack, scene, meshId)
             dm_mat_stack_evaluate_dirty(stack)
@@ -154,7 +154,7 @@ class NativePaintSparsePerformanceTest {
                         1f,
                         0f,
                         BRUSH_ROUGH,
-                        0f,
+                        FLAT_HEIGHT,
                         BRUSH_RADIUS,
                         BRUSH_STRENGTH,
                         0u,
@@ -259,6 +259,9 @@ class NativePaintSparsePerformanceTest {
         const val FILL_G = 0.48f
         const val FILL_B = 0.51f
         const val FILL_ROUGH = 0.48f
+
+        // The kernel stores height in 0..1 with 0.5 as flat; the paint controller maps the panel's 0 to it.
+        const val FLAT_HEIGHT = 0.5f
         const val MAX_RECTS = 64
         const val RECT_STRIDE = 4
         const val RECT_H_IDX = 3

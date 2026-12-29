@@ -12,6 +12,8 @@ internal fun SceneEditorDocument.selectObjectWithModifiers(hitId: Long, shift: B
                 state = state.withSelection(state.selectedIds - hitId)
                 clearSubSelectionsForRemoved(setOf(hitId))
                 navigation.recordCurrent()
+                refreshFaceGroups()
+                showLayersOfSelection()
                 requestRender()
             } else {
                 lastObjectPickAnchor = hitId
@@ -31,6 +33,8 @@ internal fun SceneEditorDocument.selectObjectWithModifiers(hitId: Long, shift: B
             lastObjectPickAnchor = hitId
             state = state.withSelection(state.selectedIds + range, activeId = hitId)
             navigation.recordCurrent()
+            refreshFaceGroups()
+            showLayersOfSelection()
             requestRender()
         }
         else -> {

@@ -1,57 +1,110 @@
-# ditto3D UX Standards
+# ditto3D UX standards
 
-The binding interface and interaction rules for `ditto3D` and `.dittomat`. Every view, panel, bar, tool, handle, and menu must satisfy these standards and remain visually and behaviourally consistent with `dittoCAD` (`../dittoCAD/docs/ux-standards.md`, `../dittoCAD/docs/interface-design.md`) and `moonshine` (`../moonshine-engine/docs/editor.md`). Any place that breaks a standard is a bug, not an exception.
+The interface and interaction rules for `ditto3D` and `.dittomat`. Every view, panel, bar, tool, handle and menu follows them. A place that breaks one is a bug, not an exception.
 
----
-
-## 1. Don Norman's Design Principles (Applied to 3D)
-
-1. **Discoverability:** Every mode, brush, selection domain, and editing action is reachable through the icon-only floating ActionBar, right-click context menu, or `Ctrl+Space` command palette without hunting through nested dialogs.
-2. **Affordances & Signifiers:** Interactive controls look interactive (hover tint, crisp icon, subtle underline or active lavender accent `#BCB1F1`). Read-only telemetry never looks like an interactive control and never steals Inspector real estate.
-3. **Mapping:** Direct manipulation matches cursor motion 1:1 in screen and surface space (DPI-matched sliders, surface-depth camera pan, world-aligned 3D handles, screen-space Grab/Elastic sculpt brushes that continue smoothly past mesh silhouette bounds).
-4. **Feedback:** Every interaction gives immediate, calm visual feedback without clutter — translucent lavender face highlights, bright gold selected vertices/edges, subtle white hover highlight, crisp brush ring on surface, and top-center `HeadsUp` + flash-fade `Pulse` for significant operations (`Voxel Remesh`, `Subdivide`, `Unwrap`, `Bake`).
-5. **Conceptual Model:** No artificial mode walls that erase context. The Scene Hierarchy stays visible across `Model`, `UV`, `Nodes`, and `Rig`. Tools operate in `Model` (`Mesh Edit`, `Sculpt`, `Paint`; `Tab` toggles `Edit <-> Sculpt`). `.dittomat` materials are first-class documents edited seamlessly alongside scenes.
-6. **Constraints & Error Prevention:** Controls appear only where they apply (zero Sculpt controls outside Sculpt mode; zero Material Library clutter in the Paint Layers Inspector). Invalid operations are disabled or explained clearly, and every destructive edit is one clean undo step.
+The look and behaviour of the parts themselves are set by the standard that all ditto apps share. Where this page and that standard differ, the standard wins. This page says how ditto3D uses it, and what is ditto3D's own.
 
 ---
 
-## 2. Suite Consistency (`dittoCAD` & `moonshine`)
+## 1. Principles
 
-- **Exact `dittoCAD` Palette (`DittoColorScheme`):**
-  - Window / Viewport / Active Tab: `#111118`
-  - Panel: `#15151D`
-  - Header / Raised Surface: `#1D1C28`
-  - Hover: `#242330`
-  - Accent / Focus: `#BCB1F1` (soft lavender — never mismatched blue)
-  - Selection: `#322E63`
-  - Text: `#ECEBF5`, Secondary `#C4C2D8`, Muted `#A9A7C1`
-  - Hairline 1px Borders: `#363545` (zero thick borders or gaps)
-- **Single Cohesive Brand Mark:** One flat-vector organic sculptural mark in `#BCB1F1` lavender across the title bar, document tabs, Start Page, splash screen (`OpeningCard`), and `.ico`/`.icns` — never a CAD cube, never a glossy gradient sphere.
-- **Calm, Minimal Text — Icons First:**
-  - The floating ActionBar (`46.dp`, `12.dp` radius, translucent `FloatingSurface` with `Icons.Grip`) uses **icons only** (`34.dp` buttons). Tooltips name the action and its live rebound shortcut (`"Extrude (E)"`) — never instructional prose.
-  - Never stack two rows of boxed buttons under the title bar. One sleek `32.dp` flat header bar holds frameless mode tabs (with `2.dp` lavender bottom underline) + compact segmented switcher or flat icon buttons.
-  - Never duplicate ActionBar controls as text buttons inside the Inspector, and never duplicate a brush/tool selector in two places.
-  - Mesh stats (`verts · tris`) hover whisper-quiet in the bottom-left viewport corner — never as a chunky Inspector `Readouts` section.
-- **Stable Layout:** Nothing shifts on hover, selection, or boundary state (layer reorder buttons stay mounted and disabled when at top/bottom; Inspector label column is wide enough that labels never truncate; zero top gap above the first Inspector section).
+1. **Everything can be found.** Every mode, brush, selection kind and edit can be reached from the bars, the right-click menu or quick search (`Ctrl+Space`).
+2. **What can be pressed looks like it.** Readings never look like something to press or type in.
+3. **Work happens on the model.** A drag follows the pointer 1:1 in screen and surface space. Handles, their numbers, measures and cut lines are drawn where they apply.
+4. **The view is the feedback.** The program says something only when the picture doesn't show it, and then once, in the place that section 4 gives it.
+5. **Modes don't erase context.** The scene hierarchy stays through `Edit`, `Sculpt`, `Paint`, `UV`, `Rig` and `Nodes`. `Tab` switches between Edit and Sculpt. A `.dittomat` material is a document of its own beside the scenes.
+6. **Controls appear only where they apply.** What can't be done now is dimmed or says what it lacks. Every edit is one undo step, and a drag is one step however far it goes.
 
 ---
 
-## 3. Navigation, Input & Performance
+## 2. One of everything
 
-- **Pointer-Rate Invariance:** `PointerPace` is installed once on the AWT `EventQueue` at startup before any window opens. All viewport pointer input flows through `PointerSteps.kt` and `PerFrame.kt` (`PointerInputRuleTest` + `PointerRateWorkTest`). Sculpt and paint strokes coalesce in-flight work and respect spatial dab spacing so high-polling-rate mice never tick faster or lag.
-- **Identical Camera Controls to `dittoCAD`:**
-  - Orbit pivot locks on press (`OrbitAbout`: Selection / Cursor / Origin) and updates via `lookingAtMiddle` on drag end — zero floating ghost orbit pivot.
-  - Pan locks to surface depth under pointer (`panAtDepth`).
-  - Wheel zooms toward cursor (`zoomToward`).
-  - Left-drag orbits in Object mode (and over void in Sculpt/Paint); left-drag box-selects in Vertex/Edge/Face Edit mode; middle/right-drag pans or orbits consistently.
-  - Full 6-DOF SpaceMouse support (`HidMotion` + `SixAxisMotion` + `FlyEachFrame`).
-  - Clicking void deselects; `ViewCube` (top-right) and `ViewMenu` (bottom-right) match `dittoCAD` identically.
-- **Depth-Tested Grid & Crisp Overlays:** Ground grid matches `dittoCAD` (`1/2/5 × 10^n` adaptive rings) and depth-tests against geometry. Mesh rendering uses polygon offset + line clip-Z bias so wireframe and edit overlays never Z-fight or chop up. Sculpt mode uses smooth area-weighted clay normals; Edit/Object uses clean auto-smooth normals.
+- The parts come from compose-lib (`com.isycat.compose.ditto`), which the editor host brings with it. Don't pin its version here, except to get a fix before a host brings it, and take the pin out again with that host.
+- ditto3D never draws its own button, field, menu, panel, list, message or view cube. A part that is missing is added to compose-lib, not copied into ditto3D.
+- Special cases of ditto3D: Brush and Material fold inside Paint's Brush panel, and the view menu has the Background switch.
+
+### Colors
+
+The colors are compose-lib's `Tokens`. The renderer can't reach those on every platform, so `ViewportPalette` repeats the few that it draws with, and a test holds the two together.
+
+| What | Color |
+|---|---|
+| Window and view | `#111118` |
+| Accent, focus, and what is chosen on the model | `#BCB1F1` |
+| Chosen row or button | `#4A3A6E` |
+| Planes, lines and points that only help to build | `#DAAA3F` |
+| X, Y and Z | `#E5534B`, `#57AB5A`, `#6B9CF6` |
+
+- Blue is the Z axis and nothing else.
+- Panels, bars, menus and popups stand on one ground at 90 %, without blur.
+- A part that is turned off is dimmed. It doesn't change color.
+
+### Text
+
+- Sentence case, one word per idea (`terminology.md`). No standing sentences that explain what to do.
+- A tooltip names the action and its key as it is bound now.
+- Every number that measures something shows its unit. Lengths go through `sceneLength()`, which shows them in the unit in use.
+- The brand mark is the same lavender shape everywhere: flat in the title bar and on tabs, with soft shading where it is large. It is never a CAD cube or a sphere.
 
 ---
 
-## 4. Core Feature Contract (Modeling, Sculpting & Materials)
+## 3. Where things are
 
-- **Mesh Edit:** Vertex / Edge / Face selection (`1`/`2`/`3`, Shift+Click toggle, Left-drag 16-core box marquee, `Ctrl+A` All, `Ctrl+I` Invert, Grow/Shrink), translucent face + bright gold vertex/edge highlights, Extrude (`E`), Inset (`I`), Bevel (`Ctrl+B`), Shape-Preserving Subdivide (`Ctrl+Shift+S`), Smooth Subdivide, Dissolve (`Ctrl+X`), Delete (`Del`), Copy/Paste (`Ctrl+C`/`Ctrl+V`), Duplicate (`Ctrl+D`), 3D Move/Rotate/Scale handles + Inspector XYZ numeric fields + keyboard numeric entry (`G`/`R`/`S` + `X`/`Y`/`Z` + digits + `Enter`).
-- **Sculpting:** Full sculpting brush suite (Draw, Clay, Clay Strips, Draw Sharp, Inflate, Smooth, Grab, Elastic, Snake Hook, Crease, Flatten, Scrape, Fill, Pinch, Layer, Blob, Twist, Thumb, Nudge, Slide Relax, Simplify, Mask, Cloth, Pose), Dynamic Detail size + Flood Fill + Surface Fairing, Falloff curves, X/Y/Z Symmetry, Voxel Remesh with configurable voxel size, Mask Clear/Invert/Smooth/By Cavity, smooth clay shading, off-mesh Grab continuation.
-- **PBR Texture Painting & `.dittomat` Material Editor:** Non-destructive Substance-grade layer stack (Fill, Paint, Generator, Adjustment, Smart Group), Blend Modes (`Normal`, `Multiply`, `Screen`, `Overlay`, `Add`, `SoftLight`, `Max`, `Min`), per-layer PBR channel toggles (`C/R/M/H/E`), Smart Masks (`Curvature`, `AmbientOcclusion`, `Noise`, `Gradient` + Balance/Contrast/Invert), Baked Mesh Maps, **user-defined Custom Channels** (e.g. `Coat`, `Subsurface`, soloable on the live shader ball), 3D Brush / Eraser / Polygon Fill painting, and seamless Smart Group export between `ditto3D` Paint and `.dittomat`.
+| Thing | Place |
+|---|---|
+| Modes, and the menus of the mode beside them | One floating row at the top (`WorkspaceTopBar.kt`). As room runs out the menus become icons, then one button; then the view cube goes under the row; last, the modes become one button |
+| Scene hierarchy | Left |
+| Panels of what is chosen, or of the mode | Right, 316 wide, or 240 in a window under 1100, until they are sized by hand |
+| Action bar: icons only | Bottom center, only where there are tools to switch between |
+| View cube, with symmetry under it | Top right, beside the panels |
+| View menu (the eye) | Bottom right |
+| What is chosen, with its counts | Bottom left, flat |
+| Second view (UV, 2D texture, node graph) | Bottom right, in the main view. A press swaps the two (`TwoViewsArea`) |
+
+- **One panel holds one thing**, and has its own heading and fold. Panels float 8 px apart.
+- **A panel is permanent only if it is used over and over.** What is done or set once opens from a menu as a one-off panel, with the colored outline and an answer such as Apply, Done or Close. Only one is open at a time (`EditTool.kt`).
+- In a panel, controls come before readings, and buttons that finish come last.
+- Settings of how the view looks are in the view menu, never on a bar.
+- **Choices of which one holds are a submenu of the view menu** (`choiceMenu`), whose row has the name of the set, never that of the choice. The menu stays open while they are tried; only the resets close it (`TryingViewEye.kt`).
+- Order is changed by dragging the row. There is no Move up or Move down.
+- Nothing shifts when the pointer passes, when something is chosen or when a list reaches its end.
+
+---
+
+## 4. What the program says
+
+`Announcement.kt` puts each message in its place:
+
+| Message | Where |
+|---|---|
+| The change during a drag, with sign and unit | Heads-up, at the top of the view, centered on the window like the modes above it. Only while dragging, and nothing under it |
+| What was done, with its result | The line at the bottom left, for a moment |
+| It worked and nothing shows it: one to three words | Status bubble over the action bar. It goes by itself |
+| It could not be done, or there is something to know | Notice bar under the modes: one sentence, with one button if there is an obvious fix. It goes when work goes on |
+| The number of the handle just used | Field beside the handle. Typing changes the edit that was just made |
+
+---
+
+## 5. Tools
+
+- A tool with a fitting selection starts, or finishes, at once. Without one it waits and its panel asks.
+- While it waits, a click on something that fits picks it, a click beside it does nothing, `Enter` says what is missing, and `Escape`, another tool or the same tool again cancels.
+- `Enter` applies an open tool. `Escape` goes back one step at a time: the drag under way, the open tool, the selection, then vertices, edges or faces.
+- **Construction geometry** is three tools, not a menu of fourteen: Plane, Line / ray and Point (`ConstructionTool.kt`), in `Add > Construction` and first in the right-click menus that they fit.
+- **Holding a tool of the bar opens what it is set to** (`ToolMenus.kt`): select has its three kinds, Select through and the brush radius; Move has proportional edit; the magnet has what it snaps to and the grid step. No panel repeats them.
+- **Measure** draws the picked features and the line between them on the model, with the length beside it (`Ditto3dMeasureTool.kt`).
+- **On the model:** chosen vertices, edges and faces are lavender. A construction plane is a soft amber glow without an edge, with a line where it crosses a model. The plane of a cut looks the same in lavender. Bones are solid plates, and the chosen one is lavender (`WorkOnModel.kt`).
+- **Modifiers** are a list whose items open in a one-off panel. The switch turns one on or off, dragging changes the order, and Apply bakes it into the mesh.
+
+Keys are not listed here. They are declared in `Ditto3dKeys.kt` and `Ditto3dKeyHandler.kt`.
+
+---
+
+## 6. Navigation and speed
+
+- **The pointer's rate changes nothing.** All pointer input of the view goes through `PointerSteps.kt` and `PerFrame.kt` (`PointerInputRuleTest`, `PointerRateWorkTest`). Strokes are spaced by distance, so a fast mouse neither paints more nor lags.
+- **The camera moves as in dittoCAD:** the orbit point is fixed on press (selection, cursor or view), panning stays at the depth under the pointer (`panAtDepth`), and the wheel zooms toward the pointer (`zoomToward`). A SpaceMouse moves it on all six axes.
+- **The grid** adapts in steps of 1, 2 and 5, is hidden by geometry in front of it, and shows more strongly around the objects.
+- Lines on the mesh never flicker against its surface.
+- Sculpt shades smoothly. Edit and Object keep hard edges hard.
+- The UI thread never waits for the kernel, the GPU, baking or files.

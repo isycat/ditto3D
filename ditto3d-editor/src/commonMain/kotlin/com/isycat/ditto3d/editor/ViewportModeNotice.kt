@@ -1,39 +1,23 @@
 package com.isycat.ditto3d.editor
 
-import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.shadow
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.unit.dp
+import com.isycat.compose.ditto.Ditto
+import com.isycat.compose.ditto.DittoIcons
+import com.isycat.compose.ditto.Floating
+import com.isycat.compose.ditto.Icon
+import com.isycat.compose.ditto.Text
+import com.isycat.compose.ditto.floating
 import com.isycat.ditto3d.core.MacroMode
 import com.isycat.ditto3d.core.ModelToolMode
 import com.isycat.ditto3d.core.SceneDocumentState
-import toolkit.ui.Icon
-import toolkit.ui.Icons
-import toolkit.ui.Label
-import toolkit.ui.LocalColors
-import toolkit.ui.LocalType
-
-private val NOTICE_CORNER = 12.dp
-private val NOTICE_SHADOW = 10.dp
-private val NOTICE_ICON_SIZE = 18.dp
-private const val NOTICE_BG_ALPHA = 0.88f
-private const val NOTICE_BORDER_ALPHA = 0.55f
-
-private val warningTriangleIcon: ImageVector = Icons.line(
-    "M12.0,4.2 L20.4,19.0 L3.6,19.0 Z",
-    "M12.0,9.5 L12.0,14.2",
-    "M12.0,16.6 m-0.6,0 a0.6,0.6 0 1,0 1.2,0 a0.6,0.6 0 1,0 -1.2,0",
-)
+import com.isycat.ditto3d.viewport.pointerGoesThrough
 
 internal data class ViewportModeNotice(val title: String, val subtitle: String)
 
@@ -79,28 +63,20 @@ internal fun sculptPaintViewportWarning(state: SceneDocumentState): ViewportMode
 }
 
 /**
- * Centered non-blocking viewport warning shown when Sculpt or Paint mode has no editable mesh
- * selected; carries zero pointer modifiers so viewport clicks and camera drags pass right through.
+ * Says over the middle of the view why Sculpt or Paint can't start. It takes no pointer input, so that clicks and camera
+ * drags pass through, and leaves by itself once a mesh is chosen.
  */
 @Composable
 internal fun CenteredViewportWarning(notice: ViewportModeNotice, modifier: Modifier = Modifier) {
-    val colors = LocalColors.current
-    val type = LocalType.current
-    val shape = RoundedCornerShape(NOTICE_CORNER)
     Row(
-        modifier = modifier
-            .shadow(NOTICE_SHADOW, shape)
-            .clip(shape)
-            .background(colors.panelRaised.copy(alpha = NOTICE_BG_ALPHA))
-            .border(1.dp, colors.warning.copy(alpha = NOTICE_BORDER_ALPHA), shape)
-            .padding(horizontal = 16.dp, vertical = 12.dp),
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
-        verticalAlignment = Alignment.CenterVertically,
+        modifier.pointerGoesThrough().floating(Floating.Panel).padding(horizontal = 18.dp, vertical = 10.dp),
+        Arrangement.spacedBy(12.dp),
+        Alignment.CenterVertically,
     ) {
-        Icon(warningTriangleIcon, size = NOTICE_ICON_SIZE, tint = colors.warning)
-        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Label(notice.title, style = type.heading, color = colors.text, maxLines = 1)
-            Label(notice.subtitle, style = type.small, color = colors.textSecondary, maxLines = 2)
+        Icon(DittoIcons.Warning, null, size = 16.dp, tint = Ditto.colors.primary)
+        Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
+            Text(notice.title, color = Ditto.colors.onSurface)
+            Text(notice.subtitle, style = Ditto.type.small, color = Ditto.colors.onSurfaceVariant, lines = 2)
         }
     }
 }

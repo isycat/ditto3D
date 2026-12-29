@@ -40,6 +40,7 @@ data class MaterialDab3dParams(
     val radialAxis: Int = 1,
     val tiling: Float = 1f,
     val maps: NativePbrMapBuffers? = null,
+    val useCachedStamp: Boolean = false,
 )
 
 fun DittoSceneMaterialStack.listLayers(): List<NativeMaterialLayerInfo> = Arena.ofConfined().use { arena ->
@@ -102,6 +103,10 @@ fun DittoSceneMaterialStack.setLayerProps(
 
 fun DittoSceneMaterialStack.removeLayer(layerId: Int): Boolean =
     (scene.native.ops.dmMatStackRemoveLayer.invokeExact(stackPtr, layerId) as Int) != 0
+
+/** Puts a layer directly above or below another one, in the group that the other one is in. */
+fun DittoSceneMaterialStack.placeLayer(layerId: Int, targetId: Int, above: Boolean): Boolean =
+    (scene.native.ops.dmMatStackPlaceLayer.invokeExact(stackPtr, layerId, targetId, if (above) 1 else 0) as Int) != 0
 
 fun DittoSceneMaterialStack.moveLayer(fromIdx: Int, toIdx: Int): Boolean =
     (scene.native.ops.dmMatStackMoveLayer.invokeExact(stackPtr, fromIdx, toIdx) as Int) != 0
@@ -182,8 +187,16 @@ fun DittoSceneMaterialStack.polygonFill3d(meshId: Long, seedTri: Int, p: PaintDa
         1f,
     ) as Int
 
-fun DittoSceneMaterialStack.registerCustomChannel(name: String, r: Float = 0f, g: Float = 0f, b: Float = 0f, a: Float = 1f): Boolean =
-    Arena.ofConfined().use { arena ->
-        val cStr = arena.allocateFrom(name)
-        (scene.native.ops.dmMatStackRegisterCustomChannel.invokeExact(stackPtr, cStr, r, g, b, a, 0, 0, 0) as Int) != 0
-    }
+/** Adds a custom channel, or changes how one is kept. [depth] and [space] are codes of the kernel's color formats. */
+fun DittoSceneMaterialStack.registerCustomChannel(
+    name: String,
+    default: Float = 0f,
+    depth: Int = 0,
+    space: Int = 0,
+    unclamped: Boolean = false,
+): Boolean = Arena.ofConfined().use { arena ->
+    val hdr = if (unclamped) 1 else 0
+    val nameSeg = arena.allocateFrom(name)
+    val register = scene.native.ops.dmMatStackRegisterCustomChannel
+    (register.invokeExact(stackPtr, nameSeg, default, default, default, 1f, depth, space, hdr) as Int) != 0
+}

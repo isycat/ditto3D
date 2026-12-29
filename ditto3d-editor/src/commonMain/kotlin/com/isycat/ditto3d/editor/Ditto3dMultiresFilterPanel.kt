@@ -2,7 +2,6 @@ package com.isycat.ditto3d.editor
 
 import com.isycat.ditto3d.core.SceneMultiresOperations
 import com.isycat.ditto3d.i18n.Ditto3dStrings
-import kotlinx.coroutines.launch
 
 internal const val REBUILD_MAX_LEVELS = 6
 
@@ -11,16 +10,15 @@ internal fun SceneEditorDocument.subdivideMultires(meshId: Long) {
 }
 
 internal fun SceneEditorDocument.rebuildMultires(meshId: Long) {
-    context.scope.launch {
+    history.edit(Ditto3dStrings.multiresBtnRebuild(), EditScope.mesh(meshId)) {
         val rebuilt = primitives.multires.rebuildSubdivisions(meshId, REBUILD_MAX_LEVELS)
         activeMultiresInfo = primitives.multires.info(meshId)
         refreshGeometryAfterEdit(meshId)
-        val msg = if (rebuilt > 0) {
-            "Rebuilt $rebuilt subdivision level${if (rebuilt == 1) "" else "s"}"
+        if (rebuilt > 0) {
+            announce("Rebuilt $rebuilt subdivision level${if (rebuilt == 1) "" else "s"}")
         } else {
-            "No quad subdivision levels to rebuild"
+            notice("No quad subdivision levels to rebuild")
         }
-        announce(msg)
     }
 }
 
@@ -38,7 +36,7 @@ internal fun SceneEditorDocument.switchMultiresLevel(meshId: Long, targetLevel: 
     if (clamped == info.activeLevel) return
     activeMultiresInfo = info.copy(activeLevel = clamped)
     val label = if (clamped == 0) Ditto3dStrings.multiresLevelBase() else Ditto3dStrings.multiresLevelItem(level = clamped)
-    context.scope.launch {
+    history.edit(label, EditScope.mesh(meshId, merge = "multires level")) {
         primitives.multires.switchLevel(meshId, clamped)
         activeMultiresInfo = primitives.multires.info(meshId)
         refreshGeometryAfterEdit(meshId, label)
@@ -46,7 +44,7 @@ internal fun SceneEditorDocument.switchMultiresLevel(meshId: Long, targetLevel: 
 }
 
 internal fun SceneEditorDocument.runMultiresAction(meshId: Long, label: String, op: suspend SceneMultiresOperations.() -> Unit) {
-    context.scope.launch {
+    history.edit(label, EditScope.mesh(meshId)) {
         primitives.multires.op()
         activeMultiresInfo = primitives.multires.info(meshId)
         refreshGeometryAfterEdit(meshId)

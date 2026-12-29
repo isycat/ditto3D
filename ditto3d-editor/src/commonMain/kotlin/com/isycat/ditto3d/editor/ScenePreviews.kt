@@ -2,6 +2,7 @@ package com.isycat.ditto3d.editor
 
 import com.isycat.ditto3d.core.MacroMode
 import com.isycat.ditto3d.core.Texture2dViewMode
+import com.isycat.ditto3d.i18n.Ditto3dStrings
 import kotlinx.coroutines.launch
 
 internal fun SceneEditorDocument.refreshUvPreview() {
@@ -13,9 +14,12 @@ internal fun SceneEditorDocument.refreshUvPreview() {
     uvPreviewJob?.cancel()
     uvPreviewJob = context.scope.launch {
         var preview = readUvPreview(id)
-        if (autoUnwrap && preview.first.edgeCount == 0) {
+        // The unwrap is a step, and a new step would drop what can still be redone.
+        if (autoUnwrap && preview.first.edgeCount == 0 && !history.canRedo) {
             val angle = (prefs.angleLimitDeg * kotlin.math.PI / 180.0).toFloat()
-            primitives.smartProject(id, angle, prefs.islandMargin)
+            history.edit(Ditto3dStrings.uvSmartProject(), EditScope.mesh(id)) {
+                if (projectLayers.lacksUvs(id)) primitives.smartProject(id, angle, prefs.islandMargin)
+            }.join()
             preview = readUvPreview(id)
         }
         if (state.activeObjectId == id) {
@@ -26,7 +30,7 @@ internal fun SceneEditorDocument.refreshUvPreview() {
 }
 internal fun SceneEditorDocument.syncWeightHeatmap() {
     val skelId = Ditto3dHierarchyOps.activeSkeletonId(this)
-    val meshIds = Ditto3dHierarchyOps.boundMeshIds(this, skelId)
+    val meshIds = rigMeshIds(skelId)
     val boneId = skeletonBones.getOrNull(selectedBoneIndex)?.id ?: return
     if (meshIds.isEmpty()) return
     context.scope.launch {

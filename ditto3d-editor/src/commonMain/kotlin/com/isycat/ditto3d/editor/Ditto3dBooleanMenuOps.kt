@@ -49,50 +49,49 @@ internal object Ditto3dBooleanMenuOps {
     }
 
     fun runBooleanSplit(doc: Ditto3dDocument) {
-        val meshes = resolveTwoMeshes(doc) ?: return doc.announce(Labels.meshSelectTwoMeshes())
+        val meshes = resolveTwoMeshes(doc) ?: return doc.notice(Labels.meshSelectTwoMeshes())
         val (meshA, meshB) = meshes
-        doc.context.scope.launch {
+        doc.history.edit(Labels.meshBooleanSplit(), EditScope(listOf(meshA.id, meshB.id))) {
             val pair = doc.booleanSplit(meshA.id, meshB.id)
             if (pair == null) {
-                doc.announce(Labels.meshBooleanSplitProducedNoSplit())
-                return@launch
+                doc.notice(Labels.meshBooleanSplitProducedNoSplit())
+                return@edit
             }
             addSplitPair(doc, meshA, pair, Labels.meshBooleanSplit())
         }
     }
 
     fun runPlaneSplit(doc: Ditto3dDocument) {
-        val mesh = resolveTargetMesh(doc) ?: return doc.announce(Labels.meshSelectAMeshAndAConstructionPlane())
-        val plane = resolvePlane(doc) ?: return doc.announce(Labels.meshAddOrSelectAConstructionPlaneFirst())
+        val mesh = resolveTargetMesh(doc) ?: return doc.notice(Labels.meshSelectAMeshAndAConstructionPlane())
+        val plane = resolvePlane(doc) ?: return doc.notice(Labels.meshAddOrSelectAConstructionPlaneFirst())
         val spec = plane.toPlaneSpec()
-        doc.context.scope.launch {
+        doc.history.edit(Labels.meshPlaneSplit(), EditScope.mesh(mesh.id)) {
             val pair = doc.planarSplit(mesh.id, spec, capHoles = true)
             if (pair == null) {
-                doc.announce(Labels.meshPlaneDoesNotIntersectMesh())
-                return@launch
+                doc.notice(Labels.meshPlaneDoesNotIntersectMesh())
+                return@edit
             }
             addSplitPair(doc, mesh, pair, Labels.meshPlaneSplit())
         }
     }
 
     fun runPlaneCut(doc: Ditto3dDocument, keepPositive: Boolean) {
-        val mesh = resolveTargetMesh(doc) ?: return doc.announce(Labels.meshSelectAMeshAndAConstructionPlane())
-        val plane = resolvePlane(doc) ?: return doc.announce(Labels.meshAddOrSelectAConstructionPlaneFirst())
+        val mesh = resolveTargetMesh(doc) ?: return doc.notice(Labels.meshSelectAMeshAndAConstructionPlane())
+        val plane = resolvePlane(doc) ?: return doc.notice(Labels.meshAddOrSelectAConstructionPlaneFirst())
         val spec = plane.toPlaneSpec()
         val label = if (keepPositive) Labels.meshCutPositive() else Labels.meshCutNegative()
-        doc.context.scope.launch {
+        doc.history.edit(label, EditScope.mesh(mesh.id)) {
             if (doc.planarCut(mesh.id, spec, keepPositive = keepPositive, capHoles = true) <= 0) {
-                doc.announce(Labels.meshEmptyMesh(label))
-                return@launch
+                doc.notice(Labels.meshEmptyMesh(label))
+                return@edit
             }
-            doc.recordGeometryEdit(mesh.id, label)
             doc.refreshGeometryAfterEdit(mesh.id, label)
         }
     }
 
     fun runLineDrill(doc: Ditto3dDocument) {
-        val mesh = resolveTargetMesh(doc) ?: return doc.announce(Labels.meshSelectAMeshAndAConstructionLine())
-        val line = resolveLine(doc) ?: return doc.announce(Labels.meshAddOrSelectAConstructionLineFirst())
+        val mesh = resolveTargetMesh(doc) ?: return doc.notice(Labels.meshSelectAMeshAndAConstructionLine())
+        val line = resolveLine(doc) ?: return doc.notice(Labels.meshAddOrSelectAConstructionLineFirst())
         val radius = (mesh.bounds.radius * DEFAULT_DRILL_RADIUS_RATIO).coerceAtLeast(MIN_DRILL_RADIUS)
         val spec = LineDrillSpec(
             ox = line.origin.x,
@@ -103,12 +102,11 @@ internal object Ditto3dBooleanMenuOps {
             dz = line.direction.z,
             radius = radius,
         )
-        doc.context.scope.launch {
+        doc.history.edit(Labels.meshDrillHole(), EditScope.mesh(mesh.id)) {
             if (doc.lineDrillHole(mesh.id, spec) <= 0) {
-                doc.announce(Labels.meshDrillHoleFailed())
-                return@launch
+                doc.notice(Labels.meshDrillHoleFailed())
+                return@edit
             }
-            doc.recordGeometryEdit(mesh.id, Labels.meshDrillHole())
             doc.refreshGeometryAfterEdit(mesh.id, Labels.meshDrillHole())
         }
     }
@@ -121,6 +119,7 @@ internal object Ditto3dBooleanMenuOps {
             .withAddedObject(objA)
             .withAddedObject(objB)
             .withSelection(setOf(ids.first, ids.second), activeId = ids.first)
+        if (source.visible) doc.primitives.setVisible(source.id, false)
         doc.announce(label)
         doc.requestRender()
     }

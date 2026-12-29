@@ -10,7 +10,7 @@ import kotlin.math.cos
 import kotlin.math.hypot
 import kotlin.math.sin
 
-private const val ALPHA_TEX_SIZE = 64
+internal const val ALPHA_TEX_SIZE = 64
 private const val STAR_POINTS = 5f
 private const val BRICK_ROWS = 4
 private const val BRICK_COLS = 3
@@ -32,32 +32,39 @@ private const val SLASH_SHARPNESS = 7.0f
 private const val HARD_STAMP_INNER = 0.85f
 private const val HARD_STAMP_FEATHER = 0.15f
 
-internal fun Ditto3dDocument.applyAlphaPreset(preset: SculptAlphaPreset) {
-    updateBrushPrefs { it.copy(alphaPreset = preset, customAlphaName = null) }
-    val id = state.activeObjectId ?: return
-    val data = generateAlphaStamp(preset)
-    context.scope.launch { primitives.meshTools.setAlphaStencil(id, ALPHA_TEX_SIZE, ALPHA_TEX_SIZE, data) }
+internal fun Ditto3dDocument.applyAlphaPreset(preset: SculptAlphaPreset) = updateBrushPrefs {
+    it.copy(alphaPreset = preset, customAlphaName = null)
 }
 
 internal fun Ditto3dDocument.addSculptLayer() {
     val id = state.activeObjectId ?: return
-    val nextNum = (1..sculptLayers.size + 1).first { n -> sculptLayers.none { it.name == "Sculpt Layer $n" } }
-    val name = "Sculpt Layer $nextNum"
-    context.scope.launch {
+    val nextNum = (1..sculptLayers.size + 1).first { n -> sculptLayers.none { it.name.equals("Sculpt layer $n", ignoreCase = true) } }
+    val name = "Sculpt layer $nextNum"
+    history.edit(Ditto3dStrings.sculptLayerAdd(), EditScope.mesh(id)) {
         val index = primitives.meshTools.addSculptLayer(id, name)
-        if (index >= 0) {
-            sculptLayers = sculptLayers + SculptLayerItem(index, name, 1f)
-            activeSculptLayerIndex = index
-        }
+        if (index >= 0) refreshSculptLayers(id)
     }
 }
 
 internal fun Ditto3dDocument.setSculptLayerStrength(index: Int, strength: Float) {
     val id = state.activeObjectId ?: return
-    sculptLayers = sculptLayers.map { if (it.index == index) it.copy(strength = strength) else it }
+    val edit = Any()
+    val change = { shown: ShownSculptLayers? ->
+        shown?.takeIf { it.meshId == id }?.run {
+            copy(layers = layers.map { if (it.index == index) it.copy(strength = strength) else it })
+        } ?: shown
+    }
+    history.sculptLayers.show(edit, change)
     context.scope.launch {
-        primitives.meshTools.setSculptLayerStrength(id, index, strength)
-        refreshGeometryAfterEdit(id)
+        try {
+            history.run(Ditto3dStrings.sculptSectionLayers(), EditScope.mesh(id, merge = "sculpt layer $index")) {
+                history.sculptLayers.change(change)
+                primitives.meshTools.setSculptLayerStrength(id, index, strength)
+                refreshGeometryAfterEdit(id)
+            }
+        } finally {
+            history.sculptLayers.done(edit)
+        }
     }
 }
 
@@ -140,13 +147,8 @@ private fun evalOrganicStamp(preset: SculptAlphaPreset, nx: Float, ny: Float, r:
 }
 
 internal fun Ditto3dDocument.pickAndLoadSculptAlpha() = context.scope.launch {
-    val chosen = Ditto3dHostHooks.onPickImageFile?.invoke() ?: return@launch
-    val decoded = readBrushAlpha(this@pickAndLoadSculptAlpha, chosen) ?: run {
-        announce(Ditto3dStrings.alphaDecodeFailed() + " " + chosen.name)
-        return@launch
-    }
-    val id = state.activeObjectId ?: return@launch
-    primitives.meshTools.setAlphaStencil(id, decoded.width, decoded.height, decoded.pixels)
+    val decoded = pickTip { Ditto3dStrings.alphaDecodeFailed() + " " + it } ?: return@launch
+    interaction.sculptSetup.ownStencil = decoded
     updateBrushPrefs { it.copy(alphaPreset = SculptAlphaPreset.None, customAlphaName = decoded.fileName) }
     announce("${decoded.fileName} (${decoded.width}×${decoded.height})")
 }

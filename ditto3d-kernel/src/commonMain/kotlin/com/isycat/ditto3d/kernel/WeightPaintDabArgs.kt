@@ -15,4 +15,5 @@ data class WeightPaintDabArgs(
     val strength: Float,
     val autoNormalize: Boolean = true,
     val xMirror: Boolean = false,
+    val mirrorGroup: Int = -1,
 )

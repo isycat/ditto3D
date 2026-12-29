@@ -1,10 +1,14 @@
 package com.isycat.ditto3d.viewport
 
+import androidx.compose.ui.graphics.Color
+import com.isycat.ditto3d.core.Vec3
 import com.isycat.ditto3d.kernel.DittoScene
 import com.isycat.ditto3d.kernel.MeshMode
 import com.isycat.ditto3d.kernel.SelectionDomain
+import kotlin.math.abs
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertTrue
 
 class GpuOverlayBoundaryTest {
     @Test
@@ -42,9 +46,24 @@ class GpuOverlayBoundaryTest {
         }
     }
 
+    @Test
+    fun aPlaneShowsWhereItCrossesAMesh() {
+        DittoScene.open().use { scene ->
+            val cubeId = scene.primitives.createCube(size = 2f)
+            val input = RenderMeshInput(id = cubeId, surfaceView = scene.surface.syncSurfaceRenderView(cubeId))
+            val across = PlaneCut(Vec3(0.3f, 0f, 0f), Vec3.UNIT_X, Color.White)
+            val lines = GpuOverlayBatch.buildCuts(listOf(input), listOf(across))
+            val points = lines.toList().chunked(GpuOverlayBatch.LINE_VERTEX_FLOATS)
+            assertEquals(8 * 2, points.size, "Each of the four sides is two triangles")
+            assertTrue(points.all { abs(it[0] - 0.3f) < 1e-5f })
+            assertEquals(0, GpuOverlayBatch.buildCuts(listOf(input), listOf(across.copy(origin = Vec3(5f, 0f, 0f)))).size)
+            assertEquals(0, GpuOverlayBatch.buildCuts(listOf(input), listOf(across.copy(meshId = cubeId + 1))).size)
+        }
+    }
+
     private fun assertTrueOrSix(edgeCount: Int) {
         // Two cube faces are either adjacent (6 outer perimeter edges) or opposite (8 outer edges), never with diagonals.
         assertEquals(0, edgeCount % 2, "Selected quad faces must never leak odd internal diagonal edges")
-        kotlin.test.assertTrue(edgeCount == 6 || edgeCount == 8, "Expected 6 (adjacent) or 8 (opposite) outer edges, got $edgeCount")
+        assertTrue(edgeCount == 6 || edgeCount == 8, "Expected 6 (adjacent) or 8 (opposite) outer edges, got $edgeCount")
     }
 }

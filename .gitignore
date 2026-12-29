@@ -7,6 +7,10 @@ build/
 out/
 local.properties
 *.png
+!ditto3d-program/icons/**/*.png
+!ditto3d-core/src/brushTips/*.png
 *.d3d.bak
 hosting.local.properties
 __pycache__/
+substance/target/
+hs_err_pid*.log

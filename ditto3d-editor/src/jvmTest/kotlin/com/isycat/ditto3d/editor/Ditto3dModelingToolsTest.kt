@@ -5,6 +5,10 @@ import com.isycat.ditto3d.core.JvmSceneActor
 import com.isycat.ditto3d.core.SnapTargetKind
 import com.isycat.ditto3d.core.Vec3
 import com.isycat.ditto3d.kernel.SelectionDomain
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.runBlocking
 import kotlin.math.abs
 import kotlin.test.Test
@@ -21,6 +25,22 @@ private const val BISECT_BOUND_TOL = 0.05f
 private const val SLIDE_FACTOR = 0.25f
 
 class Ditto3dModelingToolsTest {
+    @Test
+    fun theStatusLineSaysWhatAToolWaitsFor() = runBlocking {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        val doc = documentWithCube(scope)
+        try {
+            assertNull(doc.nextStep)
+            doc.modelingSession = doc.modelingSession.copy(tool = InteractiveModelingTool.Knife)
+            assertTrue(sceneStatus(doc).startsWith("Click points on the mesh to cut along · "))
+            doc.modelingSession = doc.modelingSession.copy(tool = InteractiveModelingTool.Slide)
+            assertNull(doc.nextStep)
+        } finally {
+            doc.close()
+            scope.cancel()
+        }
+    }
+
     @Test
     fun loopCutSlideKnifeBisectBridgeGridFillAndSnappingWorkOnJvm() = runBlocking {
         val actor = JvmSceneActor()

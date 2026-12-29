@@ -1,6 +1,5 @@
 package com.isycat.ditto3d.editor
 
-import com.isycat.ditto3d.core.EnvironmentLookdevPreset
 import com.isycat.ditto3d.core.JvmSceneActor
 import kotlinx.coroutines.runBlocking
 import kotlin.test.Test
@@ -62,9 +61,6 @@ class Ditto3dProductionToolsTest {
             assertTrue(actor.production.weightLimitTotal(closedCube, GAME_BONE_LIMIT) >= 0)
             assertTrue(actor.production.weightMirrorGroup(closedCube, 0, 0) >= 0)
             assertTrue(actor.production.weightTransfer(closedCube, openCyl) >= 0)
-
-            // 4. HDRI/IBL lookdev presets carry valid distinct RGB moods.
-            assertEquals(5, EnvironmentLookdevPreset.entries.size)
         } finally {
             actor.close()
         }

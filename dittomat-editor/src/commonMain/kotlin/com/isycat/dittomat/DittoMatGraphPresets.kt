@@ -56,6 +56,13 @@ enum class MatGraphPreset(val label: String) {
     ScratchedMetal("Scratched Metal"),
     CrackedMud("Cracked Mud"),
     ScatteredPebbles("Tile Sampler Pebbles"),
+    WoodPlanks("Wood Planks"),
+    WovenFabric("Woven Fabric"),
+    ChippedPaint("Chipped Paint"),
+    WeatheredMetal("Weathered Metal"),
+    TreeBark("Tree Bark"),
+    LooseDirt("Loose Dirt"),
+    Grunge("Grunge"),
 }
 
 object DittoMatGraphPresets {
@@ -64,6 +71,13 @@ object DittoMatGraphPresets {
         MatGraphPreset.ScratchedMetal -> scratchedMetalGraph()
         MatGraphPreset.CrackedMud -> crackedMudGraph()
         MatGraphPreset.ScatteredPebbles -> scatteredPebblesGraph()
+        MatGraphPreset.WoodPlanks -> woodPlanksGraph()
+        MatGraphPreset.WovenFabric -> wovenFabricGraph()
+        MatGraphPreset.ChippedPaint -> chippedPaintGraph()
+        MatGraphPreset.WeatheredMetal -> weatheredMetalGraph()
+        MatGraphPreset.TreeBark -> treeBarkGraph()
+        MatGraphPreset.LooseDirt -> looseDirtGraph()
+        MatGraphPreset.Grunge -> grungeGraph()
     }
 
     private fun cobblestoneGraph(): DittoMatGraphData {

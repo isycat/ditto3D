@@ -51,7 +51,7 @@ class DittoSceneKernelTest {
             var dirtySliceBytes = 0L
             afterDab.forEachDirtyVertexSlice { _, seg -> dirtySliceBytes += seg.byteSize() }
             assertTrue(dirtySliceBytes > 0L)
-            assertTrue(scene.history.undo(gridId))
+            assertTrue(scene.history.seek(gridId, scene.history.position(gridId) - 1))
 
             val glb = scene.interchange.exportGlb(gridId)
             assertTrue(glb.size > 128)
@@ -82,11 +82,11 @@ class DittoSceneKernelTest {
             assertTrue(stats.isWatertight)
             assertTrue(stats.surfaceArea > 20f)
 
-            val d3dBytes = scene.interchange.exportD3d()
+            val d3dBytes = scene.interchange.exportProject(longArrayOf(cubeId))
             assertTrue(d3dBytes.size > 64)
 
             DittoScene.open().use { reloaded ->
-                val result = reloaded.interchange.importD3d(d3dBytes)
+                val result = reloaded.interchange.importProject(d3dBytes)
                 assertEquals(1, result.meshIds.size)
                 assertEquals("HeroCube", reloaded.surface.meshName(result.meshIds[0]))
             }
@@ -121,7 +121,7 @@ class DittoSceneKernelTest {
             assertEquals(0, auditAfter.nonManifoldEdges, "Dyntopo sculpt must preserve manifold topology")
             assertTrue(auditAfter.isWatertight, "Dyntopo sculpt must remain watertight")
 
-            assertTrue(scene.history.undo(cubeId), "Ctrl+Z undo must restore pre-stroke mesh")
+            assertTrue(scene.history.seek(cubeId, scene.history.position(cubeId) - 1), "Ctrl+Z undo must restore pre-stroke mesh")
             val restored = scene.surface.syncSurfaceRenderView(cubeId)
             assertEquals(before.triCount, restored.triCount, "Undo must restore exact pre-stroke triangle count")
             assertTrue(kotlin.math.abs(restored.boundsMax[1] - before.boundsMax[1]) < 1e-4f)

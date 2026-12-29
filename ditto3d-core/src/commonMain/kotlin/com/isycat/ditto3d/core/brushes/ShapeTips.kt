@@ -1,0 +1,208 @@
+package com.isycat.ditto3d.core.brushes
+
+import com.isycat.ditto3d.core.PaintAlphaPreset
+import kotlin.math.PI
+import kotlin.math.abs
+import kotlin.math.cos
+import kotlin.math.max
+import kotlin.math.min
+import kotlin.math.pow
+import kotlin.math.sin
+import kotlin.math.sqrt
+
+/** Tips that are one clear thing, such as a stitch or a leaf. A stroke that follows its path lays them along y. */
+internal val SHAPE_TIPS: Map<PaintAlphaPreset, (x: Float, y: Float) -> Float> = mapOf(
+    PaintAlphaPreset.Stitch to ::stitch,
+    PaintAlphaPreset.CrossStitch to ::crossStitch,
+    PaintAlphaPreset.Zigzag to ::zigzag,
+    PaintAlphaPreset.Zipper to ::zipper,
+    PaintAlphaPreset.Rope to ::rope,
+    PaintAlphaPreset.Chain to ::chain,
+    PaintAlphaPreset.Leaf to ::leaf,
+    PaintAlphaPreset.Twig to ::twig,
+    PaintAlphaPreset.Footprints to ::footprints,
+    PaintAlphaPreset.Nail to ::nail,
+    PaintAlphaPreset.Screw to ::screw,
+    PaintAlphaPreset.Arrow to ::arrow,
+)
+
+private val STITCH_LINE = Line(0f, -0.42f, 0f, 0.42f)
+private val CROSS_OVER_LINE = Line(-0.42f, -0.42f, 0.42f, 0.42f)
+private val CROSS_UNDER_LINE = Line(0.42f, -0.42f, -0.42f, 0.42f)
+private val ZIGZAG_THERE = Line(-0.45f, -0.5f, 0.45f, 0f)
+private val ZIGZAG_BACK = Line(0.45f, 0f, -0.45f, 0.5f)
+private val CHAIN_FRONT_LINE = Line(0f, -0.18f, 0f, 0.18f)
+private val CHAIN_SIDE_LINE = Line(0f, 0.36f, 0f, 0.64f)
+private val LEAF_STEM_LINE = Line(0f, -0.92f, 0f, -0.6f)
+
+private fun stitch(x: Float, y: Float): Float {
+    val twist = 0.8f + 0.2f * sin(y * 26f + x * 14f)
+    val thread = line(x, y, STITCH_LINE) - 0.12f
+    return filled(thread) * twist
+}
+
+private fun crossStitch(x: Float, y: Float): Float {
+    val toOver = line(x, y, CROSS_OVER_LINE)
+    val over = filled(toOver - 0.1f)
+    val under = filled(line(x, y, CROSS_UNDER_LINE) - 0.1f) * 0.75f
+    val shadow = filled(toOver - 0.14f)
+    return max(over, under * (1f - shadow))
+}
+
+private fun zigzag(x: Float, y: Float): Float {
+    val there = line(x, y, ZIGZAG_THERE)
+    val back = line(x, y, ZIGZAG_BACK)
+    val thread = min(there, back) - 0.09f
+    return filled(thread)
+}
+
+/** One tooth of each side, on the edge of the tape. */
+private fun zipper(x: Float, y: Float): Float {
+    val left = box(x + 0.16f, y + 0.25f, 0.28f, 0.1f) - 0.05f
+    val right = box(x - 0.16f, y - 0.25f, 0.28f, 0.1f) - 0.05f
+    val tape = filled(box(abs(x) - 0.62f, y, 0.12f, 0.55f)) * 0.35f
+    return max(filled(min(left, right)), tape)
+}
+
+private fun rope(x: Float, y: Float): Float {
+    val halfWidth = 0.42f
+    val halfLength = 0.62f
+    val inside = 1f - (x / halfWidth).pow(2)
+    if (inside <= 0f || abs(y) > halfLength) return 0f
+    val place = (y + x * 0.8f) * 2
+    val besideStrand = (place - floorOf(place)) * 2 - 1f
+    val round = sqrt(max(0f, 1f - besideStrand * besideStrand))
+    val strand = 0.25f + 0.75f * round
+    return strand * sqrt(inside)
+}
+
+/** A link seen from the front between two seen from the side. */
+private fun chain(x: Float, y: Float): Float {
+    val front = abs(line(x, y, CHAIN_FRONT_LINE) - 0.24f) - 0.075f
+    val side = line(x, abs(y), CHAIN_SIDE_LINE) - 0.085f
+    val link = filled(front) * 0.8f
+    return max(filled(side), link)
+}
+
+private fun leaf(x: Float, y: Float): Float {
+    val curve = 0.22f * y * y - 0.06f
+    val stem = filled(line(x - curve, y, LEAF_STEM_LINE) - 0.025f) * 0.8f
+    return max(blade(x - curve, y), stem)
+}
+
+/** The flat part of a leaf from -0.7 to 0.9, with its veins drawn weaker. */
+private fun blade(x: Float, y: Float): Float {
+    val along = (y + 0.7f) / 1.6f
+    if (along <= 0f || along >= 1f) return 0f
+    val halfWidth = 0.42f * sin(PI.toFloat() * along.pow(0.75f)).pow(0.9f)
+    val middleVein = 1f - filled(abs(x) - 0.018f)
+    val slanted = (y - abs(x) * 0.8f) * 7f
+    val sideVein = 1f - ramp(from = 0.12f, to = 0.04f, abs(slanted - floorOf(slanted) - 0.5f)) * 0.7f
+    val veined = 0.35f + 0.65f * middleVein * sideVein
+    return filled(abs(x) - halfWidth) * veined
+}
+
+private const val TWIG_LEAF_COUNT = 9
+
+private class TwigLeafSpec(number: Int) {
+    val foot = -0.7f + number * 0.165f
+    private val side = when {
+        number == TWIG_LEAF_COUNT - 1 -> 0f
+        number % 2 == 0 -> 1f
+        else -> -1f
+    }
+    private val angle = side * (0.95f + 0.2f * random(number, 0, 5101))
+    val stemX = 0.12f * sin(foot * 2.2f)
+    val cosA = cos(angle)
+    val sinA = sin(angle)
+    val invScale = 1f / (0.27f - 0.008f * number)
+}
+
+private val TWIG_LEAVES = Array(TWIG_LEAF_COUNT) { TwigLeafSpec(it) }
+
+/** A stem with small leaves on both sides and one at its end. */
+private fun twig(x: Float, y: Float): Float {
+    val bow = 0.12f * sin(y * 2.2f)
+    val stem = filled(abs(x - bow) + max(0f, abs(y) - 0.8f) - 0.018f)
+    var leaves = 0f
+    for (i in TWIG_LEAVES.indices) {
+        val lf = TWIG_LEAVES[i]
+        val fromX = x - lf.stemX
+        val fromY = y - lf.foot
+        val across = fromX * lf.cosA - fromY * lf.sinA
+        val along = fromX * lf.sinA + fromY * lf.cosA
+        val v = blade(across * lf.invScale, along * lf.invScale - 0.72f)
+        if (v > leaves) leaves = v
+    }
+    return max(stem, leaves)
+}
+
+/** A left and a right shoe, one step apart. */
+private fun footprints(x: Float, y: Float): Float {
+    val beside = 0.34f
+    val ahead = 0.42f
+    return max(sole(-(x + beside), y + ahead), sole(x - beside, y - ahead))
+}
+
+private fun sole(x: Float, y: Float): Float {
+    val bx = (x - 0.01f) / 0.18f
+    val by = (y - 0.17f) / 0.27f
+    val ball = sqrt(bx * bx + by * by) - 1f
+    val hx = x / 0.14f
+    val hy = (y + 0.28f) / 0.15f
+    val heel = sqrt(hx * hx + hy * hy) - 1f
+    val arch = box(x + 0.02f, y + 0.08f, 0.085f, 0.2f) / 0.15f
+    val shape = ramp(from = 0.06f, to = -0.06f, min(min(ball, heel), arch))
+    val tread = ramp(from = -0.7f, to = -0.2f, sin(y * 62f + abs(x) * 25f))
+    return shape * tread
+}
+
+private fun nail(x: Float, y: Float): Float {
+    val away = sqrt(x * x + y * y)
+    val dents = 0.1f * noise(x * 6f, y * 6f, 5113)
+    val radius = 0.6f
+    val raised = 0.75f + 0.25f * ramp(from = 0.4f, to = 0.55f, away)
+    return filled(away - radius) * (raised - dents)
+}
+
+private fun screw(x: Float, y: Float): Float {
+    val slots = min(box(x, y, 0.36f, 0.07f), box(x, y, 0.07f, 0.36f))
+    val rim = ramp(from = 0.62f, to = 0.5f, sqrt(x * x + y * y))
+    val slot = 0.9f * filled(slots)
+    return rim * (1f - slot)
+}
+
+private fun arrow(x: Float, y: Float): Float {
+    val shaft = box(x, y + 0.3f, 0.13f, 0.45f)
+    val head = max(abs(x) * 0.8f + (y - 0.75f) * 0.6f, 0.1f - y)
+    return filled(min(shaft, head))
+}
+
+/** 1 inside a shape and 0 outside, by the distance to its edge. */
+internal fun filled(outside: Float) = ramp(from = 0.012f, to = -0.012f, outside)
+
+internal class Line(val fromX: Float, val fromY: Float, toX: Float, toY: Float) {
+    val wayX: Float = toX - fromX
+    val wayY: Float = toY - fromY
+    val invLenSq: Float = 1f / (wayX * wayX + wayY * wayY)
+}
+
+/** Squared distance from a place to [line]. */
+internal fun lineDistSq(x: Float, y: Float, line: Line): Float {
+    val along = (((x - line.fromX) * line.wayX + (y - line.fromY) * line.wayY) * line.invLenSq).coerceIn(0f, 1f)
+    val dx = x - line.fromX - along * line.wayX
+    val dy = y - line.fromY - along * line.wayY
+    return dx * dx + dy * dy
+}
+
+/** How far a place is away from [line]. */
+internal fun line(x: Float, y: Float, line: Line): Float = sqrt(lineDistSq(x, y, line))
+
+/** How far a place is outside a box around the middle, below 0 inside. */
+private fun box(x: Float, y: Float, halfWidth: Float, halfHeight: Float): Float {
+    val beside = abs(x) - halfWidth
+    val beyond = abs(y) - halfHeight
+    val ox = max(beside, 0f)
+    val oy = max(beyond, 0f)
+    return sqrt(ox * ox + oy * oy) + min(max(beside, beyond), 0f)
+}

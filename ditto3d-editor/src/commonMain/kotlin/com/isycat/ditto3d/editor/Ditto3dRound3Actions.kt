@@ -48,7 +48,7 @@ internal object Ditto3dRound3Actions {
         }
     }
 
-    fun poseBoneEuler(doc: Ditto3dDocument, boneIndex: Int, pitchDeg: Float, yawDeg: Float, rollDeg: Float) {
-        doc.poseBoneEuler(boneIndex, pitchDeg, yawDeg, rollDeg)
+    fun poseBoneEuler(doc: Ditto3dDocument, boneId: Int, pitchDeg: Float, yawDeg: Float, rollDeg: Float) {
+        doc.poseBoneEuler(boneId, pitchDeg, yawDeg, rollDeg)
     }
 }

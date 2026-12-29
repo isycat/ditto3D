@@ -1,385 +1,111 @@
 package com.isycat.ditto3d.editor
 
-import androidx.compose.foundation.background
-import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.RowScope
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.shape.GenericShape
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import com.isycat.ditto3d.core.BasicQuickAction
-import com.isycat.ditto3d.core.Ditto3dKeys
-import com.isycat.ditto3d.core.EditContext
-import com.isycat.ditto3d.core.GizmoMode
-import com.isycat.ditto3d.core.ModelToolMode
-import com.isycat.ditto3d.core.PaintToolKind
-import com.isycat.ditto3d.core.SelectToolKind
-import com.isycat.ditto3d.core.SnapTargetKind
-import com.isycat.ditto3d.i18n.Ditto3dStrings
-import com.isycat.ditto3d.viewport.ActionBarPopupMenu
-import com.isycat.ditto3d.viewport.holdOrSecondaryOpens
-import toolkit.ui.IconButton
-import toolkit.ui.Icons
-import toolkit.ui.LocalColors
+import com.isycat.compose.ditto.ActionBar
+import com.isycat.compose.ditto.Along
+import com.isycat.compose.ditto.BarPlace
+import com.isycat.compose.ditto.IconButton
+import com.isycat.compose.ditto.IconSize
+import com.isycat.compose.ditto.Menu
+import com.isycat.compose.ditto.Side
+import com.isycat.compose.ditto.Tool
+import com.isycat.compose.ditto.ToolStock
+import com.isycat.ditto3d.viewport.FLOATING_PANEL_GAP
+import com.isycat.ditto3d.viewport.ViewportHudInsets
+import com.isycat.ditto3d.viewport.menuEntries
+import toolkit.appshell.keys.KeyDeclaration
 import toolkit.ui.MenuItem
-import toolkit.ui.Separator
 
-private val BAR_HEIGHT = 46.dp
-private val BAR_CORNER = 12.dp
-private val TOOL_BUTTON_SIZE = 34.dp
-private val TOOL_ICON_SIZE = 18.dp
-private val DIVIDER_HEIGHT = 24.dp
-internal val HOLD_MARK_SIZE = 6.dp
-internal val HOLD_MARK_INSET = 2.dp
-internal val HOLD_CORNER_SHAPE = GenericShape { size, _ ->
-    moveTo(size.width, 0f)
-    lineTo(size.width, size.height)
-    lineTo(0f, size.height)
-    close()
-}
-private const val FLOATING_ALPHA = 0.86f
+private val BAR_GAP = 2.dp
+private val MENU_GAP = 10.dp
+
+/** What the longest bar needs, with the brushes that are on it at first. */
+private val BAR_ROOM = 520.dp
+
+private val AT_FOOT = setOf(BarPlace.At.Bottom, BarPlace.At.BottomLeft, BarPlace.At.BottomRight)
 
 /**
- * Icon-only floating ActionBar matching dittoCAD's `ActionBarDock` + `CreateBar` (`ToolButton`):
- * - Translucent rounded `FloatingSurface` (`46.dp` tall, `12.dp` radius) with drag grip
- * - Strictly uniform `34.dp` icon buttons (`18.dp` centered 24x24 vectors) across every tool & menu
- * - Single source of truth for active tool/brush selection (never duplicated in Inspector)
+ * The tools of the mode in use, on the shared bar, whose grip docks it at any edge or leaves it anywhere. It stands in
+ * the middle between the panels, and is the only home of a tool. With a [stock] a person arranges the first group, and
+ * [end] has the buttons after the last one.
  */
 @Composable
-internal fun FloatingActionBarRow(modifier: Modifier = Modifier, content: @Composable RowScope.() -> Unit) {
-    val colors = LocalColors.current
-    val shape = RoundedCornerShape(BAR_CORNER)
-    Row(
-        modifier = modifier
-            .height(BAR_HEIGHT)
-            .clip(shape)
-            .background(colors.panelRaised.copy(alpha = FLOATING_ALPHA))
-            .border(1.dp, colors.borderStrong.copy(alpha = 0.8f), shape)
-            .padding(horizontal = 5.dp),
-        horizontalArrangement = Arrangement.spacedBy(2.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        content = content,
-    )
-}
-
-@Composable
-internal fun ViewportActionBar(doc: Ditto3dDocument, modifier: Modifier = Modifier) {
-    FloatingActionBarRow(modifier = modifier) {
-        when (doc.state.toolMode) {
-            ModelToolMode.MeshEdit -> MeshEditActionButtons(doc)
-            ModelToolMode.Sculpt -> SculptActionButtons(doc)
-            ModelToolMode.Paint -> PaintActionButtons(doc)
-        }
-    }
-}
-
-@Composable
-internal fun BarIcon(icon: ImageVector, tooltip: String, selected: Boolean = false, enabled: Boolean = true, onClick: () -> Unit) {
-    IconButton(
-        icon = icon,
-        tooltip = tooltip,
-        selected = selected,
-        enabled = enabled,
-        size = TOOL_BUTTON_SIZE,
-        iconSize = TOOL_ICON_SIZE,
-        onClick = onClick,
-    )
-}
-
-@Composable
-internal fun BarMenuButton(icon: ImageVector = Icons.Plus, tooltip: String, enabled: Boolean = true, items: () -> List<MenuItem>) {
-    var open by remember { mutableStateOf(false) }
-    Box {
-        BarIcon(icon = icon, tooltip = tooltip, selected = open, enabled = enabled) { open = true }
-        if (open) {
-            ActionBarPopupMenu(onDismiss = { open = false }, items = items())
-        }
-    }
-}
-
-@Composable
-internal fun BarDivider() {
-    Separator(Modifier.padding(horizontal = 4.dp).height(DIVIDER_HEIGHT), vertical = true)
-}
-
-@Composable
-internal fun HoldMenuBarButton(
-    icon: ImageVector,
-    tooltip: String,
-    selected: Boolean,
-    enabled: Boolean = true,
-    onClick: () -> Unit,
-    items: () -> List<MenuItem>,
+internal fun ModeActionBar(
+    groups: List<List<Tool>>,
+    place: BarPlace,
+    hudInsets: ViewportHudInsets,
+    stock: ToolStock? = null,
+    end: (@Composable () -> Unit)? = null,
 ) {
-    val colors = LocalColors.current
-    var open by remember { mutableStateOf(false) }
-    Box(if (enabled) Modifier.holdOrSecondaryOpens { open = true } else Modifier) {
-        BarIcon(icon = icon, tooltip = tooltip, selected = selected || open, enabled = enabled, onClick = onClick)
-        if (enabled) {
-            Box(
-                modifier = Modifier
-                    .align(Alignment.BottomEnd)
-                    .padding(HOLD_MARK_INSET)
-                    .size(HOLD_MARK_SIZE)
-                    .background(colors.textMuted.copy(alpha = 0.72f), HOLD_CORNER_SHAPE),
-            )
-        }
-        if (open) {
-            ActionBarPopupMenu(onDismiss = { open = false }, items = items())
+    val ending: (@Composable () -> Unit)? = end?.let { { BarEnd(place, it) } }
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+        val margins = barMargins(maxWidth, hudInsets, atFoot = place.at in AT_FOOT)
+        if (stock == null) {
+            ActionBar(groups, place, Modifier.fillMaxSize(), margins, ending)
+        } else {
+            ActionBar(groups, place, stock, Modifier.fillMaxSize(), margins, ending)
         }
     }
 }
 
-@Composable
-private fun MeshEditActionButtons(doc: Ditto3dDocument) {
-    val hasSelection = doc.state.activeObject() != null
-    val hasMeshSelection = doc.state.activeObject()?.isMesh == true
-    val inSubEdit = doc.state.isInMeshSubEdit
-    val selectModeLabel = when (doc.state.selectTool) {
-        SelectToolKind.Box -> Ditto3dStrings.selectModeBox()
-        SelectToolKind.Circle -> Ditto3dStrings.selectModeCircle()
-        SelectToolKind.Lasso -> Ditto3dStrings.selectModeLasso()
-    }
-    HoldMenuBarButton(
-        icon = Ditto3dActionIcons.selectTool,
-        tooltip = selectModeLabel,
-        selected = doc.state.gizmoMode == GizmoMode.Select,
-        onClick = { doc.view.setGizmoMode(GizmoMode.Select) },
-        items = {
-            listOf(
-                MenuItem(
-                    label = Ditto3dStrings.selectModeBox(),
-                    icon = Ditto3dActionIcons.selectTool,
-                    checked = doc.state.selectTool == SelectToolKind.Box,
-                ) {
-                    doc.state = doc.state.copy(gizmoMode = GizmoMode.Select, selectTool = SelectToolKind.Box)
-                },
-                MenuItem(
-                    label = Ditto3dStrings.selectModeCircle(),
-                    icon = Icons.Orbit,
-                    checked = doc.state.selectTool == SelectToolKind.Circle,
-                ) {
-                    doc.state = doc.state.copy(gizmoMode = GizmoMode.Select, selectTool = SelectToolKind.Circle)
-                },
-                MenuItem(
-                    label = Ditto3dStrings.selectModeLasso(),
-                    icon = Icons.Spline,
-                    checked = doc.state.selectTool == SelectToolKind.Lasso,
-                ) {
-                    doc.state = doc.state.copy(gizmoMode = GizmoMode.Select, selectTool = SelectToolKind.Lasso)
-                },
-            )
-        },
-    )
-    BarIcon(
-        Icons.Move,
-        doc.tipWithShortcut(Ditto3dStrings.toolMove(), Ditto3dKeys.toolMove),
-        selected = doc.state.gizmoMode == GizmoMode.Move,
-    ) {
-        doc.view.setGizmoMode(GizmoMode.Move)
-    }
-    BarIcon(
-        Icons.Rotate,
-        doc.tipWithShortcut(Ditto3dStrings.toolRotate(), Ditto3dKeys.toolRotate),
-        selected = doc.state.gizmoMode == GizmoMode.Rotate,
-    ) {
-        doc.view.setGizmoMode(GizmoMode.Rotate)
-    }
-    BarIcon(
-        Icons.Scale,
-        doc.tipWithShortcut(Ditto3dStrings.toolScale(), Ditto3dKeys.toolScale),
-        selected = doc.state.gizmoMode == GizmoMode.Scale,
-    ) {
-        doc.view.setGizmoMode(GizmoMode.Scale)
-    }
-    BarDivider()
-    BarIcon(
-        Ditto3dActionIcons.domainObject,
-        doc.tipWithShortcut(Ditto3dStrings.editDomainObject(), Ditto3dKeys.domainObject),
-        selected = doc.state.editContext == EditContext.Object || doc.state.editContext == EditContext.Scene,
-    ) { doc.view.setEditContext(EditContext.Object) }
-    BarIcon(
-        Ditto3dActionIcons.domainVertex,
-        doc.tipWithShortcut(Ditto3dStrings.editDomainVertex(), Ditto3dKeys.domainVertex),
-        selected = hasMeshSelection && doc.state.editContext == EditContext.Vertex,
-        enabled = hasMeshSelection,
-    ) { doc.view.setEditContext(EditContext.Vertex) }
-    BarIcon(
-        Ditto3dActionIcons.domainEdge,
-        doc.tipWithShortcut(Ditto3dStrings.editDomainEdge(), Ditto3dKeys.domainEdge),
-        selected = hasMeshSelection && doc.state.editContext == EditContext.Edge,
-        enabled = hasMeshSelection,
-    ) { doc.view.setEditContext(EditContext.Edge) }
-    BarIcon(
-        Ditto3dActionIcons.domainFace,
-        doc.tipWithShortcut(Ditto3dStrings.editDomainFace(), Ditto3dKeys.domainFace),
-        selected = hasMeshSelection && doc.state.editContext == EditContext.Face,
-        enabled = hasMeshSelection,
-    ) { doc.view.setEditContext(EditContext.Face) }
-    BarDivider()
-    BarIcon(
-        Icons.Raise,
-        doc.tipWithShortcut(Ditto3dStrings.actionExtrude(), Ditto3dKeys.extrude),
-        enabled = hasMeshSelection,
-    ) { doc.actions.extrudeActive() }
-    BarIcon(
-        Ditto3dActionIcons.measure,
-        Ditto3dStrings.toolMeasureFeature(),
-        selected = doc.measureSession.active,
-    ) { Ditto3dMeasureTool.toggle(doc) }
-    val snap = doc.state.snapSettings
-    HoldMenuBarButton(
-        icon = Ditto3dActionIcons.snapMagnet,
-        tooltip = "${Ditto3dStrings.snapToggleLabel()} (${snapTargetLabel(snap.target)}, Shift+Tab)",
-        selected = snap.enabled,
-        onClick = { Ditto3dModelingTool.toggleSnap(doc) },
-        items = {
-            SnapTargetKind.entries.map { target ->
-                MenuItem(
-                    label = snapTargetLabel(target),
-                    checked = snap.enabled && snap.target == target,
-                ) { Ditto3dModelingTool.setSnapTarget(doc, target) }
-            }
-        },
-    )
-    AccessibilityBasicActionBarButtons(
-        doc = doc,
-        hasSelection = hasSelection,
-        hasMeshSelection = hasMeshSelection,
-        inSubEdit = inSubEdit,
+/**
+ * What the bar keeps clear of in a window [width] wide. It stands in the middle of the window. At the foot of a narrow
+ * one it moves to the left, clear of the panels at the right and the eye beside them: the panels at the left end above it.
+ */
+internal fun barMargins(width: Dp, insets: ViewportHudInsets, atFoot: Boolean): PaddingValues {
+    val end = if (atFoot) insets.footEnd else insets.end
+    val side = maxOf(insets.start, end)
+    val narrow = atFoot && width - side * 2 < BAR_ROOM
+    return PaddingValues(
+        start = if (narrow) (width - end - BAR_ROOM).coerceAtLeast(FLOATING_PANEL_GAP) else side,
+        top = insets.headsUpTop,
+        end = if (narrow) end else side,
+        bottom = FLOATING_PANEL_GAP,
     )
 }
 
 @Composable
-private fun AccessibilityBasicActionBarButtons(
-    doc: Ditto3dDocument,
-    hasSelection: Boolean,
-    hasMeshSelection: Boolean,
-    inSubEdit: Boolean,
-) {
-    val cfg = Ditto3dPreferencesPages.accessibilityPrefs.actionBar
-    val showDissolve = cfg.isEnabled(BasicQuickAction.Dissolve)
-    val showDelete = cfg.isEnabled(BasicQuickAction.Delete)
-    val showReset = cfg.isEnabled(BasicQuickAction.ResetView)
-    if (!showDissolve && !showDelete && !showReset) return
-    BarDivider()
-    if (showDissolve) {
-        BarIcon(
-            Ditto3dActionIcons.dissolve,
-            doc.tipWithShortcut(Ditto3dStrings.actionDissolve(), Ditto3dKeys.dissolve),
-            enabled = hasMeshSelection && inSubEdit,
-        ) { doc.actions.dissolveActive() }
-    }
-    if (showDelete) {
-        BarIcon(
-            Icons.Trash,
-            "${Ditto3dDocument.stripMnemonic(Ditto3dStrings.actionDelete())} (Del)",
-            enabled = hasSelection,
-        ) { doc.actions.deleteInContext() }
-    }
-    if (showReset) {
-        BarIcon(
-            Icons.Orbit,
-            doc.tipWithShortcut(Ditto3dStrings.viewReset(), Ditto3dKeys.frameSelection),
-        ) { doc.view.frameSelection() }
-    }
-}
-
-@Composable
-private fun PaintActionButtons(doc: Ditto3dDocument) {
-    val brush = doc.state.paintBrush
-    val tool = brush.tool
-    BarIcon(
-        Icons.Paint,
-        doc.tipWithShortcut(Ditto3dStrings.paintToolBrush(), Ditto3dKeys.paintToolBrush),
-        selected = tool == PaintToolKind.Brush,
-    ) {
-        doc.paint.updateBrush { it.copy(tool = PaintToolKind.Brush) }
-    }
-    BarIcon(
-        Icons.Erase,
-        doc.tipWithShortcut(Ditto3dStrings.paintToolEraser(), Ditto3dKeys.paintToolEraser),
-        selected = tool == PaintToolKind.Eraser,
-    ) {
-        doc.paint.updateBrush { it.copy(tool = PaintToolKind.Eraser) }
-    }
-    BarIcon(
-        Icons.Smooth,
-        doc.tipWithShortcut(Ditto3dStrings.paintToolSmudge(), Ditto3dKeys.paintToolSmudge),
-        selected = tool == PaintToolKind.Smudge,
-    ) {
-        doc.paint.updateBrush { it.copy(tool = PaintToolKind.Smudge) }
-    }
-    BarIcon(
-        Icons.Duplicate,
-        doc.tipWithShortcut(Ditto3dStrings.paintToolClone(), Ditto3dKeys.paintToolClone),
-        selected = tool == PaintToolKind.Clone,
-    ) {
-        doc.paint.updateBrush { it.copy(tool = PaintToolKind.Clone) }
-    }
-    BarIcon(
-        Icons.Grid,
-        doc.tipWithShortcut(Ditto3dStrings.paintToolStencil(), Ditto3dKeys.paintToolStencil),
-        selected = tool == PaintToolKind.Stencil,
-    ) {
-        doc.paint.updateBrush { it.copy(tool = PaintToolKind.Stencil) }
-    }
-    BarIcon(
-        Ditto3dActionIcons.polyFill,
-        doc.tipWithShortcut(Ditto3dStrings.paintToolPolyFill(), Ditto3dKeys.paintToolPolyFill),
-        selected = tool == PaintToolKind.PolygonFill,
-    ) {
-        doc.paint.updateBrush { it.copy(tool = PaintToolKind.PolygonFill) }
-    }
-    val maskActive = tool == PaintToolKind.MaskPaint
-    val maskIcon = when {
-        !maskActive -> Ditto3dActionIcons.brushMask
-        brush.maskPaintWhite -> Ditto3dActionIcons.maskReveal
-        else -> Ditto3dActionIcons.maskHide
-    }
-    val maskBaseTip = when {
-        !maskActive -> Ditto3dStrings.paintToolMask()
-        brush.maskPaintWhite -> Ditto3dStrings.paintMaskClickToHide(
-            tool = Ditto3dStrings.paintToolMask(),
-            mode = Ditto3dStrings.paintMaskPaintWhite(),
-        )
-        else -> Ditto3dStrings.paintMaskClickToReveal(
-            tool = Ditto3dStrings.paintToolMask(),
-            mode = Ditto3dStrings.paintMaskPaintBlack(),
-        )
-    }
-    BarIcon(maskIcon, doc.tipWithShortcut(maskBaseTip, Ditto3dKeys.paintToolMask), selected = maskActive) {
-        doc.activateOrTogglePaintMaskTool()
-    }
-    BarDivider()
-    BarIcon(Icons.Search, Ditto3dStrings.paintToolEyedropper(), selected = tool == PaintToolKind.Eyedropper) {
-        doc.paint.updateBrush { it.copy(tool = PaintToolKind.Eyedropper) }
-    }
-}
-
-internal fun Ditto3dDocument.activateOrTogglePaintMaskTool() {
-    val brush = state.paintBrush
-    if (brush.tool == PaintToolKind.MaskPaint) {
-        val nextWhite = !brush.maskPaintWhite
-        paint.updateBrush { it.copy(maskPaintWhite = nextWhite) }
-        announce(if (nextWhite) Ditto3dStrings.paintMaskPaintWhite() else Ditto3dStrings.paintMaskPaintBlack())
+private fun BarEnd(place: BarPlace, buttons: @Composable () -> Unit) {
+    val gap = Arrangement.spacedBy(BAR_GAP)
+    if (place.at == BarPlace.At.Left || place.at == BarPlace.At.Right) {
+        Column(verticalArrangement = gap) { buttons() }
     } else {
-        paint.updateBrush { it.copy(tool = PaintToolKind.MaskPaint) }
+        Row(horizontalArrangement = gap) { buttons() }
+    }
+}
+
+/** The keys of [action] as a tool's tooltip shows them, one mark each. */
+internal fun Ditto3dDocument.toolKeys(action: KeyDeclaration): List<String> = keyMarks(shortcutHint(action))
+
+private fun keyMarks(hint: String?): List<String> = hint.orEmpty().split('+').filter { it.isNotEmpty() }
+
+/** A button at a bar's end that opens a menu, on the side of it that is away from the edge the bar stands at. */
+@Composable
+internal fun BarMenuButton(icon: ImageVector, name: String, place: BarPlace, enabled: Boolean = true, items: () -> List<MenuItem>) {
+    var open by remember { mutableStateOf(false) }
+    val side = when (place.at) {
+        in AT_FOOT -> Side.Above
+        BarPlace.At.Left -> Side.Right
+        BarPlace.At.Right -> Side.Left
+        else -> Side.Below
+    }
+    Box {
+        IconButton(icon, name, { open = true }, size = IconSize.Tool, on = open, enabled = enabled, opensMenu = true, tipSide = side)
+        if (open) Menu({ open = false }, side, Along.Middle, MENU_GAP) { items().menuEntries() }
     }
 }

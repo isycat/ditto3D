@@ -1,0 +1,20 @@
+# Reads compiled Substance graphs (.sbsar) for ditto3D: a program beside the desktop app, a WebAssembly
+# module in the browser. Apart from the app, because a damaged file can ask for more than a computer has.
+[package]
+name = "ditto3d-substance"
+version = "0.1.0"
+edition = "2024"
+license = "AGPL-3.0-only"
+publish = false
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+open-sbsar = { path = "../engine" }
+roxmltree = "0.21.2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+[dev-dependencies]
+crc32fast = "1.5"

@@ -100,24 +100,6 @@ fun SceneDocumentState.descendantMeshIds(rootId: Long): List<Long> {
     return out
 }
 
-/**
- * Resolves every mesh deformed by [skeletonId]:
- * 1. If the skeleton is explicitly attached to a `targetGroupId`, all meshes in that group/subtree.
- * 2. Otherwise, any meshes parented directly under the skeleton or sharing its parent Group.
- */
-fun SceneDocumentState.skeletonBoundMeshIds(skeletonId: Long): List<Long> {
-    val skel = objectsById[skeletonId] ?: return emptyList()
-    val explicit = skel.targetGroupId?.takeIf { it in objectsById }
-    val direct = if (explicit == null) descendantMeshIds(skeletonId) else emptyList()
-    val parentGroup = skel.parentId?.takeIf { objectsById[it]?.kind == SceneObjectKind.Group }
-    return when {
-        explicit != null -> descendantMeshIds(explicit)
-        direct.isNotEmpty() -> direct
-        parentGroup != null -> descendantMeshIds(parentGroup)
-        else -> selectedIds.filter { objectsById[it]?.kind == SceneObjectKind.Mesh }
-    }
-}
-
 fun SceneDocumentState.wouldCreateHierarchyCycle(childId: Long, targetParentId: Long?): Boolean {
     if (targetParentId == null) return false
     var cur: Long? = targetParentId
@@ -139,3 +121,19 @@ fun SceneDocumentState.withReparented(childId: Long, newParentId: Long?): SceneD
 }
 
 fun SceneDocumentState.withToggledCollapsed(id: Long): SceneDocumentState = withUpdatedObject(id) { it.copy(collapsed = !it.collapsed) }
+
+/** [ids] in this order beside [target] among the objects, in the group that it is in. What can't go there stays. */
+fun SceneDocumentState.withPlaced(ids: List<Long>, target: Long, after: Boolean): SceneDocumentState {
+    val parent = objectsById[target]?.parentId
+    val moved = ids.filter { it in objectsById && it != target && !wouldCreateHierarchyCycle(it, parent) }
+    val next = moved.fold(this) { state, id -> state.withReparented(id, parent) }
+    val rest = order - moved.toSet()
+    val at = rest.indexOf(target) + if (after) 1 else 0
+    if (at < 0) return this
+    val placed = rest.take(at) + moved + rest.drop(at)
+    return if (placed == order) next else next.copy(order = placed, revision = next.revision + 1L)
+}
+
+/** [ids] without those that lie in another one of them, which goes along. */
+fun SceneDocumentState.withoutTheirChildren(ids: List<Long>): List<Long> =
+    ids.filter { id -> ids.none { it != id && wouldCreateHierarchyCycle(it, id) } }

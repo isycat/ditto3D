@@ -20,16 +20,10 @@ import com.isycat.ditto3d.kernel.subdivideCatmullClark
 import com.isycat.ditto3d.viewport.DirectViewportBridge
 import com.isycat.ditto3d.viewport.Ditto3dTheme
 import com.isycat.ditto3d.viewport.Ditto3dViewport
-import com.isycat.ditto3d.viewport.GpuViewportRenderer
-import com.isycat.ditto3d.viewport.RenderMeshInput
 import com.isycat.ditto3d.viewport.SculptCursorState
 import com.isycat.ditto3d.viewport.ViewportInteractions
-import com.isycat.ditto3d.viewport.ViewportRenderRequest
 import kotlinx.coroutines.runBlocking
-import java.util.concurrent.CountDownLatch
-import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
-import java.util.concurrent.locks.ReentrantLock
 import kotlin.math.cos
 import kotlin.math.sin
 import kotlin.test.Test
@@ -48,8 +42,7 @@ class FrontendPerformanceTest {
             onOrbit = { _, _ -> },
             onPan = { _, _ -> },
             onZoom = {},
-            onLookFrom = {},
-            onSpinQuarter = {},
+            onTurn = { _, _ -> },
         )
         val scene = ImageComposeScene(width = TEST_VIEWPORT_W, height = TEST_VIEWPORT_H, density = Density(1f)) {
             Ditto3dTheme {
@@ -181,115 +174,7 @@ class FrontendPerformanceTest {
         }
     }
 
-    @Test
-    fun gpuOrbitAt1080pAnd4kAndNonBlockingContendedSync() {
-        DittoScene.open().use { scene ->
-            val id = scene.primitives.createCube(CUBE_SIZE)
-            scene.edit.subdivideCatmullClark(id, levels = SUBDIV_LEVELS)
-            val srv = scene.surface.syncSurfaceRenderView(id)
-            val lock = ReentrantLock()
-            val cam = OrbitCamera(distance = 4.2f)
-            GpuViewportRenderer().use { gpu ->
-                val baseReq = ViewportRenderRequest(
-                    width = BENCH_1080_W,
-                    height = BENCH_1080_H,
-                    camera = cam,
-                    meshes = listOf(RenderMeshInput(id, srv, selected = true)),
-                    showGrid = true,
-                )
-                val ms1080 = measureZeroReadbackOrbitMs(gpu, baseReq, lock)
-                val ms4k = measureZeroReadbackOrbitMs(gpu, baseReq.copy(width = BENCH_4K_W, height = BENCH_4K_H), lock)
-                val contendedMs = assertNonBlockingContendedSync(scene, id, gpu, baseReq, lock)
-                val contendedLimitMs = maxOf(MAX_CONTENDED_FRAME_MS, ms1080 * CONTENDED_FRAME_MULTIPLIER + MAX_CONTENDED_FRAME_MS)
-                assertTrue(
-                    contendedMs < contendedLimitMs,
-                    "Contended non-blocking render took ${"%.2f".format(contendedMs)} ms " +
-                        "(limit ${"%.2f".format(contendedLimitMs)} ms, uncontended ${"%.2f".format(ms1080)} ms)",
-                )
-                println(
-                    "GPU_ORBIT_ZERO_READBACK: tris=${srv.triCount}, 1080p=${"%.2f".format(ms1080)} ms/f " +
-                        "(${"%.0f".format(MS_PER_SEC / ms1080)} FPS), 4K=${"%.2f".format(ms4k)} ms/f " +
-                        "(${"%.0f".format(MS_PER_SEC / ms4k)} FPS), contendedEdt=${"%.2f".format(contendedMs)} ms",
-                )
-            }
-        }
-    }
-
-    private fun measureZeroReadbackOrbitMs(gpu: GpuViewportRenderer, baseReq: ViewportRenderRequest, lock: ReentrantLock): Double {
-        var cam = baseReq.camera
-        gpu.renderOffscreenOnly(baseReq, syncLock = lock, nonBlocking = false, finishGpu = true)
-        val t0 = System.nanoTime()
-        repeat(GPU_BENCH_FRAMES) { idx ->
-            cam = cam.orbit(ORBIT_STEP_RAD, 0f)
-            gpu.renderOffscreenOnly(
-                baseReq.copy(camera = cam),
-                syncLock = lock,
-                nonBlocking = true,
-                finishGpu = idx == GPU_BENCH_FRAMES - 1,
-            )
-        }
-        return (System.nanoTime() - t0) / NANOS_PER_MS / GPU_BENCH_FRAMES
-    }
-
-    private fun assertNonBlockingContendedSync(
-        scene: DittoScene,
-        id: Long,
-        gpu: GpuViewportRenderer,
-        baseReq: ViewportRenderRequest,
-        lock: ReentrantLock,
-    ): Double {
-        scene.sculpt.dab(
-            meshId = id,
-            point = DabPoint(0f, 0f, 1f, 0f, 0f, 1f),
-            params = BrushDabParams(
-                kind = BrushKind.Draw,
-                radius = SCULPT_RADIUS,
-                strength = SCULPT_STRENGTH,
-                falloff = FalloffCurve.Smooth,
-                invert = false,
-                symmetryMask = 0,
-            ),
-        )
-        val mutatedSrv = scene.surface.syncSurfaceRenderView(id)
-        val mutatedReq = baseReq.copy(meshes = listOf(RenderMeshInput(id, mutatedSrv, selected = true)))
-        val held = CountDownLatch(1)
-        val release = CountDownLatch(1)
-        val blocker = Thread {
-            lock.lock()
-            try {
-                held.countDown()
-                release.await(LOCK_HOLD_TIMEOUT_SEC, TimeUnit.SECONDS)
-            } finally {
-                lock.unlock()
-            }
-        }.apply { start() }
-        assertTrue(held.await(LOCK_HOLD_TIMEOUT_SEC, TimeUnit.SECONDS))
-        val tContended = System.nanoTime()
-        var contendedMs = 0.0
-        val deferredWhileHeld = try {
-            gpu.renderOffscreenOnly(mutatedReq, syncLock = lock, nonBlocking = true).also {
-                contendedMs = (System.nanoTime() - tContended) / NANOS_PER_MS
-            }
-        } finally {
-            release.countDown()
-            blocker.join()
-        }
-        val deferredAfterRelease = gpu.renderOffscreenOnly(mutatedReq, syncLock = lock, nonBlocking = true)
-        assertTrue(deferredWhileHeld, "Contended non-blocking render must defer upload instead of blocking EDT")
-        assertTrue(!deferredAfterRelease, "Next frame after lock release must complete deferred upload")
-        return contendedMs
-    }
-
     private companion object {
-        const val BENCH_1080_W = 1920
-        const val BENCH_1080_H = 1080
-        const val BENCH_4K_W = 3840
-        const val BENCH_4K_H = 2160
-        const val GPU_BENCH_FRAMES = 30
-        const val LOCK_HOLD_TIMEOUT_SEC = 5L
-        const val MAX_CONTENDED_FRAME_MS = 50.0
-        const val CONTENDED_FRAME_MULTIPLIER = 3.0
-        const val MS_PER_SEC = 1000.0
         const val TEST_VIEWPORT_W = 640
         const val TEST_VIEWPORT_H = 400
         const val ORBIT_FRAMES = 60

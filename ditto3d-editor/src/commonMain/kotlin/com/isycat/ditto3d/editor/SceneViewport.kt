@@ -4,29 +4,33 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
 import com.isycat.ditto3d.core.Ditto3dKeys
 import com.isycat.ditto3d.core.EditContext
 import com.isycat.ditto3d.core.GizmoMode
 import com.isycat.ditto3d.core.MacroMode
 import com.isycat.ditto3d.core.ModelToolMode
-import com.isycat.ditto3d.core.NumberFormatter
 import com.isycat.ditto3d.core.SelectToolKind
 import com.isycat.ditto3d.core.Texture2dViewMode
 import com.isycat.ditto3d.core.flown
-import com.isycat.ditto3d.core.lookFrom
-import com.isycat.ditto3d.core.spinQuarter
+import com.isycat.ditto3d.core.showPaintFor
+import com.isycat.ditto3d.core.turnedTo
 import com.isycat.ditto3d.i18n.Ditto3dStrings
 import com.isycat.ditto3d.viewport.CursorMenuOverlay
 import com.isycat.ditto3d.viewport.Ditto3dViewport
 import com.isycat.ditto3d.viewport.LeftDragMode
 import com.isycat.ditto3d.viewport.PbrChannelSolo
+import com.isycat.ditto3d.viewport.SecondViewEntry
 import com.isycat.ditto3d.viewport.ViewMenuActions
 import com.isycat.ditto3d.viewport.ViewMenuLabels
 import com.isycat.ditto3d.viewport.ViewportHudInsets
 import com.isycat.ditto3d.viewport.ViewportInteractions
 import com.isycat.ditto3d.viewport.ViewportPresentation
+import com.isycat.ditto3d.viewport.menuEntries
 import toolkit.appshell.keys.KeyDeclaration
 import toolkit.ui.MenuItem
 
@@ -39,6 +43,9 @@ internal fun SceneViewport(
     hudInsets: ViewportHudInsets,
     contextMenu: () -> List<MenuItem>,
     onResetLayout: (() -> Unit)?,
+    small: Boolean = false,
+    secondView: SecondViewEntry? = null,
+    onModel: @Composable () -> Unit = {},
 ) {
     val prefs = doc.state.viewportPrefs
     val leftDragMode = when {
@@ -53,7 +60,28 @@ internal fun SceneViewport(
         }
         else -> LeftDragMode.Orbit
     }
-    val statsHud = formatViewportStatsHud(doc)
+    val density = LocalDensity.current.density
+    SideEffect { doc.viewportDensity = density }
+
+    val dynamicGrid = Ditto3dPreferencesPages.viewportPrefs.dynamicGrid
+    val preferredBackground = Ditto3dPreferencesPages.viewportPrefs.showBackground
+    // The scale of the screen sets how far apart the grid's lines are.
+    val drawn = listOf(dynamicGrid, preferredBackground, Ditto3dPreferencesPages.viewportPrefs.gridOpacity, density)
+    LaunchedEffect(doc.faceGroupLight.followsBrush) { doc.faceGroupLight.brushChanged() }
+    LaunchedEffect(doc, drawn) {
+        if (doc.drawnPreferences != null && doc.drawnPreferences != drawn) doc.requestFastRender()
+        doc.drawnPreferences = drawn
+    }
+
+    val wireframe = doc.state.wireframeShare()
+    LaunchedEffect(doc, wireframe) {
+        if (doc.drawnWireframe != null && doc.drawnWireframe != wireframe) doc.requestRender()
+        doc.drawnWireframe = wireframe
+    }
+    SideEffect {
+        Ditto3dPreferencesPages.macroMode = doc.state.macroMode
+        Ditto3dPreferencesPages.toolMode = doc.state.toolMode
+    }
 
     val cameraProvider = remember(doc) { { doc.camera } }
     val viewMenuLabels = remember(doc) { buildViewMenuLabels(doc) }
@@ -61,13 +89,17 @@ internal fun SceneViewport(
     val customChannels = doc.state.projectSettings.customChannels().map { it.name }
     val viewMenuActions = remember(
         prefs,
+        preferredBackground,
         doc.state.macroMode,
         doc.state.toolMode,
         doc.channelSolo,
         doc.customChannelSolo,
         customChannels,
         doc.texture2dViewMode,
+        doc.state.projectSettings.heightMovesSurface,
         onResetLayout,
+        secondView?.name,
+        secondView?.shown,
         viewMenuLabels,
     ) {
         ViewMenuActions(
@@ -78,9 +110,13 @@ internal fun SceneViewport(
             channelSolo = doc.channelSolo,
             customChannelSolo = doc.customChannelSolo,
             customChannels = customChannels,
+            showPaint = if (inPaint) null else prefs.showPaintFor(doc.state.macroMode, doc.state.toolMode),
             showGrid = prefs.showGridFor(doc.state.macroMode, doc.state.toolMode),
-            showWireframeOverlay = prefs.showWireframeOverlay,
+            showBackground = prefs.showBackgroundFor(doc.state.macroMode, doc.state.toolMode, preferredBackground),
+            wireframe = wireframeSetting(doc),
+            bones = bonesSetting(doc),
             bloom = prefs.bloom,
+            heightDisplacement = doc.state.projectSettings.heightMovesSurface,
             show2dTextureView = if (inPaint) doc.texture2dViewMode != Texture2dViewMode.Hidden else null,
             labels = viewMenuLabels,
             onSetProjection = doc.view::setProjection,
@@ -89,9 +125,12 @@ internal fun SceneViewport(
             onSetShading = doc.view::updateShading,
             onSetChannelSolo = doc.view::setChannelSolo,
             onSetCustomChannelSolo = { doc.view.setCustomChannelSolo(it) },
+            onTogglePaint = doc.view::togglePaint,
             onToggleGrid = doc.view::toggleGrid,
-            onToggleWireframeOverlay = doc.view::toggleWireframeOverlay,
+            onToggleBackground = doc.view::toggleBackground,
             onToggleBloom = doc::toggleViewportBloom,
+            onToggleHeightDisplacement = doc::toggleViewportHeightDisplacement,
+            depth = depthSetting(doc).takeIf { doc.state.projectSettings.heightMovesSurface },
             onToggle2dTextureView = if (inPaint) {
                 {
                     doc.texture2dViewMode = if (doc.texture2dViewMode == Texture2dViewMode.Hidden) {
@@ -103,6 +142,7 @@ internal fun SceneViewport(
             } else {
                 null
             },
+            secondView = secondView,
             onResetLayout = onResetLayout,
             onResetView = doc.view::frameSelection,
         )
@@ -115,75 +155,54 @@ internal fun SceneViewport(
             cameraProvider = cameraProvider,
             leftDragMode = leftDragMode,
             brushSelectRadiusPx = prefs.brushSelectRadiusPx,
-            headsUpText = "",
-            headsUpNote = null,
-            announcement = null,
-            viewportStats = statsHud,
-            showFps = prefs.showFps,
+            status = sceneStatus(doc),
+            showFps = Ditto3dHostHooks.showFps,
             gizmoMode = if (showHandles) doc.state.gizmoMode else GizmoMode.Select,
-            gizmoOrigin = if (showHandles) doc.activeGizmoOrigin() else null,
+            gizmoOrigin = if (showHandles) doc.shownGizmoOrigin() else null,
             gizmoLitPart = if (showHandles) doc.gizmoLitPart else null,
             gizmoRotatePreview = if (showHandles) doc.gizmoRotatePreview else null,
             viewMenu = viewMenuActions,
-            contextMenuItems = contextMenu,
+            contextMenuItems = { contextMenu().menuEntries { doc.whyMenusAreOff() } },
             cursorMenu = doc.cursorPopupMenu?.let { CursorMenuOverlay(it) { doc.cursorPopupMenu = null } },
+            brushRing = { doc.sculptCursor },
             hudInsets = hudInsets,
+            small = small,
             interactions = interactions,
             modifier = Modifier.fillMaxSize(),
+            onModel = onModel,
         )
     }
 }
 
 private fun buildViewMenuLabels(doc: SceneEditorDocument): ViewMenuLabels = ViewMenuLabels(
-    viewTooltip = Ditto3dStrings.viewTitle(),
+    projectionTitle = Ditto3dStrings.viewProjection(),
     orthographic = Ditto3dStrings.viewOrthographic(),
     perspective = Ditto3dStrings.viewPerspective(),
     perspWithOrthoFaces = Ditto3dStrings.viewPerspOrthoFaces(),
     orthoWhenFaceOn = Ditto3dStrings.viewOrthoFaceOn(),
-    orbitSelection = "${Ditto3dStrings.viewOrbitAround()}: ${Ditto3dStrings.viewOrbitSelection()}",
-    orbitCursor = "${Ditto3dStrings.viewOrbitAround()}: ${Ditto3dStrings.viewOrbitCursor()}",
-    orbitView = "${Ditto3dStrings.viewOrbitAround()}: ${Ditto3dStrings.viewOrbitView()}",
+    orbitTitle = Ditto3dStrings.viewOrbitAround(),
+    orbitSelection = Ditto3dStrings.viewOrbitSelection(),
+    orbitCursor = Ditto3dStrings.viewOrbitCursor(),
+    orbitView = Ditto3dStrings.viewOrbitView(),
+    shadingTitle = Ditto3dStrings.viewShading(),
     shadingStudio = Ditto3dStrings.shadingStudio(),
+    shadingSculptClay = Ditto3dStrings.shadingClay(),
+    shadingSolidSimple = Ditto3dStrings.shadingSolid(),
     shadingMatCap = Ditto3dStrings.shadingMatcap(),
     shadingWireframe = Ditto3dStrings.shadingWireframe(),
     shadingXRay = Ditto3dStrings.shadingXray(),
+    paint = Ditto3dStrings.viewPaint(),
     grid = Ditto3dStrings.viewGrid(),
-    wireframeOverlay = Ditto3dStrings.viewWireframeOverlay(),
+    background = Ditto3dStrings.viewBackground(),
+    bloom = Ditto3dStrings.viewBloom(),
+    heightDisplacement = Ditto3dStrings.viewHeightDisplacement(),
+    texture2dView = Ditto3dStrings.viewTexture2d(),
+    channelTitle = Ditto3dStrings.viewChannel(),
     channelLabels = PbrChannelSolo.entries.associateWith(::pbrChannelSoloLabel),
+    resetLayout = Ditto3dStrings.viewResetLayout(),
     resetView = Ditto3dStrings.viewReset(),
     resetShortcut = doc.shortcutHint(Ditto3dKeys.frameSelection),
 )
-
-private fun formatViewportStatsHud(doc: SceneEditorDocument): String {
-    if (doc.state.macroMode == MacroMode.Uv) return ""
-    val active = doc.state.activeObject()
-    val inSubEdit = doc.state.macroMode == MacroMode.Model &&
-        doc.state.toolMode == ModelToolMode.MeshEdit &&
-        doc.state.editContext in setOf(EditContext.Vertex, EditContext.Edge, EditContext.Face)
-    if (active != null && inSubEdit) {
-        val sel = doc.subSelectionCounts
-        return when (doc.state.editContext) {
-            EditContext.Vertex -> "${NumberFormatter.count(sel.vertices)} / ${NumberFormatter.count(active.vertexCount)} v · " +
-                "${NumberFormatter.count(active.triangleCount)} t"
-            EditContext.Edge -> "${NumberFormatter.count(sel.edges)} / ${NumberFormatter.count(active.edgeCount)} e · " +
-                "${NumberFormatter.count(active.vertexCount)} v"
-            else -> "${NumberFormatter.count(sel.faces)} / ${NumberFormatter.count(active.triangleCount)} f · " +
-                "${NumberFormatter.count(active.vertexCount)} v"
-        }
-    }
-    val selectedObjs = doc.state.selectedIds.mapNotNull { doc.state.objectById(it) }
-    return when {
-        selectedObjs.size > 1 -> {
-            val verts = selectedObjs.sumOf { it.vertexCount }
-            val tris = selectedObjs.sumOf { it.triangleCount }
-            "${selectedObjs.size} obj · ${NumberFormatter.count(verts)} v · ${NumberFormatter.count(tris)} t"
-        }
-        active != null -> "${NumberFormatter.count(active.vertexCount)} v · ${NumberFormatter.count(active.triangleCount)} t"
-        doc.state.stats.objectCount > 0 -> "Scene: ${NumberFormatter.count(doc.state.stats.totalVertices)} v · " +
-            "${NumberFormatter.count(doc.state.stats.totalTriangles)} t"
-        else -> ""
-    }
-}
 
 internal fun pbrChannelSoloLabel(solo: PbrChannelSolo): String = when (solo) {
     PbrChannelSolo.Lit -> Ditto3dStrings.channelLit()
@@ -199,15 +218,29 @@ internal fun pbrChannelSoloLabel(solo: PbrChannelSolo): String = when (solo) {
 
 fun SceneEditorDocument.shortcutHint(declaration: KeyDeclaration): String? = Ditto3dKeys.formatShortcut(declaration)
 
-fun SceneEditorDocument.tipWithShortcut(label: String, declaration: KeyDeclaration): String {
-    val hint = shortcutHint(declaration)
-    return if (hint != null) "$label  $hint" else label
-}
-
 internal fun SceneEditorDocument.toggleViewportBloom() {
     state = state.copy(viewportPrefs = state.viewportPrefs.copy(bloom = !state.viewportPrefs.bloom))
     requestFastRender()
 }
+
+internal fun SceneEditorDocument.toggleViewportHeightDisplacement() {
+    setHeightMovesSurface(!state.projectSettings.heightMovesSurface)
+}
+
+internal fun SceneEditorDocument.setHeightMovesSurface(moves: Boolean) {
+    state = state.copy(projectSettings = state.projectSettings.copy(heightMovesSurface = moves))
+    changedOutsideHistory()
+    requestFastRender()
+}
+
+internal fun SceneEditorDocument.setHeightDepth(depth: Float) {
+    val clamped = depth.coerceIn(0f, MAX_HEIGHT_DEPTH)
+    state = state.copy(projectSettings = state.projectSettings.copy(heightDepth = clamped))
+    changedOutsideHistory()
+    requestFastRender()
+}
+
+internal const val MAX_HEIGHT_DEPTH = 0.25f
 
 internal fun SceneEditorDocument.viewportCameraInteractions() = ViewportInteractions(
     onViewportResize = this::onViewportResize,
@@ -223,8 +256,5 @@ internal fun SceneEditorDocument.viewportCameraInteractions() = ViewportInteract
         view.updateCamera { it.flown(motion, seconds, pivot, flight) }
     },
     findSpaceMousePivot = cameraController::spaceMousePivot,
-    onLookFrom = { cubeView ->
-        view.updateCamera { it.lookFrom(cubeView.x.toFloat(), cubeView.y.toFloat(), cubeView.z.toFloat()) }
-    },
-    onSpinQuarter = { quarters -> view.updateCamera { it.spinQuarter(quarters) } },
+    onTurn = { facing, right -> view.updateCamera { it.turnedTo(facing, right) } },
 )

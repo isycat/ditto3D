@@ -1,6 +1,10 @@
 package com.isycat.ditto3d.editor
 
 import com.isycat.ditto3d.core.JvmSceneActor
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.runBlocking
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -71,6 +75,39 @@ class GeoNodesGraphTest {
             x1 < x2 && x2 < x3 && x3 < laid.outputX,
             "Auto-layout must order columns left-to-right: $x1 < $x2 < $x3 < ${laid.outputX}",
         )
+    }
+
+    @Test
+    fun aWireIsRefusedWhereItMakesALoopOrBringsTheWrongKind() {
+        val dual = GeoNodesGraphState.preset("dual")
+        assertEquals(GeoRefusal.Loop, dual.refusalOf(GeoLink(3, GeoInput(2, 0))))
+        assertEquals(null, dual.refusalOf(GeoLink(1, GeoInput(3, 0))))
+        val scatter = GeoNodesGraphState.preset("scatter")
+        val points = scatter.nodes.first { it.kind == GeoNodeKind.DistributePoints }
+        assertEquals(GeoRefusal.Kind, scatter.refusalOf(GeoLink(points.id, GeoInput(GEO_GROUP_OUTPUT, 0))))
+    }
+
+    @Test
+    fun aWireIsMovedAndCutAndNodesMoveTogether() = runBlocking {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        val doc = documentWithCube(scope)
+        try {
+            doc.setGeoGraph(GeoNodesGraphState.preset("dual").copy(autoEvaluate = false))
+            val before = doc.geoGraphState
+            doc.rewireGeoNodes(listOf(GeoInput(3, 0)), GeoLink(1, GeoInput(3, 0)))
+            assertEquals(1, doc.geoGraphState.nodeById(3)?.in0)
+            doc.rewireGeoNodes(listOf(GeoInput(GEO_GROUP_OUTPUT, 0)), null)
+            assertEquals(null, doc.geoGraphState.outputNodeId)
+            assertEquals(before.outputNodeId, before.wired(GeoInput(3, 0), null).outputNodeId)
+
+            doc.moveGeoNodes(setOf(1, GEO_GROUP_OUTPUT), 10f, -5f)
+            assertEquals(before.nodeById(1)!!.x + 10f, doc.geoGraphState.nodeById(1)!!.x)
+            assertEquals(before.outputY - 5f, doc.geoGraphState.outputY)
+            assertEquals(before.nodeById(2)!!.x, doc.geoGraphState.nodeById(2)!!.x)
+        } finally {
+            doc.close()
+            scope.cancel()
+        }
     }
 
     @Test

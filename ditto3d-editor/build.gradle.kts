@@ -35,6 +35,7 @@ kotlin {
             api(libs.editor.module.api)
             api(libs.editor.module.host)
             api(libs.editor.module.api.ui)
+            implementation(libs.editor.module.frame)
             api(libs.fluent.core)
             implementation(libs.compose.runtime)
             implementation(libs.compose.foundation)
@@ -56,6 +57,8 @@ kotlin {
         jvmTest.dependencies {
             implementation(kotlin("test"))
             implementation(skikoRuntime)
+            implementation(libs.compose.ui.test)
+            implementation(libs.kotlinx.serialization.json)
         }
         nativeTest.dependencies {
             implementation(kotlin("test"))

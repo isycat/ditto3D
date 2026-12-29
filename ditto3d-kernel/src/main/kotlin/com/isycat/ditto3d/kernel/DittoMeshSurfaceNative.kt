@@ -68,6 +68,43 @@ class DittoMeshSurfaceNative internal constructor(private val linker: Linker, pr
             ValueLayout.JAVA_INT,
         ),
     )
+    val dmMeshMaterialHidesBacks: MethodHandle = downcall(
+        "dm_mesh_material_hides_backs",
+        FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.JAVA_LONG, ValueLayout.JAVA_INT),
+    )
+    val dmMeshSetMaterialHidesBacks: MethodHandle = downcall(
+        "dm_mesh_set_material_hides_backs",
+        FunctionDescriptor.of(
+            ValueLayout.JAVA_INT,
+            ValueLayout.ADDRESS,
+            ValueLayout.JAVA_LONG,
+            ValueLayout.JAVA_INT,
+            ValueLayout.JAVA_INT,
+        ),
+    )
+    val dmMeshImportedMaterial: MethodHandle = downcall(
+        "dm_mesh_imported_material",
+        FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.JAVA_LONG, ValueLayout.JAVA_INT, ValueLayout.ADDRESS),
+    )
+    val dmMeshImportedPicture: MethodHandle = downcall(
+        "dm_mesh_imported_picture",
+        FunctionDescriptor.of(ValueLayout.ADDRESS, ValueLayout.ADDRESS, ValueLayout.JAVA_LONG, ValueLayout.JAVA_INT, ValueLayout.ADDRESS),
+    )
+    val dmMeshImportedPictureName: MethodHandle = downcall(
+        "dm_mesh_imported_picture_name",
+        FunctionDescriptor.of(
+            ValueLayout.JAVA_INT,
+            ValueLayout.ADDRESS,
+            ValueLayout.JAVA_LONG,
+            ValueLayout.JAVA_INT,
+            ValueLayout.ADDRESS,
+            ValueLayout.JAVA_INT,
+        ),
+    )
+    val dmMeshForgetImportedMaterials: MethodHandle = downcall(
+        "dm_mesh_forget_imported_materials",
+        FunctionDescriptor.ofVoid(ValueLayout.ADDRESS, ValueLayout.JAVA_LONG),
+    )
     val dmMeshGetName: MethodHandle = downcall(
         "dm_mesh_get_name",
         FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.JAVA_LONG, ValueLayout.ADDRESS, ValueLayout.JAVA_INT),
@@ -169,26 +206,73 @@ class DittoMeshSurfaceNative internal constructor(private val linker: Linker, pr
             ValueLayout.JAVA_FLOAT,
         ),
     )
-
-    // Whole-scene .d3d save/open
-    val dmSceneExportD3d: MethodHandle = downcall(
-        "dm_scene_export_d3d",
-        FunctionDescriptor.of(ValueLayout.ADDRESS, ValueLayout.ADDRESS, ValueLayout.ADDRESS, ValueLayout.ADDRESS),
-    )
-    val dmSceneImportD3d: MethodHandle = downcall(
-        "dm_scene_import_d3d",
+    val dmMeshEdge: MethodHandle = downcall(
+        "dm_mesh_edge",
         FunctionDescriptor.of(
             ValueLayout.JAVA_INT,
             ValueLayout.ADDRESS,
-            ValueLayout.ADDRESS,
             ValueLayout.JAVA_LONG,
+            ValueLayout.JAVA_INT,
+            ValueLayout.ADDRESS,
+            ValueLayout.ADDRESS,
+        ),
+    )
+
+    // Whole-scene .d3d save/open
+    val dmSceneExportProject: MethodHandle = downcall(
+        "dm_scene_export_project",
+        FunctionDescriptor.of(
+            ValueLayout.ADDRESS,
+            ValueLayout.ADDRESS,
+            ValueLayout.ADDRESS,
+            ValueLayout.JAVA_INT,
             ValueLayout.ADDRESS,
             ValueLayout.JAVA_INT,
             ValueLayout.ADDRESS,
         ),
     )
-
-    // Skeleton & NLA inspection/playback
+    val dmSceneImportProject: MethodHandle = downcall(
+        "dm_scene_import_project",
+        FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.ADDRESS, ValueLayout.JAVA_LONG),
+    )
+    val dmSceneTakeSkeleton: MethodHandle = downcall(
+        "dm_scene_take_skeleton",
+        FunctionDescriptor.of(ValueLayout.ADDRESS, ValueLayout.ADDRESS),
+    )
+    val dmMeshGetVisible: MethodHandle = downcall(
+        "dm_mesh_get_visible",
+        FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.JAVA_LONG),
+    )
+    val dmSculptLayerCount: MethodHandle = downcall(
+        "dm_sculpt_layer_count",
+        FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.JAVA_LONG),
+    )
+    val dmSculptLayerActive: MethodHandle = downcall(
+        "dm_sculpt_layer_active",
+        FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.JAVA_LONG),
+    )
+    val dmSculptLayerGet: MethodHandle = downcall(
+        "dm_sculpt_layer_get",
+        FunctionDescriptor.of(
+            ValueLayout.JAVA_INT,
+            ValueLayout.ADDRESS,
+            ValueLayout.JAVA_LONG,
+            ValueLayout.JAVA_INT,
+            ValueLayout.ADDRESS,
+            ValueLayout.ADDRESS,
+        ),
+    )
+    val dmSculptLayerName: MethodHandle = downcall(
+        "dm_sculpt_layer_name",
+        FunctionDescriptor.of(
+            ValueLayout.JAVA_INT,
+            ValueLayout.ADDRESS,
+            ValueLayout.JAVA_LONG,
+            ValueLayout.JAVA_INT,
+            ValueLayout.ADDRESS,
+            ValueLayout.JAVA_INT,
+        ),
+    )
     val dmSkeletonBoneCount: MethodHandle = downcall(
         "dm_skeleton_bone_count",
         FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS),
@@ -197,9 +281,66 @@ class DittoMeshSurfaceNative internal constructor(private val linker: Linker, pr
         "dm_skeleton_get_bone_info",
         FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.JAVA_INT, ValueLayout.ADDRESS),
     )
+    val dmSkeletonSetBoneName: MethodHandle = downcall(
+        "dm_skeleton_set_bone_name",
+        FunctionDescriptor.of(
+            ValueLayout.JAVA_INT,
+            ValueLayout.ADDRESS,
+            ValueLayout.JAVA_INT,
+            ValueLayout.ADDRESS,
+            ValueLayout.JAVA_LONG,
+        ),
+    )
+    val dmSkeletonPlaceBone: MethodHandle = downcall(
+        "dm_skeleton_place_bone",
+        FunctionDescriptor.of(
+            ValueLayout.JAVA_INT,
+            ValueLayout.ADDRESS,
+            ValueLayout.JAVA_SHORT,
+            ValueLayout.JAVA_FLOAT,
+            ValueLayout.JAVA_FLOAT,
+            ValueLayout.JAVA_FLOAT,
+            ValueLayout.JAVA_FLOAT,
+            ValueLayout.JAVA_FLOAT,
+            ValueLayout.JAVA_FLOAT,
+            ValueLayout.JAVA_FLOAT,
+        ),
+    )
+    val dmSkeletonHistoryPosition: MethodHandle = downcall(
+        "dm_skeleton_history_position",
+        FunctionDescriptor.of(ValueLayout.JAVA_LONG, ValueLayout.ADDRESS),
+    )
+    val dmSkeletonApplyPose: MethodHandle = downcall(
+        "dm_skeleton_apply_pose",
+        FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS),
+    )
+    val dmSkeletonRetireBone: MethodHandle = downcall(
+        "dm_skeleton_retire_bone",
+        FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.JAVA_SHORT),
+    )
+    val dmSkinCaptureRestPose: MethodHandle = downcall(
+        "dm_skin_capture_rest_pose",
+        FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.JAVA_LONG),
+    )
+    val dmSkeletonSeekHistory: MethodHandle = downcall(
+        "dm_skeleton_seek_history",
+        FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.JAVA_LONG),
+    )
     val dmSkeletonGetBoneName: MethodHandle = downcall(
         "dm_skeleton_get_bone_name",
         FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.JAVA_INT),
+    )
+    val dmSkeletonClipCount: MethodHandle = downcall(
+        "dm_skeleton_clip_count",
+        FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS),
+    )
+    val dmSkeletonGetClipName: MethodHandle = downcall(
+        "dm_skeleton_get_clip_name",
+        FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.JAVA_INT),
+    )
+    val dmSkeletonGetClipLength: MethodHandle = downcall(
+        "dm_skeleton_get_clip_length",
+        FunctionDescriptor.of(ValueLayout.JAVA_FLOAT, ValueLayout.ADDRESS, ValueLayout.JAVA_INT),
     )
     val dmSkeletonEvalWorldBones: MethodHandle = downcall(
         "dm_skeleton_eval_world_bones",

@@ -2,8 +2,10 @@
 
 package com.isycat.ditto3d.core
 
+import com.isycat.ditto3d.kernel.SelectionDomain
 import com.isycat.ditto3d.kernel.SelectionOp
 import com.isycat.ditto3d.kernel.UvSculptDabSpec
+import com.isycat.ditto3d.kernel.UvSelectionBox
 import com.isycat.ditto3d.kernel.cinterop.dm_uv_auto_seams
 import com.isycat.ditto3d.kernel.cinterop.dm_uv_average_islands_scale
 import com.isycat.ditto3d.kernel.cinterop.dm_uv_mark_selected_seams
@@ -15,8 +17,8 @@ import com.isycat.ditto3d.kernel.cinterop.dm_uv_project_spherical
 import com.isycat.ditto3d.kernel.cinterop.dm_uv_relax
 import com.isycat.ditto3d.kernel.cinterop.dm_uv_reset
 import com.isycat.ditto3d.kernel.cinterop.dm_uv_sculpt_dab
-import com.isycat.ditto3d.kernel.cinterop.dm_uv_select_box
-import com.isycat.ditto3d.kernel.cinterop.dm_uv_select_island_at
+import com.isycat.ditto3d.kernel.cinterop.dm_uv_select_elements_box
+import com.isycat.ditto3d.kernel.cinterop.dm_uv_select_island_elements
 import com.isycat.ditto3d.kernel.cinterop.dm_uv_transform_selected
 import com.isycat.ditto3d.kernel.cinterop.dm_uv_unwrap_lscm
 import com.isycat.ditto3d.kernel.cinterop.dm_uv_unwrap_pelt
@@ -75,12 +77,23 @@ internal class NativeSceneUvOperations(private val actor: NativeSceneActor) : Sc
         actor.runOnKernel { dm_uv_pack_udim(it, meshId.toULong(), tileCount.toUInt(), margin) }
     }
 
-    override suspend fun selectIslandAt(meshId: Long, u: Float, v: Float, additive: Boolean) {
-        actor.runOnKernel { dm_uv_select_island_at(it, meshId.toULong(), u, v, if (additive) 1 else 0) }
+    override suspend fun selectIslandAt(meshId: Long, domain: SelectionDomain, u: Float, v: Float, additive: Boolean) {
+        actor.runOnKernel { dm_uv_select_island_elements(it, meshId.toULong(), domain.code.toUInt(), u, v, if (additive) 1 else 0) }
     }
 
-    override suspend fun selectBox(meshId: Long, box: UvSelectionBox, op: SelectionOp) {
-        actor.runOnKernel { dm_uv_select_box(it, meshId.toULong(), box.minU, box.minV, box.maxU, box.maxV, op.code.toUInt()) }
+    override suspend fun selectBox(meshId: Long, domain: SelectionDomain, box: UvSelectionBox, op: SelectionOp) {
+        actor.runOnKernel {
+            dm_uv_select_elements_box(
+                it,
+                meshId.toULong(),
+                domain.code.toUInt(),
+                box.minU,
+                box.minV,
+                box.maxU,
+                box.maxV,
+                op.code.toUInt(),
+            )
+        }
     }
 
     override suspend fun transformSelected(meshId: Long, step: UvTransformStep) {

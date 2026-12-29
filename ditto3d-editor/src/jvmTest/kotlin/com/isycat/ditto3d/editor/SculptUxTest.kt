@@ -71,7 +71,7 @@ class SculptUxTest {
 
             for (i in 0L until 32L) {
                 val dyn = applySculptBrushDynamics(SculptDabInput(basePos, normal, radius, strength, dabIndex = i), prefs)
-                assertTrue(dyn.radius in MIN_SCULPT_RADIUS..radius, "Jittered radius out of bounds: ${dyn.radius}")
+                assertTrue(dyn.radius in MIN_BRUSH_RADIUS..radius, "Jittered radius out of bounds: ${dyn.radius}")
                 assertTrue(dyn.strength in MIN_BRUSH_STRENGTH..strength, "Jittered strength out of bounds: ${dyn.strength}")
 
                 val offset = dyn.pos - basePos
@@ -88,6 +88,13 @@ class SculptUxTest {
             assertTrue(strengths.size > 10, "Expected varied strengths across dabs")
             assertTrue(positions.size > 10, "Expected varied tangent scatter positions across dabs")
         }
+    }
+
+    @Test
+    fun onlySmallBrushesRefineToTheFinestEdges() {
+        assertEquals(MIN_DYNTOPO_EDGE_M, dynamicDetailEdge(MIN_DYNTOPO_EDGE_M, radius = 0.001f))
+        assertEquals(0.0005f, dynamicDetailEdge(MIN_DYNTOPO_EDGE_M, radius = 0.35f), 1e-6f)
+        assertEquals(0.08f, dynamicDetailEdge(0.08f, radius = 0.35f))
     }
 
     @Test

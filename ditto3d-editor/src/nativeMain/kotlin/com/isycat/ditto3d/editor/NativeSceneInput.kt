@@ -5,6 +5,7 @@ package com.isycat.ditto3d.editor
 import cnames.structs.DmScene
 import com.isycat.ditto3d.core.MeasuredFeature
 import com.isycat.ditto3d.core.NativeSceneActor
+import com.isycat.ditto3d.core.SceneDocumentState
 import com.isycat.ditto3d.core.Vec3
 import com.isycat.ditto3d.kernel.BoxSelectQuery
 import com.isycat.ditto3d.kernel.CircleSelectQuery
@@ -33,6 +34,7 @@ import com.isycat.ditto3d.kernel.cinterop.dm_edit_select_shortest_path
 import com.isycat.ditto3d.kernel.cinterop.dm_edit_set_selected
 import com.isycat.ditto3d.kernel.cinterop.dm_edit_update_transform
 import com.isycat.ditto3d.kernel.cinterop.dm_mesh_dyntopo_refine
+import com.isycat.ditto3d.kernel.cinterop.dm_mesh_edge
 import com.isycat.ditto3d.kernel.cinterop.dm_mesh_get_selected_indices
 import com.isycat.ditto3d.kernel.cinterop.dm_mesh_pick_edge_ndc
 import com.isycat.ditto3d.kernel.cinterop.dm_mesh_pick_vertex_ndc
@@ -73,6 +75,7 @@ import kotlinx.cinterop.UIntVar
 import kotlinx.cinterop.ULongVar
 import kotlinx.cinterop.addressOf
 import kotlinx.cinterop.alloc
+import kotlinx.cinterop.allocArray
 import kotlinx.cinterop.get
 import kotlinx.cinterop.memScoped
 import kotlinx.cinterop.ptr
@@ -214,15 +217,16 @@ private class NativeSceneInput(private val doc: Ditto3dDocument) : SceneInput {
 
     override suspend fun isSelected(id: Long, domain: SelectionDomain, idx: Int): Boolean = actor.runOnKernel { sc ->
         memScoped {
+            if (domain == SelectionDomain.Edge) {
+                val selected = alloc<UIntVar>()
+                return@memScoped dm_mesh_edge(sc, id.toULong(), idx.toUInt(), null, selected.ptr) != 0 && selected.value != 0u
+            }
             val ov = alloc<DmEditOverlayView>()
             if (dm_mesh_sync_edit_overlay(sc, id.toULong(), ov.ptr) == 0) return@memScoped false
-            when (domain) {
-                SelectionDomain.Edge -> {
-                    val flags = ov.edge_flags
-                    flags != null && idx in 0 until ov.edge_count.toInt() && (flags[idx].toInt() and 1) != 0
-                }
-                SelectionDomain.Vertex -> bitSet(ov.vert_select_words, ov.vert_select_word_count.toInt(), idx)
-                SelectionDomain.Face -> bitSet(ov.face_select_words, ov.face_select_word_count.toInt(), idx)
+            if (domain == SelectionDomain.Vertex) {
+                bitSet(ov.vert_select_words, ov.vert_select_word_count.toInt(), idx)
+            } else {
+                bitSet(ov.face_select_words, ov.face_select_word_count.toInt(), idx)
             }
         }
     }
@@ -337,8 +341,10 @@ private class NativeSceneInput(private val doc: Ditto3dDocument) : SceneInput {
     }
 
     override suspend fun drag(id: Long, matrix: FloatArray, move: ProportionalMoveSpec?, overlay: Boolean) {
+        val handles = doc.handleDrag
         actor.runOnKernel { sc ->
             val uid = id.toULong()
+            handles?.moved(matrix)
             if (move == null) {
                 matrix.usePinned { pin -> dm_edit_update_transform(sc, uid, pin.addressOf(0)) }
             } else {
@@ -358,57 +364,82 @@ private class NativeSceneInput(private val doc: Ditto3dDocument) : SceneInput {
     }
 
     override suspend fun endDrag(id: Long, commit: Boolean) {
+        val handles = doc.handleDrag
         actor.runOnKernel { sc ->
+            if (!commit) handles?.cancelled()
             if (commit) dm_edit_end_transform(sc, id.toULong()) else dm_edit_cancel_transform(sc, id.toULong())
         }
     }
 
     override suspend fun sculpt(id: Long, step: SculptStep) {
         val snap = doc.state
-        actor.runOnKernel { sc ->
-            val uid = id.toULong()
-            val p = step.point
-            if (step.initialHardness != null) dm_mesh_set_mode(sc, uid, MeshMode.Sculpt.code.toUInt())
-            dm_sculpt_set_symmetry_origin(sc, uid, step.origin.x, step.origin.y, step.origin.z)
-            step.initialHardness?.let {
-                dm_sculpt_set_falloff_hardness(sc, uid, it)
-                dm_sculpt_begin_stroke(sc, uid, step.params.kind.code.toUInt(), p.cx, p.cy, p.cz)
-            }
-            for ((pt, radius, detail) in step.refine) {
-                dm_mesh_dyntopo_refine(sc, uid, pt.cx, pt.cy, pt.cz, radius, detail)
-            }
-            memScoped {
-                val bp = alloc<DmBrushParams>().apply {
-                    kind = step.params.kind.code.toUInt()
-                    falloff = step.params.falloff.code.toUInt()
-                    radius = step.params.radius
-                    strength = step.params.strength
-                    secondary = step.params.secondary
-                    invert = if (step.params.invert) 1u else 0u
-                    symmetry = step.params.symmetryMask.toUInt()
-                    radial_x = step.params.radialX.toUInt()
-                    radial_y = step.params.radialY.toUInt()
-                    radial_z = step.params.radialZ.toUInt()
-                }
-                if (step.initialHardness != null) {
-                    dm_sculpt_dab(sc, uid, p.cx, p.cy, p.cz, p.nx, p.ny, p.nz, bp.ptr)
-                } else {
-                    dm_sculpt_stroke_to(sc, uid, p.cx, p.cy, p.cz, p.nx, p.ny, p.nz, bp.ptr, step.spacing)
-                }
-            }
-            step.rake?.let { r ->
-                dm_sculpt_topology_rake(sc, uid, r.cx, r.cy, r.cz, r.dx, r.dy, r.dz, r.radius, r.strength)
-            }
-            val kernelErr = NativeSceneActor.readLastError()
-            if (kernelErr.isNotBlank() && kernelErr != lastSculptError) {
-                lastSculptError = kernelErr
-                doc.context.scope.launch { doc.announce(kernelErr) }
-            } else if (kernelErr.isBlank()) {
-                lastSculptError = null
-            }
-            doc.platform.renderImmediately(sc, snap)
-        }
+        actor.runOnKernel { sc -> applySculptStepSync(sc, id, step, snap) }
         doc.platform.scheduleIdleFlush()
+    }
+
+    override suspend fun sculptDragStep(request: SculptDragRequest): SculptDragOutcome? {
+        val snap = doc.state
+        val motion = request.motion
+        return actor.runOnKernel { sc ->
+            val (targetPos, nextNorm) = if (motion.grabTarget != null) {
+                motion.grabTarget to motion.prevNorm
+            } else {
+                val q = motion.ray
+                val hit = dm_mesh_raycast(sc, request.meshId.toULong(), q.ox, q.oy, q.oz, q.dx, q.dy, q.dz, q.tMax).useContents {
+                    if (hit == 0u) null else Vec3(pos_x, pos_y, pos_z) to Vec3(norm_x, norm_y, norm_z)
+                } ?: return@runOnKernel null
+                hit.first to smoothSculptNormal(motion.prevNorm, hit.second)
+            }
+            if ((targetPos - motion.prevDab).length() < motion.minStep) return@runOnKernel null
+            val (step, nextDyn) = buildFusedSculptStep(request, targetPos, nextNorm)
+            applySculptStepSync(sc, request.meshId, step, snap)
+            SculptDragOutcome(targetPos, nextNorm, nextDyn)
+        }?.also { doc.platform.scheduleIdleFlush() }
+    }
+
+    private fun applySculptStepSync(sc: CPointer<DmScene>, id: Long, step: SculptStep, snap: SceneDocumentState) {
+        val uid = id.toULong()
+        val p = step.point
+        doc.platform.presentReadyFrame()
+        if (step.initialHardness != null) dm_mesh_set_mode(sc, uid, MeshMode.Sculpt.code.toUInt())
+        dm_sculpt_set_symmetry_origin(sc, uid, step.origin.x, step.origin.y, step.origin.z)
+        step.initialHardness?.let {
+            dm_sculpt_set_falloff_hardness(sc, uid, it)
+            dm_sculpt_begin_stroke(sc, uid, step.params.kind.code.toUInt(), p.cx, p.cy, p.cz)
+        }
+        for ((pt, radius, detail) in step.refine) {
+            dm_mesh_dyntopo_refine(sc, uid, pt.cx, pt.cy, pt.cz, radius, detail)
+        }
+        memScoped {
+            val bp = alloc<DmBrushParams>().apply {
+                kind = step.params.kind.code.toUInt()
+                falloff = step.params.falloff.code.toUInt()
+                radius = step.params.radius
+                strength = step.params.strength
+                secondary = step.params.secondary
+                invert = if (step.params.invert) 1u else 0u
+                symmetry = step.params.symmetryMask.toUInt()
+                radial_x = step.params.radialX.toUInt()
+                radial_y = step.params.radialY.toUInt()
+                radial_z = step.params.radialZ.toUInt()
+            }
+            if (step.initialHardness != null) {
+                dm_sculpt_dab(sc, uid, p.cx, p.cy, p.cz, p.nx, p.ny, p.nz, bp.ptr)
+            } else {
+                dm_sculpt_stroke_to(sc, uid, p.cx, p.cy, p.cz, p.nx, p.ny, p.nz, bp.ptr, step.spacing)
+            }
+        }
+        for (r in step.rakes) {
+            dm_sculpt_topology_rake(sc, uid, r.cx, r.cy, r.cz, r.dx, r.dy, r.dz, r.radius, r.strength)
+        }
+        val kernelErr = NativeSceneActor.readLastError()
+        if (kernelErr.isNotBlank() && kernelErr != lastSculptError) {
+            lastSculptError = kernelErr
+            doc.context.scope.launch { doc.noticeFailure(kernelErr) }
+        } else if (kernelErr.isBlank()) {
+            lastSculptError = null
+        }
+        doc.platform.renderImmediately(sc, snap)
     }
 
     override suspend fun endStroke(id: Long) {
@@ -430,14 +461,12 @@ private class NativeSceneInput(private val doc: Ditto3dDocument) : SceneInput {
     }
 
     private fun readEdgeFeature(sc: CPointer<DmScene>, meshId: Long, edgeIdx: Int): MeasuredFeature.Edge? = memScoped {
-        val ov = alloc<DmEditOverlayView>()
+        val ends = allocArray<UIntVar>(2)
         val rv = alloc<DmRenderView>()
-        if (dm_mesh_sync_edit_overlay(sc, meshId.toULong(), ov.ptr) == 0) return@memScoped null
-        if (edgeIdx !in 0 until ov.edge_count.toInt()) return@memScoped null
-        val pairs = ov.edge_pairs ?: return@memScoped null
+        if (dm_mesh_edge(sc, meshId.toULong(), edgeIdx.toUInt(), ends, null) == 0) return@memScoped null
         if (dm_mesh_sync_render_view(sc, meshId.toULong(), rv.ptr) == 0) return@memScoped null
-        val a = readVertexPos(rv, pairs[edgeIdx * 2].toInt())
-        val b = readVertexPos(rv, pairs[edgeIdx * 2 + 1].toInt())
+        val a = readVertexPos(rv, ends[0].toInt())
+        val b = readVertexPos(rv, ends[1].toInt())
         if (a != null && b != null) MeasuredFeature.Edge(meshId, edgeIdx, a, b) else null
     }
 

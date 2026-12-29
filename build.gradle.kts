@@ -28,7 +28,7 @@ plugins {
 group = "com.isycat"
 version = "0.1.0-SNAPSHOT"
 
-val detektSources = listOf("commonMain", "commonTest", "jvmMain", "jvmTest", "nativeMain", "mingwX64Main", "main", "test")
+val detektSources = listOf("commonMain", "hostMain", "commonTest", "jvmMain", "jvmTest", "nativeMain", "mingwX64Main", "linuxX64Main", "macosArm64Main", "hidapiMain", "main", "test")
     .map { "src/$it/kotlin" }
 
 val platformCode by tasks.registering(PlatformCodeCheck::class) {
@@ -40,7 +40,7 @@ val platformCode by tasks.registering(PlatformCodeCheck::class) {
     found.set(layout.buildDirectory.file("reports/platform-code-found.txt"))
     sources.from(
         subprojects.flatMap { sub ->
-            listOf("src/commonMain/kotlin", "src/jvmMain/kotlin", "src/nativeMain/kotlin", "src/main/kotlin")
+            listOf("src/commonMain/kotlin", "src/hostMain/kotlin", "src/jvmMain/kotlin", "src/nativeMain/kotlin", "src/main/kotlin")
                 .map { sub.file(it) }
                 .filter { it.isDirectory }
                 .map { sub.fileTree(it) { include("**/*.kt") } }
@@ -52,6 +52,12 @@ val unitTests by tasks.registering {
     group = "verification"
     description = "Runs every module's unit tests on the JVM."
     dependsOn(platformCode)
+}
+
+tasks.register("test") {
+    group = "verification"
+    description = "Runs every module's unit tests on the JVM, as unitTests does."
+    dependsOn(unitTests)
 }
 
 val lint by tasks.registering {

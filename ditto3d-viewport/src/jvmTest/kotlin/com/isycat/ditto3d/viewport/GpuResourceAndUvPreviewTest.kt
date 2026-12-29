@@ -37,6 +37,51 @@ class GpuResourceAndUvPreviewTest {
     }
 
     @Test
+    fun primedTextureSurvivesIntermediateFrameAvoidsReuploadAndEvictsOnceReplaced() {
+        val tracker = GpuResourceTracker()
+        val removed = mutableListOf<Long>()
+        val oldTex = Texture2D(width = 8, height = 8, pixels = IntArray(64))
+        val nextTex = Texture2D(width = 16, height = 16, pixels = IntArray(256))
+
+        // Frame 1 uploads oldTex normally.
+        tracker.beginFrame()
+        val oldKey = tracker.resolveTextureKey(oldTex) { _, _, _ -> oldTex.revision }
+        tracker.evictUnused(onRemoveTexture = { removed += it }, onRemoveMesh = {})
+
+        // Resize evicts oldTex immediately and primes nextTex before the UI swaps texturesByMesh.
+        assertEquals(oldKey, tracker.evictTexture(oldTex))
+        var primeUploads = 0
+        val nextKey = tracker.resolveTextureKey(nextTex, markSeen = false) { _, _, _ ->
+            primeUploads++
+            nextTex.revision
+        }
+        assertEquals(1, primeUploads)
+
+        // An intermediate frame that does not yet reference nextTex must not evict the primed entry.
+        tracker.beginFrame()
+        tracker.evictUnused(onRemoveTexture = { removed += it }, onRemoveMesh = {})
+        assertTrue(nextKey !in removed, "Primed texture must survive until first frame renders it")
+        assertEquals(1, tracker.textureCount)
+
+        // First real frame referencing nextTex reuses the primed GPU texture with zero re-upload.
+        var frameUploads = 0
+        tracker.beginFrame()
+        val resolvedKey = tracker.resolveTextureKey(nextTex) { _, _, _ ->
+            frameUploads++
+            nextTex.revision
+        }
+        assertEquals(nextKey, resolvedKey)
+        tracker.evictUnused(onRemoveTexture = { removed += it }, onRemoveMesh = {})
+        assertEquals(0, frameUploads, "First frame after priming must not re-upload unchanged texture")
+
+        // Subsequent frame without nextTex evicts it normally now that primed has cleared.
+        tracker.beginFrame()
+        tracker.evictUnused(onRemoveTexture = { removed += it }, onRemoveMesh = {})
+        assertEquals(listOf(nextKey), removed)
+        assertEquals(0, tracker.textureCount)
+    }
+
+    @Test
     fun uvCanvasRendererDrawsBackdropEdgesSeamsAndCutsFromCommonSnapshot() {
         val backdropColor = 0xFF336699.toInt()
         val backdrop = Texture2D(width = 4, height = 4, pixels = IntArray(16) { backdropColor })

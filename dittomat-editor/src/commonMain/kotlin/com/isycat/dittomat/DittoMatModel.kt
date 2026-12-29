@@ -1,8 +1,16 @@
+@file:OptIn(kotlin.uuid.ExperimentalUuidApi::class)
+
 package com.isycat.dittomat
 
+import com.isycat.ditto3d.core.substance.SubstanceSource
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.decodeFromJsonElement
+import kotlinx.serialization.json.jsonObject
+import kotlin.uuid.Uuid
 
 @Serializable
 enum class MatAlignment {
@@ -116,9 +124,18 @@ data class DittoMatData(
     val alignment: MatAlignment = MatAlignment.ModelAligned,
     val useGraph: Boolean = false,
     val graph: DittoMatGraphData? = null,
+    /** Node settings that the artist saved for reuse in this material. */
+    val nodePresets: List<MatNodePreset> = emptyList(),
+    /** The `.sbsar` graph that the material shows. The one layer then only tells its color. */
+    val substance: SubstanceSource? = null,
     val version: Int = CURRENT_VERSION,
+    /** Identifies the material across renames, files and scenes. Two materials may share a name but never an id. */
+    val id: String = newMaterialId(),
 ) {
     fun toJson(): String = JSON.encodeToString(this)
+
+    /** The same material under a new id, so later edits to either one leave the other alone. */
+    fun independentCopy(name: String = this.name): DittoMatData = copy(name = name, id = newMaterialId())
 
     fun extractSmartGroup(groupId: String, exportName: String? = null): DittoMatData? {
         val group = layers.firstOrNull { it.id == groupId && it.kind == MatLayerKind.SmartGroup } ?: return null
@@ -153,7 +170,32 @@ data class DittoMatData(
             encodeDefaults = true
         }
 
-        fun fromJson(text: String): DittoMatData = JSON.decodeFromString(text)
+        /**
+         * Reads a `.dittomat`. Throws when the text is not a material or comes from a newer version,
+         * whose settings would be lost on the next save.
+         */
+        fun fromJson(text: String): DittoMatData {
+            val root = JSON.parseToJsonElement(text).jsonObject
+            val data = JSON.decodeFromJsonElement<DittoMatData>(root)
+            require(data.version <= CURRENT_VERSION) { "Material version ${data.version} is newer than $CURRENT_VERSION" }
+            val savedId = (root["id"] as? JsonPrimitive)?.contentOrNull
+            return if (savedId.isNullOrBlank()) data.copy(id = idForUnmarkedFile(text)) else data
+        }
+
+        private fun newMaterialId(): String = Uuid.random().toString()
+
+        /** Files saved before materials had ids get one from their content, so reopening the same file finds the same material. */
+        private fun idForUnmarkedFile(text: String): String {
+            var hash = FNV_OFFSET
+            for (byte in text.encodeToByteArray()) hash = (hash xor byte.toUByte().toULong()) * FNV_PRIME
+            return "file-${hash.toString(HEX)}"
+        }
+
+        private const val FNV_OFFSET = 14695981039346656037uL
+        private const val FNV_PRIME = 1099511628211uL
+        private const val HEX = 16
+
+        private fun presetId(name: String): String = "preset-${name.lowercase().replace(' ', '-')}"
 
         fun defaultPresets(): List<DittoMatData> = listOf(
             studioClayPreset(),
@@ -164,7 +206,7 @@ data class DittoMatData(
             rawLeatherPreset(),
             mattePolymerPreset(),
             carbonWeavePreset(),
-        ) + DittoMatExtraPresets.all()
+        ).plus(DittoMatExtraPresets.all()).map { it.copy(id = presetId(it.name)) }
 
         private fun studioClayPreset(): DittoMatData = DittoMatData(
             name = "Studio Clay",

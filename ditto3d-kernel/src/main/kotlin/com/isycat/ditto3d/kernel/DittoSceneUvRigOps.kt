@@ -18,6 +18,14 @@ fun DittoSceneRig.computeEnvelopeWeights(meshId: Long): Boolean =
 fun DittoSceneEdit.weightNormalizeAll(meshId: Long): Int =
     scene.native.menus.dmWeightNormalizeAll.invokeExact(scene.scenePtr, meshId, -1) as Int
 
+fun DittoSceneEdit.weightClearGroup(meshId: Long, group: Short, autoNormalize: Boolean = false): Int =
+    scene.native.menus.dmWeightClearGroup.invokeExact(
+        scene.scenePtr,
+        meshId,
+        group,
+        if (autoNormalize) 1 else 0,
+    ) as Int
+
 fun DittoSceneEdit.weightSmooth(meshId: Long, group: Short = 0): Int = scene.native.menus.dmWeightSmooth.invokeExact(
     scene.scenePtr,
     meshId,

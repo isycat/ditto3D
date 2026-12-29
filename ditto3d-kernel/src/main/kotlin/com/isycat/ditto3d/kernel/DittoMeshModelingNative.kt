@@ -51,6 +51,50 @@ class DittoMeshModelingNative internal constructor(private val linker: Linker, p
         ),
     )
 
+    val dmPreviewLoopCut: MethodHandle = downcall(
+        "dm_preview_loop_cut",
+        FunctionDescriptor.of(
+            ValueLayout.JAVA_INT,
+            ValueLayout.ADDRESS,
+            ValueLayout.JAVA_LONG,
+            ValueLayout.JAVA_INT,
+            ValueLayout.JAVA_INT,
+            ValueLayout.JAVA_FLOAT,
+            ValueLayout.ADDRESS,
+            ValueLayout.JAVA_INT,
+        ),
+    )
+
+    val dmPreviewEdgeSlide: MethodHandle = downcall(
+        "dm_preview_edge_slide",
+        FunctionDescriptor.of(
+            ValueLayout.JAVA_INT,
+            ValueLayout.ADDRESS,
+            ValueLayout.JAVA_LONG,
+            ValueLayout.JAVA_FLOAT,
+            ValueLayout.JAVA_INT,
+            ValueLayout.JAVA_INT,
+            ValueLayout.ADDRESS,
+            ValueLayout.JAVA_INT,
+        ),
+    )
+
+    val dmPreviewVertexSlide: MethodHandle = downcall(
+        "dm_preview_vertex_slide",
+        FunctionDescriptor.of(
+            ValueLayout.JAVA_INT,
+            ValueLayout.ADDRESS,
+            ValueLayout.JAVA_LONG,
+            ValueLayout.JAVA_FLOAT,
+            ValueLayout.JAVA_FLOAT,
+            ValueLayout.JAVA_FLOAT,
+            ValueLayout.JAVA_FLOAT,
+            ValueLayout.JAVA_INT,
+            ValueLayout.ADDRESS,
+            ValueLayout.JAVA_INT,
+        ),
+    )
+
     val dmEditKnifeCutPolyline: MethodHandle = downcall(
         "dm_edit_knife_cut_polyline",
         FunctionDescriptor.of(

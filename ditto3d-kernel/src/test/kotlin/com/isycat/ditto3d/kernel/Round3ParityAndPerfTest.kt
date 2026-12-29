@@ -71,8 +71,6 @@ class Round3ParityAndPerfTest {
             scene.studio.createMaterialStack(128, 128).use { stack ->
                 val fillId = stack.addFillLayer(0.5f, 0.5f, 0.5f, metallic = 0f, roughness = 0.5f)
                 assertTrue(stack.addNoiseMask(fillId), "Triplanar noise smart mask must attach")
-                assertTrue(stack.addLayerFilter(fillId, 1, 0f, 0.2f, 0f), "HSL layer filter must attach")
-                assertTrue(stack.clearLayerFilters(fillId), "Clear layer filters must succeed")
             }
 
             val rigMesh = scene.primitives.createCylinder(0.4f, 2.0f, 16, true)

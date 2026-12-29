@@ -6,8 +6,13 @@ import com.isycat.ditto3d.kernel.DittoMatKernelEvalResult
 import com.isycat.ditto3d.kernel.NativeDittoMatEvaluator
 
 private val nativeEvaluator = NativeDittoMatEvaluator()
+private val detailEvaluator = NativeDittoMatEvaluator()
 
-internal actual fun evaluateNativeDittoMat(req: DittoMatKernelEvalRequest): DittoMatKernelEvalResult? = nativeEvaluator.evaluate(req)
+internal actual fun evaluateNativeDittoMat(req: DittoMatKernelEvalRequest, detail: Boolean): DittoMatKernelEvalResult? = if (detail) {
+    detailEvaluator.evaluate(req).also { detailEvaluator.clearCache() }
+} else {
+    nativeEvaluator.evaluate(req)
+}
 
 internal actual fun clearNativeDittoMatCache() = nativeEvaluator.clearCache()
 

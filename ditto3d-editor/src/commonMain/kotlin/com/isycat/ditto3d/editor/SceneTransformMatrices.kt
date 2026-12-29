@@ -49,3 +49,11 @@ internal fun scaleAroundPivotMat4(pivot: Vec3, sx: Float, sy: Float, sz: Float):
     0f, 0f, sz, 0f,
     pivot.x * (1f - sx), pivot.y * (1f - sy), pivot.z * (1f - sz), 1f,
 )
+
+/** Where [matrix], which holds one column after the other, puts this point. */
+internal fun Vec3.movedBy(matrix: FloatArray): Vec3 {
+    val (right, up, back, by) = List(COLUMNS) { Vec3(matrix[it * COLUMNS], matrix[it * COLUMNS + 1], matrix[it * COLUMNS + 2]) }
+    return right * x + up * y + back * z + by
+}
+
+private const val COLUMNS = 4

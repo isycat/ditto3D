@@ -16,11 +16,11 @@ import com.isycat.ditto3d.kernel.packDirtyPbr
 import com.isycat.ditto3d.kernel.paint3dMaterialDab
 import com.isycat.ditto3d.kernel.setBrushAlignment
 import com.isycat.ditto3d.kernel.subdivideCatmullClark
-import com.isycat.ditto3d.viewport.GpuViewportRenderer
 import com.isycat.ditto3d.viewport.PbrTextureSet
 import com.isycat.ditto3d.viewport.RenderMeshInput
 import com.isycat.ditto3d.viewport.Texture2D
 import com.isycat.ditto3d.viewport.ViewportRenderRequest
+import com.isycat.ditto3d.viewport.VulkanViewportRenderer
 import java.lang.foreign.Arena
 import java.lang.foreign.ValueLayout
 import kotlin.math.abs
@@ -79,7 +79,7 @@ class Ditto3dRound3VerificationTest {
                 normal = Texture2D(texSize, texSize, nrmPixels),
             )
             val srv = scene.surface.syncSurfaceRenderView(id)
-            GpuViewportRenderer().use { gpu ->
+            VulkanViewportRenderer(scene).use { gpu ->
                 val paintFrame = renderQuadSphere(gpu, id, srv, texSet, showBumps = true)
                 val sculptFrame = renderQuadSphere(gpu, id, srv, texSet, showBumps = false)
                 assertEquals(256, paintFrame.width)
@@ -129,12 +129,12 @@ class Ditto3dRound3VerificationTest {
     }
 
     private fun renderQuadSphere(
-        gpu: GpuViewportRenderer,
+        gpu: VulkanViewportRenderer,
         id: Long,
         srv: com.isycat.ditto3d.kernel.SurfaceRenderView,
         texSet: PbrTextureSet,
         showBumps: Boolean,
-    ): ImageBitmap = gpu.renderToImageBitmap(
+    ): ImageBitmap = gpu.frame(
         ViewportRenderRequest(
             width = 256,
             height = 256,

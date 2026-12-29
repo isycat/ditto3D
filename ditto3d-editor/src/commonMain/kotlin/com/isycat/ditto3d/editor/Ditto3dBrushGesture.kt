@@ -4,26 +4,23 @@ import com.isycat.ditto3d.core.BrushGestureAxis
 import com.isycat.ditto3d.core.BrushGesturePreferences
 import com.isycat.ditto3d.core.MacroMode
 import com.isycat.ditto3d.core.ModelToolMode
-import com.isycat.ditto3d.core.NumberFormatter
 import com.isycat.ditto3d.i18n.Ditto3dStrings
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.exp
+import kotlin.math.roundToInt
 import kotlin.math.tan
 
 private const val RADIUS_EXP_PER_PX = 0.0055f
 private const val LINEAR_PER_PX = 0.0035f
 private const val SPACING_PER_PX = 0.0018f
-private const val MIN_PAINT_R = 0.002f
-private const val MAX_PAINT_R = 2.5f
-private const val FINE_RADIUS_THRESHOLD = 0.05f
-private const val FINE_RADIUS_DECIMALS = 3
 private const val MIN_STRENGTH = 0.05f
 private const val MIN_SPACING = 0.04f
-private const val MAX_SPACING = 0.60f
+private const val MAX_SPACING = 2f
 private const val DEG_TO_RAD = PI / 180.0
 private const val FULL_GAP_DEG = 44.5f
 private const val SMOOTH_DECAY = 0.78f
+private const val PERCENT = 100
 
 internal data class BrushGestureInput(
     val primary: Boolean,
@@ -97,9 +94,7 @@ internal object Ditto3dBrushGesture {
     fun endDrag(doc: Ditto3dDocument) {
         smoothDx = 0f
         smoothDy = 0f
-        if (doc.liveHeadsUp.isNotEmpty()) {
-            doc.liveHeadsUp = ""
-        }
+        doc.brushReadout = null
     }
 
     private fun adjustSculpt(doc: Ditto3dDocument, hAxis: BrushGestureAxis, hDelta: Float, vAxis: BrushGestureAxis, vDelta: Float) {
@@ -109,7 +104,7 @@ internal object Ditto3dBrushGesture {
         next = applySculptAxis(next, vAxis, vDelta, maxRadius)
         doc.state = doc.state.copy(brushPrefs = next)
         doc.sculptCursor = doc.sculptCursor?.copy(radius = next.radius, innerRatio = next.falloffHardness)
-        doc.liveHeadsUp = formatHud(next.radius, next.strength, flow = null)
+        doc.brushReadout = readout(doc.sceneLength().text(next.radius), next.strength, flow = null)
     }
 
     private fun applySculptAxis(
@@ -119,7 +114,7 @@ internal object Ditto3dBrushGesture {
         maxRadius: Float,
     ): com.isycat.ditto3d.core.BrushPreferencesState = when (axis) {
         BrushGestureAxis.Radius -> cur.copy(
-            radius = (cur.radius * exp(deltaPx * RADIUS_EXP_PER_PX)).coerceIn(MIN_SCULPT_RADIUS, maxRadius),
+            radius = (cur.radius * exp(deltaPx * RADIUS_EXP_PER_PX)).coerceIn(MIN_BRUSH_RADIUS, maxRadius),
         )
         BrushGestureAxis.Strength, BrushGestureAxis.Flow ->
             cur.copy(strength = (cur.strength + deltaPx * LINEAR_PER_PX).coerceIn(MIN_STRENGTH, 1f))
@@ -135,7 +130,7 @@ internal object Ditto3dBrushGesture {
         next = applyPaintAxis(next, vAxis, vDelta)
         doc.state = doc.state.copy(paintBrush = next)
         doc.sculptCursor = doc.sculptCursor?.copy(radius = next.radius, innerRatio = next.falloffHardness)
-        doc.liveHeadsUp = formatHud(next.radius, next.strength, flow = next.flow)
+        doc.brushReadout = readout(doc.sceneLength().text(next.radius), next.strength, flow = next.flow)
     }
 
     private fun applyPaintAxis(
@@ -143,21 +138,23 @@ internal object Ditto3dBrushGesture {
         axis: BrushGestureAxis,
         deltaPx: Float,
     ): com.isycat.ditto3d.core.PaintBrushState = when (axis) {
-        BrushGestureAxis.Radius -> cur.copy(radius = (cur.radius * exp(deltaPx * RADIUS_EXP_PER_PX)).coerceIn(MIN_PAINT_R, MAX_PAINT_R))
+        BrushGestureAxis.Radius -> cur.copy(
+            radius = (cur.radius * exp(deltaPx * RADIUS_EXP_PER_PX)).coerceIn(MIN_BRUSH_RADIUS, MAX_PAINT_RADIUS),
+        )
         BrushGestureAxis.Strength -> cur.copy(strength = (cur.strength + deltaPx * LINEAR_PER_PX).coerceIn(MIN_STRENGTH, 1f))
         BrushGestureAxis.Flow -> cur.copy(flow = (cur.flow + deltaPx * LINEAR_PER_PX).coerceIn(MIN_STRENGTH, 1f))
         BrushGestureAxis.Spacing -> cur.copy(spacing = (cur.spacing + deltaPx * SPACING_PER_PX).coerceIn(MIN_SPACING, MAX_SPACING))
         BrushGestureAxis.None -> cur
     }
 
-    private fun formatHud(radius: Float, strength: Float, flow: Float?): String {
-        val decimals = if (radius < FINE_RADIUS_THRESHOLD) FINE_RADIUS_DECIMALS else 2
-        val rStr = NumberFormatter.decimal(radius.toDouble(), decimals)
-        val sStr = NumberFormatter.decimal(strength.toDouble(), 2)
+    private fun readout(radius: String, strength: Float, flow: Float?): String {
+        val sStr = percent(strength)
         return if (flow != null) {
-            Ditto3dStrings.brushHudPaint(radius = rStr, strength = sStr, flow = NumberFormatter.decimal(flow.toDouble(), 2))
+            Ditto3dStrings.brushHudPaint(radius = radius, strength = sStr, flow = percent(flow))
         } else {
-            Ditto3dStrings.brushHudSculpt(radius = rStr, strength = sStr)
+            Ditto3dStrings.brushHudSculpt(radius = radius, strength = sStr)
         }
     }
+
+    private fun percent(share: Float): String = (share * PERCENT).roundToInt().toString()
 }

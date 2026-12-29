@@ -23,15 +23,18 @@ fun nativeTexture2D(width: Int, height: Int, segment: MemorySegment): Texture2D 
 
 fun Texture2D.Companion.loadPng(path: Path): Texture2D? {
     if (!Files.isRegularFile(path)) return null
-    val bytes = Files.readAllBytes(path)
-    val decoded = DittoNativeImages.decodePngArgb(bytes) ?: return null
-    return Texture2D(decoded.width, decoded.height, decoded.argbPixels)
+    return Texture2D.decodePng(PictureFile(path.fileName.toString(), Files.readAllBytes(path)))
+}
+
+fun Texture2D.Companion.decodePng(file: PictureFile): Texture2D? {
+    val decoded = DittoNativeImages.decodePngArgb(file.bytes) ?: return null
+    return Texture2D(decoded.width, decoded.height, decoded.argbPixels, file = file)
 }
 
 fun PbrTextureSet.Companion.discoverBeside(modelPath: Path): PbrTextureSet =
     discoverBeside(listCompanionPngs(modelPath)) { Texture2D.loadPng(modelPath.resolveSibling(it)) }
 
-fun PbrTextureSet.Companion.discoverMaterialSlots(modelPath: Path, materialNames: List<String>): List<PbrTextureSet> =
+fun PbrTextureSet.Companion.discoverMaterialSlots(modelPath: Path, materialNames: List<String>): List<PicturesBeside> =
     discoverMaterialSlots(modelPath.fileName.toString(), listCompanionPngs(modelPath), materialNames) {
         Texture2D.loadPng(modelPath.resolveSibling(it))
     }

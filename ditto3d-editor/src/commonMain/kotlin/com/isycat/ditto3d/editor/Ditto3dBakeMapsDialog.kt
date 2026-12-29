@@ -1,62 +1,58 @@
 package com.isycat.ditto3d.editor
 
-import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.isycat.compose.ditto.ButtonGroup
+import com.isycat.compose.ditto.CheckRow
+import com.isycat.compose.ditto.Choice
+import com.isycat.compose.ditto.Dialog
+import com.isycat.compose.ditto.DialogWidth
+import com.isycat.compose.ditto.Ditto
+import com.isycat.compose.ditto.LabelColumn
+import com.isycat.compose.ditto.Option
+import com.isycat.compose.ditto.PropertyRow
+import com.isycat.compose.ditto.PropertyRows
+import com.isycat.compose.ditto.Text
 import com.isycat.ditto3d.core.NormalMapFormat
 import com.isycat.ditto3d.core.SceneObjectInfo
 import com.isycat.ditto3d.i18n.Ditto3dStrings
+import com.isycat.ditto3d.kernel.BakeAoOcclusion
 import com.isycat.ditto3d.kernel.BakeHighPolyParams
 import com.isycat.ditto3d.kernel.BakeMapFlags
-import com.isycat.ditto3d.viewport.DittoDropdown
-import com.isycat.ditto3d.viewport.DittoPillSegmented
-import com.isycat.ditto3d.viewport.HintedScrollColumn
-import com.isycat.ditto3d.viewport.TippedFieldRow
-import toolkit.ui.Checkbox
-import toolkit.ui.IconButton
-import toolkit.ui.Icons
-import toolkit.ui.Label
-import toolkit.ui.LocalColors
-import toolkit.ui.LocalType
-import toolkit.ui.Separator
+import com.isycat.ditto3d.kernel.BakeMatchMode
 
-private val BAKE_DIALOG_WIDTH = 520.dp
-private val BAKE_DIALOG_MAX_HEIGHT = 560.dp
-private val BAKE_DIALOG_CORNER = 12.dp
-private val BAKE_RESOLUTIONS = listOf(512, 1024, 2048, 4096)
 private val BAKE_AO_RAYS = listOf(8, 16, 32, 64)
 private val BAKE_DILATION_PX = listOf(2, 4, 8, 16)
-private const val MIN_CAGE_DIST = 0.005
-private const val MAX_CAGE_DIST = 1.0
-private const val CAGE_DECIMALS = 3
-private val MAP_ITEM_MIN_WIDTH = 148.dp
+private val CAGE_DISTANCES = 0.005f..1f
+private const val DEFAULT_MANUAL_CAGE = 0.08f
+private val BAKE_LABELS = 132.dp
+private const val MAPS_IN_A_ROW = 2
+private const val MATCH_BY_NAME_SOURCE = -1L
+private const val MATCH_CAGE_BY_NAME = -1L
+private const val MAX_SUMMARY_NAMES = 3
+
+private enum class BakeCageMode { AUTOMATIC, MANUAL, MESH }
 
 private data class BakeDialogDraft(
     val highPolyMeshId: Long,
+    val aoOcclusion: BakeAoOcclusion,
     val resolution: Int,
-    val cageExtrusion: Float,
+    val cageMode: BakeCageMode,
+    val manualCage: Float,
+    val cageMeshId: Long,
     val aoRays: Int,
     val seamDilationPx: Int,
-    val normalFormat: NormalMapFormat,
     val mapMask: Int,
 )
 
@@ -64,173 +60,268 @@ private data class BakeDialogDraft(
 internal fun BakeMeshMapsDialog(doc: Ditto3dDocument) {
     val active = doc.state.activeObject()
     val targetId = active?.id
-    val otherMeshes = remember(doc.state.objectsById, doc.state.order, targetId) {
-        doc.state.order.mapNotNull { doc.state.objectsById[it] }.filter { it.id != targetId }
+    val allMeshes = remember(doc.state.objectsById, doc.state.order) {
+        doc.state.order.mapNotNull { doc.state.objectsById[it] }
     }
-    var draft by remember(targetId) {
+    val otherMeshes = remember(allMeshes, targetId) { allMeshes.filter { it.id != targetId } }
+    val matchedPairs = remember(allMeshes) { matchAllBakePairs(allMeshes) }
+    val canMatchByName = matchedPairs.isNotEmpty() || otherMeshes.isNotEmpty()
+    val matchedCage = remember(active, otherMeshes) { active?.let { cageMeshFor(it, otherMeshes) } }
+    val hasMatchedPairCage = remember(matchedPairs) { matchedPairs.any { it.cage != null } }
+    var draft by remember(targetId, matchedPairs.size, matchedCage?.id, hasMatchedPairCage) {
+        val defaultSource = when {
+            matchedPairs.size > 1 -> MATCH_BY_NAME_SOURCE
+            else -> active?.let { highPolySourceFor(it, otherMeshes) }?.id ?: 0L
+        }
+        val defaultCageId = when {
+            defaultSource == MATCH_BY_NAME_SOURCE && hasMatchedPairCage -> MATCH_CAGE_BY_NAME
+            matchedCage != null -> matchedCage.id
+            else -> otherMeshes.firstOrNull()?.id ?: 0L
+        }
+        val defaultCageMode = if (
+            (defaultSource == MATCH_BY_NAME_SOURCE && hasMatchedPairCage) || matchedCage != null
+        ) {
+            BakeCageMode.MESH
+        } else {
+            BakeCageMode.AUTOMATIC
+        }
         mutableStateOf(
             BakeDialogDraft(
-                highPolyMeshId = otherMeshes.firstOrNull()?.id ?: 0L,
-                resolution = doc.state.paintBrush.textureResolution.takeIf { it in BAKE_RESOLUTIONS }
-                    ?: BAKE_RESOLUTIONS[1],
-                cageExtrusion = BakeHighPolyParams.DEFAULT_CAGE_EXTRUSION,
+                highPolyMeshId = defaultSource,
+                aoOcclusion = BakeAoOcclusion.ALWAYS,
+                resolution = doc.state.paintBrush.textureResolution.takeIf { it in paintSizes }
+                    ?: paintSizes[1],
+                cageMode = defaultCageMode,
+                manualCage = DEFAULT_MANUAL_CAGE,
+                cageMeshId = defaultCageId,
                 aoRays = BakeHighPolyParams.DEFAULT_AO_RAYS,
                 seamDilationPx = BakeHighPolyParams.DEFAULT_SEAM_DILATION_PX,
-                normalFormat = doc.state.projectSettings.normalMapFormat,
                 mapMask = BakeMapFlags.ALL,
             ),
         )
     }
 
-    val colors = LocalColors.current
-    val shape = RoundedCornerShape(BAKE_DIALOG_CORNER)
-    ModalBackdrop(onDismiss = { doc.bakeMapsDialogOpen = false }) {
-        Column(
-            modifier = Modifier
-                .width(BAKE_DIALOG_WIDTH)
-                .heightIn(max = BAKE_DIALOG_MAX_HEIGHT)
-                .clip(shape)
-                .background(colors.panel)
-                .border(1.dp, colors.borderStrong, shape),
-        ) {
-            BakeDialogHeader { doc.bakeMapsDialogOpen = false }
-            Separator()
-            HintedScrollColumn(Modifier.weight(1f, fill = false).fillMaxWidth(), Modifier.padding(14.dp)) {
-                BakeDialogOptions(
-                    targetName = active?.name ?: "-",
-                    otherMeshes = otherMeshes,
-                    draft = draft,
-                    onChange = { draft = it },
-                )
+    val canBake = draft.mapMask != 0 && (targetId != null || (draft.highPolyMeshId == MATCH_BY_NAME_SOURCE && matchedPairs.isNotEmpty()))
+
+    Dialog(
+        title = Ditto3dStrings.bakeDialogTitle(),
+        main = Ditto3dStrings.bakeActionBake(),
+        onMain = {
+            doc.bakeMapsDialogOpen = false
+            doc.studio.bakeMaterialMaps(draft.request(active, allMeshes, otherMeshes, matchedPairs))
+        },
+        onCancel = { doc.bakeMapsDialogOpen = false },
+        width = DialogWidth.Form,
+        enabled = canBake,
+    ) {
+        PropertyRows(column = remember { LabelColumn(BAKE_LABELS) }) {
+            BakeSourceRows(
+                targetLabel = targetSummary(active, draft, matchedPairs),
+                others = otherMeshes,
+                canMatchByName = canMatchByName,
+                draft = draft,
+            ) { draft = it }
+            if (draft.highPolyMeshId == MATCH_BY_NAME_SOURCE) {
+                ButtonsChoice(
+                    Ditto3dStrings.bakeAoOcclusionLabel(),
+                    Ditto3dStrings.bakeAoOcclusionTip(),
+                    BakeAoOcclusion.entries,
+                    draft.aoOcclusion,
+                    { mode ->
+                        if (mode == BakeAoOcclusion.ALWAYS) {
+                            Ditto3dStrings.bakeAoOcclusionAlways()
+                        } else {
+                            Ditto3dStrings.bakeAoOcclusionSameName()
+                        }
+                    },
+                ) { draft = draft.copy(aoOcclusion = it) }
             }
-            Separator()
-            BakeDialogFooter(
-                canBake = targetId != null && draft.mapMask != 0,
-                onCancel = { doc.bakeMapsDialogOpen = false },
-                onBake = {
-                    doc.bakeMapsDialogOpen = false
-                    doc.studio.bakeMaterialMaps(
-                        BakeMapsRequest(
-                            highPolyMeshId = draft.highPolyMeshId,
-                            resolution = draft.resolution,
-                            cageExtrusion = draft.cageExtrusion,
-                            aoRays = draft.aoRays,
-                            seamDilationPx = draft.seamDilationPx,
-                            mapMask = draft.mapMask,
-                            flipGreen = draft.normalFormat == NormalMapFormat.DirectX,
-                        ),
-                    )
-                },
+            BakeCageRows(draft, otherMeshes, hasMatchedPairCage || matchedCage != null, doc.sceneLength()) { draft = it }
+            ButtonsChoice(Ditto3dStrings.bakeAoRaysLabel(), Ditto3dStrings.bakeAoRaysTip(), BAKE_AO_RAYS, draft.aoRays, { "$it" }) {
+                draft = draft.copy(aoRays = it)
+            }
+            SelectRow(
+                Ditto3dStrings.bakeDilationLabel(),
+                BAKE_DILATION_PX.map { Option(it, "$it px") },
+                draft.seamDilationPx,
+                { draft = draft.copy(seamDilationPx = it) },
+                Ditto3dStrings.bakeDilationTip(),
             )
+            ButtonsChoice(
+                Ditto3dStrings.bakeNormalFormatLabel(),
+                Ditto3dStrings.bakeNormalFormatTip(),
+                NormalMapFormat.entries,
+                doc.state.projectSettings.normalMapFormat,
+                NormalMapFormat::label,
+            ) { format -> doc.updateProjectSettings { it.copy(normalMapFormat = format) } }
+            BakeMapChecks(draft.mapMask) { flag -> draft = draft.copy(mapMask = draft.mapMask xor flag) }
         }
     }
 }
 
-@Composable
-private fun BakeDialogHeader(onClose: () -> Unit) {
-    val colors = LocalColors.current
-    val type = LocalType.current
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .background(colors.panelRaised)
-            .padding(horizontal = 14.dp, vertical = 10.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Label(Ditto3dStrings.bakeDialogTitle(), style = type.heading, color = colors.accent, modifier = Modifier.weight(1f))
-        IconButton(Icons.Close, Ditto3dStrings.bakeClose(), size = 22.dp, iconSize = 12.dp, onClick = onClose)
+private fun targetSummary(active: SceneObjectInfo?, draft: BakeDialogDraft, matchedPairs: List<BakePartPair>): String {
+    if (draft.highPolyMeshId != MATCH_BY_NAME_SOURCE || matchedPairs.size <= 1) return active?.name ?: "-"
+    val shown = matchedPairs.take(MAX_SUMMARY_NAMES).joinToString(", ") { it.low.name }
+    val names = if (matchedPairs.size > MAX_SUMMARY_NAMES) "$shown, ..." else shown
+    return Ditto3dStrings.bakeMatchedSummary(count = matchedPairs.size, names = names)
+}
+
+private fun BakeDialogDraft.request(
+    active: SceneObjectInfo?,
+    allMeshes: List<SceneObjectInfo>,
+    otherMeshes: List<SceneObjectInfo>,
+    matchedPairs: List<BakePartPair>,
+): BakeMapsRequest {
+    val cageDistance = if (cageMode == BakeCageMode.MANUAL) manualCage else BakeHighPolyParams.AUTOMATIC_CAGE
+    val singleCageId = when {
+        cageMode != BakeCageMode.MESH -> 0L
+        cageMeshId == MATCH_CAGE_BY_NAME -> active?.let { cageMeshFor(it, otherMeshes) }?.id ?: 0L
+        else -> cageMeshId
     }
+    if (highPolyMeshId != MATCH_BY_NAME_SOURCE) {
+        return BakeMapsRequest(
+            highPolyMeshId = highPolyMeshId,
+            resolution = resolution,
+            cageExtrusion = cageDistance,
+            aoRays = aoRays,
+            seamDilationPx = seamDilationPx,
+            mapMask = mapMask,
+            cageMeshId = singleCageId,
+        )
+    }
+    if (matchedPairs.isNotEmpty()) {
+        val targets = matchedPairs.map { pair ->
+            val partCageId = when {
+                cageMode != BakeCageMode.MESH -> 0L
+                cageMeshId == MATCH_CAGE_BY_NAME -> pair.cage?.id ?: 0L
+                else -> cageMeshId
+            }
+            BakePartTarget(
+                meshId = pair.low.id,
+                highPolyMeshIds = pair.highs.map { it.id },
+                occluderMeshIds = aoOccludersFor(pair, allMeshes, aoOcclusion),
+                cageMeshId = partCageId,
+            )
+        }
+        return BakeMapsRequest(
+            resolution = resolution,
+            cageExtrusion = cageDistance,
+            aoRays = aoRays,
+            seamDilationPx = seamDilationPx,
+            mapMask = mapMask,
+            matchMode = BakeMatchMode.BY_NAME,
+            aoOcclusion = aoOcclusion,
+            partTargets = targets,
+        )
+    }
+    val fallbackHighs = active?.let { highPolySourcesFor(it, otherMeshes) }.orEmpty().ifEmpty { otherMeshes }
+    return BakeMapsRequest(
+        highPolyMeshId = fallbackHighs.firstOrNull()?.id ?: 0L,
+        resolution = resolution,
+        cageExtrusion = cageDistance,
+        aoRays = aoRays,
+        seamDilationPx = seamDilationPx,
+        mapMask = mapMask,
+        highPolyMeshIds = fallbackHighs.map { it.id },
+        matchMode = BakeMatchMode.BY_NAME,
+        aoOcclusion = aoOcclusion,
+        cageMeshId = singleCageId,
+    )
 }
 
 @Composable
-private fun BakeDialogOptions(
-    targetName: String,
-    otherMeshes: List<SceneObjectInfo>,
+private fun <T> ButtonsChoice(name: String, tip: String, options: List<T>, chosen: T, label: (T) -> String, onChoose: (T) -> Unit) =
+    PropertyRow(name, tip = tip) {
+        ButtonGroup(options.map { Choice(it, label(it)) }, chosen, onChoose, Modifier.weight(1f), fill = true)
+    }
+
+@Composable
+private fun BakeSourceRows(
+    targetLabel: String,
+    others: List<SceneObjectInfo>,
+    canMatchByName: Boolean,
     draft: BakeDialogDraft,
     onChange: (BakeDialogDraft) -> Unit,
 ) {
-    val colors = LocalColors.current
-    val type = LocalType.current
-    val sourceOptions: List<Long> = listOf(0L) + otherMeshes.map { it.id }
-    val nameById = remember(otherMeshes) { otherMeshes.associate { it.id to it.name } }
+    PropertyRow(Ditto3dStrings.bakeTargetLabel(), tip = Ditto3dStrings.bakeTargetTip()) { Text(targetLabel, Modifier.weight(1f)) }
+    val matchOption = if (canMatchByName) listOf(Option(MATCH_BY_NAME_SOURCE, Ditto3dStrings.bakeMatchByNameOption())) else emptyList()
+    SelectRow(
+        Ditto3dStrings.bakeHighpolyLabel(),
+        matchOption + listOf(Option(0L, Ditto3dStrings.bakeSelfOption())) + others.map { Option(it.id, it.name) },
+        draft.highPolyMeshId,
+        { onChange(draft.copy(highPolyMeshId = it)) },
+        Ditto3dStrings.bakeHighpolyTip(),
+    )
+    SelectRow(
+        Ditto3dStrings.bakeResolutionLabel(),
+        paintSizes.map { Option(it, "$it px") },
+        draft.resolution,
+        { onChange(draft.copy(resolution = it)) },
+        Ditto3dStrings.bakeResolutionTip(),
+    )
+}
 
-    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        TippedFieldRow(Ditto3dStrings.bakeTargetLabel(), Ditto3dStrings.bakeTargetTip()) {
-            Label(targetName, style = type.body, color = colors.text, modifier = Modifier.weight(1f))
+@Composable
+private fun BakeCageRows(
+    draft: BakeDialogDraft,
+    others: List<SceneObjectInfo>,
+    canMatchCageByName: Boolean,
+    length: SceneLength,
+    onChange: (BakeDialogDraft) -> Unit,
+) {
+    val modes = if (others.isNotEmpty()) BakeCageMode.entries else listOf(BakeCageMode.AUTOMATIC, BakeCageMode.MANUAL)
+    ButtonsChoice(
+        Ditto3dStrings.bakeCageLabel(),
+        Ditto3dStrings.bakeCageTip(),
+        modes,
+        draft.cageMode.takeIf { it in modes } ?: BakeCageMode.AUTOMATIC,
+        { mode ->
+            when (mode) {
+                BakeCageMode.AUTOMATIC -> Ditto3dStrings.bakeCageAutomatic()
+                BakeCageMode.MANUAL -> Ditto3dStrings.bakeCageManual()
+                BakeCageMode.MESH -> Ditto3dStrings.bakeCageMesh()
+            }
+        },
+    ) { mode ->
+        val nextCageId = if (mode == BakeCageMode.MESH && draft.cageMeshId == 0L) {
+            if (canMatchCageByName) MATCH_CAGE_BY_NAME else others.firstOrNull()?.id ?: 0L
+        } else {
+            draft.cageMeshId
         }
-        TippedFieldRow(Ditto3dStrings.bakeHighpolyLabel(), Ditto3dStrings.bakeHighpolyTip()) {
-            DittoDropdown(
-                selected = draft.highPolyMeshId,
-                options = sourceOptions,
-                label = { id -> if (id == 0L) Ditto3dStrings.bakeSelfOption() else (nameById[id] ?: "#$id") },
-                onSelect = { id -> onChange(draft.copy(highPolyMeshId = id)) },
-                modifier = Modifier.weight(1f),
-            )
-        }
-        TippedFieldRow(Ditto3dStrings.bakeResolutionLabel(), Ditto3dStrings.bakeResolutionTip()) {
-            DittoPillSegmented(
-                selected = draft.resolution,
-                options = BAKE_RESOLUTIONS,
-                label = { "${it}px" },
-                onSelect = { res -> onChange(draft.copy(resolution = res)) },
-                modifier = Modifier.weight(1f),
-            )
-        }
-        BakeDialogRaySettings(draft, onChange)
-        Separator()
-        BakeMapCheckboxes(
-            mapMask = draft.mapMask,
-            onToggle = { flag -> onChange(draft.copy(mapMask = draft.mapMask xor flag)) },
+        onChange(draft.copy(cageMode = mode, cageMeshId = nextCageId))
+    }
+    when (draft.cageMode) {
+        BakeCageMode.AUTOMATIC -> Unit
+        BakeCageMode.MANUAL -> LengthRow(
+            Ditto3dStrings.bakeCageDistanceLabel(),
+            Ditto3dStrings.bakeCageDistanceTip(),
+            draft.manualCage,
+            { onChange(draft.copy(manualCage = it)) },
+            CAGE_DISTANCES,
+            length,
         )
+        BakeCageMode.MESH -> {
+            val matchOpt = if (canMatchCageByName || draft.highPolyMeshId == MATCH_BY_NAME_SOURCE) {
+                listOf(Option(MATCH_CAGE_BY_NAME, Ditto3dStrings.bakeCageMatchByName()))
+            } else {
+                emptyList()
+            }
+            val options = matchOpt + others.map { Option(it.id, it.name) }
+            val chosen = options.firstOrNull { it.value == draft.cageMeshId }?.value ?: options.firstOrNull()?.value ?: 0L
+            SelectRow(
+                Ditto3dStrings.bakeCageMeshLabel(),
+                options,
+                chosen,
+                { onChange(draft.copy(cageMeshId = it)) },
+                Ditto3dStrings.bakeCageMeshTip(),
+            )
+        }
     }
 }
 
 @Composable
-private fun BakeDialogRaySettings(draft: BakeDialogDraft, onChange: (BakeDialogDraft) -> Unit) {
-    TippedFieldRow(Ditto3dStrings.bakeCageLabel(), Ditto3dStrings.bakeCageTip()) {
-        DpiMatchedSlider(
-            value = draft.cageExtrusion,
-            range = MIN_CAGE_DIST..MAX_CAGE_DIST,
-            onChange = { v -> onChange(draft.copy(cageExtrusion = v)) },
-            modifier = Modifier.weight(1f),
-            decimals = CAGE_DECIMALS,
-        )
-    }
-    TippedFieldRow(Ditto3dStrings.bakeAoRaysLabel(), Ditto3dStrings.bakeAoRaysTip()) {
-        DittoPillSegmented(
-            selected = draft.aoRays,
-            options = BAKE_AO_RAYS,
-            label = { it.toString() },
-            onSelect = { rays -> onChange(draft.copy(aoRays = rays)) },
-            modifier = Modifier.weight(1f),
-        )
-    }
-    TippedFieldRow(Ditto3dStrings.bakeDilationLabel(), Ditto3dStrings.bakeDilationTip()) {
-        DittoPillSegmented(
-            selected = draft.seamDilationPx,
-            options = BAKE_DILATION_PX,
-            label = { "${it}px" },
-            onSelect = { px -> onChange(draft.copy(seamDilationPx = px)) },
-            modifier = Modifier.weight(1f),
-        )
-    }
-    TippedFieldRow(Ditto3dStrings.bakeNormalFormatLabel(), Ditto3dStrings.bakeNormalFormatTip()) {
-        DittoPillSegmented(
-            selected = draft.normalFormat,
-            options = NormalMapFormat.entries,
-            label = { it.label },
-            onSelect = { fmt -> onChange(draft.copy(normalFormat = fmt)) },
-            modifier = Modifier.weight(1f),
-        )
-    }
-}
-
-@OptIn(ExperimentalLayoutApi::class)
-@Composable
-private fun BakeMapCheckboxes(mapMask: Int, onToggle: (Int) -> Unit) {
-    val colors = LocalColors.current
-    val type = LocalType.current
-    val entries = listOf(
+private fun BakeMapChecks(mapMask: Int, onToggle: (Int) -> Unit) {
+    val maps = listOf(
         BakeMapFlags.TANGENT_NORMAL to Ditto3dStrings.bakeMapTangentNormal(),
         BakeMapFlags.AO to Ditto3dStrings.bakeMapAo(),
         BakeMapFlags.CURVATURE to Ditto3dStrings.bakeMapCurvature(),
@@ -239,37 +330,15 @@ private fun BakeMapCheckboxes(mapMask: Int, onToggle: (Int) -> Unit) {
         BakeMapFlags.THICKNESS to Ditto3dStrings.bakeMapThickness(),
         BakeMapFlags.POSITION to Ditto3dStrings.bakeMapPosition(),
         BakeMapFlags.ID_MAP to Ditto3dStrings.bakeMapId(),
+        BakeMapFlags.HEIGHT to Ditto3dStrings.bakeMapHeight(),
     )
-    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        Label(Ditto3dStrings.bakeMapsSection(), style = type.small, color = colors.textSecondary)
-        FlowRow(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp),
-        ) {
-            for ((flag, label) in entries) {
-                val checked = (mapMask and flag) != 0
-                Row(
-                    modifier = Modifier.width(MAP_ITEM_MIN_WIDTH),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    Checkbox(checked, onChange = { onToggle(flag) })
-                    Label(label, style = type.small, color = if (checked) colors.text else colors.textMuted)
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun BakeDialogFooter(canBake: Boolean, onCancel: () -> Unit, onBake: () -> Unit) {
-    Row(
-        modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp),
-        horizontalArrangement = Arrangement.End,
-    ) {
-        DialogActionButton(Ditto3dStrings.bakeActionCancel(), primary = false, onClick = onCancel)
-        Spacer(Modifier.width(8.dp))
-        DialogActionButton(Ditto3dStrings.bakeActionBake(), primary = true, enabled = canBake, onClick = onBake)
+    Text(
+        Ditto3dStrings.bakeMapsSection(),
+        Modifier.padding(top = 6.dp),
+        Ditto.type.small.copy(fontWeight = FontWeight.SemiBold),
+    )
+    FlowRow(Modifier.fillMaxWidth(), Arrangement.spacedBy(24.dp), maxItemsInEachRow = MAPS_IN_A_ROW) {
+        maps.forEach { (flag, name) -> CheckRow(name, (mapMask and flag) != 0, { onToggle(flag) }, Modifier.weight(1f)) }
+        if (maps.size % MAPS_IN_A_ROW != 0) Spacer(Modifier.weight(1f))
     }
 }

@@ -161,13 +161,25 @@ class DittoMeshNative(libraryPath: Path) : AutoCloseable {
         "dm_mesh_sync_edit_overlay",
         FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.JAVA_LONG, ValueLayout.ADDRESS),
     )
-    val dmMeshUndo: MethodHandle = downcall(
-        "dm_mesh_undo",
+    val dmMeshBeginEdit: MethodHandle = downcall(
+        "dm_mesh_begin_edit",
         FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.JAVA_LONG),
     )
-    val dmMeshRedo: MethodHandle = downcall(
-        "dm_mesh_redo",
+    val dmMeshEndEdit: MethodHandle = downcall(
+        "dm_mesh_end_edit",
         FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.JAVA_LONG),
+    )
+    val dmMeshHistoryPosition: MethodHandle = downcall(
+        "dm_mesh_history_position",
+        FunctionDescriptor.of(ValueLayout.JAVA_LONG, ValueLayout.ADDRESS, ValueLayout.JAVA_LONG),
+    )
+    val dmMeshSeekHistory: MethodHandle = downcall(
+        "dm_mesh_seek_history",
+        FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.JAVA_LONG, ValueLayout.JAVA_LONG),
+    )
+    val dmMeshCancelHistory: MethodHandle = downcall(
+        "dm_mesh_cancel_history",
+        FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.JAVA_LONG, ValueLayout.JAVA_LONG),
     )
 
     // Picking & selection
@@ -446,13 +458,14 @@ class DittoMeshNative(libraryPath: Path) : AutoCloseable {
             ValueLayout.ADDRESS,
         ),
     )
-    val dmMeshExport3mfWithMode: MethodHandle = downcall(
-        "dm_mesh_export_3mf_with_mode",
+    val dmMeshExport3mfWithStacks: MethodHandle = downcall(
+        "dm_mesh_export_3mf_with_stacks",
         FunctionDescriptor.of(
             ValueLayout.ADDRESS,
             ValueLayout.ADDRESS,
             ValueLayout.JAVA_LONG,
             ValueLayout.ADDRESS,
+            ValueLayout.JAVA_INT,
             ValueLayout.ADDRESS,
             ValueLayout.JAVA_INT,
             ValueLayout.JAVA_FLOAT,
@@ -465,9 +478,32 @@ class DittoMeshNative(libraryPath: Path) : AutoCloseable {
         "dm_io_import_glb_scene",
         FunctionDescriptor.of(ValueLayout.JAVA_LONG, ValueLayout.ADDRESS, ValueLayout.ADDRESS, ValueLayout.JAVA_LONG, ValueLayout.ADDRESS),
     )
-    val dmIoExportGlbScene: MethodHandle = downcall(
-        "dm_io_export_glb_scene",
-        FunctionDescriptor.of(ValueLayout.ADDRESS, ValueLayout.ADDRESS, ValueLayout.JAVA_LONG, ValueLayout.ADDRESS, ValueLayout.ADDRESS),
+    val dmIoExportGlbSceneWithStacks: MethodHandle = downcall(
+        "dm_io_export_glb_scene_with_stacks",
+        FunctionDescriptor.of(
+            ValueLayout.ADDRESS,
+            ValueLayout.ADDRESS,
+            ValueLayout.JAVA_LONG,
+            ValueLayout.ADDRESS,
+            ValueLayout.ADDRESS,
+            ValueLayout.JAVA_INT,
+            ValueLayout.JAVA_INT,
+            ValueLayout.ADDRESS,
+        ),
+    )
+    val dmIoExportMaterialFile: MethodHandle = downcall(
+        "dm_io_export_material_file",
+        FunctionDescriptor.of(
+            ValueLayout.ADDRESS,
+            ValueLayout.ADDRESS,
+            ValueLayout.JAVA_LONG,
+            ValueLayout.ADDRESS,
+            ValueLayout.JAVA_INT,
+            ValueLayout.ADDRESS,
+            ValueLayout.ADDRESS,
+            ValueLayout.JAVA_INT,
+            ValueLayout.ADDRESS,
+        ),
     )
     val dmIoImportFbxAuto: MethodHandle = downcall(
         "dm_io_import_fbx_auto",
@@ -480,6 +516,16 @@ class DittoMeshNative(libraryPath: Path) : AutoCloseable {
     val dmIoImportUsda: MethodHandle = downcall(
         "dm_io_import_usda",
         FunctionDescriptor.of(ValueLayout.JAVA_LONG, ValueLayout.ADDRESS, ValueLayout.ADDRESS, ValueLayout.JAVA_LONG, ValueLayout.ADDRESS),
+    )
+    val dmMeshSplitImportedParts: MethodHandle = downcall(
+        "dm_mesh_split_imported_parts",
+        FunctionDescriptor.of(
+            ValueLayout.JAVA_LONG,
+            ValueLayout.ADDRESS,
+            ValueLayout.JAVA_LONG,
+            ValueLayout.ADDRESS,
+            ValueLayout.JAVA_LONG,
+        ),
     )
     val dmIoExportUsda: MethodHandle = downcall(
         "dm_io_export_usda",
@@ -499,8 +545,8 @@ class DittoMeshNative(libraryPath: Path) : AutoCloseable {
             ValueLayout.JAVA_INT,
         ),
     )
-    val dmMeshSetVertexColors: MethodHandle = downcall(
-        "dm_mesh_set_vertex_colors",
+    val dmMeshSetCornerColors: MethodHandle = downcall(
+        "dm_mesh_set_corner_colors",
         FunctionDescriptor.of(
             ValueLayout.JAVA_INT,
             ValueLayout.ADDRESS,

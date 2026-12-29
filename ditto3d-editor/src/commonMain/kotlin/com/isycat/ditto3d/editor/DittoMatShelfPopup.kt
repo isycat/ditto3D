@@ -3,38 +3,26 @@ package com.isycat.ditto3d.editor
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.hoverable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.ImageBitmap
-import androidx.compose.ui.input.key.Key
-import androidx.compose.ui.input.key.KeyEventType
-import androidx.compose.ui.input.key.key
-import androidx.compose.ui.input.key.type
-import androidx.compose.ui.input.pointer.PointerIcon
-import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.IntOffset
@@ -45,306 +33,167 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Popup
 import androidx.compose.ui.window.PopupPositionProvider
 import androidx.compose.ui.window.PopupProperties
+import com.isycat.compose.ditto.Button
+import com.isycat.compose.ditto.ButtonKind
+import com.isycat.compose.ditto.Ditto
+import com.isycat.compose.ditto.DittoIcons
+import com.isycat.compose.ditto.IconButton
+import com.isycat.compose.ditto.IconSize
+import com.isycat.compose.ditto.Pick
+import com.isycat.compose.ditto.PickerGrid
+import com.isycat.compose.ditto.Popover
+import com.isycat.compose.ditto.PropertyRow
+import com.isycat.compose.ditto.ReferenceField
+import com.isycat.compose.ditto.Text
+import com.isycat.ditto3d.core.MaterialLink
 import com.isycat.ditto3d.i18n.Ditto3dStrings
 import com.isycat.ditto3d.viewport.Ditto3dTheme
-import com.isycat.ditto3d.viewport.HintedScrollColumn
-import com.isycat.ditto3d.viewport.TippedFieldRow
 import com.isycat.ditto3d.viewport.toViewportImageBitmap
-import com.isycat.dittomat.DittoMatBridge
 import com.isycat.dittomat.DittoMatData
+import com.isycat.dittomat.DittoMatEvaluator
 import com.isycat.dittomat.DittoMatRegistry
 import com.isycat.dittomat.MatLayer
 import com.isycat.dittomat.MatLayerKind
-import toolkit.ui.Button
-import toolkit.ui.Icon
-import toolkit.ui.IconButton
-import toolkit.ui.Icons
-import toolkit.ui.Label
-import toolkit.ui.LocalColors
-import toolkit.ui.LocalType
-import toolkit.ui.SearchField
-import toolkit.ui.rememberHover
+import com.isycat.dittomat.SubstanceMaps
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
-private val SHELF_WIDTH = 312.dp
-private val SHELF_MAX_HEIGHT = 420.dp
-private val SHELF_CORNER = 10.dp
-private val SHELF_GAP = 10.dp
-private val CARD_CORNER = 7.dp
-private val SWATCH_HEIGHT = 54.dp
-private const val GRID_COLUMNS = 3
+private val LIBRARY_WIDTH = 312.dp
+private val LIBRARY_GAP = 10.dp
+private val PANEL_SIDE = 12.dp
+private const val LIBRARY_COLUMNS = 3
+private val SWATCH_CORNER = 4.dp
 
-/**
- * Substance Painter-grade material selector row + floating beside-panel **Material Shelf** popup:
- * - Shows a live PBR preview swatch + material name (never an unthemed grey/blue fixed dropdown).
- * - Opens a searchable visual thumbnail grid of all `.dittomat` library materials + Uniform Color,
- *   plus `+ New Material` and `Save Current` creation actions in `dittoCAD`'s `#1D1C28` / `#BCB1F1` palette.
- */
+/** The material that [link] names, or [color] on its own, chosen from the library beside the panel. [onPick] gets null for the color. */
 @Composable
-internal fun MaterialShelfFieldRow(
-    selectedName: String?,
-    uniformColor: Color,
-    onSelect: (String?) -> Unit,
-    onNewMaterial: () -> Unit,
-    onSaveCurrent: () -> Unit,
+internal fun MaterialRow(
+    doc: Ditto3dDocument,
+    link: MaterialLink?,
+    color: Color,
+    canBePlain: Boolean = true,
+    onPick: (DittoMatData?) -> Unit,
 ) {
-    val colors = LocalColors.current
-    val type = LocalType.current
-    val hover = rememberHover()
-    var shelfOpen by remember { mutableStateOf(false) }
-    val shape = RoundedCornerShape(5.dp)
-
-    val activeMat = remember(selectedName, DittoMatRegistry.library.size) {
-        selectedName?.let { name -> DittoMatRegistry.library.firstOrNull { it.name.equals(name, ignoreCase = true) } }
-    }
-    val previewBmp = rememberMaterialThumbnail(activeMat)
-
-    TippedFieldRow(
-        Ditto3dStrings.paintMaterial(),
-        "Select a material preset from the Material Shelf or use Custom sliders.",
-    ) {
-        Box(Modifier.weight(1f)) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(26.dp)
-                    .clip(shape)
-                    .background(colors.field)
-                    .border(
-                        1.dp,
-                        if (shelfOpen) {
-                            colors.accent
-                        } else if (hover.hovered) {
-                            colors.borderStrong
-                        } else {
-                            colors.border
-                        },
-                        shape,
-                    )
-                    .hoverable(hover.source)
-                    .clickable(hover.source, indication = null) { shelfOpen = !shelfOpen }
-                    .pointerHoverIcon(PointerIcon.Hand)
-                    .padding(horizontal = 5.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(7.dp),
-            ) {
-                Box(
-                    modifier = Modifier
-                        .size(16.dp)
-                        .clip(RoundedCornerShape(3.dp))
-                        .background(uniformColor)
-                        .border(1.dp, colors.borderStrong, RoundedCornerShape(3.dp)),
-                ) {
-                    if (previewBmp != null) {
-                        Image(
-                            bitmap = previewBmp,
-                            contentDescription = null,
-                            contentScale = ContentScale.Crop,
-                            filterQuality = FilterQuality.Medium,
-                            modifier = Modifier.size(16.dp),
-                        )
-                    }
-                }
-                Label(
-                    text = selectedName ?: Ditto3dStrings.paintUniformColor(),
-                    style = type.small,
-                    color = colors.text,
-                    modifier = Modifier.weight(1f),
-                    maxLines = 1,
-                )
-                Icon(Icons.ChevronDown, size = 12.dp, tint = colors.textMuted)
-            }
-
-            if (shelfOpen) {
-                MaterialShelfPopup(
-                    selectedName = selectedName,
-                    uniformColor = uniformColor,
-                    onSelect = { chosen ->
-                        onSelect(chosen)
-                        shelfOpen = false
-                    },
-                    onNewMaterial = {
-                        shelfOpen = false
-                        onNewMaterial()
-                    },
-                    onSaveCurrent = {
-                        shelfOpen = false
-                        onSaveCurrent()
-                    },
-                    onDismiss = { shelfOpen = false },
-                )
+    val material = link?.let(doc.paint.materials::find)
+    val isMissing = link != null && material == null
+    var isOpen by remember { mutableStateOf(false) }
+    val name = Ditto3dStrings.paintMaterial()
+    // Around the whole row, so that the library stands clear of the panel and its other values stay in sight.
+    Box {
+        PropertyRow(name, tip = if (isMissing) Ditto3dStrings.paintMaterialMissingTip() else Ditto3dStrings.paintMaterialTip()) {
+            ReferenceField(
+                value = when {
+                    link == null -> Ditto3dStrings.paintUniformColor()
+                    material == null -> Ditto3dStrings.paintMaterialMissing(link.name)
+                    else -> material.name
+                },
+                onOpen = { isOpen = !isOpen },
+                name = name,
+                picture = { MaterialSwatch(material, color, Modifier.fillMaxSize()) },
+                modifier = Modifier.weight(1f),
+                open = isOpen,
+                warns = isMissing,
+            )
+        }
+        if (isOpen) {
+            MaterialLibrary(doc, link, material, color, canBePlain, { isOpen = false }) {
+                isOpen = false
+                onPick(it)
             }
         }
     }
 }
 
 @Composable
-private fun MaterialShelfPopup(
-    selectedName: String?,
-    uniformColor: Color,
-    onSelect: (String?) -> Unit,
-    onNewMaterial: () -> Unit,
-    onSaveCurrent: () -> Unit,
-    onDismiss: () -> Unit,
-) {
-    val gapPx = with(LocalDensity.current) { SHELF_GAP.roundToPx() }
-    val provider = remember(gapPx) { BesideInspectorShelfProvider(gapPx) }
-    var query by remember { mutableStateOf("") }
-
-    Popup(
-        popupPositionProvider = provider,
-        onDismissRequest = onDismiss,
-        properties = PopupProperties(focusable = true),
-        onPreviewKeyEvent = { ev ->
-            if (ev.type == KeyEventType.KeyDown && ev.key == Key.Escape) {
-                onDismiss()
-                true
-            } else {
-                false
-            }
-        },
-    ) {
-        Ditto3dTheme {
-            val colors = LocalColors.current
-            val type = LocalType.current
-            val shape = RoundedCornerShape(SHELF_CORNER)
-            val materials = DittoMatRegistry.library.filter {
-                query.isBlank() || it.name.contains(query, ignoreCase = true)
-            }
-
-            Column(
-                modifier = Modifier
-                    .width(SHELF_WIDTH)
-                    .heightIn(max = SHELF_MAX_HEIGHT)
-                    .shadow(14.dp, shape)
-                    .clip(shape)
-                    .background(colors.panelRaised)
-                    .border(1.dp, colors.borderStrong, shape)
-                    .padding(10.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                ) {
-                    Label(Ditto3dStrings.materialShelfTitle(), style = type.heading, color = colors.text)
-                    IconButton(Icons.Close, null, size = 20.dp, iconSize = 12.dp, onClick = onDismiss)
-                }
-
-                SearchField(
-                    query = query,
-                    onQuery = { query = it },
-                    placeholder = Ditto3dStrings.materialShelfSearch(),
-                    modifier = Modifier.fillMaxWidth(),
-                )
-
-                HintedScrollColumn(Modifier.weight(1f, fill = false).fillMaxWidth()) {
-                    val cards: List<DittoMatData?> = buildList {
-                        if (query.isBlank() || Ditto3dStrings.paintUniformColor().contains(query, ignoreCase = true)) {
-                            add(null)
-                        }
-                        addAll(materials)
-                    }
-                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        for (row in cards.chunked(GRID_COLUMNS)) {
-                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                for (item in row) {
-                                    MaterialShelfCard(
-                                        material = item,
-                                        uniformColor = uniformColor,
-                                        selected = if (item ==
-                                            null
-                                        ) {
-                                            selectedName == null
-                                        } else {
-                                            item.name.equals(selectedName, ignoreCase = true)
-                                        },
-                                        onClick = { onSelect(item?.name) },
-                                        modifier = Modifier.weight(1f),
-                                    )
-                                }
-                                repeat(GRID_COLUMNS - row.size) {
-                                    Spacer(Modifier.weight(1f))
-                                }
-                            }
-                        }
-                    }
-                }
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    Button(Ditto3dStrings.materialShelfSave(), modifier = Modifier.weight(1f), onClick = onSaveCurrent)
-                    Button(Ditto3dStrings.materialShelfNew(), primary = true, modifier = Modifier.weight(1f), onClick = onNewMaterial)
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun MaterialShelfCard(
+private fun MaterialLibrary(
+    doc: Ditto3dDocument,
+    link: MaterialLink?,
     material: DittoMatData?,
-    uniformColor: Color,
-    selected: Boolean,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier,
+    color: Color,
+    canBePlain: Boolean,
+    onClose: () -> Unit,
+    onPick: (DittoMatData?) -> Unit,
 ) {
-    val colors = LocalColors.current
-    val type = LocalType.current
-    val hover = rememberHover()
-    val shape = RoundedCornerShape(CARD_CORNER)
-    val bmp = rememberMaterialThumbnail(material)
-    val borderColor = when {
-        selected -> colors.accent
-        hover.hovered -> colors.borderStrong
-        else -> colors.border
-    }
-
-    Column(
-        modifier = modifier
-            .clip(shape)
-            .background(if (selected) colors.selection else colors.panel)
-            .border(if (selected) 1.5.dp else 1.dp, borderColor, shape)
-            .hoverable(hover.source)
-            .clickable(hover.source, indication = null, onClick = onClick)
-            .pointerHoverIcon(PointerIcon.Hand)
-            .padding(4.dp),
-        verticalArrangement = Arrangement.spacedBy(4.dp),
-    ) {
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(SWATCH_HEIGHT)
-                .clip(RoundedCornerShape(4.dp))
-                .background(uniformColor),
-        ) {
-            if (bmp != null) {
-                Image(
-                    bitmap = bmp,
-                    contentDescription = null,
-                    contentScale = ContentScale.Crop,
-                    filterQuality = FilterQuality.Medium,
-                    modifier = Modifier.fillMaxWidth().height(SWATCH_HEIGHT),
+    val gap = with(LocalDensity.current) { (PANEL_SIDE + LIBRARY_GAP).roundToPx() }
+    val materials = doc.paint.materials.withLibrary()
+    Popup(remember(gap) { BesideInspectorShelfProvider(gap) }, onClose, PopupProperties(focusable = true)) {
+        Ditto3dTheme {
+            Popover(Modifier.width(LIBRARY_WIDTH)) {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Text(Ditto3dStrings.materialShelfTitle(), Modifier.weight(1f), Ditto.type.heading)
+                    IconButton(DittoIcons.Close, Ditto.words.close, onClose, size = IconSize.Small)
+                }
+                PickerGrid<String?>(
+                    all = buildList {
+                        if (canBePlain) {
+                            add(Pick(null, Ditto3dStrings.paintUniformColor()) { MaterialSwatch(null, color, Modifier.fillMaxSize()) })
+                        }
+                        materials.forEach { add(Pick(it.id, it.name) { MaterialSwatch(it, color, Modifier.fillMaxSize()) }) }
+                    },
+                    // What the scene misses is none of these, and not the plain color either.
+                    chosen = if (link == null) null else material?.id ?: MISSING,
+                    onPick = { id -> onPick(materials.firstOrNull { it.id == id }) },
+                    search = Ditto3dStrings.materialShelfSearch(),
+                    columns = LIBRARY_COLUMNS,
                 )
+                Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(6.dp)) {
+                    Button(
+                        Ditto3dStrings.materialShelfSave(),
+                        {
+                            onClose()
+                            doc.saveMaterialDialogOpen = true
+                        },
+                    )
+                    Button(
+                        Ditto3dStrings.materialShelfNew(),
+                        {
+                            onClose()
+                            doc.paint.createAndEditNewMaterial()
+                        },
+                        kind = ButtonKind.Main,
+                    )
+                }
             }
         }
-        Label(
-            text = material?.name ?: Ditto3dStrings.paintUniformColor(),
-            style = type.small,
-            color = if (selected) colors.accent else colors.text,
-            maxLines = 1,
-        )
     }
 }
 
+private const val MISSING = ""
+
+/** What can be chosen: the scene's own materials, and those of the library that it has no version of. */
+internal fun SceneMaterials.withLibrary(): List<DittoMatData> = available + DittoMatRegistry.library.filter { it.id !in this }
+
+/** What [material] looks like, or [color] while that isn't known. */
 @Composable
-private fun rememberMaterialThumbnail(material: DittoMatData?): ImageBitmap? = remember(material?.name, material?.layers) {
-    if (material == null) return@remember null
-    val tex = DittoMatRegistry.cachedTextures(material).baseColor ?: return@remember null
-    tex.pixels.toViewportImageBitmap(tex.width, tex.height)
+internal fun MaterialSwatch(material: DittoMatData?, color: Color, modifier: Modifier = Modifier) {
+    val shape = RoundedCornerShape(SWATCH_CORNER)
+    Box(modifier.clip(shape).background(color).border(1.dp, Ditto.colors.edge, shape)) {
+        val picture = materialPicture(material)
+        if (picture != null) {
+            Image(picture, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop, filterQuality = FilterQuality.Medium)
+        }
+    }
 }
+
+/** The picture of a material, made beside the interface so that a whole library opens at once. */
+@Composable
+private fun materialPicture(material: DittoMatData?): ImageBitmap? {
+    if (material == null) return null
+    val picture by produceState(pictures[material], material) {
+        value = pictures[material] ?: withContext(Dispatchers.Default) {
+            SubstanceMaps.prepare(material, PICTURE_SIZE)
+            val base = DittoMatEvaluator.evaluate(material, PICTURE_SIZE).baseColor
+            base?.let { it.pixels.toViewportImageBitmap(it.width, it.height) }
+        }?.also { made ->
+            if (pictures.size >= MAX_PICTURES) pictures.remove(pictures.keys.first())
+            pictures[material] = made
+        }
+    }
+    return picture
+}
+
+private const val PICTURE_SIZE = 128
+private const val MAX_PICTURES = 256
+private val pictures = LinkedHashMap<DittoMatData, ImageBitmap>()
 
 private class BesideInspectorShelfProvider(private val gapPx: Int) : PopupPositionProvider {
     override fun calculatePosition(
@@ -395,13 +244,13 @@ internal fun Ditto3dPaintController.removeCustomChannel(name: String) {
 
 internal fun Ditto3dPaintController.saveCurrentAsMaterial(spec: MatSwatchSpec, customName: String? = null): DittoMatData {
     val idx = DittoMatRegistry.library.size + 1
-    val name = customName?.trim()?.takeIf(String::isNotEmpty) ?: "Custom Material $idx"
+    val name = customName?.trim()?.takeIf(String::isNotEmpty) ?: "Custom material $idx"
     val created = DittoMatData(
         name = name,
         layers = listOf(
             MatLayer(
                 id = "custom-base-$idx",
-                name = "Base Fill",
+                name = "Base fill",
                 kind = MatLayerKind.Fill,
                 baseR = spec.baseR,
                 baseG = spec.baseG,
@@ -421,23 +270,4 @@ internal fun Ditto3dPaintController.createAndEditNewMaterial() {
     val created = saveCurrentAsMaterial(MatSwatchSpec(b.baseR, b.baseG, b.baseB, b.metallic, b.roughness, b.height))
     loadPresetIntoBrush(created)
     doc.paint.openActiveMaterialInEditor()
-}
-
-internal fun ScenePaintLayers.openActiveMaterialInEditor() {
-    val targetId = doc.state.activeObjectId ?: doc.state.order.firstOrNull()
-    val current = DittoMatRegistry.findByName(doc.state.activeMaterialName)
-    val bridge = DittoMatBridge(doc.context)
-    bridge.openMaterialEditor(current) { updated, tex ->
-        doc.state = doc.state.copy(activeMaterialName = updated.name)
-        val matchingFill = doc.paint.fillConfigs.entries
-            .firstOrNull { it.key.first == targetId && it.value.materialPresetName == updated.name }
-            ?.key
-            ?.second
-        if (matchingFill != null) {
-            doc.paint.updateFillLayer(matchingFill, refreshMaterial = true) { it }
-        } else if (targetId != null) {
-            doc.texturesByMesh = doc.texturesByMesh + (targetId to listOf(tex))
-            doc.requestRender()
-        }
-    }
 }

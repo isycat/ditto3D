@@ -1,116 +1,102 @@
 package com.isycat.ditto3d.editor
 
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import com.isycat.compose.ditto.Ditto
+import com.isycat.compose.ditto.DittoIcons
+import com.isycat.compose.ditto.IconButton
+import com.isycat.compose.ditto.MenuItem
+import com.isycat.compose.ditto.Setting
+import com.isycat.compose.ditto.SettingsSection
+import com.isycat.compose.ditto.Switch
+import com.isycat.compose.ditto.Text
+import com.isycat.compose.ditto.Tooltip
 import com.isycat.ditto3d.core.AccessibilityPreferencesState
 import com.isycat.ditto3d.core.BasicQuickAction
 import com.isycat.ditto3d.core.QuickActionSurfaceConfig
-import com.isycat.ditto3d.viewport.DittoPillDropdown
-import com.isycat.ditto3d.viewport.DittoSettingRow
-import com.isycat.ditto3d.viewport.DittoSwitch
-import com.isycat.ditto3d.viewport.HintedScrollColumn
+import com.isycat.ditto3d.i18n.Ditto3dStrings
 import toolkit.appshell.PreferencesPage
-import toolkit.ui.IconButton
-import toolkit.ui.Icons
-import toolkit.ui.Label
-import toolkit.ui.LocalColors
-import toolkit.ui.LocalType
-import toolkit.ui.PreferencesPageHeader
-import toolkit.ui.Separator
 
-internal fun createAccessibilityPreferencesPage(): PreferencesPage = PreferencesPage(
-    title = "Accessibility",
-    icon = Icons.Tools,
-    description = "Customize quick-access basic actions for one-handed or pointer-only workflows",
+private val ACTIONS_WIDTH = 640.dp
+
+private val person = DittoIcons.symbol(
+    "M428.5-755.5Q407-777 407-807t21.5-51.5Q450-880 480-880t51.5 21.5Q553-837 553-807t-21.5 51.5Q510-734 480-734t-51.5-21.5Z" +
+        "M373-110v-503q-58-5-113.5-11.5T153-642q-14-3-21-14t-4-24q3-13 15-19t26-3q76 16 152 22.5t159 6.5q83 0 159-6.5T791-702" +
+        "q14-3 26 3t15 19q3 13-4 24t-21 14q-51 11-106.5 17.5T587-613v503q0 13-8.5 21.5T557-80q-13 0-21.5-8.5T527-110v-230h-94v230" +
+        "q0 13-8.5 21.5T403-80q-13 0-21.5-8.5T373-110Z",
+)
+
+internal fun createAccessibilityPreferencesPage(): PreferencesPage = PreferencesPage.of(
+    title = Ditto3dStrings.prefAccess(),
+    icon = person,
+    description = Ditto3dStrings.prefAccessDesc(),
     id = "ditto3d.accessibility",
-) { modifier ->
-    AccessibilityPreferencesContent(modifier)
-}
-
-@Composable
-private fun AccessibilityPreferencesContent(modifier: Modifier) {
-    val prefs = Ditto3dPreferencesPages.accessibilityPrefs
-    HintedScrollColumn(modifier.fillMaxSize(), Modifier.padding(18.dp)) {
-        Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            PreferencesPageHeader(
-                resetTip = "Reset Accessibility Settings",
-                enabled = prefs != AccessibilityPreferencesState(),
-                onReset = { Ditto3dPreferencesPages.accessibilityPrefs = AccessibilityPreferencesState() },
-            ) {
-                Label("Accessibility", style = LocalType.current.heading, color = LocalColors.current.text)
-            }
-            Label(
-                "Basic Actions — Optional pointer buttons for common keyboard actions (all off by default).",
-                style = LocalType.current.small,
-                color = LocalColors.current.textSecondary,
-                maxLines = 3,
-            )
-            SurfaceActionsSubsection(
-                title = "Action Bar",
-                description = "Show toggled basic actions at the end of the floating bottom Action Bar.",
-                config = prefs.actionBar,
-                onChange = { next -> Ditto3dPreferencesPages.accessibilityPrefs = prefs.copy(actionBar = next) },
-            )
-            Separator()
-            SurfaceActionsSubsection(
-                title = "Right-Click Menu",
-                description = "Show toggled basic actions inside viewport right-click context menus.",
-                config = prefs.contextMenu,
-                onChange = { next -> Ditto3dPreferencesPages.accessibilityPrefs = prefs.copy(contextMenu = next) },
-            )
-        }
-    }
-}
-
-@Composable
-private fun SurfaceActionsSubsection(
-    title: String,
-    description: String,
-    config: QuickActionSurfaceConfig,
-    onChange: (QuickActionSurfaceConfig) -> Unit,
+    onReset = { Ditto3dPreferencesPages.accessibilityPrefs = AccessibilityPreferencesState() },
 ) {
-    val colors = LocalColors.current
-    val type = LocalType.current
-    val availableToAdd = BasicQuickAction.entries.filterNot { it in config.items }
+    val prefs = Ditto3dPreferencesPages.accessibilityPrefs
+    listOf(
+        actionsSection(Ditto3dStrings.prefAccessBar(), prefs.actionBar) {
+            Ditto3dPreferencesPages.accessibilityPrefs = prefs.copy(actionBar = it)
+        },
+        actionsSection(Ditto3dStrings.prefAccessMenu(), prefs.contextMenu) {
+            Ditto3dPreferencesPages.accessibilityPrefs = prefs.copy(contextMenu = it)
+        },
+    )
+}
 
-    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Label(title, style = type.heading, color = colors.accent)
-                Label(description, style = type.small, color = colors.textMuted, maxLines = 2)
-            }
-            if (availableToAdd.isNotEmpty()) {
-                DittoPillDropdown(
-                    selected = availableToAdd.first(),
-                    options = availableToAdd,
-                    label = { "+ ${it.label}" },
-                    onSelect = { action -> onChange(config.withAdded(action)) },
-                )
-            }
-        }
-        for (action in config.items) {
-            DittoSettingRow(label = action.label, description = action.description) {
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    DittoSwitch(
-                        checked = config.isEnabled(action),
-                        onCheckedChange = { on -> onChange(config.withToggled(action, on)) },
-                    )
-                    IconButton(Icons.Close, "Remove ${action.label}", size = 20.dp, iconSize = 11.dp) {
-                        onChange(config.withRemoved(action))
-                    }
-                }
-            }
-        }
+private fun actionsSection(name: String, config: QuickActionSurfaceConfig, onChange: (QuickActionSurfaceConfig) -> Unit): SettingsSection {
+    // Tells the page that it can be put back.
+    val changed = "".takeIf { config != QuickActionSurfaceConfig() }
+    val actions = config.items.map { action ->
+        Setting(action.label(), action.about(), default = changed, row = { ActionRow(action, config, onChange) })
     }
+    // With every action removed, the page can still be put back.
+    return SettingsSection(
+        name,
+        actions.ifEmpty {
+            listOf(Setting(name, default = changed, row = {}))
+        },
+        action = { AddAction(config, onChange) },
+    )
+}
+
+@Composable
+private fun AddAction(config: QuickActionSurfaceConfig, onChange: (QuickActionSurfaceConfig) -> Unit) {
+    val others = BasicQuickAction.entries - config.items.toSet()
+    MenuButton(DittoIcons.Add, Ditto3dStrings.prefAccessAdd(), enabled = others.isNotEmpty()) {
+        others.map { action -> MenuItem(action.label()) { onChange(config.withAdded(action)) } }
+    }
+}
+
+@Composable
+private fun ActionRow(action: BasicQuickAction, config: QuickActionSurfaceConfig, onChange: (QuickActionSurfaceConfig) -> Unit) {
+    Row(
+        Modifier.widthIn(max = ACTIONS_WIDTH).fillMaxWidth().heightIn(min = Ditto.sizes.control),
+        Arrangement.spacedBy(6.dp),
+        Alignment.CenterVertically,
+    ) {
+        Box(Modifier.weight(1f)) { Tooltip(action.about()) { Text(action.label(), color = Ditto.colors.onSurface) } }
+        Switch(config.isEnabled(action), { onChange(config.withToggled(action, it)) }, action.label())
+        IconButton(DittoIcons.Close, Ditto3dStrings.prefAccessRemove(action.label()), { onChange(config.withRemoved(action)) })
+    }
+}
+
+private fun BasicQuickAction.label(): String = when (this) {
+    BasicQuickAction.ResetView -> Ditto3dStrings.viewReset()
+    BasicQuickAction.Delete -> Ditto3dDocument.stripMnemonic(Ditto3dStrings.actionDelete())
+    BasicQuickAction.Dissolve -> Ditto3dDocument.stripMnemonic(Ditto3dStrings.actionDissolve())
+}
+
+private fun BasicQuickAction.about(): String = when (this) {
+    BasicQuickAction.ResetView -> Ditto3dStrings.prefAccessResetViewDesc()
+    BasicQuickAction.Delete -> Ditto3dStrings.prefAccessDeleteDesc()
+    BasicQuickAction.Dissolve -> Ditto3dStrings.prefAccessDissolveDesc()
 }

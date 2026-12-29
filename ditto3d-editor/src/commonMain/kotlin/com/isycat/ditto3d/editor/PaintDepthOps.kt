@@ -50,9 +50,9 @@ internal fun ScenePaintLayers.setProjectColorFormat(depth: PaintColorDepth, spac
 internal fun ScenePaintLayers.setUdimGrid(cols: Int, rows: Int) {
     val c = cols.coerceIn(1, MAX_UDIM_COLS)
     val r = rows.coerceIn(1, MAX_UDIM_ROWS)
-    val res = doc.state.paintBrush.textureResolution.coerceIn(ScenePaintLayers.MIN_TILE_RES, ScenePaintLayers.MAX_TILE_RES)
+    val res = doc.state.paintBrush.textureResolution.coerceIn(ScenePaintLayers.MIN_TILE_RES, largestTileOf(c * r))
     doc.state = doc.state.copy(
-        paintBrush = doc.state.paintBrush.copy(udimCols = c, udimRows = r),
+        paintBrush = doc.state.paintBrush.copy(udimCols = c, udimRows = r, textureResolution = res),
         uvPrefs = doc.state.uvPrefs.copy(udimTiles = (c * r).coerceAtLeast(1)),
     )
     editActive(LayerEdit.ResizeUdim(res, c, r), Ditto3dStrings.paintTextureTiles(cols = c, rows = r))

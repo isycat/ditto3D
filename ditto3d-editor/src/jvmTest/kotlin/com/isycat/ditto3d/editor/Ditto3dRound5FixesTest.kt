@@ -9,11 +9,11 @@ import com.isycat.ditto3d.core.exchange.ThreeMfImporter
 import com.isycat.ditto3d.kernel.BrushKind
 import com.isycat.ditto3d.kernel.DittoScene
 import com.isycat.ditto3d.kernel.transformSelectedMat4
-import com.isycat.ditto3d.viewport.GpuViewportRenderer
 import com.isycat.ditto3d.viewport.PbrTextureSet
 import com.isycat.ditto3d.viewport.RenderMeshInput
 import com.isycat.ditto3d.viewport.Texture2D
 import com.isycat.ditto3d.viewport.ViewportRenderRequest
+import com.isycat.ditto3d.viewport.VulkanViewportRenderer
 import java.io.ByteArrayOutputStream
 import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
@@ -128,17 +128,8 @@ class Ditto3dRound5FixesTest {
         val parsed = ThreeMfImporter.parse("Fallback", buildPainted3mfZip())
         assertEquals(1, parsed.size)
         assertEquals("Pumpkin", parsed[0].name, "Model settings display name should override numeric fallback")
-        val colors = requireNotNull(parsed[0].vertexColorsRgba) { "3MF painted mesh must populate vertexColorsRgba" }
-        assertEquals(6 * 4, colors.size)
-        // Triangle 0 uses paint_color="0C" -> extruder 3 -> #482960 (purple).
-        assertEquals(0x48 / 255f, colors[0], 0.01f)
-        assertEquals(0x29 / 255f, colors[1], 0.01f)
-        assertEquals(0x60 / 255f, colors[2], 0.01f)
-        assertEquals(1f, colors[3], 1e-4f)
-        // Triangle 1 uses m:colorgroup #1122EE (blue).
-        assertEquals(0x11 / 255f, colors[3 * 4], 0.01f)
-        assertEquals(0x22 / 255f, colors[3 * 4 + 1], 0.01f)
-        assertEquals(0xEE / 255f, colors[3 * 4 + 2], 0.01f)
+        // Triangle 0 uses paint_color="0C" -> extruder 3 -> #482960 (purple), and triangle 1 m:colorgroup #1122EE (blue).
+        assertEquals(listOf(0x482960, 0x1122EE), parsed[0].triangleColors?.toList())
     }
 
     @Test
@@ -200,7 +191,7 @@ class Ditto3dRound5FixesTest {
     }
 
     @Test
-    fun elevateSelectedPreventsOverlappingUnselectedMeshPokeThrough() {
+    fun aSelectedMeshShowsWhereAnUnselectedOneCoincidesWithIt() {
         DittoScene.open().use { scene ->
             val bgId = scene.primitives.createUvSphere()
             val fgId = scene.primitives.createUvSphere()
@@ -208,35 +199,32 @@ class Ditto3dRound5FixesTest {
             val fgSrv = scene.surface.syncSurfaceRenderView(fgId)
             val redTex = Texture2D(16, 16, IntArray(256) { 0xFFFF_2020.toInt() })
             val blueTex = Texture2D(16, 16, IntArray(256) { 0xFF20_20FF.toInt() })
-            GpuViewportRenderer().use { gpu ->
-                val px = gpu.renderToImageBitmap(
+            VulkanViewportRenderer(scene).use { gpu ->
+                val px = gpu.frame(
                     ViewportRenderRequest(
                         width = 160,
                         height = 160,
                         camera = OrbitCamera(target = Vec3.ZERO, distance = 2.8f, yawRad = 0f, pitchRad = 0f),
                         meshes = listOf(
-                            RenderMeshInput(bgId, bgSrv, selected = false, materialTextures = listOf(PbrTextureSet(baseColor = blueTex))),
                             RenderMeshInput(fgId, fgSrv, selected = true, materialTextures = listOf(PbrTextureSet(baseColor = redTex))),
+                            RenderMeshInput(bgId, bgSrv, selected = false, materialTextures = listOf(PbrTextureSet(baseColor = blueTex))),
                         ),
                         shading = ShadingMode.StudioPbr,
                         showGrid = false,
-                        elevateSelected = true,
                     ),
                 ).toPixelMap()
                 val c = px[80, 80]
                 assertTrue(
                     c.red > c.blue * 2f,
-                    "Elevated active mesh must render cleanly above overlapping inactive mesh (r=${c.red}, b=${c.blue})",
+                    "The selected mesh must show where both have the same surface (r=${c.red}, b=${c.blue})",
                 )
             }
         }
     }
 
     @Test
-    fun viewportPrefsShowFpsDefaultsOnAndToggles() {
-        val prefs = com.isycat.ditto3d.core.ViewportPreferencesState()
-        assertTrue(prefs.showFps)
-        assertFalse(prefs.copy(showFps = !prefs.showFps).showFps)
+    fun frameRateReadoutIsHiddenUnlessTheLaunchFlagAsksForIt() {
+        assertFalse(Ditto3dHostHooks.showFps)
     }
 
     private fun buildPainted3mfZip(): ByteArray {
@@ -292,7 +280,7 @@ class Ditto3dRound5FixesTest {
         assertTrue(supportsDynamicDetail(BrushKind.Draw))
         assertTrue(supportsDynamicDetail(BrushKind.Clay))
         assertFalse(supportsDynamicDetail(BrushKind.Smooth))
-        assertTrue(supportsDynamicDetail(BrushKind.Simplify))
+        assertTrue(supportsDynamicDetail(BrushKind.Remesh))
         assertFalse(supportsDynamicDetail(BrushKind.Grab))
         assertFalse(supportsDynamicDetail(BrushKind.Elastic))
         assertFalse(supportsDynamicDetail(BrushKind.Pose))
@@ -301,6 +289,15 @@ class Ditto3dRound5FixesTest {
         assertFalse(supportsDynamicDetail(BrushKind.Layer))
         assertFalse(supportsDynamicDetail(BrushKind.SlideRelax))
         assertFalse(supportsDynamicDetail(BrushKind.Cloth))
+        assertFalse(supportsDynamicDetail(BrushKind.DrawSharp))
+        assertFalse(supportsDynamicDetail(BrushKind.Thumb))
+        assertFalse(supportsDynamicDetail(BrushKind.Boundary))
+        assertFalse(supportsDynamicDetail(BrushKind.FaceSet))
+        assertFalse(supportsDynamicDetail(BrushKind.VertexPaint))
+        assertFalse(supportsDynamicDetail(BrushKind.PaintSmear))
+        assertTrue(supportsDynamicDetail(BrushKind.Nudge))
+        assertTrue(supportsDynamicDetail(BrushKind.MultiPlaneScrape))
+        assertTrue(supportsDynamicDetail(BrushKind.SnakeHook))
     }
 
     @Test
@@ -312,7 +309,7 @@ class Ditto3dRound5FixesTest {
             // AORM packing: R=AO (255), G=Roughness (255 -> 1.0), B=Metallic (0 -> 0.0).
             val fullRoughTex = Texture2D(16, 16, IntArray(256) { 0xFFFF_FF00.toInt() })
             val pbr = PbrTextureSet(baseColor = blackTex, aorm = fullRoughTex)
-            GpuViewportRenderer().use { gpu ->
+            VulkanViewportRenderer(scene).use { gpu ->
                 val meshInput = RenderMeshInput(
                     id = sphereId,
                     surfaceView = srv,
@@ -322,7 +319,7 @@ class Ditto3dRound5FixesTest {
                 val size = 256
                 val topCam = OrbitCamera(target = Vec3.ZERO, distance = 2.8f, yawRad = 0f, pitchRad = 1.15f)
                 val botCam = OrbitCamera(target = Vec3.ZERO, distance = 2.8f, yawRad = 0f, pitchRad = -1.15f)
-                val topPx = gpu.renderToImageBitmap(
+                val topPx = gpu.frame(
                     ViewportRenderRequest(
                         width = size,
                         height = size,
@@ -332,7 +329,7 @@ class Ditto3dRound5FixesTest {
                         showGrid = false,
                     ),
                 ).toPixelMap()
-                val botPx = gpu.renderToImageBitmap(
+                val botPx = gpu.frame(
                     ViewportRenderRequest(
                         width = size,
                         height = size,

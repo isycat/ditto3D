@@ -7,13 +7,23 @@ import kotlinx.coroutines.launch
 internal fun SceneEditorDocument.importMeshFile() {
     context.scope.launch {
         val file = Ditto3dHostHooks.onPickImportFile?.invoke() ?: return@launch
+        val saidBefore = announcement
         runCatching {
-            loadBytesSync(file.extension, file.nameWithoutExtension, readSceneFileBytes(context, file), sourcePath = file)
-        }.onSuccess {
-            announce(Ditto3dStrings.statusImportedFile(file.name))
+            val source = openSceneFile(context, file)
+            var complete = true
+            history.run(Ditto3dStrings.statusImportedFile(file.name), EditScope()) {
+                complete = loadSceneFile(file.extension, file.nameWithoutExtension, source, sourcePath = file)
+            }
+            complete
+        }.onSuccess { complete ->
+            val hasNotice = announcement !== saidBefore && announcement?.kind == Announcement.Kind.Notice
+            when {
+                !complete -> notice(Ditto3dStrings.statusImportedWithoutNodes(file.name))
+                !hasNotice -> announce(Ditto3dStrings.statusImportedFile(file.name))
+            }
         }.onFailure { failure ->
             if (failure !is Exception || failure is CancellationException) throw failure
-            announce(Ditto3dStrings.statusImportFailed(failure.message ?: file.name))
+            noticeFailure(Ditto3dStrings.statusImportFailed(failure.message ?: file.name))
         }
     }
 }

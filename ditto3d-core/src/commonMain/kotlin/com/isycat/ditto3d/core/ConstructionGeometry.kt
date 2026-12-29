@@ -1,5 +1,7 @@
 package com.isycat.ditto3d.core
 
+import kotlinx.serialization.SerialName
+import kotlinx.serialization.Serializable
 import kotlin.math.abs
 
 private const val GEOM_EPS = 1e-6f
@@ -13,11 +15,18 @@ private const val MIN_POINTS_FOR_PLANE = 3
  * Pure `commonMain` construction geometry definitions (Plane, Line/Ray, Point) usable in Booleans,
  * planar splits, line drilling, and feature-snapping measurements on both JVM and WasmJS.
  */
+@Serializable
 sealed interface ConstructionData {
+    @Serializable
+    @SerialName("plane")
     data class Plane(val origin: Vec3, val normal: Vec3, val extent: Float = DEFAULT_PLANE_EXTENT) : ConstructionData
 
+    @Serializable
+    @SerialName("line")
     data class Line(val origin: Vec3, val direction: Vec3, val halfLength: Float = DEFAULT_LINE_HALF_LEN) : ConstructionData
 
+    @Serializable
+    @SerialName("point")
     data class Point(val position: Vec3) : ConstructionData
 }
 

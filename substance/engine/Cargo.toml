@@ -1,0 +1,16 @@
+# ditto3D's own copy of the open-sbsar engine, for processors only. See README.md for its origin
+# and what is changed.
+[package]
+name = "open-sbsar"
+version = "0.2.0+ditto3d"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+publish = false
+autotests = false
+
+[dependencies]
+crc32fast = "1.5"
+lzma-rust2 = { version = "0.25", default-features = false, features = ["std", "optimization"] }
+rayon = "1.12"
+roxmltree = "0.21.2"
+zune-jpeg = "0.5"

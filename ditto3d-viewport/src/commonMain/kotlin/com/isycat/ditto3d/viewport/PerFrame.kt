@@ -16,6 +16,8 @@ data class PointerFrameStep(
     val pressure: Float = 1f,
     val isStylus: Boolean = false,
     val isEraser: Boolean = false,
+    /** Where the pointer went on its way here from the last step, where that was not a straight line. */
+    val path: List<PenPoint> = emptyList(),
 )
 
 /**
@@ -39,6 +41,8 @@ class PerFrameCoalescer {
     private var pressure = 1f
     private var isStylus = false
     private var isEraser = false
+    private val penPath = PenPath()
+    private var pathStart: PenPoint? = null
 
     fun recordMove(
         x: Float,
@@ -53,6 +57,12 @@ class PerFrameCoalescer {
         isStylus: Boolean = false,
         isEraser: Boolean = false,
     ) {
+        if (buttons == 0) {
+            forgetPath()
+        } else {
+            if (pathStart == null) pathStart = PenPoint(x - dx, y - dy, pressure)
+            penPath.add(PenPoint(x, y, pressure))
+        }
         lastX = x
         lastY = y
         accumDx += dx
@@ -77,8 +87,23 @@ class PerFrameCoalescer {
         hasPending = true
     }
 
+    /** A place the pointer passed on its way to the move recorded next, of which it is told only afterwards. */
+    fun recordPassed(point: PenPoint) {
+        if (pathStart == null) pathStart = point
+        penPath.add(point)
+    }
+
+    /** Ends the path of a drag, so that the next one starts where it is pressed. */
+    fun forgetPath() {
+        penPath.clear()
+        pathStart = null
+    }
+
     fun flushFrame(): PointerFrameStep? {
         if (!hasPending) return null
+        val end = PenPoint(lastX, lastY, pressure)
+        val path = penPath.take(pathStart ?: end, end)
+        if (buttons != 0) pathStart = end
         val step = PointerFrameStep(
             x = lastX,
             y = lastY,
@@ -92,6 +117,7 @@ class PerFrameCoalescer {
             pressure = pressure,
             isStylus = isStylus,
             isEraser = isEraser,
+            path = path,
         )
         hasPending = false
         accumDx = 0f
@@ -105,5 +131,6 @@ class PerFrameCoalescer {
         accumDx = 0f
         accumDy = 0f
         accumWheelY = 0f
+        forgetPath()
     }
 }

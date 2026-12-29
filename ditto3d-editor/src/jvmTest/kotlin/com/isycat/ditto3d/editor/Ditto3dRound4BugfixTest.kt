@@ -1,8 +1,6 @@
 package com.isycat.ditto3d.editor
 
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.toPixelMap
-import androidx.compose.ui.unit.dp
 import com.isycat.ditto3d.core.BrushGesturePreferences
 import com.isycat.ditto3d.core.BrushGestureTrigger
 import com.isycat.ditto3d.core.OrbitCamera
@@ -16,15 +14,12 @@ import com.isycat.ditto3d.kernel.packDirtyPbr
 import com.isycat.ditto3d.kernel.setFillValues
 import com.isycat.ditto3d.kernel.setLayerProps
 import com.isycat.ditto3d.kernel.subdivideCatmullClark
-import com.isycat.ditto3d.viewport.FloatingPanelSide
-import com.isycat.ditto3d.viewport.GpuViewportRenderer
 import com.isycat.ditto3d.viewport.MotionInput
-import com.isycat.ditto3d.viewport.PanelDockState
-import com.isycat.ditto3d.viewport.PanelPlacement
 import com.isycat.ditto3d.viewport.PbrTextureSet
 import com.isycat.ditto3d.viewport.RenderMeshInput
 import com.isycat.ditto3d.viewport.Texture2D
 import com.isycat.ditto3d.viewport.ViewportRenderRequest
+import com.isycat.ditto3d.viewport.VulkanViewportRenderer
 import java.lang.foreign.Arena
 import java.lang.foreign.ValueLayout
 import kotlin.math.abs
@@ -32,7 +27,6 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
-import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 class Ditto3dRound4BugfixTest {
@@ -47,9 +41,9 @@ class Ditto3dRound4BugfixTest {
             val baseTex = Texture2D(16, 16, IntArray(256) { 0xFFB8_B8BF.toInt() })
             val pbr = PbrTextureSet(baseColor = baseTex, aorm = roughTex)
             val closeCam = OrbitCamera(distance = 2.0f, yawRad = 0.45f, pitchRad = 0.35f)
-            GpuViewportRenderer().use { gpu ->
+            VulkanViewportRenderer(scene).use { gpu ->
                 for (mode in listOf(ShadingMode.StudioPbr, ShadingMode.MatCap)) {
-                    val bmp = gpu.renderToImageBitmap(
+                    val bmp = gpu.frame(
                         ViewportRenderRequest(
                             width = 256,
                             height = 256,
@@ -105,8 +99,8 @@ class Ditto3dRound4BugfixTest {
                     baseColor = Texture2D(texSize, texSize, bcPixels),
                     aorm = Texture2D(texSize, texSize, aormPixels),
                 )
-                GpuViewportRenderer().use { gpu ->
-                    val bmp = gpu.renderToImageBitmap(
+                VulkanViewportRenderer(scene).use { gpu ->
+                    val bmp = gpu.frame(
                         ViewportRenderRequest(
                             width = 160,
                             height = 160,
@@ -148,33 +142,6 @@ class Ditto3dRound4BugfixTest {
         assertTrue(motion.clearIfStale(nowNanos = t0 + 250_000_000L), "Stale HID motion under CPU load must clear to STILL")
         assertFalse(motion.moving)
         assertTrue(motion.motion(nowNanos = t0 + 250_000_000L).still)
-
-        val dock = PanelDockState(
-            mapOf(
-                "brush" to PanelPlacement(FloatingPanelSide.Right, 316.dp, bottom = false),
-                "layers" to PanelPlacement(FloatingPanelSide.Right, 316.dp, bottom = true),
-            ),
-        )
-        dock.resizeWidth("brush", 360.dp)
-        assertEquals(360.dp, dock.placement("layers").width, "Panels docked on the same side must stay unified width")
-
-        dock.beginDrag("brush", Offset(820f, 80f), containerW = 1000f, containerH = 700f)
-        dock.updateDrag("brush", Offset(520f, 230f), containerW = 1000f, containerH = 700f)
-        val preview = assertNotNull(dock.dragPreview)
-        assertEquals(Offset(-300f, 150f), preview.dragDelta, "Panel drag preview must track live 1:1 cursor delta")
-
-        dock.endDrag("brush", Offset(40f, 120f), containerW = 1000f, containerH = 700f, grabOffset = Offset(20f, 10f))
-        assertEquals(FloatingPanelSide.Left, dock.placement("brush").side)
-        assertFalse(dock.placement("brush").bottom)
-        assertNull(dock.placement("brush").floatingAt)
-
-        dock.endDrag("brush", Offset(500f, 300f), containerW = 1000f, containerH = 700f, grabOffset = Offset(20f, 10f))
-        assertNotNull(dock.placement("brush").floatingAt)
-
-        dock.resetAll()
-        assertEquals(FloatingPanelSide.Right, dock.placement("brush").side)
-        assertFalse(dock.placement("brush").bottom)
-        assertNull(dock.placement("brush").floatingAt)
     }
 
     @Test
@@ -224,8 +191,8 @@ class Ditto3dRound4BugfixTest {
             val baseTex = Texture2D(16, 16, IntArray(256) { 0xFF28_2830.toInt() })
             val aormTex = Texture2D(16, 16, IntArray(256) { 0xFF40_40D0.toInt() })
             val pbr = PbrTextureSet(baseColor = baseTex, aorm = aormTex)
-            GpuViewportRenderer().use { gpu ->
-                val bmp = gpu.renderToImageBitmap(
+            VulkanViewportRenderer(scene).use { gpu ->
+                val bmp = gpu.frame(
                     ViewportRenderRequest(
                         width = 256,
                         height = 256,

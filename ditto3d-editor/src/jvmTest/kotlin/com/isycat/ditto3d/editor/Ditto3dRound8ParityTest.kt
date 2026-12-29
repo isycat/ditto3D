@@ -1,5 +1,6 @@
 package com.isycat.ditto3d.editor
 
+import androidx.compose.ui.graphics.Color
 import com.isycat.ditto3d.core.ConstructionData
 import com.isycat.ditto3d.core.ConstructionMath
 import com.isycat.ditto3d.core.EditContext
@@ -23,12 +24,11 @@ import com.isycat.ditto3d.kernel.MeshMode
 import com.isycat.ditto3d.kernel.PlaneSpec
 import com.isycat.ditto3d.kernel.SelectionDomain
 import com.isycat.ditto3d.kernel.planarSplit
-import com.isycat.ditto3d.viewport.BoneOverlaySegment
 import com.isycat.ditto3d.viewport.ConstructionOverlayItem
-import com.isycat.ditto3d.viewport.GpuViewportRenderer
-import com.isycat.ditto3d.viewport.MeasureOverlayData
+import com.isycat.ditto3d.viewport.PlaneCut
 import com.isycat.ditto3d.viewport.RenderMeshInput
 import com.isycat.ditto3d.viewport.ViewportRenderRequest
+import com.isycat.ditto3d.viewport.VulkanViewportRenderer
 import kotlin.math.abs
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -212,7 +212,7 @@ class Ditto3dRound8ParityTest {
             val ov = scene.views.syncEditOverlay(cubeId)
             val rv = scene.views.syncRenderView(cubeId)
 
-            GpuViewportRenderer().use { renderer ->
+            VulkanViewportRenderer(scene).use { renderer ->
                 val cam = OrbitCamera(target = Vec3.ZERO, distance = 4.5f, yawRad = 0.6f, pitchRad = 0.4f)
                 val meshInput = RenderMeshInput(
                     id = cubeId,
@@ -221,7 +221,7 @@ class Ditto3dRound8ParityTest {
                     overlayRenderView = rv,
                     selected = true,
                 )
-                val vertexFrame = renderer.renderToImageBitmap(
+                val vertexFrame = renderer.frame(
                     ViewportRenderRequest(
                         width = 160,
                         height = 120,
@@ -230,12 +230,11 @@ class Ditto3dRound8ParityTest {
                         shading = ShadingMode.XRay,
                         editContext = EditContext.Vertex,
                         inSubEdit = true,
-                        showWireframeOverlay = true,
+                        wireframe = 1f,
                         constructionOverlays = listOf(
                             ConstructionOverlayItem(ConstructionData.Plane(Vec3.ZERO, Vec3.UNIT_Y), selected = true),
                         ),
-                        boneSegments = listOf(BoneOverlaySegment(Vec3.ZERO, Vec3(0f, 1.2f, 0f), selected = true)),
-                        measureOverlay = MeasureOverlayData(Vec3(-1f, 0f, 0f), Vec3(1f, 0f, 0f)),
+                        planeCuts = listOf(PlaneCut(Vec3.ZERO, Vec3.UNIT_Y, Color.Yellow)),
                     ),
                 )
                 assertEquals(160, vertexFrame.width)
@@ -252,7 +251,7 @@ class Ditto3dRound8ParityTest {
             val peltIslands = scene.uv.unwrapPelt(sphereId, iterations = 10, margin = 0.01f, stretcherTension = 0f)
             assertEquals(1, peltIslands, "Pelt unwrap should open closed sphere into 1 continuous pelt")
             val smartIslands = scene.uv.smartProject(sphereId, angleLimitRad = 0.96f, margin = 0.01f)
-            assertTrue(smartIslands in 6..24, "Expected clean dominant-plane Smart Project charts, got $smartIslands")
+            assertEquals(1, smartIslands, "Smart Project must cut along the seams that the pelt marked")
 
             val cubeId = scene.primitives.createCube(size = 2.0f)
             scene.setMode(cubeId, MeshMode.Edit)

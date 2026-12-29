@@ -2,6 +2,7 @@ package com.isycat.dittomat
 
 import com.isycat.ditto3d.core.JvmSceneActor
 import com.isycat.ditto3d.core.ShadingMode
+import com.isycat.ditto3d.kernel.MatGraphCancel
 import com.isycat.ditto3d.viewport.DirectViewportBridge
 import com.isycat.ditto3d.viewport.GpuViewportThread
 import com.isycat.ditto3d.viewport.PbrTextureSet
@@ -24,8 +25,8 @@ private class DesktopMaterialPreview : MaterialPreview {
     override suspend fun torus(major: Float, minor: Float, segments: Int, rings: Int) =
         actor.runOnKernel { it.primitives.createTorus(major, minor, segments, rings) }
 
-    override suspend fun evaluate(data: DittoMatData, customChannel: String?) =
-        actor.runOnKernel { DittoMatEvaluator.evaluate(data, soloCustomChannel = customChannel) }
+    override suspend fun evaluate(data: DittoMatData, customChannel: String?, cancel: MatGraphCancel) =
+        actor.runOnKernel { DittoMatEvaluator.evaluate(data, soloCustomChannel = customChannel, cancel = cancel) }
 
     override suspend fun render(meshId: Long, textures: PbrTextureSet, view: MaterialView) {
         val cached = mesh
@@ -40,7 +41,7 @@ private class DesktopMaterialPreview : MaterialPreview {
         mesh = input
         val previous = lastView
         lastView = view
-        gpu.submit(asyncPbo = reuse && view.width == previous?.width && view.height == previous.height) {
+        gpu.submit(asyncReadback = reuse && view.width == previous?.width && view.height == previous.height) {
             ViewportRenderRequest(
                 width = view.width,
                 height = view.height,

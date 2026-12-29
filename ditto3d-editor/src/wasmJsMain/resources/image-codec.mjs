@@ -14,10 +14,10 @@ export async function decodeImage(bytes) {
             data
         } = context.getImageData(0, 0, width, height);
         const pixels = new Int32Array(width * height);
+        const src = new Uint32Array(data.buffer, data.byteOffset, pixels.length);
         for (let i = 0; i < pixels.length; i++) {
-            const offset = i * 4;
-            pixels[i] = (data[offset + 3] << 24) | (data[offset] << 16) | (data[offset + 1] << 8) | data[offset +
-            2];
+            const c = src[i];
+            pixels[i] = (c & 0xFF00FF00) | ((c & 0xFF) << 16) | ((c >>> 16) & 0xFF);
         }
         return {
             width,
@@ -35,13 +35,10 @@ export async function encodeImage(width, height, pixels, type, quality) {
         const canvas = new OffscreenCanvas(width, height),
             ctx = canvas.getContext("2d");
         const image = ctx.createImageData(width, height);
+        const dst = new Uint32Array(image.data.buffer, image.data.byteOffset, pixels.length);
         for (let i = 0; i < pixels.length; i++) {
-            const c = pixels[i],
-                j = i * 4;
-            image.data[j] = (c >>> 16) & 255;
-            image.data[j + 1] = (c >>> 8) & 255;
-            image.data[j + 2] = c & 255;
-            image.data[j + 3] = c >>> 24;
+            const c = pixels[i];
+            dst[i] = (c & 0xFF00FF00) | ((c & 0xFF) << 16) | ((c >>> 16) & 0xFF);
         }
         ctx.putImageData(image, 0, 0);
         const blob = await canvas.convertToBlob({

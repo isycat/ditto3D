@@ -1,5 +1,7 @@
 package com.isycat.ditto3d.core
 
+import com.isycat.ditto3d.kernel.SelectionDomain
+
 /**
  * Immutable scene state indexed by object ID so single-object reads and updates stay O(1)
  * regardless of total document size.
@@ -12,7 +14,7 @@ data class SceneDocumentState(
     val isolatedIds: Set<Long> = emptySet(),
     val macroMode: MacroMode = MacroMode.Model,
     val toolMode: ModelToolMode = ModelToolMode.MeshEdit,
-    val activeMaterialName: String = "Studio Clay",
+    val activeMaterial: MaterialLink = MaterialLink(null, "Studio Clay"),
     val editContext: EditContext = EditContext.Scene,
     val gizmoMode: GizmoMode = GizmoMode.Select,
     val selectTool: SelectToolKind = SelectToolKind.Box,
@@ -26,7 +28,6 @@ data class SceneDocumentState(
     val paintBrush: PaintBrushState = PaintBrushState(),
     val projectSettings: ProjectSettingsState = ProjectSettingsState(),
     val uvPrefs: UvPreferencesState = UvPreferencesState(),
-    val interchangePrefs: InterchangePreferencesState = InterchangePreferencesState(),
     val selectionGroups: SelectionGroupsState = SelectionGroupsState(),
     val selectionHistory: SelectionHistory = SelectionHistory(),
     val stats: SceneStats = SceneStats(0, 0, 0, 0),
@@ -36,19 +37,40 @@ data class SceneDocumentState(
 
     fun activeObject(): SceneObjectInfo? = activeObjectId?.let(objectsById::get)
 
-    val canSubEdit: Boolean get() = activeObject()?.isMesh == true
+    val selectedMeshIds: List<Long>
+        get() = selectedIds.filter { objectsById[it]?.isMesh == true }
+
+    val canSubEdit: Boolean get() = selectedIds.any { objectsById[it]?.isMesh == true }
+
+    val modeAllowsSubEdit: Boolean
+        get() = macroMode == MacroMode.Uv || (macroMode == MacroMode.Model && toolMode == ModelToolMode.MeshEdit)
 
     val isInMeshSubEdit: Boolean
-        get() = (macroMode == MacroMode.Uv || (macroMode == MacroMode.Model && toolMode == ModelToolMode.MeshEdit)) &&
-            editContext.isSubElement &&
-            canSubEdit
+        get() = modeAllowsSubEdit && editContext.isSubElement && canSubEdit
+
+    val activeFeatureDomain: SelectionDomain?
+        get() = if (!isInMeshSubEdit) {
+            null
+        } else {
+            when (editContext) {
+                EditContext.Vertex -> SelectionDomain.Vertex
+                EditContext.Edge -> SelectionDomain.Edge
+                EditContext.Face -> SelectionDomain.Face
+                else -> null
+            }
+        }
 
     fun normalized(): SceneDocumentState {
         val validSelected = selectedIds.filterTo(LinkedHashSet()) { it in objectsById }
         val validIsolated = isolatedIds.filterTo(LinkedHashSet()) { it in objectsById }
         val validActive = activeObjectId?.takeIf { it in validSelected } ?: validSelected.firstOrNull()
-        val activeIsMesh = validActive?.let { objectsById[it]?.isMesh == true } == true
-        val validEditContext = if (editContext.isSubElement && !activeIsMesh) EditContext.Object else editContext
+        val hasSelectedMesh = validSelected.any { objectsById[it]?.isMesh == true }
+        val allowsSubEdit = hasSelectedMesh && modeAllowsSubEdit
+        val validEditContext = when {
+            !allowsSubEdit && editContext.isSubElement -> EditContext.Object
+            macroMode == MacroMode.Uv && hasSelectedMesh && !editContext.isSubElement -> EditContext.Edge
+            else -> editContext
+        }
         val unchanged = validSelected == selectedIds && validIsolated == isolatedIds && validActive == activeObjectId
         return if (unchanged && validEditContext == editContext) {
             this
@@ -142,7 +164,7 @@ data class SceneDocumentState(
     }
 
     fun withEditContext(ctx: EditContext): SceneDocumentState =
-        if (ctx.isSubElement && !canSubEdit) this else copy(editContext = ctx).normalized()
+        if (ctx.isSubElement && (!canSubEdit || !modeAllowsSubEdit)) this else copy(editContext = ctx).normalized()
 
     private data class StatsDelta(val objects: Int, val verts: Int, val tris: Int, val edges: Int)
 

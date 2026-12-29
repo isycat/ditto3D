@@ -6,12 +6,14 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import com.isycat.ditto3d.core.WasmSceneActor
+import com.isycat.ditto3d.core.await
+import com.isycat.ditto3d.core.toInts
+import com.isycat.ditto3d.kernel.MatGraphCancel
 import com.isycat.ditto3d.viewport.NoWebGpu
 import com.isycat.ditto3d.viewport.PbrTextureSet
 import com.isycat.ditto3d.viewport.Texture2D
 import com.isycat.ditto3d.viewport.ViewportPresentation
 import com.isycat.ditto3d.viewport.WebViewport
-import kotlinx.coroutines.await
 
 internal actual fun materialPreview(): MaterialPreview = BrowserMaterialPreview()
 
@@ -31,11 +33,11 @@ private class BrowserMaterialPreview : MaterialPreview {
     override suspend fun torus(major: Float, minor: Float, segments: Int, rings: Int) =
         scene.primitive("torus", major.toDouble(), minor.toDouble(), segments.toDouble(), rings.toDouble())
 
-    override suspend fun evaluate(data: DittoMatData, customChannel: String?): PbrTextureSet {
+    override suspend fun evaluate(data: DittoMatData, customChannel: String?, cancel: MatGraphCancel): PbrTextureSet {
         val size = DittoMatEvaluator.DEFAULT_PREVIEW_SIZE
         val channels = evaluator.evaluate(data.toJson(), customChannel, size).await<JsArray<JsAny?>>()
         fun texture(index: Int) = channels[index]?.let { pixels ->
-            Texture2D(size, size, IntArray(size * size) { pixel(pixels, it) })
+            Texture2D(size, size, pixels.toInts(size * size))
         }
         return PbrTextureSet(
             baseColor = texture(0),
@@ -62,7 +64,7 @@ private class BrowserMaterialPreview : MaterialPreview {
             mesh = meshId
         }
         if (changedMesh || textures !== material) {
-            viewport.setMaterialTextures(textures)
+            viewport.setMaterialTextures(listOf(textures))
             material = textures
         }
         viewport.showMaterialChannel(view.solo)
@@ -77,5 +79,3 @@ private class BrowserMaterialPreview : MaterialPreview {
 }
 
 private const val OPENPBR_CHANNEL_INDEX = 4
-
-private fun pixel(array: JsAny, index: Int): Int = js("array[index]")

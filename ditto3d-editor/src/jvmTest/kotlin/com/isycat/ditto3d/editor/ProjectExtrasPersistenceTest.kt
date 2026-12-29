@@ -55,8 +55,8 @@ class ProjectExtrasPersistenceTest {
                 screwOffset = 0.8f,
                 screwSteps = 24,
             )
-            val saved = original.toSavedSlot()
-            val restored = assertNotNull(saved.toModifierItem(uid = 99L), "Failed to restore $kind")
+            val saved = original.toSavedSlot(emptyList())
+            val restored = assertNotNull(saved.toModifierItem(uid = 99L, meshes = emptyList()), "Failed to restore $kind")
             assertEquals(original.kind, restored.kind)
             assertEquals(original.enabled, restored.enabled)
             assertEquals(original.collapsed, restored.collapsed)
@@ -71,8 +71,8 @@ class ProjectExtrasPersistenceTest {
         val reader = createTestDocument(scope)
         try {
             val (expectedLiveTris, expectedNodeCount, expectedOutputId) = populateModifiersAndGeoNodes(writer)
-            val archive = writer.exportProject()
-            reader.loadBytesSync("ditto3d", "Saved", archive)
+            val archive = writer.projectBytes()
+            reader.loadProjectBytes(archive)
             assertRestoredModifiers(reader, expectedLiveTris)
             assertRestoredGeoNodes(reader, expectedNodeCount, expectedOutputId)
         } finally {

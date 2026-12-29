@@ -14,11 +14,22 @@ fun DittoSceneUv.resetUvs(meshId: Long): Int = scene.native.creative.dmUvReset.i
 fun DittoSceneUv.markSelectedSeams(meshId: Long, seam: Boolean): Int =
     scene.native.creative.dmUvMarkSelectedSeams.invokeExact(scene.scenePtr, meshId, if (seam) 1 else 0) as Int
 
-fun DittoSceneUv.selectIslandAt(meshId: Long, u: Float, v: Float, additive: Boolean = false): Int =
-    scene.native.creative.dmUvSelectIslandAt.invokeExact(scene.scenePtr, meshId, u, v, if (additive) 1 else 0) as Int
+/** Selects the island at a point of the UV view, as vertices, edges or faces. */
+fun DittoSceneUv.selectIslandAt(meshId: Long, domain: SelectionDomain, u: Float, v: Float, additive: Boolean = false): Int =
+    scene.native.creative.dmUvSelectIslandElements.invokeExact(scene.scenePtr, meshId, domain.code, u, v, if (additive) 1 else 0) as Int
 
-fun DittoSceneUv.selectBox(meshId: Long, minU: Float, minV: Float, maxU: Float, maxV: Float, op: SelectionOp = SelectionOp.Replace): Int =
-    scene.native.creative.dmUvSelectBox.invokeExact(scene.scenePtr, meshId, minU, minV, maxU, maxV, op.code) as Int
+/** Selects the vertices, edges or faces that a box in the UV view covers. */
+fun DittoSceneUv.selectBox(meshId: Long, domain: SelectionDomain, box: UvSelectionBox, op: SelectionOp = SelectionOp.Replace): Int =
+    scene.native.creative.dmUvSelectElementsBox.invokeExact(
+        scene.scenePtr,
+        meshId,
+        domain.code,
+        box.minU,
+        box.minV,
+        box.maxU,
+        box.maxV,
+        op.code,
+    ) as Int
 
 fun DittoSceneUv.transformSelected(
     meshId: Long,

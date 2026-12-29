@@ -43,7 +43,12 @@ enum class BrushKind {
     PaintSmear,
     MultiPlaneScrape,
     SceneProject,
+
+    /** Only merges points. In the app it is what [Remesh] does while it only lowers the detail. */
     Simplify,
+
+    /** Merges and splits until the edges are about as long as the detail that is set. */
+    Remesh,
     ;
 
     val code: Int get() = ordinal

@@ -6,11 +6,14 @@ import com.isycat.ditto3d.kernel.ModelingVertexSlideArgs
 import com.isycat.ditto3d.kernel.modelingBisectPlane
 import com.isycat.ditto3d.kernel.modelingBridgeSelectedLoops
 import com.isycat.ditto3d.kernel.modelingEdgeSlide
+import com.isycat.ditto3d.kernel.modelingEdgeSlideLines
 import com.isycat.ditto3d.kernel.modelingGridFill
 import com.isycat.ditto3d.kernel.modelingKnifeCut
+import com.isycat.ditto3d.kernel.modelingLoopCutLines
 import com.isycat.ditto3d.kernel.modelingLoopCutMulti
 import com.isycat.ditto3d.kernel.modelingSnapQuery
 import com.isycat.ditto3d.kernel.modelingVertexSlide
+import com.isycat.ditto3d.kernel.modelingVertexSlideLines
 
 private const val JVM_VEC3_FLOATS = 3
 private const val JVM_SNAP_NX = 3
@@ -28,6 +31,19 @@ internal class JvmModelingOperations(private val actor: JvmSceneActor) : SceneMo
 
     override suspend fun vertexSlide(meshId: Long, factor: Float, guideDir: Vec3, clamp: Boolean): Int = actor.runOnKernel {
         it.modelingVertexSlide(meshId, ModelingVertexSlideArgs(factor, guideDir.x, guideDir.y, guideDir.z, clamp))
+    }
+
+    override suspend fun loopCutLines(meshId: Long, startEdge: Int, cuts: Int, offset: Float): ToolLines = actor.runOnKernel {
+        ToolLines(it.modelingLoopCutLines(meshId, startEdge, cuts, offset))
+    }
+
+    override suspend fun edgeSlideLines(meshId: Long, factor: Float, clamp: Boolean, even: Boolean): ToolLines = actor.runOnKernel {
+        ToolLines.slid(it.modelingEdgeSlideLines(meshId, factor, clamp, even))
+    }
+
+    override suspend fun vertexSlideLines(meshId: Long, factor: Float, guideDir: Vec3, clamp: Boolean): ToolLines = actor.runOnKernel {
+        val args = ModelingVertexSlideArgs(factor, guideDir.x, guideDir.y, guideDir.z, clamp)
+        ToolLines.slid(it.modelingVertexSlideLines(meshId, args))
     }
 
     override suspend fun knifeCutPolyline(meshId: Long, points: List<Vec3>, viewDir: Vec3): Int {

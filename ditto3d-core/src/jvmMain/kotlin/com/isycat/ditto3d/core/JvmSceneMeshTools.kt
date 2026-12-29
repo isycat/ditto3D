@@ -1,11 +1,13 @@
 package com.isycat.ditto3d.core
 
 import com.isycat.ditto3d.kernel.MeshMode
+import com.isycat.ditto3d.kernel.activeSculptLayer
 import com.isycat.ditto3d.kernel.addSculptLayer
 import com.isycat.ditto3d.kernel.assignFaceGroupFromSelection
 import com.isycat.ditto3d.kernel.bakeAllSculptLayers
 import com.isycat.ditto3d.kernel.deleteLoose
 import com.isycat.ditto3d.kernel.evaluateSculptLayers
+import com.isycat.ditto3d.kernel.faceGroupAtTri
 import com.isycat.ditto3d.kernel.faceSetFromMasked
 import com.isycat.ditto3d.kernel.faceSetInitLoose
 import com.isycat.ditto3d.kernel.fillHoles
@@ -17,6 +19,7 @@ import com.isycat.ditto3d.kernel.moveSculptLayer
 import com.isycat.ditto3d.kernel.recalculateNormalsOutside
 import com.isycat.ditto3d.kernel.recordActiveSculptLayer
 import com.isycat.ditto3d.kernel.removeSculptLayer
+import com.isycat.ditto3d.kernel.sculptLayers
 import com.isycat.ditto3d.kernel.selectFaceGroup
 import com.isycat.ditto3d.kernel.setActiveSculptLayer
 import com.isycat.ditto3d.kernel.setAlphaStencil
@@ -65,6 +68,8 @@ internal class JvmSceneMeshTools(private val actor: JvmSceneActor) : SceneMeshTo
         it.selectFaceGroup(meshId, groupId, additive)
     }
 
+    override suspend fun faceGroupAt(meshId: Long, triangle: Int) = actor.runOnKernel { it.faceGroupAtTri(meshId, triangle) }
+
     override suspend fun maskFaceGroup(meshId: Long, groupId: Int) {
         actor.runOnKernel {
             it.setMode(meshId, MeshMode.Sculpt)
@@ -77,6 +82,11 @@ internal class JvmSceneMeshTools(private val actor: JvmSceneActor) : SceneMeshTo
             it.setMode(meshId, MeshMode.Sculpt)
             it.sculpt.setAlphaStencil(meshId, width, height, alpha)
         }
+    }
+
+    override suspend fun listSculptLayers(meshId: Long) = actor.runOnKernel { scene ->
+        val layers = scene.sculpt.sculptLayers(meshId).map { SculptLayerInfo(it.name, it.strength, it.muted) }
+        SculptLayerStack(layers, scene.sculpt.activeSculptLayer(meshId))
     }
 
     override suspend fun addSculptLayer(meshId: Long, name: String) = actor.runOnKernel {

@@ -7,12 +7,18 @@ import com.isycat.editormodule.extension.EditorExtension
 import com.isycat.editormodule.extension.EditorExtensionHost
 import com.isycat.editormodule.extension.EditorModuleApi
 import com.isycat.editormodule.extension.ShortcutLine
+import toolkit.appshell.InterfaceSettings
 
 /**
- * Host callbacks wired by standalone `ditto3d-app` or host shells (`dittoCAD`, `moonshine`) so
+ * Host callbacks wired by standalone `ditto3d-program` or host shells (`dittoCAD`, `moonshine`) so
  * the `+` tab action creates a new 3D scene cleanly.
  */
 object Ditto3dHostHooks {
+    /** Frame rate and GPU readout over the viewport, for performance work only. Set by the `--show-fps` launch flag. */
+    var showFps: Boolean = false
+
+    /** The person's choices about the interface, among them how full an action bar is. Null where the host keeps none. */
+    var interfaceSettings: InterfaceSettings? = null
     var onNewScene: (() -> Unit)? = null
     var onPickImportFile: (suspend () -> toolkit.files.FilePath?)? = null
     var onPickImageFile: (suspend () -> toolkit.files.FilePath?)? = null

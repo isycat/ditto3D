@@ -18,7 +18,7 @@ Both launchers create `Ditto3dApplication` in the editor module. Its registry in
 
 Compose receives input on its own canvas. The browser places a pointer-transparent WebGPU canvas underneath it and clears the viewport rectangle after the first frame arrives. The View Cube, handles and other controls stay in Compose. Skia uses WebGL 2 for the interface. When WebGPU is unavailable the viewport explains the missing capability.
 
-Use `PointerSteps` and `PerFrame` for motion and wheel input. Camera projection, picking and the WebGPU grid all use positive normalized Y at the top. The desktop GL framebuffer inversion is specific to its presentation path. When changing the shaders, update the conversion in `ditto3d-viewport/src/wasmJsMain/shaders/port.py` and verify the generated WGSL against an asymmetric mesh on the floor.
+Use `PointerSteps` and `PerFrame` for motion and wheel input. Camera projection, picking and the WebGPU grid all use positive normalized Y at the top. The desktop GL framebuffer inversion is specific to its presentation path. The browser draws with `ditto3D-renderer`, the same renderer and shaders as the native desktop app, in `:ditto3d-viewport-worker`. Change shaders in that repository.
 
 ## Kernel and files
 
@@ -35,12 +35,17 @@ Use the worker's `layers` command for metadata when the textures are already ava
 ## Verification
 
 ```powershell
-.\gradlew.bat platformCode ktlintCheck detekt jvmTest :ditto3d-app:test wasmJsD8Test compileKotlinWasmJs
+.\gradlew.bat platformCode ktlintCheck detekt jvmTest wasmJsD8Test compileKotlinWasmJs
 python ditto3d-web/src/check/browser.py --browser "C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe" http://localhost:8080/
 python ditto3d-web/src/check/browser.py --sculpt-mask --browser "C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe" http://localhost:8080/
+python ditto3d-web/src/check/browser.py --touch --browser "C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe" http://localhost:8080/
 ```
 
-The Sculpt Mask check paints the startup sphere, compares the soft edge against unmasked clay, toggles the mask off and on with Ctrl+Alt+M, clicks Grow and Shrink, then uses X to erase. Run it against a freshly assembled site. The site task builds `dittomesh_wasm.wasm` from the sibling kernel checkout and copies it into `ditto3d-web/build/site`. The binary is a generated build output.
+The Sculpt Mask check paints the startup sphere, compares the soft edge against unmasked clay, toggles the mask off and on with Ctrl+Alt+M, picks Grow and Shrink from the Mask brush's right-click menu, then uses X to erase. Run it against a freshly assembled site. The site task builds `dittomesh_wasm.wasm` from the sibling kernel checkout and copies it into `ditto3d-web/build/site`. The binary is a generated build output.
+
+The touch check taps and drags with a finger, sets a second finger down beside it, and paints with a hovering pen at a light and a firm pressure.
+
+The checks find controls by their English names in the accessibility tree that Compose keeps beside its canvas, so moving a control does not break them. Renaming one does: `Page.control` then says which name is missing. Give a new control a name instead of clicking a position.
 
 The browser check requires Python with `websocket-client`. It launches a private headless Chromium profile and uses software WebGPU. The scripts under `ditto3d-core/src/wasmJsTest/scripts` exercise the worker APIs with V8 d8. Pass the built `dittomesh_wasm.wasm` path after `--` to each script.
 

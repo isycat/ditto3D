@@ -19,6 +19,7 @@ import com.isycat.ditto3d.kernel.deleteSelectedFaces
 import com.isycat.ditto3d.kernel.dissolveSelectedEdges
 import com.isycat.ditto3d.kernel.dissolveSelectedFaces
 import com.isycat.ditto3d.kernel.dissolveSelectedVertices
+import com.isycat.ditto3d.kernel.edge
 import com.isycat.ditto3d.kernel.getSelectedIndices
 import com.isycat.ditto3d.kernel.proportionalTranslate
 import com.isycat.ditto3d.kernel.selectBoundaryEdges
@@ -45,7 +46,6 @@ import com.isycat.ditto3d.kernel.topologyRake
 import java.lang.foreign.ValueLayout
 
 private const val FLOAT_STRIDE = 4L
-private const val EDGE_STRIDE = 8L
 private const val TRI_STRIDE = 12L
 
 internal actual fun createSceneInput(doc: Ditto3dDocument): SceneInput = JvmSceneInput(doc)
@@ -206,12 +206,9 @@ private class JvmSceneInput(private val doc: Ditto3dDocument) : SceneInput {
     }
 
     override suspend fun isSelected(id: Long, domain: SelectionDomain, idx: Int): Boolean = actor.runOnKernel { scene ->
-        val view = scene.views.syncEditOverlay(id)
-        val selection = view.selection
+        val selection = scene.views.syncEditOverlay(id).selection
         when (domain) {
-            SelectionDomain.Edge ->
-                idx in 0 until view.edges.edgeCount &&
-                    (view.edges.edgeFlags.get(ValueLayout.JAVA_BYTE, idx.toLong()).toInt() and 1) != 0
+            SelectionDomain.Edge -> scene.edit.edge(id, idx)?.selected == true
             SelectionDomain.Vertex -> bitSet(selection.vertSelectWords, selection.vertSelectWordCount, idx)
             SelectionDomain.Face -> bitSet(selection.faceSelectWords, selection.faceSelectWordCount, idx)
         }
@@ -281,25 +278,47 @@ private class JvmSceneInput(private val doc: Ditto3dDocument) : SceneInput {
     }
 
     override suspend fun sculpt(id: Long, step: SculptStep) {
-        actor.runOnKernel { scene ->
-            val p = step.point
-            if (step.initialHardness != null) scene.setMode(id, MeshMode.Sculpt)
-            with(step.origin) { scene.sculpt.setSymmetryOrigin(id, x, y, z) }
-            step.initialHardness?.let {
-                scene.sculpt.setFalloffHardness(id, it)
-                scene.sculpt.beginStroke(id, step.params.kind, p.cx, p.cy, p.cz)
-            }
-            for ((pt, radius, detail) in step.refine) scene.sculpt.dyntopoRefine(id, pt, radius, detail)
-            if (step.initialHardness != null) {
-                scene.sculpt.dab(id, p, step.params)
-            } else {
-                scene.sculpt.strokeTo(id, p, step.params, spacingRatio = step.spacing)
-            }
-            step.rake?.let { scene.sculpt.topologyRake(id, it) }
-            val vp = doc.state.viewportPrefs
-            sync(scene, id, vp.showWireframeOverlay || vp.shadingFor(doc.state.macroMode, doc.state.toolMode) == ShadingMode.Wireframe)
-        }
+        actor.runOnKernel { scene -> applySculptStepSync(scene, id, step) }
         doc.requestFastRender()
+    }
+
+    override suspend fun sculptDragStep(request: SculptDragRequest): SculptDragOutcome? {
+        val motion = request.motion
+        return actor.runOnKernel { scene ->
+            val (targetPos, nextNorm) = if (motion.grabTarget != null) {
+                motion.grabTarget to motion.prevNorm
+            } else {
+                val hit = scene.views.raycastMesh(request.meshId, motion.ray) ?: return@runOnKernel null
+                Vec3(hit.posX, hit.posY, hit.posZ) to smoothSculptNormal(motion.prevNorm, Vec3(hit.normX, hit.normY, hit.normZ))
+            }
+            if ((targetPos - motion.prevDab).length() < motion.minStep) return@runOnKernel null
+            val (step, nextDyn) = buildFusedSculptStep(request, targetPos, nextNorm)
+            applySculptStepSync(scene, request.meshId, step)
+            SculptDragOutcome(targetPos, nextNorm, nextDyn)
+        }?.also { doc.requestFastRender() }
+    }
+
+    private fun applySculptStepSync(scene: DittoScene, id: Long, step: SculptStep) {
+        val p = step.point
+        if (step.initialHardness != null) scene.setMode(id, MeshMode.Sculpt)
+        with(step.origin) { scene.sculpt.setSymmetryOrigin(id, x, y, z) }
+        step.initialHardness?.let {
+            scene.sculpt.setFalloffHardness(id, it)
+            scene.sculpt.beginStroke(id, step.params.kind, p.cx, p.cy, p.cz)
+        }
+        for ((pt, radius, detail) in step.refine) scene.sculpt.dyntopoRefine(id, pt, radius, detail)
+        if (step.initialHardness != null) {
+            scene.sculpt.dab(id, p, step.params)
+        } else {
+            scene.sculpt.strokeTo(id, p, step.params, spacingRatio = step.spacing)
+        }
+        for (rake in step.rakes) scene.sculpt.topologyRake(id, rake)
+        val vp = doc.state.viewportPrefs
+        sync(
+            scene,
+            id,
+            doc.state.wireframeShare() > 0f || vp.shadingFor(doc.state.macroMode, doc.state.toolMode) == ShadingMode.Wireframe,
+        )
     }
 
     override suspend fun endStroke(id: Long) {
@@ -327,13 +346,10 @@ private class JvmSceneInput(private val doc: Ditto3dDocument) : SceneInput {
     }
 
     private fun readEdgeFeature(scene: DittoScene, meshId: Long, edgeIdx: Int): MeasuredFeature.Edge? {
-        val ov = scene.views.syncEditOverlay(meshId)
-        if (edgeIdx !in 0 until ov.edges.edgeCount) return null
+        val edge = scene.edit.edge(meshId, edgeIdx) ?: return null
         val rv = scene.views.syncRenderView(meshId)
-        val v0 = ov.edges.edgePairs.get(ValueLayout.JAVA_INT, edgeIdx.toLong() * EDGE_STRIDE)
-        val v1 = ov.edges.edgePairs.get(ValueLayout.JAVA_INT, edgeIdx.toLong() * EDGE_STRIDE + FLOAT_STRIDE)
-        val a = readVertexPos(rv, v0)
-        val b = readVertexPos(rv, v1)
+        val a = readVertexPos(rv, edge.a)
+        val b = readVertexPos(rv, edge.b)
         return if (a != null && b != null) MeasuredFeature.Edge(meshId, edgeIdx, a, b) else null
     }
 

@@ -26,7 +26,7 @@ internal object Ditto3dBrushPresetStore {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private val changes = Mutex()
     private val loaded = scope.launch {
-        val props = runCatching { readBrushProperties() }.getOrDefault(emptyMap())
+        val props = runCatching { readSavedSettings(SettingsFile.Brushes) }.getOrDefault(emptyMap())
         val count = props["count"]?.toIntOrNull() ?: 0
         val extra = (0 until count).mapNotNull { readPresetProps(props, "p$it.") }
         if (extra.isNotEmpty()) {
@@ -57,21 +57,25 @@ internal object Ditto3dBrushPresetStore {
                     val custom = Snapshot.withMutableSnapshot { presets.filterNot { it.builtIn } }
                     val props = mutableMapOf("count" to custom.size.toString())
                     custom.forEachIndexed { index, preset -> writePresetProps(props, "p$index.", preset) }
-                    runCatching { writeBrushProperties(props) }
+                    runCatching { writeSavedSettings(SettingsFile.Brushes, props) }
                 }
             }
         }
     }
 }
 
-internal expect suspend fun readBrushProperties(): Map<String, String>
-internal expect suspend fun writeBrushProperties(properties: Map<String, String>)
+/** A file of settings that the user saved, kept beside the preferences. */
+internal enum class SettingsFile(val fileName: String) { Brushes("brushes"), Smart("smart") }
+
+internal expect suspend fun readSavedSettings(file: SettingsFile): Map<String, String>
+internal expect suspend fun writeSavedSettings(file: SettingsFile, properties: Map<String, String>)
 
 private fun writePresetProps(props: MutableMap<String, String>, prefix: String, p: BrushPreset) {
     props["${prefix}name"] = p.name
     props["${prefix}emission"] = p.emissionMode.name
     props["${prefix}particle"] = p.particleKind.name
     p.materialRef?.let { props["${prefix}matRef"] = it }
+    p.materialId?.let { props["${prefix}matId"] = it }
     val s = p.stroke
     props["${prefix}radius"] = s.radius.toString()
     props["${prefix}strength"] = s.strength.toString()
@@ -85,7 +89,9 @@ private fun writePresetProps(props: MutableMap<String, String>, prefix: String, 
     props["${prefix}sizeJit"] = s.sizeJitter.toString()
     props["${prefix}flowJit"] = s.flowJitter.toString()
     props["${prefix}angleJit"] = s.angleJitter.toString()
+    props["${prefix}followPath"] = s.followsPath.toString()
     props["${prefix}scatter"] = s.scatter.toString()
+    s.materialTiling?.let { props["${prefix}tiling"] = it.toString() }
     s.customAlphaName?.let { props["${prefix}customAlpha"] = it }
     props["${prefix}frontOnly"] = s.frontFacesOnly.toString()
     val ch = p.channels ?: return
@@ -110,6 +116,7 @@ private fun readPresetProps(props: Map<String, String>, prefix: String): BrushPr
         emissionMode = emission,
         particleKind = particle,
         materialRef = props["${prefix}matRef"]?.takeIf { it.isNotBlank() },
+        materialId = props["${prefix}matId"]?.takeIf { it.isNotBlank() },
         stroke = stroke,
         channels = channels,
     )
@@ -131,9 +138,11 @@ private fun readStrokeParams(props: Map<String, String>, prefix: String): BrushS
         sizeJitter = f("sizeJit", d.sizeJitter),
         flowJitter = f("flowJit", d.flowJitter),
         angleJitter = f("angleJit", d.angleJitter),
+        followsPath = props["${prefix}followPath"]?.toBooleanStrictOrNull() ?: d.followsPath,
         scatter = f("scatter", d.scatter),
         customAlphaName = props["${prefix}customAlpha"]?.takeIf { it.isNotBlank() },
         frontFacesOnly = props["${prefix}frontOnly"]?.toBooleanStrictOrNull() ?: d.frontFacesOnly,
+        materialTiling = props["${prefix}tiling"]?.toFloatOrNull(),
     )
 }
 

@@ -2,8 +2,6 @@
 
 package com.isycat.ditto3d.core
 
-import kotlinx.coroutines.await
-
 internal class WasmOrganicBlockOperations(private val actor: WasmSceneActor) : SceneOrganicBlockOperations {
     private fun payload(items: List<String>): JsArray<JsString> {
         val arr = JsArray<JsString>()

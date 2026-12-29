@@ -14,6 +14,7 @@ object NumberFormatter {
     private const val DEFAULT_DECIMALS = 2
     private const val ZERO_SNAP = 1e-9
     private const val GROUP_SIZE = 3
+    private const val THOUSANDS_APART = "\u00A0"
 
     fun decimal(value: Double, maxDecimals: Int = DEFAULT_DECIMALS, decimalSeparator: Char = '.'): String {
         val clean = if (abs(value) < ZERO_SNAP) 0.0 else value
@@ -45,17 +46,12 @@ object NumberFormatter {
 
     fun degrees(value: Double, maxDecimals: Int = 1): String = "${decimal(value, maxDecimals)}°"
 
-    fun count(value: Int): String {
+    /** [value] with its thousands apart: 6 120. */
+    fun count(value: Int): String = count(value.toLong())
+
+    fun count(value: Long): String {
         val digits = value.toString()
-        if (digits.length <= GROUP_SIZE) return digits
-        val out = StringBuilder(digits.length + digits.length / GROUP_SIZE)
-        val start = if (digits[0] == '-') 1 else 0
-        if (start == 1) out.append('-')
-        val body = digits.substring(start)
-        body.forEachIndexed { idx, ch ->
-            if (idx > 0 && (body.length - idx) % GROUP_SIZE == 0) out.append(',')
-            out.append(ch)
-        }
-        return out.toString()
+        val body = digits.removePrefix("-")
+        return digits.removeSuffix(body) + body.reversed().chunked(GROUP_SIZE).joinToString(THOUSANDS_APART).reversed()
     }
 }

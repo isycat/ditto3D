@@ -42,7 +42,7 @@ fun DittoScene.weightPaintDab(meshId: Long, args: WeightPaintDabArgs): Int = nat
     args.ny,
     args.nz,
     args.group,
-    -1,
+    args.mirrorGroup,
     args.brushKind,
     args.blendMode,
     0,

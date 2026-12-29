@@ -267,6 +267,10 @@ class DittoMeshPaintEditNative internal constructor(private val linker: Linker, 
         "dm_mat_stack_end_paint_stroke",
         FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS),
     )
+    val dmMatStackCancelPaintStroke: MethodHandle = downcall(
+        "dm_mat_stack_cancel_paint_stroke",
+        FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS),
+    )
     val dmMatStackPackDirtyPbr: MethodHandle = downcall(
         "dm_mat_stack_pack_dirty_pbr",
         FunctionDescriptor.of(
@@ -293,13 +297,21 @@ class DittoMeshPaintEditNative internal constructor(private val linker: Linker, 
             ValueLayout.ADDRESS,
         ),
     )
-    val dmMatStackUndo: MethodHandle = downcall(
-        "dm_mat_stack_undo",
+    val dmMatStackBeginEdit: MethodHandle = downcall(
+        "dm_mat_stack_begin_edit",
         FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS),
     )
-    val dmMatStackRedo: MethodHandle = downcall(
-        "dm_mat_stack_redo",
-        FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS),
+    val dmMatStackEndEdit: MethodHandle = downcall(
+        "dm_mat_stack_end_edit",
+        FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.JAVA_INT),
+    )
+    val dmMatStackHistoryPosition: MethodHandle = downcall(
+        "dm_mat_stack_history_position",
+        FunctionDescriptor.of(ValueLayout.JAVA_LONG, ValueLayout.ADDRESS),
+    )
+    val dmMatStackSeekHistory: MethodHandle = downcall(
+        "dm_mat_stack_seek_history",
+        FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.JAVA_LONG),
     )
     val dmMatStackRegisterCustomChannel: MethodHandle = downcall(
         "dm_mat_stack_register_custom_channel",
@@ -334,6 +346,83 @@ class DittoMeshPaintEditNative internal constructor(private val linker: Linker, 
             ValueLayout.JAVA_FLOAT,
         ),
     )
+    val dmMatStackSetMaterialSlot: MethodHandle =
+        downcall("dm_mat_stack_set_material_slot", FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.JAVA_INT))
+
+    val dmMatStackRaycast: MethodHandle = downcall(
+        "dm_mat_stack_raycast",
+        FunctionDescriptor.of(
+            DittoMeshNative.RAY_HIT_LAYOUT,
+            ValueLayout.ADDRESS,
+            ValueLayout.ADDRESS,
+            ValueLayout.JAVA_LONG,
+            ValueLayout.JAVA_FLOAT,
+            ValueLayout.JAVA_FLOAT,
+            ValueLayout.JAVA_FLOAT,
+            ValueLayout.JAVA_FLOAT,
+            ValueLayout.JAVA_FLOAT,
+            ValueLayout.JAVA_FLOAT,
+            ValueLayout.JAVA_FLOAT,
+        ),
+    )
+
+    val dmMeshPickMaterialSlot: MethodHandle = downcall(
+        "dm_mesh_pick_material_slot",
+        FunctionDescriptor.of(
+            ValueLayout.JAVA_INT,
+            ValueLayout.ADDRESS,
+            ValueLayout.JAVA_LONG,
+            ValueLayout.JAVA_FLOAT,
+            ValueLayout.JAVA_FLOAT,
+            ValueLayout.JAVA_FLOAT,
+            ValueLayout.JAVA_FLOAT,
+            ValueLayout.JAVA_FLOAT,
+            ValueLayout.JAVA_FLOAT,
+            ValueLayout.JAVA_FLOAT,
+            ValueLayout.JAVA_INT,
+        ),
+    )
+
+    val dmMatStackSetSlotMaps: MethodHandle = downcall(
+        "dm_mat_stack_set_slot_maps",
+        FunctionDescriptor.of(
+            ValueLayout.JAVA_INT,
+            ValueLayout.ADDRESS,
+            ValueLayout.JAVA_INT,
+            ValueLayout.JAVA_INT,
+            ValueLayout.JAVA_INT,
+            ValueLayout.JAVA_INT,
+            ValueLayout.ADDRESS,
+            ValueLayout.ADDRESS,
+            ValueLayout.ADDRESS,
+            ValueLayout.ADDRESS,
+        ),
+    )
+
+    val dmMatStackSetLayerPixels: MethodHandle = downcall(
+        "dm_mat_stack_set_layer_pixels",
+        FunctionDescriptor.of(
+            ValueLayout.JAVA_INT,
+            ValueLayout.ADDRESS,
+            ValueLayout.JAVA_INT,
+            ValueLayout.JAVA_INT,
+            ValueLayout.ADDRESS,
+            ValueLayout.JAVA_INT,
+            ValueLayout.JAVA_INT,
+            ValueLayout.JAVA_INT,
+            ValueLayout.JAVA_INT,
+            ValueLayout.ADDRESS,
+            ValueLayout.JAVA_INT,
+            ValueLayout.JAVA_INT,
+            ValueLayout.ADDRESS,
+        ),
+    )
+
+    val dmMatStackJoinSlotMaps: MethodHandle = downcall(
+        "dm_mat_stack_join_slot_maps",
+        FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.ADDRESS, ValueLayout.JAVA_LONG),
+    )
+
     val dmMatStackSetFillPbrMaps: MethodHandle = downcall(
         "dm_mat_stack_set_fill_pbr_maps",
         FunctionDescriptor.of(
@@ -346,6 +435,10 @@ class DittoMeshPaintEditNative internal constructor(private val linker: Linker, 
             ValueLayout.ADDRESS,
             ValueLayout.ADDRESS,
         ),
+    )
+    val dmMatStackFillMapDetail: MethodHandle = downcall(
+        "dm_mat_stack_fill_map_detail",
+        FunctionDescriptor.of(ValueLayout.JAVA_LONG, ValueLayout.ADDRESS, ValueLayout.JAVA_INT),
     )
     val dmMatStackPaint3dMaterialDab: MethodHandle = downcall(
         "dm_mat_stack_paint_3d_material_dab",
@@ -387,6 +480,16 @@ class DittoMeshPaintEditNative internal constructor(private val linker: Linker, 
     val dmMatStackDuplicateLayer: MethodHandle = downcall(
         "dm_mat_stack_duplicate_layer",
         FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.JAVA_INT),
+    )
+    val dmMatStackPlaceLayer: MethodHandle = downcall(
+        "dm_mat_stack_place_layer",
+        FunctionDescriptor.of(
+            ValueLayout.JAVA_INT,
+            ValueLayout.ADDRESS,
+            ValueLayout.JAVA_INT,
+            ValueLayout.JAVA_INT,
+            ValueLayout.JAVA_INT,
+        ),
     )
     val dmMatStackAddMaskFill: MethodHandle = downcall(
         "dm_mat_stack_add_mask_fill",

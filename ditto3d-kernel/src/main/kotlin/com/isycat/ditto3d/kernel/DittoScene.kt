@@ -143,12 +143,12 @@ class DittoScenePrimitives internal constructor(private val scene: DittoScene) {
         ) as Long
     }
 
-    fun setVertexColors(meshId: Long, rgbaFloats: FloatArray): Boolean = Arena.ofConfined().use { callArena ->
-        val vertCount = rgbaFloats.size / FLOATS_PER_RGBA
-        if (vertCount <= 0) return false
+    fun setCornerColors(meshId: Long, rgbaFloats: FloatArray): Boolean = Arena.ofConfined().use { callArena ->
+        val cornerCount = rgbaFloats.size / FLOATS_PER_RGBA
+        if (cornerCount <= 0) return false
         val seg = callArena.allocate(rgbaFloats.size.toLong() * DittoScene.FLOAT_BYTES)
         MemorySegment.copy(rgbaFloats, 0, seg, ValueLayout.JAVA_FLOAT, 0L, rgbaFloats.size)
-        (scene.native.dmMeshSetVertexColors.invokeExact(scene.scenePtr, meshId, seg, vertCount) as Int) != 0
+        (scene.native.dmMeshSetCornerColors.invokeExact(scene.scenePtr, meshId, seg, cornerCount) as Int) != 0
     }
 
     private companion object {
@@ -280,9 +280,46 @@ class DittoSceneViews internal constructor(private val scene: DittoScene) {
             ray.dz,
             ray.tMax,
         ) as MemorySegment
-        if (res.get(ValueLayout.JAVA_INT, RH_HIT) == 0) return null
-        return readRayHit(res, 0L)
+        return hitIn(res)
     }
+
+    /** What a ray meets of the faces that [stack] belongs to, through everything else of the mesh. */
+    fun raycastPainted(stack: DittoSceneMaterialStack, meshId: Long, ray: RayQuery): RayHit? = hitIn(
+        scene.native.ops.dmMatStackRaycast.invokeExact(
+            meshRayAlloc,
+            stack.stackPtr,
+            scene.scenePtr,
+            meshId,
+            ray.ox,
+            ray.oy,
+            ray.oz,
+            ray.dx,
+            ray.dy,
+            ray.dz,
+            ray.tMax,
+        ) as MemorySegment,
+    )
+
+    /**
+     * The material slot that a stroke along [ray] is for: the [chosen] one where it lies in front or close behind, as with a shell
+     * around a model, otherwise the one in front. Null if the ray meets nothing.
+     */
+    fun pickMaterialSlot(meshId: Long, ray: RayQuery, chosen: Int): Int? = (
+        scene.native.ops.dmMeshPickMaterialSlot.invokeExact(
+            scene.scenePtr,
+            meshId,
+            ray.ox,
+            ray.oy,
+            ray.oz,
+            ray.dx,
+            ray.dy,
+            ray.dz,
+            ray.tMax,
+            chosen,
+        ) as Int
+        ).takeIf { it >= 0 }
+
+    private fun hitIn(result: MemorySegment): RayHit? = if (result.get(ValueLayout.JAVA_INT, RH_HIT) == 0) null else readRayHit(result, 0L)
 
     private fun readRayHit(seg: MemorySegment, base: Long): RayHit = RayHit(
         t = seg.get(ValueLayout.JAVA_FLOAT, base + RH_T),
@@ -562,9 +599,22 @@ class DittoSceneSculpt internal constructor(internal val scene: DittoScene) {
 }
 
 class DittoSceneHistory internal constructor(private val scene: DittoScene) {
-    fun undo(meshId: Long): Boolean = (scene.native.dmMeshUndo.invokeExact(scene.scenePtr, meshId) as Int) != 0
+    /** Starts an edit. Everything up to [endEdit] is one step of the history. */
+    fun beginEdit(meshId: Long): Boolean = (scene.native.dmMeshBeginEdit.invokeExact(scene.scenePtr, meshId) as Int) != 0
 
-    fun redo(meshId: Long): Boolean = (scene.native.dmMeshRedo.invokeExact(scene.scenePtr, meshId) as Int) != 0
+    /** Ends an edit. Returns false when it changed nothing and so left no step. */
+    fun endEdit(meshId: Long): Boolean = (scene.native.dmMeshEndEdit.invokeExact(scene.scenePtr, meshId) as Int) != 0
+
+    /** How many steps lie behind the mesh. */
+    fun position(meshId: Long): Long = scene.native.dmMeshHistoryPosition.invokeExact(scene.scenePtr, meshId) as Long
+
+    /** Undoes or redoes up to [position]. Returns false when the history no longer reaches that far. */
+    fun seek(meshId: Long, position: Long): Boolean =
+        (scene.native.dmMeshSeekHistory.invokeExact(scene.scenePtr, meshId, position) as Int) != 0
+
+    /** Takes back all steps after [position] as if they had never been done. */
+    fun cancel(meshId: Long, position: Long): Boolean =
+        (scene.native.dmMeshCancelHistory.invokeExact(scene.scenePtr, meshId, position) as Int) != 0
 }
 
 class DittoSceneInterchange internal constructor(private val scene: DittoScene) {
@@ -590,13 +640,20 @@ class DittoSceneInterchange internal constructor(private val scene: DittoScene) 
         }
     }
 
+    /** The mesh of a file and its skeleton, which the caller closes. */
+    fun importWithRig(extension: String, bytes: ByteArray): Pair<Long, DittoSceneRig?> {
+        val id = importBytes(extension, bytes)
+        val rig = outSkelBuf.get(ValueLayout.ADDRESS, 0L).takeIf { it.address() != 0L }?.let { DittoSceneRig(scene, it) }
+        return id to rig
+    }
+
     fun exportStl(meshId: Long): ByteArray = exportNativeBytes {
         scene.native.dmMeshExportStl.invokeExact(scene.scenePtr, meshId, outLenBuf) as MemorySegment
     }
 
     fun exportThreeMf(
         meshId: Long,
-        stack: DittoSceneMaterialStack? = null,
+        paint: List<DittoSceneMaterialStack> = emptyList(),
         modelName: String = "",
         maxColors: Int = DEFAULT_3MF_MAX_COLORS,
         scaleToMm: Float = DEFAULT_3MF_SCALE_MM,
@@ -604,12 +661,13 @@ class DittoSceneInterchange internal constructor(private val scene: DittoScene) 
         paintMode: Int = DEFAULT_3MF_PAINT_MODE,
     ): ByteArray = Arena.ofConfined().use { callArena ->
         val nameSeg = if (modelName.isBlank()) MemorySegment.NULL else callArena.allocateFrom(modelName)
-        val stackPtr = stack?.stackPtr ?: MemorySegment.NULL
+        val stacks = paint.pointers(callArena)
         exportNativeBytes {
-            scene.native.dmMeshExport3mfWithMode.invokeExact(
+            scene.native.dmMeshExport3mfWithStacks.invokeExact(
                 scene.scenePtr,
                 meshId,
-                stackPtr,
+                stacks,
+                paint.size,
                 nameSeg,
                 maxColors,
                 scaleToMm,
@@ -620,46 +678,83 @@ class DittoSceneInterchange internal constructor(private val scene: DittoScene) 
         }
     }
 
-    fun exportGlb(meshId: Long): ByteArray = exportNativeBytes {
-        scene.native.dmIoExportGlbScene.invokeExact(scene.scenePtr, meshId, MemorySegment.NULL, outLenBuf) as MemorySegment
-    }
-
-    fun exportFbxBinary(meshId: Long): ByteArray = exportNativeBytes {
-        scene.native.dmIoExportFbxBinary.invokeExact(scene.scenePtr, meshId, MemorySegment.NULL, outLenBuf) as MemorySegment
-    }
-
-    fun exportUsda(meshId: Long): ByteArray = exportNativeBytes {
-        scene.native.dmIoExportUsda.invokeExact(scene.scenePtr, meshId, MemorySegment.NULL, outLenBuf) as MemorySegment
-    }
-
-    fun exportD3d(rig: DittoSceneRig? = null): ByteArray = exportNativeBytes {
-        val skelPtr = rig?.skelPtr ?: MemorySegment.NULL
-        scene.native.surface.dmSceneExportD3d.invokeExact(scene.scenePtr, skelPtr, outLenBuf) as MemorySegment
-    }
-
-    fun importD3d(bytes: ByteArray): D3dSceneImportResult = Arena.ofConfined().use { callArena ->
-        val seg = callArena.allocate(bytes.size.toLong().coerceAtLeast(1L))
-        if (bytes.isNotEmpty()) MemorySegment.copy(bytes, 0, seg, ValueLayout.JAVA_BYTE, 0L, bytes.size)
-        val idsBuf = callArena.allocate(MAX_D3D_MESHES.toLong() * DittoScene.LONG_BYTES)
-        outSkelBuf.set(ValueLayout.ADDRESS, 0L, MemorySegment.NULL)
-        val count = scene.native.surface.dmSceneImportD3d.invokeExact(
-            scene.scenePtr,
-            seg,
-            bytes.size.toLong(),
-            idsBuf,
-            MAX_D3D_MESHES,
-            outSkelBuf,
-        ) as Int
-        val ids = LongArray(count.coerceAtLeast(0)) { i -> idsBuf.get(ValueLayout.JAVA_LONG, i.toLong() * DittoScene.LONG_BYTES) }
-        val skelPtr = outSkelBuf.get(ValueLayout.ADDRESS, 0L)
-        if (skelPtr.address() != 0L) {
-            scene.native.creative.dmSkeletonDestroy.invokeExact(skelPtr)
+    /** With [paint], the file contains the painted maps in its materials, as [textures]. */
+    fun exportGlb(
+        meshId: Long,
+        rig: DittoSceneRig? = null,
+        paint: List<DittoSceneMaterialStack> = emptyList(),
+        textures: GlbTextureFormat = GlbTextureFormat.Webp,
+    ): ByteArray = Arena.ofConfined().use { arena ->
+        val stacks = paint.pointers(arena)
+        exportNativeBytes {
+            scene.native.dmIoExportGlbSceneWithStacks.invokeExact(
+                scene.scenePtr,
+                meshId,
+                rig?.skelPtr ?: MemorySegment.NULL,
+                stacks,
+                paint.size,
+                textures.code,
+                outLenBuf,
+            ) as MemorySegment
         }
-        D3dSceneImportResult(ids, hasSkeleton = skelPtr.address() != 0L)
+    }
+
+    /**
+     * File [index] of the MaterialX document `<name>.mtlx` and its pictures in [folder], which hold the material of [paint].
+     * `materialFile` of the editor reads what comes back. It is empty after the last file.
+     */
+    fun exportMaterialFile(meshId: Long, paint: List<DittoSceneMaterialStack>, name: String, folder: String, index: Int): ByteArray =
+        Arena.ofConfined().use { arena ->
+            val stacks = paint.pointers(arena)
+            val nameSeg = arena.allocateFrom(name)
+            val folderSeg = arena.allocateFrom(folder)
+            exportNativeBytes {
+                scene.native.dmIoExportMaterialFile
+                    .invokeExact(scene.scenePtr, meshId, stacks, paint.size, nameSeg, folderSeg, index, outLenBuf) as MemorySegment
+            }
+        }
+
+    fun exportFbxBinary(meshId: Long, rig: DittoSceneRig? = null): ByteArray = exportNativeBytes {
+        val skeleton = rig?.skelPtr ?: MemorySegment.NULL
+        scene.native.dmIoExportFbxBinary.invokeExact(scene.scenePtr, meshId, skeleton, outLenBuf) as MemorySegment
+    }
+
+    fun exportUsda(meshId: Long, rig: DittoSceneRig? = null): ByteArray = exportNativeBytes {
+        val skeleton = rig?.skelPtr ?: MemorySegment.NULL
+        scene.native.dmIoExportUsda.invokeExact(scene.scenePtr, meshId, skeleton, outLenBuf) as MemorySegment
+    }
+
+    /** Writes [meshIds] and [rigs] in this order, which is how a project names them. */
+    fun exportProject(meshIds: LongArray, rigs: List<DittoSceneRig> = emptyList()): ByteArray = Arena.ofConfined().use { arena ->
+        val ids = arena.allocate(ValueLayout.JAVA_LONG, meshIds.size.coerceAtLeast(1).toLong())
+        MemorySegment.copy(meshIds, 0, ids, ValueLayout.JAVA_LONG, 0L, meshIds.size)
+        val skeletons = arena.allocate(ValueLayout.ADDRESS, rigs.size.coerceAtLeast(1).toLong())
+        rigs.forEachIndexed { index, rig -> skeletons.setAtIndex(ValueLayout.ADDRESS, index.toLong(), rig.skelPtr) }
+        exportNativeBytes {
+            scene.native.surface.dmSceneExportProject.invokeExact(
+                scene.scenePtr,
+                ids,
+                meshIds.size,
+                skeletons,
+                rigs.size,
+                outLenBuf,
+            ) as MemorySegment
+        }.also { check(it.isNotEmpty()) { scene.surface.lastError() } }
+    }
+
+    /** Adds the meshes of a project to the scene. The caller closes the rigs. */
+    fun importProject(bytes: ByteArray): D3dSceneImportResult = Arena.ofConfined().use { arena ->
+        val seg = arena.allocate(bytes.size.toLong().coerceAtLeast(1L))
+        MemorySegment.copy(bytes, 0, seg, ValueLayout.JAVA_BYTE, 0L, bytes.size)
+        val count = scene.native.surface.dmSceneImportProject.invokeExact(scene.scenePtr, seg, bytes.size.toLong()) as Int
+        check(count >= 0) { scene.surface.lastError() }
+        val rigs = generateSequence {
+            (scene.native.surface.dmSceneTakeSkeleton.invokeExact(scene.scenePtr) as MemorySegment).takeIf { it.address() != 0L }
+        }.map { DittoSceneRig(scene, it) }.toList()
+        D3dSceneImportResult(scene.meshIds().takeLast(count).toLongArray(), rigs)
     }
 
     private companion object {
-        const val MAX_D3D_MESHES = 1024
         const val DEFAULT_3MF_MAX_COLORS = 8
         const val DEFAULT_3MF_SCALE_MM = 1000f
         const val DEFAULT_3MF_MAX_SUBDIV = 2
@@ -676,5 +771,37 @@ class DittoSceneInterchange internal constructor(private val scene: DittoScene) 
         } finally {
             scene.native.dmBytesFree.invokeExact(ptr, len)
         }
+    }
+}
+
+/** Takes the mesh of a file apart into the objects of the file, and returns their meshes. */
+fun DittoScene.splitImported(meshId: Long): LongArray = Arena.ofConfined().use { arena ->
+    val split = native.dmMeshSplitImportedParts
+    val count = split.invokeExact(scenePtr, meshId, MemorySegment.NULL, 0L) as Long
+    if (count == 0L) return longArrayOf(meshId)
+    val ids = arena.allocate(ValueLayout.JAVA_LONG, count)
+    val written = split.invokeExact(scenePtr, meshId, ids, count) as Long
+    if (written == count) ids.toArray(ValueLayout.JAVA_LONG) else longArrayOf(meshId)
+}
+
+fun DittoScene.enforceSelectionInvariant(allowedMeshIds: LongArray, allowedDomain: SelectionDomain?): Int {
+    val domainCode = allowedDomain?.code ?: -1
+    if (allowedMeshIds.isEmpty()) {
+        return native.selectBool.dmSceneEnforceSelectionInvariant.invokeExact(
+            scenePtr,
+            MemorySegment.NULL,
+            0,
+            domainCode,
+        ) as Int
+    }
+    return Arena.ofConfined().use { callArena ->
+        val buf = callArena.allocate(allowedMeshIds.size.toLong() * DittoScene.LONG_BYTES)
+        MemorySegment.copy(allowedMeshIds, 0, buf, ValueLayout.JAVA_LONG, 0L, allowedMeshIds.size)
+        native.selectBool.dmSceneEnforceSelectionInvariant.invokeExact(
+            scenePtr,
+            buf,
+            allowedMeshIds.size,
+            domainCode,
+        ) as Int
     }
 }

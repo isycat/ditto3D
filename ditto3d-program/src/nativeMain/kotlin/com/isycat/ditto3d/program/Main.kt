@@ -1,62 +1,84 @@
-@file:OptIn(kotlinx.cinterop.ExperimentalForeignApi::class, kotlin.experimental.ExperimentalNativeApi::class)
+@file:OptIn(kotlinx.cinterop.ExperimentalForeignApi::class)
 
 package com.isycat.ditto3d.program
 
+import com.isycat.ditto3d.app.documentsKeptAgainstCrashes
+import com.isycat.ditto3d.core.painting.PaintingReaders
+import com.isycat.ditto3d.core.substance.Substances
 import com.isycat.ditto3d.editor.Ditto3dExtension
 import com.isycat.ditto3d.editor.Ditto3dHostHooks
+import com.isycat.ditto3d.editor.Ditto3dPreferencesPages
 import com.isycat.ditto3d.i18n.Ditto3dStrings
 import com.isycat.ditto3d.kernel.cinterop.dm_abi_version
 import com.isycat.dittomat.DittoMatExtension
-import com.isycat.editormodule.frame.SystemDialogs
+import com.isycat.editormodule.frame.WindowDialogs
 import com.isycat.editormodule.frame.runEditor
-import kotlinx.cinterop.toKString
-import platform.posix.fclose
-import platform.posix.fopen
-import platform.posix.fputs
-import platform.posix.getenv
+import com.isycat.editormodule.host.HostDialogs
 import toolkit.bugs.BugFiling
 import toolkit.bugs.BugSource
+import toolkit.crash.Crashes
 import toolkit.files.FilePath
 import toolkit.files.Preferences
 import toolkit.files.Product
 import toolkit.shell.Outside
-import kotlin.native.setUnhandledExceptionHook
-import kotlin.native.terminateWithUnhandledException
 import kotlin.system.exitProcess
 
-private val IMPORT_MESH_PATTERNS = listOf("*.glb", "*.gltf", "*.usd", "*.usda", "*.fbx", "*.obj", "*.3mf", "*.stl", "*.ditto3d")
-private val IMAGE_PATTERNS = listOf("*.png", "*.webp", "*.tga", "*.jpg", "*.jpeg", "*.bmp")
+private const val SHOW_FPS_FLAG = "--show-fps"
+private const val QUIT_AFTER_FLAG = "--quit-after"
+private val IMPORT_MESH_PATTERNS = listOf("*.glb", "*.gltf", "*.usd", "*.usda", "*.fbx", "*.obj", "*.3mf", "*.stl", "*.ditto3d") +
+    PaintingReaders.extensions.map { "*.$it" }
+private val IMAGE_PATTERNS = listOf("*.png", "*.webp", "*.tga", "*.jpg", "*.jpeg", "*.bmp", "*.sbsar")
 
 /** ditto3D native desktop entry point on `editor-module-frame` (`runEditor`, zero JVM, DWM-cloaked first frame). */
 fun main(args: Array<String>) {
-    installNativeCrashLogHook()
     Product.start(Ditto3dNativeBrand.ID, Ditto3dNativeBrand.COMPANY)
+    Substances.reader = SubstanceProgram.beside()
     NativeThumbnailer.handleIfRequested(args)?.let { exitProcess(it) }
-    Outside.forPerson = true
-    if ("--off-screen" !in args && "--smoke" !in args) {
-        ensureNativeFileAssociations()
+    if (WindowlessCommands.areRequested(args)) {
+        // The window's own frame does this for a run with a window.
+        RunRecord.begin()
+        Crashes.install(Ditto3dNativeBrand.ID)
+        val code = WindowlessCommands.handleIfRequested(args)
+        Crashes.ended()
+        exitProcess(code ?: 0)
     }
-    installNativeFilePickers()
+    RunRecord.begin()
+    Outside.forPerson = true
+    // A run that ends by itself is a check, which leaves the system's file types alone.
+    if (QUIT_AFTER_FLAG !in args) ensureNativeFileAssociations()
+    Ditto3dHostHooks.showFps = SHOW_FPS_FLAG in args
+    installNativeFilePickers(WindowDialogs)
+    SpaceMouse.start()
     val abiVersion = dm_abi_version().toInt()
-    val program = nativeDitto3dProgram(abiVersion)
+    val preferences = Preferences.shared()
+    Ditto3dPreferencesPages.keepIn(preferences)
+    val program = nativeDitto3dProgram(abiVersion, RecentPictures::of) { CrashNotice() }
     BugFiling.source = BugSource(
         app = Ditto3dNativeBrand.ID,
-        version = "native-abi-$abiVersion",
+        version = BuildFacts.DESCRIPTION,
         name = Ditto3dNativeBrand.NAME,
     )
+    val failAt = args.indexOf(FailOnPurpose.FLAG)
+    val failure = args.getOrNull(failAt + 1)?.takeIf { failAt >= 0 }?.let(FailOnPurpose::of)
     runEditor(
         program = program,
-        args = args,
+        args = args.filterIndexed { at, word -> word != SHOW_FPS_FLAG && (failAt < 0 || at !in failAt..failAt + 1) }.toTypedArray(),
         modules = listOf(Ditto3dExtension(), DittoMatExtension()),
         icon = BesideWindowIcon.loadOrFallback(),
         titleBarIcon = BesideWindowIcon.loadTitleBarOrFallback(),
-        settings = nativeDitto3dSettings(program, Preferences.shared()),
+        settings = nativeDitto3dSettings(program, preferences),
+        makeDocuments = { session ->
+            RunRecord.follow(session)
+            failure?.start(session)
+            session.documentsKeptAgainstCrashes(RunRecord::quitting)
+        },
     )
 }
 
-private fun installNativeFilePickers() {
+/** Every file ditto3D asks for by itself is asked for through [dialogs]. */
+private fun installNativeFilePickers(dialogs: HostDialogs) {
     Ditto3dHostHooks.onPickImportFile = {
-        SystemDialogs.openFile(
+        dialogs.openFile(
             title = Ditto3dStrings.actionImportMeshFile(),
             directory = null,
             patterns = IMPORT_MESH_PATTERNS,
@@ -64,7 +86,7 @@ private fun installNativeFilePickers() {
         )
     }
     Ditto3dHostHooks.onPickImageFile = {
-        SystemDialogs.openFile(
+        dialogs.openFile(
             title = Ditto3dStrings.actionLoadImage(),
             directory = null,
             patterns = IMAGE_PATTERNS,
@@ -72,15 +94,15 @@ private fun installNativeFilePickers() {
         )
     }
     Ditto3dHostHooks.onPickMaterialFile = {
-        SystemDialogs.openFile(
-            title = "Import Material",
+        dialogs.openFile(
+            title = Ditto3dStrings.paintImportMaterialTitle(),
             directory = null,
-            patterns = listOf("*.dittomat", "*.mtlx"),
-            description = "Materials (.dittomat, .mtlx)",
+            patterns = listOf("*.dittomat", "*.mtlx", "*.sbs", "*.sbsar"),
+            description = Ditto3dStrings.fileFilterMaterials(),
         )
     }
     Ditto3dHostHooks.onPickExportFile = { title, suggested, patterns, description ->
-        SystemDialogs.saveFile(
+        dialogs.saveFile(
             title = title,
             suggested = FilePath.of(suggested),
             patterns = patterns,
@@ -88,33 +110,11 @@ private fun installNativeFilePickers() {
         )
     }
     Ditto3dHostHooks.onPickExport3mfFile = { suggested ->
-        SystemDialogs.saveFile(
+        dialogs.saveFile(
             title = Ditto3dStrings.export3mfTitle(),
             suggested = FilePath.of(suggested),
             patterns = listOf("*.3mf"),
             description = Ditto3dStrings.export3mfFilter(),
         )
-    }
-}
-
-private fun installNativeCrashLogHook() {
-    setUnhandledExceptionHook { throwable ->
-        writeNativeCrashLog(throwable)
-        terminateWithUnhandledException(throwable)
-    }
-}
-
-private fun writeNativeCrashLog(throwable: Throwable) {
-    val home = getenv("HOME")?.toKString()?.takeIf { it.isNotBlank() }
-        ?: getenv("USERPROFILE")?.toKString()?.takeIf { it.isNotBlank() }
-        ?: return
-    val base = home.trimEnd('/', '\\')
-    val trace = "Uncaught Kotlin/Native exception:\n${throwable.stackTraceToString()}\n\n"
-    val targets = listOf("$base/.ditto3d/ditto3d/logs/crash.log", "$base/.ditto3d/crash.log")
-    val fp = targets.firstNotNullOfOrNull { fopen(it, "a") } ?: return
-    try {
-        fputs(trace, fp)
-    } finally {
-        fclose(fp)
     }
 }

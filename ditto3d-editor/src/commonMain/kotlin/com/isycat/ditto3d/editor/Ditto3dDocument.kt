@@ -15,7 +15,9 @@ import com.isycat.ditto3d.core.PaintToolKind
 import com.isycat.ditto3d.core.ViewPreset
 import com.isycat.ditto3d.i18n.Ditto3dStrings
 import com.isycat.ditto3d.viewport.Ditto3dTheme
+import com.isycat.ditto3d.viewport.GraphPlace
 import com.isycat.ditto3d.viewport.SculptCursorState
+import com.isycat.ditto3d.viewport.TwoViews
 import com.isycat.editormodule.Command
 import com.isycat.editormodule.extension.DocumentContext
 import toolkit.appshell.keys.KeyAction
@@ -28,43 +30,103 @@ class Ditto3dDocument(context: DocumentContext, initialFile: FilePath, isUntitle
     internal val platform = SceneRuntime(this)
     internal val interaction = Ditto3dInteractionController(this)
     internal val paint = Ditto3dPaintController(this)
+    internal val uvDrag = UvDrag(this)
+    internal val toolPreview = ToolPreview(this)
+    internal val rigGesture = RigGestureState()
     val actions = Ditto3dDocumentActions(this)
     val studio = Ditto3dStudioActions(this)
     val hasRenderedFrame get() = platform.hasRenderedFrame
     override val viewportPresentation get() = platform.viewportPresentation
-    override val canAutoSave: Boolean get() = !interaction.isInteractiveDragActive && !Ditto3dRigWeightOps.isStrokeActive
+    override val canAutoSave: Boolean get() = !isStrokeActive || crashCopies.isOverdue
+    internal val isStrokeActive: Boolean get() = interaction.isInteractiveDragActive || rigGesture.isStrokeActive
     override val primitives get() = platform.primitives
     override val projectLayers: Ditto3dPaintController get() = paint
     override val sceneFiles get() = platform.sceneFiles
     override val raycaster get() = platform.raycaster
     override val meshExporter get() = platform.meshExporter
-    override suspend fun exportProject() = platform.exportProject()
+    override suspend fun exportKernelProject(contents: ProjectContents) = platform.exportProject(contents)
     override suspend fun readUvPreview(meshId: Long) = platform.readUvPreview(meshId)
-    override fun requestFastRender() = platform.requestFastRender()
-    override fun requestRender() = platform.requestRender()
+
+    /** The result of the operation whose panel is open. */
+    internal var liveOperation: LiveOperation? = null
+    private var picturesHeld = 0
+    private var missedPicture = false
+
+    /** Draws nothing while [change] takes a result back and makes the next, so that what was there before doesn't flash between them. */
+    internal suspend fun holdingPicture(change: suspend () -> Unit) {
+        picturesHeld++
+        try {
+            change()
+        } finally {
+            picturesHeld--
+            if (picturesHeld == 0 && missedPicture) {
+                missedPicture = false
+                requestRender()
+            }
+        }
+    }
+    override fun requestFastRender() {
+        if (picturesHeld > 0) return run { missedPicture = true }
+        platform.requestFastRender()
+        toolPreview.viewChanged()
+    }
+    override fun requestRender() {
+        if (picturesHeld > 0) return run { missedPicture = true }
+        platform.requestRender()
+        toolPreview.refresh()
+    }
     override fun clearHoverCursor() = interaction.clearHoverCursor()
     override fun updateBrushCursor(cursor: SculptCursorState?) = platform.updateBrushCursor(cursor)
-    override fun syncPaintLayers() = paint.syncActiveMeshLayers()
-    override fun close() = platform.close()
+    override fun syncPaintLayers(create: Boolean) = paint.syncActiveMeshLayers(create)
+    override val skeletons get() = platform.skeletons
+    private var projectSettings: ProjectSettingsDocument? = null
+    internal val projectSettingsTab: ProjectSettingsDocument
+        get() = projectSettings ?: ProjectSettingsDocument(this).also { projectSettings = it }
 
-    var sculptLayers: List<SculptLayerItem> by mutableStateOf(emptyList())
-        internal set
-    var activeSculptLayerIndex: Int by mutableIntStateOf(-1)
-        internal set
+    override fun close() {
+        saveQuestion?.answer?.complete(SaveAnswer.Cancel)
+        projectSettings?.let(context::close)
+        projectLayers.hiddenPaint.close()
+        platform.close()
+    }
 
+    override val openTools: OpenTools = SceneOpenTools(this)
+
+    init {
+        onActiveObjectChange = {
+            if (retopoSession.isActive) Ditto3dRetopoTool.end(this)
+            if (modelingSession.isPlaced) Ditto3dModelingTool.clearPlaced(this)
+            // What was set of a modifier stays, as with Done.
+            editTool = null
+            activeActionTool = null
+            weightTransfer = null
+        }
+    }
+
+    /** The flat view and the model in UV mode, and the graph and the model in Nodes mode. */
+    internal val uvViews = TwoViews("uv")
+    internal val nodeViews = TwoViews("nodes")
+    internal val nodePlace = GraphPlace()
     internal val brushPresets: Ditto3dBrushPresetStore = Ditto3dBrushPresetStore
-    internal var projectSettingsDialog: ProjectSettingsDialogState? by mutableStateOf(null)
     internal var exportDialog: ExportDialogState? by mutableStateOf(null)
     internal var lastExportSettings: ExportDialogState = ExportDialogState()
     internal var addChannelDialogOpen: Boolean by mutableStateOf(false)
     internal var pendingDeleteChannel: String? by mutableStateOf(null)
     internal var saveBrushDialogOpen: Boolean by mutableStateOf(false)
+
+    /** The filter, and the effect of a mask, whose settings are looked at. */
+    internal var pickedFilter: PickedEffect? by mutableStateOf(null)
+    internal var pickedMaskEffect: PickedEffect? by mutableStateOf(null)
+
     internal var saveMaterialDialogOpen: Boolean by mutableStateOf(false)
+    internal var smartSave: SmartSave? by mutableStateOf(null)
+    internal var lookDialogOpen: Boolean by mutableStateOf(false)
     internal var bakeMapsDialogOpen: Boolean by mutableStateOf(false)
     internal var retopoSession: RetopoSessionState by mutableStateOf(RetopoSessionState())
+    internal var pickedShapeKey: PickedShapeKey? by mutableStateOf(null)
     internal var modelingSession: ModelingToolSession by mutableStateOf(ModelingToolSession())
-    internal var sculptToolkitSession: SculptToolkitSession by mutableStateOf(SculptToolkitSession())
-    internal var organicObjectsById: Map<Long, OrganicObjectData> by mutableStateOf(emptyMap())
+    override val nextStep: String?
+        get() = if (retopoSession.isActive) Ditto3dStrings.retopoDrawHint() else modelingSession.tool.nextStep()
     internal var productionState: ProductionPanelState by mutableStateOf(ProductionPanelState())
     internal fun addMenuItems(): List<MenuItem> = (addPrimitivesSubmenu(this).children.orEmpty()) + listOf(
         MenuItem.SEPARATOR,
@@ -84,17 +146,17 @@ class Ditto3dDocument(context: DocumentContext, initialFile: FilePath, isUntitle
         Ditto3dMeshMenus.selectSubmenu(this),
         Ditto3dBooleanMenuOps.booleanMenu(this),
         meshTopMenu(),
-        Ditto3dModeMenus.uvMenu(this),
+        Ditto3dUvMenus.uvMenu(this),
         MenuItem(
             label = Ditto3dStrings.macroRig(),
             icon = Icons.Animation,
-            children = Ditto3dModeMenus.rigMenus(this),
+            children = Ditto3dRigMenus.rigMenus(this),
         ),
     ) + documentUtilityMenuItems(this)
 
     private fun meshTopMenu(): MenuItem? = when {
         state.macroMode == MacroMode.Model && state.toolMode == ModelToolMode.Paint -> null
-        state.macroMode == MacroMode.Model && state.toolMode == ModelToolMode.Sculpt -> Ditto3dModeMenus.sculptMeshMenu(this)
+        state.macroMode == MacroMode.Model && state.toolMode == ModelToolMode.Sculpt -> Ditto3dSculptMenus.sculptMeshMenu(this)
         else -> MenuItem(
             label = Ditto3dStrings.actionMenuMesh(),
             icon = Ditto3dActionIcons.meshCube,
@@ -120,6 +182,7 @@ class Ditto3dDocument(context: DocumentContext, initialFile: FilePath, isUntitle
                 MenuItem.SEPARATOR,
                 Ditto3dMeshMenus.remeshSubmenu(this),
                 Ditto3dMeshMenus.deformSubmenu(this),
+                shapeKeysSubmenu(this),
             ),
         )
     }
@@ -157,6 +220,11 @@ class Ditto3dDocument(context: DocumentContext, initialFile: FilePath, isUntitle
                 add(KeyAction(Ditto3dKeys.subdivide) { actions.subdivideActive() })
                 add(KeyAction(Ditto3dKeys.smoothSubdivide) { actions.smoothSubdivideActive() })
                 add(KeyAction(Ditto3dKeys.openAddMenu) { cursorPopupMenu = addMenuItems() })
+                add(
+                    KeyAction(Ditto3dKeys.openNormalsMenu) {
+                        cursorPopupMenu = Ditto3dMeshMenus.normalsSubmenu(this@Ditto3dDocument).children
+                    },
+                )
             }
             if (state.macroMode == MacroMode.Model && state.toolMode == ModelToolMode.Sculpt) {
                 Ditto3dKeys.sculptBrushSlots.forEachIndexed { slot, decl ->

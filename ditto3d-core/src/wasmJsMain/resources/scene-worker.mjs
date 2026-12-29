@@ -1,8 +1,9 @@
 import { sceneInput } from "./scene-input.mjs";
 import { sceneMenu } from "./scene-menu.mjs";
-import { meshIds, readSceneFile, withAllocation, writeSceneFile } from "./scene-files.mjs";
+import { hiddenBacks, materialNames, meshIds, readClips, readProject, readSceneFile, withAllocation, writeProject, writeSceneFile } from "./scene-files.mjs";
+import { surfaceTriangles } from "./surface-runs.mjs";
 import { meshTool } from "./mesh-tools.mjs";
-import { paintCommand, paintStackPointer, releasePaintStack } from "./scene-paint.mjs";
+import { paintCommand, withPaint, releasePaint, remeshWithPaint, applyModifiersWithPaint, displaceByPaint } from "./scene-paint.mjs";
 // The worker owns every scene pointer. Only snapshots cross the worker boundary.
 const ready = (async () => {
     const response = await fetch(new URL("dittomesh_wasm.wasm", import.meta.url));
@@ -12,7 +13,7 @@ const ready = (async () => {
     } = await WebAssembly.instantiateStreaming(response);
     return instance.exports;
 })();
-let scene, skeleton = 0;
+let scene;
 const rigs = new Map();
 
 // Only send deltas against a snapshot actually accepted by this viewport. A discarded
@@ -49,7 +50,7 @@ function snapshot(k, id, accepted = 0) {
         return {
             id, version,
             vertices: copy(0, view.getUint32(12, true) * 48),
-            indices: copy(4, view.getUint32(16, true) * 12)
+            ...surfaceTriangles(memory, view),
         };
     });
 }
@@ -67,6 +68,7 @@ function summary(k, id) {
             triangleCount: view.getUint32(surface + 16, true), edgeCount: view.getUint32(edit + 8, true),
             minX: f32(28), minY: f32(32), minZ: f32(36),
             maxX: f32(40), maxY: f32(44), maxZ: f32(48),
+            materials: materialNames(k, scene, id), hidesBacks: hiddenBacks(k, scene, id),
         };
     });
 }
@@ -90,16 +92,20 @@ function ingestCad(k, { bodyId, positions, normals, indices, faces }) {
     });
 }
 
-function meshOperation(k, { op, id, parameters }) {
+function meshOperation(k, { op, id, parameters, sets = [] }) {
     switch (op) {
         case "subdivide": return withAllocation(k, 16, ptr => k.dm_edit_subdivide_catmull_clark(ptr, scene, id, ...parameters));
         case "solidify": return withAllocation(k, 16, ptr => k.dm_edit_solidify(ptr, scene, id, ...parameters));
         case "mirror": return withAllocation(k, 16, ptr => k.dm_edit_mirror(ptr, scene, id, ...parameters));
         case "smooth": return k.dm_edit_smooth_vertices(scene, id, ...parameters);
         case "decimate": return withAllocation(k, 16, ptr => k.dm_mesh_decimate_qem(ptr, scene, id, ...parameters));
-        case "remesh": return withAllocation(k, 16, ptr => k.dm_mesh_voxel_remesh(ptr, scene, id, ...parameters));
-        case "undo": return k.dm_mesh_undo(scene, id);
-        case "redo": return k.dm_mesh_redo(scene, id);
+        case "remesh": return remeshWithPaint(k, scene, id, sets, ...parameters);
+        case "displace": return displaceByPaint(k, scene, id, sets, ...parameters);
+        case "beginEdit": return k.dm_mesh_begin_edit(scene, id);
+        case "endEdit": return k.dm_mesh_end_edit(scene, id);
+        case "historyPosition": return Number(k.dm_mesh_history_position(scene, id));
+        case "seekHistory": return k.dm_mesh_seek_history(scene, id, BigInt(parameters[0]));
+        case "cancelHistory": return k.dm_mesh_cancel_history(scene, id, BigInt(parameters[0]));
         case "transform": return withAllocation(k, 64, ptr => {
             const [wholeMesh, drag, ...matrix] = parameters;
             new Float32Array(k.memory.buffer, ptr, 16).set(matrix);
@@ -122,6 +128,7 @@ function meshOperation(k, { op, id, parameters }) {
         case "convert": return k.dm_select_convert(scene, id, ...parameters, 0);
         case "weightPreview": return k.dm_weight_preview_to_color0(scene, id, ...parameters);
         case "visible": return k.dm_mesh_set_visible(scene, id, ...parameters);
+        case "materialHidesBacks": return k.dm_mesh_set_material_hides_backs(scene, id, ...parameters);
         case "autoSeams": return k.dm_uv_auto_seams(scene, id, ...parameters);
         case "markSelectedSeams": return k.dm_uv_mark_selected_seams(scene, id, ...parameters);
         case "unwrapSlim": return k.dm_uv_unwrap_slim(scene, id, ...parameters);
@@ -135,8 +142,8 @@ function meshOperation(k, { op, id, parameters }) {
         case "averageIslandsScale": return k.dm_uv_average_islands_scale(scene, id, ...parameters);
         case "relaxUvs": return k.dm_uv_relax(scene, id, ...parameters);
         case "packUdim": return k.dm_uv_pack_udim(scene, id, ...parameters);
-        case "selectIslandAt": return k.dm_uv_select_island_at(scene, id, ...parameters);
-        case "selectBox": return k.dm_uv_select_box(scene, id, ...parameters);
+        case "selectIslandAt": return k.dm_uv_select_island_elements(scene, id, ...parameters);
+        case "selectBox": return k.dm_uv_select_elements_box(scene, id, ...parameters);
         case "transformSelected": return k.dm_uv_transform_selected(scene, id, ...parameters);
         case "sculptDab": return k.dm_uv_sculpt_dab(scene, id, ...parameters);
         case "smartProject": return k.dm_uv_smart_project(scene, id, ...parameters);
@@ -153,9 +160,21 @@ function meshOperation(k, { op, id, parameters }) {
         case "modifierRemove": return k.dm_modifier_remove(scene, id, parameters[0] >>> 0);
         case "modifierClear": return k.dm_modifier_clear(scene, id);
         case "modifierApplyAt": return withAllocation(k, 16, ptr => k.dm_modifier_apply_at(ptr, scene, id, parameters[0] >>> 0));
+        case "modifierApplyPainted": return applyModifiersWithPaint(k, scene, id, sets, parameters[0] >>> 0);
         case "modifierApplyAll": return withAllocation(k, 16, ptr => k.dm_modifier_apply_all(ptr, scene, id));
         default: throw Error("Unknown mesh operation");
     }
+}
+
+/** Asks `read` how many lines there are, and then for the lines. */
+function readLines(k, floatsPerLine, read) {
+    const count = read(0, 0) >>> 0;
+    if (!count) return new Float32Array(0);
+    const floats = count * floatsPerLine;
+    return withAllocation(k, floats * 4, ptr => {
+        read(ptr, count);
+        return new Float32Array(k.memory.buffer, ptr, floats).slice();
+    });
 }
 
 function execute(k, op, bytes) {
@@ -171,19 +190,42 @@ function execute(k, op, bytes) {
         case "rigCommand": {
             const {op, skeletonId, meshId, args} = bytes;
             let rig = rigs.get(skeletonId);
+            if (op === "adopt") {
+                rigs.set(skeletonId, args[0]);
+                return true;
+            }
             if (op === "add" && !rig) {
                 rig = k.dm_skeleton_create();
                 if (!rig) throw Error("Could not allocate skeleton");
                 rigs.set(skeletonId, rig);
-                skeleton ||= rig;
             }
             switch (op) {
                 case "add": return k.dm_skeleton_add_bone(rig, ...args);
+                case "duplicate": {
+                    const copy = k.dm_skeleton_duplicate(rig) >>> 0;
+                    if (!copy) throw Error("Could not copy the skeleton");
+                    rigs.set(BigInt(args[0]), copy);
+                    return true;
+                }
                 case "bind": return Boolean(rig && k.dm_skeleton_compute_heat_weights(rig, scene, meshId, 6)
                     && k.dm_skeleton_evaluate_and_skin(rig, scene, meshId, 1));
                 case "subdiv-bone": return rig && k.dm_skeleton_subdivide_bone(rig, args[0], 1);
                 case "sym-x": return rig && k.dm_skeleton_symmetrize_x(rig);
                 case "recalc-roll": return rig && k.dm_skeleton_recalculate_roll(rig, 0, 0, 1, 0);
+                case "place": return rig && k.dm_skeleton_place_bone(rig, ...args);
+                case "name": {
+                    const name = Uint8Array.from(args.slice(1));
+                    return rig && withAllocation(k, name.length + 1, ptr => {
+                        new Uint8Array(k.memory.buffer, ptr, name.length).set(name);
+                        return k.dm_skeleton_set_bone_name(rig, args[0], ptr, name.length);
+                    });
+                }
+                case "position": return rig ? Number(k.dm_skeleton_history_position(rig)) : 0;
+                case "seek": return rig && k.dm_skeleton_seek_history(rig, BigInt(args[0]));
+                case "skin": return rig && k.dm_skeleton_evaluate_and_skin(rig, scene, meshId, 1);
+                case "rest-mesh": return k.dm_skin_capture_rest_pose(scene, meshId);
+                case "apply-pose": return rig && k.dm_skeleton_apply_pose(rig);
+                case "retire-bone": return rig && k.dm_skeleton_retire_bone(rig, args[0]);
                 case "env-weights": return rig && k.dm_skeleton_compute_envelope_weights(rig, scene, meshId);
                 case "pose":
                     return rig && k.dm_skeleton_set_pose_trs(rig, args[0], 0, 0, 0, ...args.slice(1), 1, 1, 1)
@@ -191,12 +233,14 @@ function execute(k, op, bytes) {
                 case "world": {
                     const count = rig ? k.dm_skeleton_bone_count(rig) : 0;
                     if (!count) return [];
-                    return withAllocation(k, count * 24, ptr => {
+                    return withAllocation(k, count * 28, ptr => {
                         const written = k.dm_skeleton_eval_world_bones(rig, ptr, ptr + count * 12, count);
                         if (written !== count) throw Error("Skeleton changed during evaluation");
-                        return Array.from(new Float32Array(k.memory.buffer, ptr, count * 6));
+                        k.dm_skeleton_get_rolls(rig, ptr + count * 24, count);
+                        return Array.from(new Float32Array(k.memory.buffer, ptr, count * 7));
                     });
                 }
+                case "clips": return rig ? readClips(k, rig).flat() : [];
                 case "dab":
                     k.dm_weight_paint_dab(scene, meshId, ...args);
                     return k.dm_weight_preview_to_color0(scene, meshId, args[6]);
@@ -232,6 +276,8 @@ function execute(k, op, bytes) {
             return { ...snapshot(k, bytes.id, bytes.version), ...overlays(k, bytes.id, bytes.op) };
         case "snapshot":
             return { ...snapshot(k, bytes), ...overlays(k, bytes) };
+        case "faceGroupFill":
+            return faceGroupFill(k, bytes);
         case "summary":
             return summary(k, bytes);
         case "uvOverlay":
@@ -262,9 +308,20 @@ function execute(k, op, bytes) {
         }
         case "meshOperation":
             return meshOperation(k, bytes);
+        case "enforceSelectionInvariant": {
+            if (typeof k.dm_scene_enforce_selection_invariant !== "function") return 0;
+            const ids = bytes.allowedIds ?? [];
+            const domain = bytes.allowedDomain | 0;
+            if (!ids.length) return k.dm_scene_enforce_selection_invariant(scene, 0, 0, domain);
+            return withAllocation(k, ids.length * 8, ptr => {
+                const arr = new BigUint64Array(k.memory.buffer, ptr, ids.length);
+                for (let i = 0; i < ids.length; i++) arr[i] = BigInt(ids[i]);
+                return k.dm_scene_enforce_selection_invariant(scene, ptr, ids.length, domain);
+            });
+        }
         case "remove":
             surfaces.delete(bytes);
-            releasePaintStack(k, bytes);
+            releasePaint(k, bytes);
             return k.dm_scene_remove_mesh(scene, bytes);
         case "paintCommand":
             return paintCommand(k, scene, bytes);
@@ -281,29 +338,58 @@ function execute(k, op, bytes) {
                     normX: view.getFloat32(44, true), normY: view.getFloat32(48, true), normZ: view.getFloat32(52, true)
                 };
             });
-        case "export":
-            return writeSceneFile(k, scene, skeleton, bytes.id, bytes.format, paintStackPointer(bytes.id), bytes);
+        case "export": {
+            const skeleton = bytes.skeletonId == null ? 0 : rigs.get(BigInt(bytes.skeletonId)) ?? 0;
+            return withPaint(k, bytes.sets ?? [], (...stacks) => writeSceneFile(k, scene, skeleton, bytes.id, bytes.format, stacks, bytes));
+        }
         case "projectMeshIds": return meshIds(k, scene).map(String);
-        case "exportProject":
-            for (let i = 0; i < (bytes?.length ?? 0); i += 2) {
-                const name = new TextEncoder().encode(bytes[i + 1]);
+        case "materialNames": return materialNames(k, scene, bytes);
+        case "exportProject": {
+            const [names, meshes, skeletons] = bytes;
+            for (let i = 0; i < names.length; i += 2) {
+                const name = new TextEncoder().encode(names[i + 1]);
                 withAllocation(k, name.length + 1, ptr => {
                     new Uint8Array(k.memory.buffer, ptr, name.length).set(name);
-                    if (!k.dm_mesh_set_name(scene, BigInt(bytes[i]), ptr, name.length)) throw Error("Could not save mesh name");
+                    if (!k.dm_mesh_set_name(scene, BigInt(names[i]), ptr, name.length)) throw Error("Could not save mesh name");
                 });
             }
-            return writeSceneFile(k, scene, skeleton, 0n, "ditto3d");
+            const used = skeletons.map(id => rigs.get(BigInt(id)));
+            if (!used.every(Boolean)) throw Error("Missing skeleton");
+            return writeProject(k, scene, meshes.map(BigInt), used);
+        }
+        case "readProject": return readProject(k, scene, bytes);
         case "readSceneFile":
-            return readSceneFile(k, scene, bytes.extension, bytes.contents, importedRig => {
-                for (const rig of new Set([skeleton, ...rigs.values()])) if (rig) k.dm_skeleton_destroy(rig);
-                rigs.clear();
-                skeleton = importedRig;
+            return readSceneFile(k, scene, bytes.extension, bytes.contents);
+        case "sculptLayers": {
+            const id = BigInt(bytes[0]);
+            const out = [String(k.dm_sculpt_layer_active(scene, id))];
+            withAllocation(k, 264, ptr => {
+                for (let i = 0; i < k.dm_sculpt_layer_count(scene, id); i++) {
+                    if (!k.dm_sculpt_layer_get(scene, id, i, ptr, ptr + 4)) throw Error("Invalid sculpt layer");
+                    const length = k.dm_sculpt_layer_name(scene, id, i, ptr + 8, 256);
+                    const name = new TextDecoder().decode(new Uint8Array(k.memory.buffer, ptr + 8, length)).replace(/\0+$/, "");
+                    const view = new DataView(k.memory.buffer);
+                    out.push(name, String(view.getFloat32(ptr, true)), String(view.getUint32(ptr + 4, true)));
+                }
             });
-        case "setVertexColors":
-            return withAllocation(k, bytes.rgba.byteLength, ptr => {
-                new Float32Array(k.memory.buffer, ptr, bytes.rgba.length).set(bytes.rgba);
-                return Boolean(k.dm_mesh_set_vertex_colors(scene, bytes.id, ptr, bytes.rgba.length / 4));
+            return out;
+        }
+        case "setTriangleColors": {
+            const {id, colors} = bytes;
+            return withAllocation(k, Math.max(1, colors.length * 48), ptr => {
+                const corners = new Float32Array(k.memory.buffer, ptr, colors.length * 12);
+                colors.forEach((color, triangle) => {
+                    const rgb = color < 0 ? 0xffffff : color;
+                    for (let at = triangle * 12; at < triangle * 12 + 12; at += 4) {
+                        corners[at] = (rgb >> 16 & 255) / 255;
+                        corners[at + 1] = (rgb >> 8 & 255) / 255;
+                        corners[at + 2] = (rgb & 255) / 255;
+                        corners[at + 3] = 1;
+                    }
+                });
+                return Boolean(k.dm_mesh_set_corner_colors(scene, id, ptr, colors.length * 3));
             });
+        }
         case "multiresInfo": {
             const id = BigInt(bytes[0]);
             return [k.dm_multires_level_count(scene, id), k.dm_multires_active_level(scene, id)];
@@ -400,6 +486,19 @@ function execute(k, op, bytes) {
                     Number(bytes[2]), Number(bytes[3]), Number(bytes[4]), Number(bytes[5]) ? 1 : 0,
                 )
                 : 0;
+        case "modelingLoopCutLines":
+            return readLines(k, 6, (out, max) => k.dm_preview_loop_cut(
+                scene, BigInt(bytes[0]), Number(bytes[1]) >>> 0, Number(bytes[2]) >>> 0, Number(bytes[3]), out, max,
+            ));
+        case "modelingEdgeSlideLines":
+            return readLines(k, 12, (out, max) => k.dm_preview_edge_slide(
+                scene, BigInt(bytes[0]), Number(bytes[1]), Number(bytes[2]), Number(bytes[3]), out, max,
+            ));
+        case "modelingVertexSlideLines":
+            return readLines(k, 12, (out, max) => k.dm_preview_vertex_slide(
+                scene, BigInt(bytes[0]), Number(bytes[1]),
+                Number(bytes[2]), Number(bytes[3]), Number(bytes[4]), Number(bytes[5]), out, max,
+            ));
         case "modelingKnifeCut":
             if (typeof k.dm_edit_knife_cut_polyline !== "function") return 0;
             {
@@ -718,81 +817,138 @@ function execute(k, op, bytes) {
     }
 }
 
+/** The triangles of a face group with a position and a colour for each corner. The colour follows the ids of the mesh and the group. */
+function faceGroupFill(k, [mesh, group, ...rgba]) {
+    const id = BigInt(mesh), number = Number(group);
+    const triangles = k.dm_mesh_face_group_fill(scene, id, number, 0, 0, 0) >>> 0;
+    if (!triangles) return new Float32Array();
+    return withAllocation(k, 16 + triangles * 84, ptr => {
+        new Float32Array(k.memory.buffer, ptr, 4).set(rgba.map(Number));
+        k.dm_mesh_face_group_fill(scene, id, number, ptr, ptr + 16, triangles);
+        return new Float32Array(k.memory.buffer, ptr + 16, triangles * 21).slice();
+    });
+}
+
 function overlays(k, id, context = "Vertex") {
     return withAllocation(k, 144, ptr => {
         const edit = ptr + 80;
         if (!k.dm_mesh_sync_render_view(scene, id, ptr) || !k.dm_mesh_sync_edit_overlay(scene, id, edit))
             throw Error("Invalid overlay");
-        const faceMap = k.dm_mesh_tri_to_face(scene, id, ptr + 136);
+        const faceMap = k.dm_mesh_tri_to_face(scene, id, ptr + 136) >>> 0;
         const mem = k.memory.buffer, view = new DataView(mem);
         const word = p => view.getUint32(p, true);
         const count = word(ptr + 36);
-        const axes = [0, 4, 8].map(offset => new Float32Array(mem, word(ptr + offset), count));
-        const bit = (base, n, i) => i < n * 64 && !!(view.getUint8(base + (i >>> 3)) & (1 << (i & 7)));
-        const vertexBits = word(edit + 16), vertexWords = word(edit + 20);
-        const faceBits = word(edit + 28), faceWords = word(edit + 24);
-        const vertexSelected = i => bit(vertexBits, vertexWords, i);
-        const faceSelected = i => bit(faceBits, faceWords, i);
+        const ax0 = new Float32Array(mem, word(ptr), count);
+        const ax1 = new Float32Array(mem, word(ptr + 4), count);
+        const ax2 = new Float32Array(mem, word(ptr + 8), count);
+        const vertexWords = word(edit + 20), vertexLimit = vertexWords * 64;
+        const vertexBytes = new Uint8Array(mem, word(edit + 16), vertexWords * 8);
+        const faceWords = word(edit + 24), faceLimit = faceWords * 64;
+        const faceBytes = new Uint8Array(mem, word(edit + 28), faceWords * 8);
+        const vertexSelected = i => i < vertexLimit && !!(vertexBytes[i >>> 3] & (1 << (i & 7)));
+        const faceSelected = i => i < faceLimit && !!(faceBytes[i >>> 3] & (1 << (i & 7)));
         const selection = { vertices: 0, edges: 0, faces: 0, center: null };
         let x = 0, y = 0, z = 0, n = 0;
         function accumulate(i) {
-            x += axes[0][i]; y += axes[1][i]; z += axes[2][i]; n++;
+            x += ax0[i]; y += ax1[i]; z += ax2[i]; n++;
         }
         // Match desktop's bounded idle markers and full-resolution highlighted points.
         const step = Math.max(1, Math.ceil(count / 16384));
+        const isVertexCtx = context === "Vertex";
         let markers = 0;
         for (let i = 0; i < count; i++) {
             if (vertexSelected(i)) {
                 selection.vertices++;
-                if (context === "Vertex") accumulate(i);
+                if (isVertexCtx) accumulate(i);
                 markers++;
-            } else if (context === "Vertex" && i % step === 0) markers++;
+            } else if (isVertexCtx && i % step === 0) markers++;
         }
         const points = new Float32Array(markers * 60);
-        const corners = [[-1,-1],[1,-1],[-1,1],[-1,1],[1,-1],[1,1]];
-        const selected = [1, .22, .84, 1], idle = [.68, .64, .98, .8];
         let offset = 0;
         for (let i = 0; i < count; i++) {
             const on = vertexSelected(i);
-            if (!on && (context !== "Vertex" || i % step)) continue;
-            const pos = axes.map(axis => axis[i]);
-            for (const corner of corners) {
-                points.set([...pos, ...corner, ...(on ? selected : idle), on ? 9 : 5.5], offset);
-                offset += 10;
-            }
+            if (!on && (!isVertexCtx || i % step !== 0)) continue;
+            const px = ax0[i], py = ax1[i], pz = ax2[i];
+            const cr = on ? 1 : .68, cg = on ? .22 : .64, cb = on ? .84 : .98, ca = on ? 1 : .8, sz = on ? 9 : 5.5;
+            // Six billboard quad corners: (-1,-1), (1,-1), (-1,1), (-1,1), (1,-1), (1,1).
+            points[offset] = px; points[offset + 1] = py; points[offset + 2] = pz; points[offset + 3] = -1; points[offset + 4] = -1;
+            points[offset + 5] = cr; points[offset + 6] = cg; points[offset + 7] = cb; points[offset + 8] = ca; points[offset + 9] = sz;
+            points[offset + 10] = px; points[offset + 11] = py; points[offset + 12] = pz; points[offset + 13] = 1; points[offset + 14] = -1;
+            points[offset + 15] = cr; points[offset + 16] = cg; points[offset + 17] = cb; points[offset + 18] = ca; points[offset + 19] = sz;
+            points[offset + 20] = px; points[offset + 21] = py; points[offset + 22] = pz; points[offset + 23] = -1; points[offset + 24] = 1;
+            points[offset + 25] = cr; points[offset + 26] = cg; points[offset + 27] = cb; points[offset + 28] = ca; points[offset + 29] = sz;
+            points[offset + 30] = px; points[offset + 31] = py; points[offset + 32] = pz; points[offset + 33] = -1; points[offset + 34] = 1;
+            points[offset + 35] = cr; points[offset + 36] = cg; points[offset + 37] = cb; points[offset + 38] = ca; points[offset + 39] = sz;
+            points[offset + 40] = px; points[offset + 41] = py; points[offset + 42] = pz; points[offset + 43] = 1; points[offset + 44] = -1;
+            points[offset + 45] = cr; points[offset + 46] = cg; points[offset + 47] = cb; points[offset + 48] = ca; points[offset + 49] = sz;
+            points[offset + 50] = px; points[offset + 51] = py; points[offset + 52] = pz; points[offset + 53] = 1; points[offset + 54] = 1;
+            points[offset + 55] = cr; points[offset + 56] = cg; points[offset + 57] = cb; points[offset + 58] = ca; points[offset + 59] = sz;
+            offset += 60;
         }
         const edges = word(edit + 8), flags = new Uint8Array(mem, word(edit + 4), edges);
-        const pairs = new Uint32Array(mem, word(edit), 2 * edges), lines = [];
-        const line = (a, b, color) => {
-            for (const index of [a, b]) lines.push(axes[0][index], axes[1][index], axes[2][index], ...color);
-        };
+        const pairs = new Uint32Array(mem, word(edit), 2 * edges);
+        const isEdgeCtx = context === "Edge";
+        let edgeLines = 0;
         for (let i = 0; i < edges; i++) {
-            const a = pairs[2*i], b = pairs[2*i+1];
-            if (flags[i] & 1) {
+            const fl = flags[i];
+            if (fl & 1) {
                 selection.edges++;
-                if (context === "Edge") { accumulate(a); accumulate(b); }
-                line(a, b, selected);
-            } else if (flags[i] & 18) line(a, b, flags[i] & 2 ? [1,.22,.22,1] : [1,.56,.22,.92]);
+                if (isEdgeCtx) { accumulate(pairs[2 * i]); accumulate(pairs[2 * i + 1]); }
+                edgeLines++;
+            } else if (fl & 18) edgeLines++;
         }
-        for (let i = 0; i < word(edit + 52); i++) if (faceSelected(i)) selection.faces++;
+        const faceCount = word(edit + 52);
+        for (let i = 0; i < faceCount; i++) if (faceSelected(i)) selection.faces++;
+        let boundary = null;
         if (selection.faces && context === "Face") {
             const triangles = word(ptr + 40);
             const indices = new Uint32Array(mem, word(ptr + 24), 3 * triangles);
-            const boundary = new Map();
+            const faceMapLen = faceMap ? word(ptr + 136) : 0;
+            const faceMapArr = faceMapLen ? new Uint32Array(mem, faceMap, faceMapLen) : null;
+            boundary = new Set();
             for (let t = 0; t < triangles; t++) {
-                const f = faceMap && t < word(ptr + 136) ? word(faceMap + t * 4) : t;
+                const f = faceMapArr && t < faceMapLen ? faceMapArr[t] : t;
                 if (!faceSelected(f)) continue;
-                for (let j = 0; j < 3; j++) {
-                    const a = indices[t*3+j], b = indices[t*3+(j+1)%3];
-                    accumulate(a);
-                    const key = Math.min(a,b) * count + Math.max(a,b);
-                    if (!boundary.delete(key)) boundary.set(key, [a,b]);
+                const tb = t * 3;
+                const v0 = indices[tb], v1 = indices[tb + 1], v2 = indices[tb + 2];
+                accumulate(v0); accumulate(v1); accumulate(v2);
+                const k0 = (v0 < v1 ? v0 * count + v1 : v1 * count + v0);
+                if (!boundary.delete(k0)) boundary.add(k0);
+                const k1 = (v1 < v2 ? v1 * count + v2 : v2 * count + v1);
+                if (!boundary.delete(k1)) boundary.add(k1);
+                const k2 = (v2 < v0 ? v2 * count + v0 : v0 * count + v2);
+                if (!boundary.delete(k2)) boundary.add(k2);
+            }
+        }
+        const seams = new Float32Array((edgeLines + (boundary ? boundary.size : 0)) * 14);
+        let lineOff = 0;
+        const pushLine = (a, b, r, g, bl, al) => {
+            seams[lineOff] = ax0[a]; seams[lineOff + 1] = ax1[a]; seams[lineOff + 2] = ax2[a];
+            seams[lineOff + 3] = r; seams[lineOff + 4] = g; seams[lineOff + 5] = bl; seams[lineOff + 6] = al;
+            seams[lineOff + 7] = ax0[b]; seams[lineOff + 8] = ax1[b]; seams[lineOff + 9] = ax2[b];
+            seams[lineOff + 10] = r; seams[lineOff + 11] = g; seams[lineOff + 12] = bl; seams[lineOff + 13] = al;
+            lineOff += 14;
+        };
+        if (edgeLines) {
+            for (let i = 0; i < edges; i++) {
+                const fl = flags[i];
+                if (fl & 1) pushLine(pairs[2 * i], pairs[2 * i + 1], 1, .22, .84, 1);
+                else if (fl & 18) {
+                    const a = pairs[2 * i], b = pairs[2 * i + 1];
+                    if (fl & 2) pushLine(a, b, 1, .22, .22, 1);
+                    else pushLine(a, b, 1, .56, .22, .92);
                 }
             }
-            for (const [a,b] of boundary.values()) line(a, b, selected);
+        }
+        if (boundary) {
+            for (const key of boundary) {
+                const a = Math.floor(key / count);
+                const b = key - a * count;
+                pushLine(a, b, 1, .22, .84, 1);
+            }
         }
         if (n) selection.center = {x:x/n, y:y/n, z:z/n};
-        return {points: points.buffer, seams: new Float32Array(lines).buffer, selection};
+        return {points: points.buffer, seams: seams.buffer, selection};
     });
 }
 
@@ -802,7 +958,7 @@ async function fitConstruction(k, { id, context, kind }) {
         if (!k.dm_mesh_sync_render_view(scene, id, ptr) || !k.dm_mesh_sync_edit_overlay(scene, id, ptr + 80)) {
             throw Error("Invalid construction mesh");
         }
-        const faces = k.dm_mesh_tri_to_face(scene, id, ptr + 136);
+        const faces = k.dm_mesh_tri_to_face(scene, id, ptr + 136) >>> 0;
         return fitConstructionSelection(k.memory, ptr, faces, context, kind);
     });
 }
@@ -817,7 +973,7 @@ const handleRequest = async ({
     try {
         const k = await ready;
         const mesh = op === "fitConstruction" ? await fitConstruction(k, bytes) : execute(k, op, bytes);
-        const buffers = mesh?.pairs && mesh?.flags ? [mesh.pairs.buffer, mesh.flags.buffer] : mesh?.maps ? mesh.maps.filter(Boolean).map(map => map.buffer) : mesh instanceof Uint8Array ? [mesh.buffer] :
+        const buffers = mesh?.pairs && mesh?.flags ? [mesh.pairs.buffer, mesh.flags.buffer] : mesh?.maps ? mesh.maps.filter(Boolean).map(map => map.buffer) : mesh instanceof Uint8Array || mesh instanceof Float32Array ? [mesh.buffer] :
             mesh?.patches ? [...mesh.patches.map(p => p.bytes.buffer), mesh.points, mesh.seams] :
             mesh?.vertices ? [mesh.vertices, mesh.indices, mesh.points, mesh.seams] : [];
         self.postMessage({

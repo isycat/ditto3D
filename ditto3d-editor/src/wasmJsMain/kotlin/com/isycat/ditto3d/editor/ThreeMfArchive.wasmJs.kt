@@ -2,9 +2,11 @@
 
 package com.isycat.ditto3d.editor
 
+import com.isycat.ditto3d.core.await
 import com.isycat.ditto3d.core.exchange.Parsed3mfMesh
+import com.isycat.ditto3d.core.toFloats
+import com.isycat.ditto3d.core.toInts
 import com.isycat.ditto3d.core.toJsBytes
-import kotlinx.coroutines.await
 import toolkit.files.FilePath
 import kotlin.js.Promise
 
@@ -17,9 +19,9 @@ private external class ThreeMfWorker {
 
 private external interface BrowserThreeMfMesh : JsAny {
     val name: String
-    val positions: JsArray<JsNumber>
-    val indices: JsArray<JsNumber>
-    val colors: JsArray<JsNumber>?
+    val positions: JsAny
+    val indices: JsAny
+    val colors: JsAny?
 }
 
 internal actual suspend fun parseThreeMf(name: String, bytes: ByteArray, source: FilePath?): List<Parsed3mfMesh> {
@@ -28,14 +30,9 @@ internal actual suspend fun parseThreeMf(name: String, bytes: ByteArray, source:
         val result = worker.parse(name, bytes.toJsBytes()).await<JsArray<BrowserThreeMfMesh>>()
         List(result.length) { index ->
             val mesh = checkNotNull(result[index])
-            Parsed3mfMesh(mesh.name, floats(mesh.positions), ints(mesh.indices), mesh.colors?.let(::floats))
+            Parsed3mfMesh(mesh.name, mesh.positions.toFloats(), mesh.indices.toInts(), mesh.colors?.toInts())
         }
     } finally {
         worker.close()
     }
 }
-
-private fun floats(values: JsArray<JsNumber>): FloatArray =
-    FloatArray(values.length) { index -> checkNotNull(values[index]).toDouble().toFloat() }
-
-private fun ints(values: JsArray<JsNumber>): IntArray = IntArray(values.length) { index -> checkNotNull(values[index]).toInt() }

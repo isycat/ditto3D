@@ -69,26 +69,58 @@ internal object TgaImage {
     }
 
     private fun readPackets(bytes: ByteArray, header: TgaHeader, pixels: IntArray): Boolean {
+        if (!header.rle) return readUncompressed(bytes, header, pixels)
+        val w = header.w
+        val h = header.h
+        val ch = header.channels
         val count = pixels.size
         var at = header.dataOffset
         var written = 0
+        var x = 0
+        var y = 0
         while (written < count && at < bytes.size) {
-            val packet = if (header.rle) bytes[at++].toInt() and BYTE_MASK else 0
+            val packet = bytes[at++].toInt() and BYTE_MASK
             val length = (packet and RLE_COUNT_MASK) + 1
             val repeated = packet and RLE_FLAG != 0
-            val size = header.channels * (if (repeated) 1 else length)
+            val size = ch * (if (repeated) 1 else length)
             if (length > count - written || size > bytes.size - at) return false
-            repeat(length) { i ->
-                val x = written % header.w
-                val y = written / header.w
-                val row = if (header.topOrigin) y else header.h - 1 - y
-                val column = if (header.rightOrigin) header.w - 1 - x else x
-                pixels[row * header.w + column] = pixel(bytes, at + (if (repeated) 0 else i * header.channels), header.channels)
-                written++
+            val solid = if (repeated) pixel(bytes, at, ch) else 0
+            for (i in 0 until length) {
+                val row = if (header.topOrigin) y else h - 1 - y
+                val column = if (header.rightOrigin) w - 1 - x else x
+                pixels[row * w + column] = if (repeated) solid else pixel(bytes, at + i * ch, ch)
+                if (++x == w) {
+                    x = 0
+                    y++
+                }
             }
+            written += length
             at += size
         }
         return written == count
+    }
+
+    private fun readUncompressed(bytes: ByteArray, header: TgaHeader, pixels: IntArray): Boolean {
+        val w = header.w
+        val h = header.h
+        val ch = header.channels
+        var at = header.dataOffset
+        if (bytes.size - at < pixels.size * ch) return false
+        for (y in 0 until h) {
+            val rowOff = (if (header.topOrigin) y else h - 1 - y) * w
+            if (header.rightOrigin) {
+                for (x in w - 1 downTo 0) {
+                    pixels[rowOff + x] = pixel(bytes, at, ch)
+                    at += ch
+                }
+            } else {
+                for (x in 0 until w) {
+                    pixels[rowOff + x] = pixel(bytes, at, ch)
+                    at += ch
+                }
+            }
+        }
+        return true
     }
 
     private fun pixel(bytes: ByteArray, offset: Int, channels: Int): Int {

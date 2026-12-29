@@ -1,5 +1,6 @@
 package com.isycat.ditto3d.editor
 
+import com.isycat.ditto3d.viewport.PictureFile
 import com.isycat.ditto3d.viewport.Texture2D
 import org.jetbrains.skia.Bitmap
 import org.jetbrains.skia.ColorAlphaType
@@ -10,6 +11,7 @@ import org.jetbrains.skia.ImageInfo
 
 internal object NativeImageCodec {
     private const val WEBP_QUALITY = 92
+    private const val FULL_QUALITY = 100
     private const val BYTE_MASK = 0xFF
     private const val INV_255 = 1f / 255f
     private const val LUM_R = 0.299f
@@ -33,11 +35,11 @@ internal object NativeImageCodec {
         return DecodedBrushAlpha(outW, outH, gray, fileName, resampledRgba)
     }
 
-    fun decodeTexture2D(bytes: ByteArray, fileName: String): Texture2D? {
-        if (fileName.lowercase().endsWith(".tga")) {
-            return TgaImage.decode(bytes)?.let { Texture2D(it.width, it.height, it.argb) }
+    fun decodeTexture2D(file: PictureFile): Texture2D? {
+        if (file.name.lowercase().endsWith(".tga")) {
+            return TgaImage.decode(file.bytes)?.let { Texture2D(it.width, it.height, it.argb, file = file) }
         }
-        val img = runCatching { Image.makeFromEncoded(bytes) }.getOrNull() ?: return null
+        val img = runCatching { Image.makeFromEncoded(file.bytes) }.getOrNull() ?: return null
         return try {
             val w = img.width
             val h = img.height
@@ -54,14 +56,18 @@ internal object NativeImageCodec {
                     val a = bgra[o + ALPHA_OFFSET].toInt() and BYTE_MASK
                     (a shl SHIFT_A) or (r shl SHIFT_R) or (g shl SHIFT_G) or b
                 }
-                Texture2D(w, h, argb)
+                Texture2D(w, h, argb, file = file)
             }
         } finally {
             img.close()
         }
     }
 
-    fun encodeTextureToWebp(tex: Texture2D, quality: Int = WEBP_QUALITY): ByteArray? {
+    fun encodeTextureToWebp(tex: Texture2D, quality: Int = WEBP_QUALITY): ByteArray? = encode(tex, EncodedImageFormat.WEBP, quality)
+
+    fun encodeTextureToPng(tex: Texture2D): ByteArray? = encode(tex, EncodedImageFormat.PNG, FULL_QUALITY)
+
+    private fun encode(tex: Texture2D, format: EncodedImageFormat, quality: Int): ByteArray? {
         val pixels = tex.pixels
         val w = tex.width
         val h = tex.height
@@ -78,7 +84,7 @@ internal object NativeImageCodec {
         val info = ImageInfo(w, h, ColorType.RGBA_8888, ColorAlphaType.UNPREMUL)
         val img = Image.makeRaster(info, rgba, w * BYTES_PER_PIXEL)
         return try {
-            img.encodeToData(EncodedImageFormat.WEBP, quality)?.bytes
+            img.encodeToData(format, quality)?.bytes
         } finally {
             img.close()
         }

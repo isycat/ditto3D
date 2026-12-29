@@ -11,6 +11,8 @@ import com.isycat.ditto3d.kernel.cinterop.dm_dittomat_eval_create
 import com.isycat.ditto3d.kernel.cinterop.dm_dittomat_eval_reset_stats
 import com.isycat.ditto3d.kernel.cinterop.dm_dittomat_eval_stack
 import com.isycat.ditto3d.kernel.cinterop.dm_dittomat_eval_stats
+import kotlinx.atomicfu.locks.SynchronizedObject
+import kotlinx.atomicfu.locks.synchronized
 import kotlinx.cinterop.CPointer
 import kotlinx.cinterop.MemScope
 import kotlinx.cinterop.addressOf
@@ -27,11 +29,15 @@ import kotlinx.cinterop.usePinned
  * with bounded full-result, prefix-DAG, and pattern×mask caching.
  */
 class NativeDittoMatEvaluator {
+    /** The kernel keeps its cache behind the handle, so one thread at a time may use it. */
+    private val lock = SynchronizedObject()
     private var handle: CPointer<DmDittoMatEvaluator>? = null
 
     private fun ensureHandle(): CPointer<DmDittoMatEvaluator>? = handle ?: dm_dittomat_eval_create()?.also { handle = it }
 
-    fun evaluate(req: DittoMatKernelEvalRequest): DittoMatKernelEvalResult? {
+    fun evaluate(req: DittoMatKernelEvalRequest): DittoMatKernelEvalResult? = synchronized(lock) { evaluateAlone(req) }
+
+    private fun evaluateAlone(req: DittoMatKernelEvalRequest): DittoMatKernelEvalResult? {
         val h = ensureHandle() ?: return null
         val size = req.size
         if (size <= 0) return null
@@ -68,10 +74,12 @@ class NativeDittoMatEvaluator {
     }
 
     fun clearCache() {
-        handle?.let { dm_dittomat_eval_clear_cache(it) }
+        synchronized(lock) { handle?.let { dm_dittomat_eval_clear_cache(it) } }
     }
 
-    fun stats(reset: Boolean = false): DittoMatEvalStats {
+    fun stats(reset: Boolean = false): DittoMatEvalStats = synchronized(lock) { readStats(reset) }
+
+    private fun readStats(reset: Boolean): DittoMatEvalStats {
         val h = ensureHandle() ?: return DittoMatEvalStats()
         val res = memScoped {
             val raw = alloc<DmDittoMatEvalStats>()

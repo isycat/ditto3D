@@ -1,10 +1,12 @@
 package com.isycat.ditto3d.core
 
+import kotlinx.serialization.Serializable
 import kotlin.math.pow
 
 /**
  * Control point on a normalized `[0, 1] -> [0, 1]` stylus pressure response curve.
  */
+@Serializable
 data class CurvePoint(val x: Float, val y: Float)
 
 enum class PressureCurvePreset {
@@ -19,6 +21,7 @@ enum class PressureCurvePreset {
  * Editable monotone piecewise-cubic response curve mapping raw stylus pressure `[0, 1]` to a
  * brush parameter multiplier `[0, 1]`.
  */
+@Serializable
 data class PressureCurve(
     val points: List<CurvePoint> = presetPoints(PressureCurvePreset.Linear),
     val preset: PressureCurvePreset = PressureCurvePreset.Linear,
@@ -139,6 +142,7 @@ data class PressureCurve(
  * Full pen & graphics tablet configuration shared by Sculpt and Paint modes and edited in
  * Settings -> Pen & Tablet.
  */
+@Serializable
 data class PenTabletPreferences(
     val enabled: Boolean = true,
     val pressureAffectsRadius: Boolean = true,
@@ -147,7 +151,6 @@ data class PenTabletPreferences(
     val strengthMinRatio: Float = DEFAULT_STRENGTH_MIN,
     val pressureAffectsOpacity: Boolean = true,
     val opacityMinRatio: Float = DEFAULT_OPACITY_MIN,
-    val tiltEnabled: Boolean = true,
     val autoSwitchEraser: Boolean = true,
     val strokeSmoothing: Float = DEFAULT_SMOOTHING,
     val strokeSpacing: Float = DEFAULT_SPACING,
@@ -201,6 +204,7 @@ enum class BrushGestureAxis {
 /**
  * Customizable on-canvas mouse brush gesture preferences (shared by Sculpt and Paint modes).
  */
+@Serializable
 data class BrushGesturePreferences(
     val enabled: Boolean = true,
     val trigger: BrushGestureTrigger = BrushGestureTrigger.CtrlAltDrag,

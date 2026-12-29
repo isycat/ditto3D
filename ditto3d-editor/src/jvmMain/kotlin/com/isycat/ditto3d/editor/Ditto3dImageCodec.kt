@@ -1,5 +1,6 @@
 package com.isycat.ditto3d.editor
 
+import com.isycat.ditto3d.viewport.PictureFile
 import com.isycat.ditto3d.viewport.Texture2D
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -19,6 +20,7 @@ import java.nio.file.Path
  */
 internal object Ditto3dImageCodec {
     private const val WEBP_QUALITY = 92
+    private const val FULL_QUALITY = 100
     private const val BYTE_MASK = 0xFF
     private const val INV_255 = 1f / 255f
     private const val LUM_R = 0.299f
@@ -46,7 +48,23 @@ internal object Ditto3dImageCodec {
         return DecodedBrushAlpha(outW, outH, gray, path.fileName.toString(), resampledRgba)
     }
 
-    fun encodeTextureToWebp(tex: Texture2D, quality: Int = WEBP_QUALITY): ByteArray? {
+    fun decodeTexture2D(file: PictureFile): Texture2D? {
+        val (width, height, rgba) = decodeSkiaRgba(file.bytes) ?: return null
+        val argb = IntArray(width * height) { index ->
+            val o = index * BYTES_PER_PIXEL
+            ((rgba[o + ALPHA_CHANNEL_OFFSET].toInt() and BYTE_MASK) shl SHIFT_A) or
+                ((rgba[o].toInt() and BYTE_MASK) shl SHIFT_R) or
+                ((rgba[o + 1].toInt() and BYTE_MASK) shl SHIFT_G) or
+                (rgba[o + 2].toInt() and BYTE_MASK)
+        }
+        return Texture2D(width, height, argb, file = file)
+    }
+
+    fun encodeTextureToWebp(tex: Texture2D, quality: Int = WEBP_QUALITY): ByteArray? = encode(tex, EncodedImageFormat.WEBP, quality)
+
+    fun encodeTextureToPng(tex: Texture2D): ByteArray? = encode(tex, EncodedImageFormat.PNG, FULL_QUALITY)
+
+    private fun encode(tex: Texture2D, format: EncodedImageFormat, quality: Int): ByteArray? {
         val pixels = tex.pixels
         val w = tex.width
         val h = tex.height
@@ -63,7 +81,7 @@ internal object Ditto3dImageCodec {
         val info = ImageInfo(w, h, ColorType.RGBA_8888, ColorAlphaType.UNPREMUL)
         val img = Image.makeRaster(info, rgba, w * BYTES_PER_PIXEL)
         return try {
-            img.encodeToData(EncodedImageFormat.WEBP, quality)?.bytes
+            img.encodeToData(format, quality)?.bytes
         } finally {
             img.close()
         }

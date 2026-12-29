@@ -1,8 +1,6 @@
 package com.isycat.ditto3d.editor
 
 import com.isycat.ditto3d.core.EditContext
-import com.isycat.ditto3d.core.MacroMode
-import com.isycat.ditto3d.core.ModelToolMode
 import com.isycat.ditto3d.core.SceneDocumentState
 import com.isycat.ditto3d.core.ShadingMode
 import com.isycat.ditto3d.core.Vec3
@@ -10,7 +8,9 @@ import com.isycat.ditto3d.core.isEffectivelyVisible
 import com.isycat.ditto3d.kernel.DittoMeshNative
 import com.isycat.ditto3d.kernel.DittoScene
 import com.isycat.ditto3d.kernel.EditOverlayView
+import com.isycat.ditto3d.kernel.SelectionDomain
 import com.isycat.ditto3d.kernel.ZeroCopyRenderView
+import com.isycat.ditto3d.kernel.enforceSelectionInvariant
 import com.isycat.ditto3d.viewport.PbrTextureSet
 import com.isycat.ditto3d.viewport.RenderMeshInput
 import kotlinx.coroutines.launch
@@ -27,20 +27,18 @@ private const val WORD_MASK = 63
 
 internal data class SyncedRenderInputs(val meshes: List<RenderMeshInput>, val subCounts: SubSelectionCounts, val subCentroid: Vec3?)
 
-internal fun shouldElevateSelected(snap: SceneDocumentState): Boolean = snap.macroMode == MacroMode.Model &&
-    (snap.toolMode == ModelToolMode.Sculpt || snap.toolMode == ModelToolMode.Paint) &&
-    snap.selectedIds.isNotEmpty()
-
 internal fun syncRenderMeshInputs(
     scene: DittoScene,
     snapshotState: SceneDocumentState,
     texMap: Map<Long, List<PbrTextureSet>>,
     inSubEdit: Boolean,
 ): SyncedRenderInputs {
-    val needOverlay = snapshotState.viewportPrefs.showWireframeOverlay ||
+    val activeDomain = snapshotState.activeFeatureDomain
+    val selectedMeshes = snapshotState.selectedMeshIds
+    scene.enforceSelectionInvariant(selectedMeshes.toLongArray(), activeDomain)
+    val needOverlay = snapshotState.wireframeShare() > 0f ||
         snapshotState.viewportPrefs.shadingFor(snapshotState.macroMode, snapshotState.toolMode) == ShadingMode.Wireframe ||
         inSubEdit
-    val activeSelected = snapshotState.selectedIds.ifEmpty { setOfNotNull(snapshotState.activeObjectId) }
     val inputs = snapshotState.order.mapNotNull { id ->
         val obj = snapshotState.objectById(id) ?: return@mapNotNull null
         if (!obj.isMesh || !snapshotState.isEffectivelyVisible(id)) return@mapNotNull null
@@ -59,8 +57,8 @@ internal fun syncRenderMeshInputs(
             materialTextures = texMap[id].orEmpty(),
         )
     }
-    if (!inSubEdit) return SyncedRenderInputs(inputs, SubSelectionCounts(), null)
-    val (subCounts, subCentroid) = aggregateSubSelection(inputs, activeSelected, snapshotState.editContext)
+    if (!inSubEdit || activeDomain == null) return SyncedRenderInputs(inputs, SubSelectionCounts(), null)
+    val (subCounts, subCentroid) = aggregateSubSelection(inputs, selectedMeshes.toSet(), snapshotState.editContext, activeDomain)
     return SyncedRenderInputs(inputs, subCounts, subCentroid)
 }
 
@@ -68,6 +66,7 @@ private fun aggregateSubSelection(
     inputs: List<RenderMeshInput>,
     activeSelected: Set<Long>,
     editContext: EditContext,
+    activeDomain: SelectionDomain,
 ): Pair<SubSelectionCounts, Vec3?> {
     var verts = 0
     var edges = 0
@@ -94,7 +93,12 @@ private fun aggregateSubSelection(
             centroids.sumOf { it.z.toDouble() }.toFloat() * inv,
         )
     }
-    return SubSelectionCounts(verts, edges, faces) to subCentroid
+    val counts = when (activeDomain) {
+        SelectionDomain.Vertex -> SubSelectionCounts(vertices = verts)
+        SelectionDomain.Edge -> SubSelectionCounts(edges = edges)
+        SelectionDomain.Face -> SubSelectionCounts(faces = faces)
+    }
+    return counts to subCentroid
 }
 
 internal fun computeSubSelectionCentroid(
@@ -216,20 +220,16 @@ private fun countBitSet(words: MemorySegment, wordCount: Int): Int {
     return total
 }
 
-internal fun Ditto3dDocument.attachMeshTexture(meshId: Long, tex: PbrTextureSet) {
-    val existing = texturesByMesh[meshId]
-    val alreadyAttached = existing != null && existing.size == 1 && existing[0] === tex &&
-        directMeshInputs.any { it.id == meshId && it.materialTextures.size == 1 && it.materialTextures[0] === tex }
-    if (!alreadyAttached) {
-        val list = listOf(tex)
-        texturesByMesh = texturesByMesh + (meshId to list)
-        val cur = directMeshInputs
-        if (cur.isNotEmpty()) {
-            directMeshInputs = cur.map { input ->
-                if (input.id == meshId) input.copy(materialTextures = list) else input
-            }
-        }
-    }
+internal fun Ditto3dDocument.showMeshTextures(meshId: Long, textures: List<PbrTextureSet>) {
+    val attached = texturesByMesh[meshId].isSameAs(textures) &&
+        directMeshInputs.any { it.id == meshId && it.materialTextures.isSameAs(textures) }
+    if (attached) return
+    texturesByMesh = texturesByMesh + (meshId to textures)
+    directMeshInputs = directMeshInputs.map { input -> if (input.id == meshId) input.copy(materialTextures = textures) else input }
+}
+
+internal fun Ditto3dDocument.attachMeshTextures(meshId: Long, textures: List<PbrTextureSet>) {
+    showMeshTextures(meshId, textures)
     textureRevision++
     requestFastRender()
 }

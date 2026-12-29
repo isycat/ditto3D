@@ -1,6 +1,9 @@
 package = com.isycat.ditto3d.kernel.cinterop
 headers = dittomesh.h
 headerFilter = dittomesh.h
+noStringConversion = dm_mesh_import_obj
 linkerOpts.mingw = -lsynchronization -lws2_32 -luserenv -lbcrypt -lntdll -lgdi32 -lopengl32
 linkerOpts.linux = -lpthread -ldl -lm
+linkerOpts.android = -landroid -llog
+linkerOpts.ios = -framework Metal -framework QuartzCore -framework Foundation -framework CoreGraphics
 linkerOpts.osx = -framework Metal -framework QuartzCore -framework Foundation -framework CoreGraphics

@@ -3,9 +3,12 @@ package com.isycat.ditto3d.app
 import com.isycat.ditto3d.editor.Ditto3dDocumentType
 import com.isycat.ditto3d.editor.Ditto3dExtension
 import com.isycat.ditto3d.editor.Ditto3dHostHooks
+import com.isycat.ditto3d.editor.Ditto3dPreferencesPages
+import com.isycat.ditto3d.editor.SBSAR_EXTENSION
 import com.isycat.ditto3d.i18n.Ditto3dStrings
 import com.isycat.dittomat.DittoMatExtension
 import com.isycat.dittomat.DittoMatHostHooks
+import com.isycat.dittomat.SBS_EXTENSION
 import com.isycat.editormodule.Command
 import com.isycat.editormodule.extension.EditorExtension
 import com.isycat.editormodule.host.EditorProgram
@@ -26,7 +29,13 @@ fun ditto3dEditors(additional: Iterable<EditorExtension> = emptyList()): List<Ed
 class Ditto3dApplication(additional: Iterable<EditorExtension> = emptyList(), preferences: Preferences? = Preferences.shared()) {
     val program: EditorProgram = buildDitto3dProgram()
     private val modules = ditto3dEditors(additional)
-    private val settings = HostSettings(preferences, Command.STANDARD + Command.LEFT_PANELS, program.keyScopes, program.mainView)
+    private val settings = HostSettings(preferences, Command.STANDARD + Command.LEFT_PANELS, program.keyScopes, program.mainView).also {
+        Ditto3dHostHooks.interfaceSettings = it.interfaceSettings
+    }
+
+    init {
+        preferences?.let(Ditto3dPreferencesPages::keepIn)
+    }
 
     fun documents(
         scope: CoroutineScope,
@@ -34,7 +43,17 @@ class Ditto3dApplication(additional: Iterable<EditorExtension> = emptyList(), pr
         home: SessionHome,
         platform: HostPlatform,
         onQuit: () -> Unit,
-    ): HostDocuments = EditorSession(program, modules, scope, dialogs, home, onQuit, platform, shared = settings).documents.also {
+    ): HostDocuments = EditorSession(
+        program,
+        modules,
+        scope,
+        dialogs,
+        home,
+        onQuit,
+        platform,
+        shared = settings,
+        makeDocuments = EditorSession::documentsKeptAgainstCrashes,
+    ).documents.also {
         bindDitto3dDocuments(it, dialogs)
     }
 }
@@ -45,8 +64,10 @@ private fun bindDitto3dDocuments(documents: HostDocuments, dialogs: HostDialogs)
     Ditto3dHostHooks.onNewScene = { documents.new(scenes) }
     DittoMatHostHooks.onOpenDocument = documents::show
     Ditto3dHostHooks.onPickImportFile = { pick(Ditto3dStrings.pickImportMesh(), scenes.extensions + scenes.imports) }
-    Ditto3dHostHooks.onPickImageFile = { pick(Ditto3dStrings.pickAlphaImage(), listOf("png", "webp", "tga", "jpg", "jpeg", "bmp")) }
-    Ditto3dHostHooks.onPickMaterialFile = { pick("Import Material", listOf("dittomat", "mtlx")) }
+    Ditto3dHostHooks.onPickImageFile =
+        { pick(Ditto3dStrings.pickAlphaImage(), listOf("png", "webp", "tga", "jpg", "jpeg", "bmp", SBSAR_EXTENSION)) }
+    Ditto3dHostHooks.onPickMaterialFile =
+        { pick(Ditto3dStrings.paintImportMaterialTitle(), listOf("dittomat", "mtlx", SBS_EXTENSION, SBSAR_EXTENSION)) }
     Ditto3dHostHooks.onPickExportFile = { title, suggested, patterns, description ->
         dialogs.saveFile(
             title = title,

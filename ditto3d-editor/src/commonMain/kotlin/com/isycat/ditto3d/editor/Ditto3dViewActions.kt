@@ -14,15 +14,20 @@ import com.isycat.ditto3d.core.ViewPreset
 import com.isycat.ditto3d.core.isSubElement
 import com.isycat.ditto3d.core.lockedAbout
 import com.isycat.ditto3d.core.orbitAbout
+import com.isycat.ditto3d.core.withPaintToggled
+import com.isycat.ditto3d.core.withWireframeToggled
 import com.isycat.ditto3d.core.zoomToward
 import com.isycat.ditto3d.kernel.MeshMode
-import com.isycat.ditto3d.kernel.SelectionDomain
 import com.isycat.ditto3d.viewport.PbrChannelSolo
 import kotlinx.coroutines.launch
 
 class Ditto3dViewActions internal constructor(internal val doc: SceneEditorDocument) {
     fun setGizmoMode(mode: GizmoMode) {
+        doc.openTools.leaveOperation()
+        doc.constructionTool = null
         doc.clearHoverCursor()
+        doc.transformField = null
+        doc.transformFieldClosed = false
         doc.state = doc.state.copy(
             macroMode = MacroMode.Model,
             toolMode = ModelToolMode.MeshEdit,
@@ -33,39 +38,37 @@ class Ditto3dViewActions internal constructor(internal val doc: SceneEditorDocum
     }
 
     fun setEditContext(ctx: EditContext) {
-        if (ctx.isSubElement && !doc.state.canSubEdit) return
-        val prevCtx = doc.state.editContext
+        if (ctx.isSubElement && (!doc.state.canSubEdit || !doc.state.modeAllowsSubEdit)) return
+        val prevState = doc.state
+        val prevDomain = prevState.activeFeatureDomain
+        val nextState = prevState.withEditContext(ctx)
+        val nextDomain = nextState.activeFeatureDomain
+        val ids = nextState.selectedMeshIds
+        val domainSwitched = prevDomain != null && nextDomain != null && prevDomain != nextDomain
+        val convert = domainSwitched && ids.isNotEmpty()
         doc.clearSubPickAnchor()
-        doc.state = doc.state.withEditContext(ctx)
+        if (convert) {
+            doc.updateStateWithDeferredInvariantSync(nextState)
+        } else {
+            doc.state = nextState
+        }
         doc.navigation.recordCurrent()
-        val ids = doc.state.selectedIds
-            .ifEmpty { listOfNotNull(doc.state.activeObjectId) }
-            .filter { doc.state.objectById(it)?.isMesh == true }
-        if (ids.isNotEmpty()) {
-            val prevDomain = domainOrNull(prevCtx)
-            val nextDomain = domainOrNull(ctx)
+        if (convert) {
             doc.context.scope.launch {
-                val meshMode = if (nextDomain != null) MeshMode.Edit else MeshMode.Object
                 for (id in ids) {
-                    doc.primitives.setMode(id, meshMode)
-                    if (prevDomain != null && nextDomain != null && prevDomain != nextDomain) {
-                        doc.primitives.convertSelection(id, prevDomain, nextDomain)
-                        for (d in SelectionDomain.entries) {
-                            if (d != nextDomain) doc.primitives.clearSelection(id, d)
-                        }
-                    }
+                    doc.primitives.setMode(id, MeshMode.Edit)
+                    doc.primitives.convertSelection(id, prevDomain, nextDomain)
                 }
+                doc.enforceKernelSelectionInvariant(doc.state)
                 if (doc.state.macroMode == MacroMode.Uv) doc.refreshUvPreview()
                 doc.requestRender()
             }
+        } else if (nextState == prevState) {
+            doc.context.scope.launch {
+                doc.enforceKernelSelectionInvariant(doc.state)
+                doc.requestRender()
+            }
         }
-    }
-
-    private fun domainOrNull(ctx: EditContext): SelectionDomain? = when (ctx) {
-        EditContext.Vertex -> SelectionDomain.Vertex
-        EditContext.Edge -> SelectionDomain.Edge
-        EditContext.Face -> SelectionDomain.Face
-        else -> null
     }
 
     fun setProjection(mode: ProjectionMode) {
@@ -91,7 +94,7 @@ class Ditto3dViewActions internal constructor(internal val doc: SceneEditorDocum
     fun setChannelSolo(solo: PbrChannelSolo) {
         doc.customChannelSolo = null
         doc.channelSolo = solo
-        doc.requestFastRender()
+        doc.requestRender()
     }
 
     fun toggleGrid() {
@@ -101,9 +104,8 @@ class Ditto3dViewActions internal constructor(internal val doc: SceneEditorDocum
     }
 
     fun toggleWireframeOverlay() {
-        doc.state = doc.state.copy(
-            viewportPrefs = doc.state.viewportPrefs.copy(showWireframeOverlay = !doc.state.viewportPrefs.showWireframeOverlay),
-        )
+        val prefs = Ditto3dPreferencesPages.viewportPrefs
+        Ditto3dPreferencesPages.viewportPrefs = prefs.withWireframeToggled(doc.state.macroMode, doc.state.toolMode)
         doc.requestRender()
     }
 
@@ -122,6 +124,19 @@ class Ditto3dViewActions internal constructor(internal val doc: SceneEditorDocum
         doc.camera = transform(doc.camera)
         doc.requestFastRender()
     }
+}
+
+fun Ditto3dViewActions.togglePaint() {
+    val next = doc.state.viewportPrefs.withPaintToggled(doc.state.macroMode, doc.state.toolMode)
+    doc.state = doc.state.copy(viewportPrefs = next)
+    doc.requestRender()
+}
+
+fun Ditto3dViewActions.toggleBackground() {
+    val preferred = Ditto3dPreferencesPages.viewportPrefs.showBackground
+    val next = doc.state.viewportPrefs.withBackgroundToggled(doc.state.macroMode, doc.state.toolMode, preferred)
+    doc.state = doc.state.copy(viewportPrefs = next)
+    doc.requestFastRender()
 }
 
 fun Ditto3dViewActions.toggleXRay() {
@@ -180,12 +195,6 @@ fun Ditto3dViewActions.snapCamera(preset: ViewPreset) {
     doc.requestFastRender()
 }
 
-fun Ditto3dViewActions.toggleShowFps() {
-    doc.state = doc.state.copy(
-        viewportPrefs = doc.state.viewportPrefs.copy(showFps = !doc.state.viewportPrefs.showFps),
-    )
-}
-
 fun Ditto3dViewActions.setCustomChannelSolo(name: String?) {
     if (name == null) {
         doc.customChannelSolo = null
@@ -195,11 +204,11 @@ fun Ditto3dViewActions.setCustomChannelSolo(name: String?) {
     }
     doc.customChannelSolo = name
     doc.channelSolo = PbrChannelSolo.BaseColor
-    val meshId = doc.state.activeObjectId
+    val sets = doc.state.activeObjectId?.let(doc::shownPaintSets)
     val paint = (doc as? Ditto3dDocument)?.paint
-    if (meshId != null && paint != null) {
+    if (sets != null && paint != null) {
         doc.context.scope.launch {
-            paint.refreshCustomSoloTexture(meshId, name)
+            for (set in sets) if (paint.hasLayers(set)) paint.refreshCustomSoloTexture(set, name)
             doc.requestFastRender()
         }
     } else {

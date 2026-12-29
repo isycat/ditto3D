@@ -12,7 +12,7 @@ class CoreModelTest {
         assertEquals("0", NumberFormatter.decimal(-0.0000000001))
         assertEquals("90, -18, 0 mm", NumberFormatter.coordinates(Vec3(0.09f, -0.018f, 0f), LengthUnit.Millimeters))
         assertEquals("45°", NumberFormatter.degrees(45.0000001))
-        assertEquals("12,345", NumberFormatter.count(12345))
+        assertEquals(listOf("0", "999", "-12\u00A0345", "1\u00A0234\u00A0567"), listOf(0, 999, -12345, 1234567).map(NumberFormatter::count))
     }
 
     @Test

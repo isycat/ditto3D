@@ -3,6 +3,7 @@ package com.isycat.ditto3d.editor
 import androidx.compose.ui.geometry.Offset
 import com.isycat.ditto3d.core.EditContext
 import com.isycat.ditto3d.core.GizmoMode
+import com.isycat.ditto3d.core.NumberFormatter
 import com.isycat.ditto3d.core.Ray3
 import com.isycat.ditto3d.core.SnapTargetKind
 import com.isycat.ditto3d.core.Vec3
@@ -15,7 +16,7 @@ import com.isycat.ditto3d.viewport.GizmoPartId
 import com.isycat.ditto3d.viewport.GizmoRotatePreview
 import com.isycat.ditto3d.viewport.ViewportDragEvent
 import com.isycat.ditto3d.viewport.ViewportHandles
-import com.isycat.ditto3d.viewport.formatFixed
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlin.math.PI
 import kotlin.math.abs
@@ -48,38 +49,38 @@ internal class Ditto3dGizmoController(private val doc: Ditto3dDocument) {
     private var lastRotDeltaDeg: Vec3 = Vec3.ZERO
     private var lastRotScalar: Float = 0f
     private var hasDragged: Boolean = false
+
+    /** Which way the number beside the handle counts, or what it turns about. */
+    private var lastWay: Vec3 = Vec3.UNIT_X
     private var dragInFlight = false
+    private var dragStart: Job? = null
     private var pendingDragStep: PendingGizmoStep? = null
 
     val isActive: Boolean get() = dragMeshId != null
 
     fun updateHover(normX: Float, normY: Float) {
-        val origin = doc.activeGizmoOrigin()
-        val mode = doc.state.gizmoMode
-        if (origin == null || mode == GizmoMode.Select) {
-            doc.gizmoLitPart = null
-            return
-        }
-        val px = Offset(normX * doc.viewportWidthPx(), normY * doc.viewportHeightPx())
-        doc.gizmoLitPart = ViewportHandles.hitTest(
-            GizmoHitQuery(mode, origin, doc.camera, doc.viewportWidthPx(), doc.viewportHeightPx(), px),
-        )
+        doc.gizmoLitPart = if (doc.state.gizmoMode == GizmoMode.Select) null else partAt(normX, normY)
+    }
+
+    /** The part of the handles that is seen under the pointer, though the view may already be on its way elsewhere. */
+    private fun partAt(normX: Float, normY: Float) = doc.shownGizmoOrigin()?.let { origin ->
+        val (width, height) = doc.viewportWidthPx() to doc.viewportHeightPx()
+        val at = Offset(normX * width, normY * height)
+        ViewportHandles.hitTest(GizmoHitQuery(doc.state.gizmoMode, origin, doc.shownCamera, width, height, at, doc.viewportDensity))
     }
 
     fun beginDrag(normX: Float, normY: Float) {
         val obj = doc.state.activeObject() ?: return
-        val origin = doc.activeGizmoOrigin() ?: obj.bounds.center
+        val origin = doc.activeGizmoOrigin() ?: return
         val cam = doc.camera
-        val px = Offset(normX * doc.viewportWidthPx(), normY * doc.viewportHeightPx())
-        val hitPart = ViewportHandles.hitTest(
-            GizmoHitQuery(doc.state.gizmoMode, origin, cam, doc.viewportWidthPx(), doc.viewportHeightPx(), px),
-        ) ?: return
+        val hitPart = partAt(normX, normY) ?: return
 
         dragMeshId = obj.id
         dragMode = doc.state.gizmoMode
         part = hitPart
         pivot = origin
         doc.liveGizmoOrigin = origin
+        doc.handleDrag = HandleDrag(origin)
         doc.gizmoRotatePreview = null
         doc.gizmoLitPart = hitPart
 
@@ -106,11 +107,19 @@ internal class Ditto3dGizmoController(private val doc: Ditto3dDocument) {
         lastRotDeltaDeg = Vec3.ZERO
         lastRotScalar = 0f
         hasDragged = false
-        doc.transformDialog = null
         pendingDragStep = null
         val wholeMesh = usedTempSelectAll
-        doc.context.scope.launch {
-            doc.input.beginDrag(obj.id, wholeMesh)
+        lastWay = axisDir ?: cam.facing()
+        showField(obj.id, dragged = true)
+        dragInFlight = true
+        dragStart = doc.context.scope.launch {
+            try {
+                doc.history.beginGesture(EditScope.mesh(obj.id)) { doc.input.endDrag(obj.id, true) }
+                doc.input.beginDrag(obj.id, wholeMesh)
+            } finally {
+                dragInFlight = false
+                drainDragStep()
+            }
         }
     }
 
@@ -123,11 +132,7 @@ internal class Ditto3dGizmoController(private val doc: Ditto3dDocument) {
             doc.liveGizmoOrigin = pivot + Vec3(mat[TX_INDEX], mat[TY_INDEX], mat[TZ_INDEX])
         }
         doc.liveHeadsUp = readout
-        doc.liveHeadsUpNote = when {
-            event.ctrl -> Ditto3dStrings.headsUpLargeSteps()
-            event.shift -> Ditto3dStrings.headsUpFine()
-            else -> null
-        }
+        showField(id, dragged = true)
         val prop = doc.state.proportionalEdit
         val useProp = prop.enabled && !usedTempSelectAll && dragMode == GizmoMode.Move
         val step = PendingGizmoStep(id, mat, useProp, !usedTempSelectAll)
@@ -150,7 +155,9 @@ internal class Ditto3dGizmoController(private val doc: Ditto3dDocument) {
         }
     }
 
-    private suspend fun applyStep(step: PendingGizmoStep) {
+    private suspend fun applyStep(step: PendingGizmoStep, finishing: Boolean = false) {
+        // An edit in the middle of the drag has ended it.
+        if (!finishing && !doc.history.inGesture) return
         val mat = resolveSnappedMoveMatrix(doc, dragMode, part, pivot, step)
         val prop = doc.state.proportionalEdit
         val move = if (step.useProp) {
@@ -180,64 +187,61 @@ internal class Ditto3dGizmoController(private val doc: Ditto3dDocument) {
         val finalRotDelta = lastRotDeltaDeg
         val finalPending = pendingDragStep
         pendingDragStep = null
-        if (!cancelled) maybeOpenTransformDialog(id, shouldCommit)
+        val asksForNumber = if (hasDragged) shouldCommit else !cancelled && part in AXIS_PARTS
+        when {
+            asksForNumber -> showField(id, dragged = false)
+            cancelled -> doc.closeTransformField()
+            // A click on a handle without an axis shows no number, but the next digit may still open one.
+            else -> doc.transformField = null
+        }
         dragMeshId = null
         hasDragged = false
         doc.gizmoLitPart = null
         doc.liveHeadsUp = ""
-        doc.liveHeadsUpNote = null
+        val started = dragStart
         doc.context.scope.launch {
-            if (shouldCommit && finalPending != null) applyStep(finalPending)
-            doc.input.endDrag(id, shouldCommit)
-            val summary = doc.primitives.objectInfo(id, doc.state.objectById(id)?.name.orEmpty())
-            doc.state = doc.state.withUpdatedObject(id) { obj ->
-                val nextScale = if (shouldCommit && tempAll && mode == GizmoMode.Scale) {
-                    Vec3(
-                        (obj.scale.x * finalScaleMul.x).coerceAtLeast(MIN_SCALE),
-                        (obj.scale.y * finalScaleMul.y).coerceAtLeast(MIN_SCALE),
-                        (obj.scale.z * finalScaleMul.z).coerceAtLeast(MIN_SCALE),
-                    )
-                } else {
-                    obj.scale
+            try {
+                started?.join()
+                doc.history.endGesture(mode.toolLabel(), cancelled = !shouldCommit) {
+                    if (shouldCommit && finalPending != null) applyStep(finalPending, finishing = true)
+                    doc.input.endDrag(id, shouldCommit)
+                    showDraggedObject(id, if (shouldCommit && tempAll) mode else GizmoMode.Select, finalScaleMul, finalRotDelta)
                 }
-                val nextRot = if (shouldCommit && tempAll && mode == GizmoMode.Rotate) {
-                    obj.rotationDeg + finalRotDelta
-                } else {
-                    obj.rotationDeg
-                }
-                obj.copy(
-                    location = summary.bounds.center,
-                    rotationDeg = nextRot,
-                    scale = nextScale,
-                    vertexCount = summary.vertexCount,
-                    triangleCount = summary.triangleCount,
-                    edgeCount = summary.edgeCount,
-                    bounds = summary.bounds,
-                )
+            } finally {
+                doc.liveGizmoOrigin = null
+                doc.handleDrag = null
+                doc.gizmoRotatePreview = null
+                doc.requestRender()
             }
-            if (shouldCommit) doc.recordGeometryEdit(id, mode.toolLabel())
-            doc.liveGizmoOrigin = null
-            doc.gizmoRotatePreview = null
-            doc.requestRender()
         }
     }
 
-    private fun maybeOpenTransformDialog(id: Long, shouldCommit: Boolean) {
-        if (dragMode == GizmoMode.Select) return
-        val isAxisClick = !hasDragged && part in AXIS_PARTS
-        if (!isAxisClick && !(hasDragged && shouldCommit)) return
-        val appliedVal = when (dragMode) {
+    private suspend fun showDraggedObject(id: Long, mode: GizmoMode, scaledBy: Vec3, turnedBy: Vec3) {
+        doc.refreshGeometryAfterEdit(id)
+        doc.state = doc.state.withUpdatedObject(id) { obj ->
+            when (mode) {
+                GizmoMode.Scale -> obj.copy(
+                    scale = Vec3(
+                        (obj.scale.x * scaledBy.x).coerceAtLeast(MIN_SCALE),
+                        (obj.scale.y * scaledBy.y).coerceAtLeast(MIN_SCALE),
+                        (obj.scale.z * scaledBy.z).coerceAtLeast(MIN_SCALE),
+                    ),
+                )
+                GizmoMode.Rotate -> obj.copy(rotationDeg = obj.rotationDeg + turnedBy)
+                GizmoMode.Move, GizmoMode.Select -> obj
+            }
+        }
+    }
+
+    private fun showField(id: Long, dragged: Boolean) {
+        val value = when (dragMode) {
             GizmoMode.Move -> lastMoveScalar
             GizmoMode.Rotate -> lastRotScalar
             GizmoMode.Scale -> lastScaleScalar
-            GizmoMode.Select -> 0f
+            GizmoMode.Select -> return
         }
-        val initVal = when {
-            hasDragged -> appliedVal
-            dragMode == GizmoMode.Scale -> 1f
-            else -> 0f
-        }
-        doc.transformDialog = Ditto3dTransformDialog(id, dragMode, part, pivot, usedTempSelectAll, initVal)
+        doc.transformField = TransformField(id, dragMode, part, lastWay, pivot, usedTempSelectAll, value, dragged)
+        doc.transformFieldClosed = false
     }
 
     private fun computeTransform(mode: GizmoMode, ray: Ray3, snapLarge: Boolean, fine: Boolean): Pair<FloatArray, String> = when (mode) {
@@ -268,10 +272,11 @@ internal class Ditto3dGizmoController(private val doc: Ditto3dDocument) {
         }
         val label = if (axisDir != null) {
             lastMoveScalar = delta.dot(axisDir)
-            "${Ditto3dStrings.toolMove()} ${axisName(part)}  ${formatSignedDelta(lastMoveScalar)}"
+            doc.sceneLength().change(lastMoveScalar)
         } else {
             lastMoveScalar = delta.length()
-            "${Ditto3dStrings.toolMove()}  ${formatSignedDelta(delta.x)}, ${formatSignedDelta(delta.y)}, ${formatSignedDelta(delta.z)}"
+            if (lastMoveScalar > 0f) lastWay = delta.normalized()
+            doc.sceneLength().change(delta)
         }
         return translationMat4(delta.x, delta.y, delta.z) to label
     }
@@ -285,8 +290,7 @@ internal class Ditto3dGizmoController(private val doc: Ditto3dDocument) {
         lastRotDeltaDeg = Vec3(axis.x * deg, axis.y * deg, axis.z * deg)
         lastRotScalar = deg
         doc.gizmoRotatePreview = GizmoRotatePreview(part, axis, startRotateDir, angleRad)
-        val readout = "${Ditto3dStrings.toolRotate()} ${axisName(part)}  ${formatSignedDelta(deg)}°"
-        return rotationAroundPivotMat4(pivot, axis, angleRad) to readout
+        return rotationAroundPivotMat4(pivot, axis, angleRad) to angleChange(deg)
     }
 
     private fun computeScale(ray: Ray3, snapLarge: Boolean, fine: Boolean): Pair<FloatArray, String> {
@@ -309,8 +313,7 @@ internal class Ditto3dGizmoController(private val doc: Ditto3dDocument) {
         }
         lastScaleMul = Vec3(sx, sy, sz)
         lastScaleScalar = factor
-        val readout = "${Ditto3dStrings.toolScale()} ${axisName(part)}  ${formatFixed(factor, 2)}×"
-        return scaleAroundPivotMat4(pivot, sx, sy, sz) to readout
+        return scaleAroundPivotMat4(pivot, sx, sy, sz) to "×${NumberFormatter.decimal(factor.toDouble())}"
     }
 
     private companion object {
@@ -339,16 +342,6 @@ private fun snapStep(value: Float, largeStep: Float, fineStep: Float, snapLarge:
     else -> value
 }
 
-private fun axisName(part: GizmoPartId): String = when (part) {
-    GizmoPartId.AxisX -> "X"
-    GizmoPartId.AxisY -> "Y"
-    GizmoPartId.AxisZ -> "Z"
-    GizmoPartId.PlaneXY -> "XY"
-    GizmoPartId.PlaneYZ -> "YZ"
-    GizmoPartId.PlaneXZ -> "XZ"
-    GizmoPartId.Center -> ""
-}
-
 private fun orthogonalRef(axis: Vec3): Vec3 {
     val ref = if (abs(axis.y) < AXIS_POLE_DOT) Vec3.UNIT_Y else Vec3.UNIT_X
     return ref.cross(axis).normalized()
@@ -367,8 +360,6 @@ private fun wrapAngleDeg(deg: Float): Float {
     while (d < -HALF_TURN_DEG) d += FULL_TURN_DEG
     return d
 }
-
-private fun formatSignedDelta(v: Float): String = (if (v >= 0f) "+" else "") + formatFixed(v, 2)
 
 private const val TX_INDEX = 12
 private const val TY_INDEX = 13

@@ -2,7 +2,6 @@ package com.isycat.ditto3d.viewport
 
 import com.isycat.ditto3d.core.OrbitCamera
 import com.isycat.ditto3d.core.ShadingMode
-import com.isycat.ditto3d.core.Vec3
 import com.isycat.ditto3d.kernel.DittoScene
 import com.isycat.ditto3d.kernel.MaterialDab3dParams
 import com.isycat.ditto3d.kernel.PaintDab3dParams
@@ -10,12 +9,11 @@ import com.isycat.ditto3d.kernel.beginPaintStroke
 import com.isycat.ditto3d.kernel.endPaintStroke
 import com.isycat.ditto3d.kernel.packDirtyBaseAorm
 import com.isycat.ditto3d.kernel.paint3dMaterialDab
-import com.isycat.ditto3d.kernel.redoPaint
-import com.isycat.ditto3d.kernel.undoPaint
+import com.isycat.ditto3d.kernel.paintPosition
+import com.isycat.ditto3d.kernel.seekPaint
 import java.lang.foreign.Arena
 import java.lang.foreign.MemorySegment
 import java.lang.foreign.ValueLayout
-import java.nio.file.Files
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
@@ -23,36 +21,26 @@ import kotlin.test.assertTrue
 
 class ViewportRendererTest {
     @Test
-    fun rendersZeroCopyCubeWithGridAndWritesValidPng() {
+    fun rendersZeroCopyCubeWithGrid() {
         DittoScene.open().use { scene ->
             val cubeId = scene.primitives.createCube(2f)
             val surface = scene.surface.syncSurfaceRenderView(cubeId)
             val view = scene.views.syncRenderView(cubeId)
             val overlay = scene.views.syncEditOverlay(cubeId)
 
-            val renderer = ViewportRenderer()
-            val pixels = renderer.render(
-                targetWidth = 320,
-                targetHeight = 240,
+            val request = ViewportRenderRequest(
+                width = 320,
+                height = 240,
                 camera = OrbitCamera(distance = 4.5f),
                 meshes = listOf(RenderMeshInput(cubeId, surface, overlay, view, selected = true)),
                 shading = ShadingMode.StudioPbr,
                 showGrid = true,
-                showWireframeOverlay = true,
-                gizmoOrigin = Vec3.ZERO,
+                wireframe = 1f,
             )
-
-            assertTrue(pixels.size == 320 * 240)
+            val pixels = IntArray(320 * 240)
+            VulkanViewportRenderer(scene).use { it.frame(request).readPixels(pixels) }
             val uniqueColors = pixels.toSet().size
             assertTrue(uniqueColors > 32, "Expected shaded cube + grid + background, found only $uniqueColors colors")
-
-            val outFile = Files.createTempFile("ditto3d-viewport-test-", ".png").toFile()
-            try {
-                renderer.writePng(outFile)
-                assertTrue(outFile.length() > 512L)
-            } finally {
-                outFile.delete()
-            }
         }
     }
 
@@ -79,8 +67,8 @@ class ViewportRendererTest {
                 showGrid = false,
             )
 
-            GpuViewportRenderer().use { gpu ->
-                val frame1 = gpu.renderToImageBitmap(req)
+            VulkanViewportRenderer(scene).use { gpu ->
+                val frame1 = gpu.frame(req)
                 assertNoAormOrangeLeak(frame1, "frame1 initial upload")
 
                 // Simulate active Paint brush stroke bumping both baseColor and AORM revisions.
@@ -88,7 +76,7 @@ class ViewportRendererTest {
                 baseTex.bumpRevision()
                 aormTex.bumpRevision()
 
-                val frame2 = gpu.renderToImageBitmap(req)
+                val frame2 = gpu.frame(req)
                 assertNoAormOrangeLeak(frame2, "frame2 paint dab revision bump")
             }
         }
@@ -109,8 +97,8 @@ class ViewportRendererTest {
                 shading = ShadingMode.StudioPbr,
                 showGrid = false,
             )
-            GpuViewportRenderer().use { gpu ->
-                assertFrontCenterRedAndSideGrey(gpu.renderToImageBitmap(req))
+            VulkanViewportRenderer(scene).use { gpu ->
+                assertFrontCenterRedAndSideGrey(gpu.frame(req))
             }
         }
     }
@@ -162,7 +150,7 @@ class ViewportRendererTest {
                 aormTex = aormTex,
             )
             scene.studio.createMaterialStack(size, size).use { stack ->
-                GpuViewportRenderer().use { gpu ->
+                VulkanViewportRenderer(scene).use { gpu ->
                     verifyDirtyRectPaintUndoRedo(gpu, stack, sphereId, req, staging)
                 }
             }
@@ -178,7 +166,7 @@ class ViewportRendererTest {
     )
 
     private fun verifyDirtyRectPaintUndoRedo(
-        gpu: GpuViewportRenderer,
+        gpu: VulkanViewportRenderer,
         stack: com.isycat.ditto3d.kernel.DittoSceneMaterialStack,
         sphereId: Long,
         req: ViewportRenderRequest,
@@ -190,8 +178,9 @@ class ViewportRendererTest {
         val paintLayerId = stack.addPaintLayer()
         val fullRect = assertNotNull(stack.packDirtyBaseAorm(s.base, s.aorm, count, fullRepack = true, s.rect))
         applyPackedRect(s, fullRect, isFull = true)
-        assertCenterNeutralGrey(gpu.renderToImageBitmap(req), "initial fill")
+        assertCenterNeutralGrey(gpu.frame(req), "initial fill")
 
+        val start = stack.paintPosition()
         assertTrue(stack.beginPaintStroke(paintLayerId))
         val dab = PaintDab3dParams(paintLayerId, 0f, 0f, 1.2f, 1, 0.95f, 0.06f, 0.06f, 1f, 0f, 0.4f, 0.5f, 0.35f, 1f)
         assertTrue(stack.paint3dMaterialDab(sphereId, MaterialDab3dParams(dab = dab)) > 0)
@@ -199,15 +188,16 @@ class ViewportRendererTest {
         val dabRect = assertNotNull(stack.packDirtyBaseAorm(s.base, s.aorm, count, fullRepack = false, s.rect))
         assertTrue(dabRect[2] < size || dabRect[3] < size, "Expected partial dirty rect, got ${dabRect.toList()}")
         applyPackedRect(s, dabRect, isFull = false)
-        assertFrontCenterRedAndSideGrey(gpu.renderToImageBitmap(req))
+        assertFrontCenterRedAndSideGrey(gpu.frame(req))
 
-        assertTrue(stack.undoPaint())
+        val painted = stack.paintPosition()
+        assertTrue(stack.seekPaint(start))
         applyPackedRect(s, assertNotNull(stack.packDirtyBaseAorm(s.base, s.aorm, count, fullRepack = false, s.rect)), isFull = false)
-        assertCenterNeutralGrey(gpu.renderToImageBitmap(req), "after paint undo")
+        assertCenterNeutralGrey(gpu.frame(req), "after paint undo")
 
-        assertTrue(stack.redoPaint())
+        assertTrue(stack.seekPaint(painted))
         applyPackedRect(s, assertNotNull(stack.packDirtyBaseAorm(s.base, s.aorm, count, fullRepack = false, s.rect)), isFull = false)
-        assertFrontCenterRedAndSideGrey(gpu.renderToImageBitmap(req))
+        assertFrontCenterRedAndSideGrey(gpu.frame(req))
     }
 
     private fun applyPackedRect(s: TestPackStaging, rect: IntArray, isFull: Boolean) {

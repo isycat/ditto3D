@@ -28,7 +28,7 @@ internal object GpuSymmetryPlaneBatch {
     fun buildTriangles(sym: SymmetryPlaneOverlay?): FloatArray {
         if (sym == null || !sym.anyActive) return FloatArray(0)
         val out = FloatBatch(INITIAL_FLOATS)
-        val c = Ditto3dTheme.colors
+        val c = ViewportPalette
         val o = sym.origin
         val e = sym.extent
         if (sym.kind == SymmetryKind.Planar) {
@@ -51,7 +51,7 @@ internal object GpuSymmetryPlaneBatch {
     }
 
     private fun appendRadialSectors(sym: SymmetryPlaneOverlay, out: FloatBatch) {
-        val c = Ditto3dTheme.colors
+        val c = ViewportPalette
         val (axisDir, basisU, basisV, axisCol) = when (sym.radialAxis) {
             0 -> RadialFrame(Vec3.UNIT_X, Vec3.UNIT_Y, Vec3.UNIT_Z, Rgba(c.axisX.red, c.axisX.green, c.axisX.blue, RADIAL_BASE_ALPHA))
             2 -> RadialFrame(Vec3.UNIT_Z, Vec3.UNIT_X, Vec3.UNIT_Y, Rgba(c.axisZ.red, c.axisZ.green, c.axisZ.blue, RADIAL_BASE_ALPHA))

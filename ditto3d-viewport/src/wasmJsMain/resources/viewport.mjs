@@ -7,8 +7,7 @@ export async function openSurface(red, green, blue) {
         const name = await new Promise((resolve, reject) => {
             worker.onerror = event => reject(Error(event.message));
             worker.onmessage = ({ data }) => data.error ? reject(Error(data.error)) : resolve(data.unavailable ? null : data.name);
-            const surface = canvas.transferControlToOffscreen();
-            worker.postMessage({ op: "open", canvas: surface }, [surface]);
+            worker.postMessage({ op: "open" });
         });
         if (name === null) {
             worker.terminate();
@@ -25,6 +24,7 @@ class Surface {
     constructor(canvas, worker, name, background) {
         this.background = background;
         this.canvas = canvas;
+        this.screen = canvas.getContext("bitmaprenderer");
         this.worker = worker;
         this.name = name;
         this.width = canvas.width;
@@ -38,6 +38,8 @@ class Surface {
             }
             const first = !this.hasFrame;
             this.hasFrame = true;
+            this.waiting?.close();
+            this.waiting = data.picture;
             this.drawMs = data.drawMs;
             if (this.meshCount !== data.meshCount) {
                 this.meshCount = data.meshCount;
@@ -51,12 +53,18 @@ class Surface {
                 this.start = time;
             }
             if (first || this.frames === 0) this.report?.(this.fps, this.drawMs);
+            this.arrived?.();
             if (this.dirty) this.schedule();
         };
+        this.glow = null;
+        this.outline = [1, 1, 1];
+        this.outlined = [];
         this.singleMesh = false;
+        this.showPaint = true;
         this.showGrid = true;
         this.solo = 0;
         this.shading = 0;
+        this.displacementScale = 0;
         this.dots = false;
         this.hasFrame = false;
         this.drawMs = 0;
@@ -65,14 +73,27 @@ class Surface {
         this.frames = 0;
         this.start = performance.now();
     }
-    attach(report) {
+    setBackground(red, green, blue, glow) {
+        this.background = [red, green, blue, 1];
+        this.glow = glow;
+    }
+    /** Calls [starting] when a picture is about to be drawn, and [arrived] when it is there to [show]. */
+    attach(report, starting, arrived) {
         document.body.prepend(this.canvas);
         this.report = report;
+        this.starting = starting;
+        this.arrived = arrived;
         this.invalidate();
     }
     detach() {
         this.canvas.remove();
-        this.report = null;
+        this.report = this.starting = this.arrived = null;
+    }
+    /** Puts the newest picture on the page, together with all else that changes there in this frame of the browser. */
+    show() {
+        if (!this.waiting) return;
+        this.screen.transferFromImageBitmap(this.waiting);
+        this.waiting = null;
     }
     place(left, top, width, height) {
         Object.assign(this.canvas.style, {
@@ -85,10 +106,14 @@ class Surface {
         this.invalidate();
     }
     grid(values, orthographic) {
-        this.gridUniforms = new Float32Array(values);
-        this.eye = values.slice(0, 3);
+        this.gridUniforms = values instanceof Float32Array ? values : new Float32Array(values);
         this.orthographic = orthographic;
-        new Int32Array(this.gridUniforms.buffer)[18] = Number(orthographic);
+        new Int32Array(this.gridUniforms.buffer, this.gridUniforms.byteOffset, this.gridUniforms.length)[18] = Number(orthographic);
+    }
+    gridSpots(circles) {
+        const spots = circles instanceof Float32Array ? circles : new Float32Array(circles);
+        this.worker.postMessage({ op: "gridSpots", spots }, [spots.buffer]);
+        this.invalidate();
     }
     resize(w, h) {
         if (w === this.width && h === this.height) return;
@@ -108,24 +133,38 @@ class Surface {
         this.active = mesh.id;
         this.invalidate();
     }
-    texture(slot, width, height, rgba) {
-        const versions = this.materialVersions.get(this.active) ?? [];
+    /** Tells which of the materials that [texture] fills each material slot of the active mesh has. Others are let go of. */
+    materials(uses) {
+        const slots = Int32Array.from(uses);
+        this.materialVersions.get(this.active)?.splice(Math.max(...slots) + 1);
+        this.worker.postMessage({ op: "materials", id: this.active, uses: slots }, [slots.buffer]);
+        this.invalidate();
+    }
+    texture(material, slot, width, height, rgba) {
+        const all = this.materialVersions.get(this.active) ?? [];
+        const versions = all[material] ??= [];
         if (rgba?.version && versions[slot] === rgba.version) return;
         const update = rgba?.upload ? rgba.upload(versions[slot]) :
             {bytes: rgba && new Uint8Array(rgba.buffer, rgba.byteOffset, rgba.byteLength)};
-        this.worker.postMessage({ op: "texture", id: this.active, slot, width, height, ...update },
+        this.worker.postMessage({ op: "texture", id: this.active, material, slot, width, height, ...update },
             update.bytes ? [update.bytes.buffer] : []);
         versions[slot] = rgba?.version;
-        this.materialVersions.set(this.active, versions);
+        this.materialVersions.set(this.active, all);
         this.invalidate();
     }
     cursor(vertices) {
-        this.cursorVertices = new Float32Array(vertices);
+        this.cursorVertices = vertices instanceof Float32Array ? vertices : new Float32Array(vertices);
         this.invalidate();
     }
     overlays(symmetry, foreground) {
-        const planes = new Float32Array(symmetry), lines = new Float32Array(foreground);
+        const planes = symmetry instanceof Float32Array ? symmetry : new Float32Array(symmetry);
+        const lines = foreground instanceof Float32Array ? foreground : new Float32Array(foreground);
         this.worker.postMessage({ op: "overlays", planes, lines }, [planes.buffer, lines.buffer]);
+        this.invalidate();
+    }
+    litFaces(vertices) {
+        const faces = vertices ?? new Float32Array();
+        this.worker.postMessage({ op: "litFaces", faces }, [faces.buffer]);
         this.invalidate();
     }
     invalidate() {
@@ -136,6 +175,11 @@ class Surface {
         this.active = id === null ? null : BigInt(id);
         this.invalidate();
     }
+    setOutlined(ids, red, green, blue) {
+        this.outlined = ids.map(BigInt);
+        this.outline = [red, green, blue];
+        this.invalidate();
+    }
     remove(id) {
         this.versions.delete(BigInt(id));
         this.materialVersions.delete(BigInt(id));
@@ -144,6 +188,11 @@ class Surface {
     }
     visible(id, visible) {
         this.worker.postMessage({ op: "visible", id: BigInt(id), visible });
+        this.invalidate();
+    }
+    /** Tells which material slots of a mesh don't show their faces from behind. */
+    hiddenBacks(id, slots) {
+        this.worker.postMessage({ op: "hiddenBacks", id: BigInt(id), slots: Int32Array.from(slots) });
         this.invalidate();
     }
     schedule() {
@@ -158,18 +207,22 @@ class Surface {
     draw() {
         const frame = {
             background: this.background,
+            glow: this.glow,
+            outline: this.outline,
+            outlined: this.outlined,
             matrix: this.matrix,
-            grid: this.showGrid && !this.singleMesh ? this.gridUniforms : null,
-            direction: this.direction,
-            eye: this.eye,
+            grid: this.gridUniforms,
+            showGrid: this.showGrid,
             orthographic: this.orthographic,
-            opacity: 1,
             solo: this.solo,
             singleMesh: this.singleMesh,
-            shading: this.shading
+            showPaint: this.showPaint,
+            shading: this.shading,
+            displacementScale: this.displacementScale
         };
         Object.assign(frame, { width: this.width, height: this.height, active: this.active, dots: this.dots });
         this.inFlight = true;
+        this.starting?.();
         const cursor = this.cursorVertices;
         this.cursorVertices = undefined;
         this.worker.postMessage({ op: "frame", frame, cursor }, cursor ? [cursor.buffer] : []);
@@ -180,4 +233,8 @@ class Surface {
         this.worker.terminate();
     }
 }
-export default { openSurface, rgbaView: byteLength => new DataView(new ArrayBuffer(byteLength)) };
+export default {
+    openSurface,
+    rgbaView: byteLength => new DataView(new ArrayBuffer(byteLength)),
+    rgbaInts: pixelCount => new Int32Array(pixelCount),
+};

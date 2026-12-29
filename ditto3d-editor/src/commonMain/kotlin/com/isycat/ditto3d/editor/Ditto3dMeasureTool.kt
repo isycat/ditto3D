@@ -1,29 +1,44 @@
 package com.isycat.ditto3d.editor
 
-import androidx.compose.foundation.background
-import androidx.compose.foundation.border
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.layout.layout
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.round
+import com.isycat.compose.ditto.Ditto
+import com.isycat.compose.ditto.DittoIcons
+import com.isycat.compose.ditto.Floating
+import com.isycat.compose.ditto.FloatingContent
+import com.isycat.compose.ditto.Icon
+import com.isycat.compose.ditto.IconButton
+import com.isycat.compose.ditto.IconSize
+import com.isycat.compose.ditto.Side
+import com.isycat.compose.ditto.Text
+import com.isycat.compose.ditto.floating
 import com.isycat.ditto3d.core.EditContext
 import com.isycat.ditto3d.core.FeatureMeasureMath
 import com.isycat.ditto3d.core.MeasuredFeature
 import com.isycat.ditto3d.core.Vec3
 import com.isycat.ditto3d.core.isEffectivelyVisible
+import com.isycat.ditto3d.core.projectToPixel
 import com.isycat.ditto3d.kernel.RayQuery
 import kotlinx.coroutines.launch
-import toolkit.ui.Icon
-import toolkit.ui.IconButton
-import toolkit.ui.Icons
-import toolkit.ui.Label
-import toolkit.ui.LocalColors
-import toolkit.ui.LocalType
+import kotlin.math.abs
 import com.isycat.ditto3d.i18n.Ditto3dStrings as Labels
 
 private const val MEASURE_VERT_NDC_RADIUS = 0.045f
@@ -38,6 +53,7 @@ private const val NORMAL_EPS = 1e-6f
 internal object Ditto3dMeasureTool {
     fun toggle(doc: Ditto3dDocument) {
         val nextActive = !doc.measureSession.active
+        doc.constructionTool = null
         doc.measureSession = if (nextActive) {
             MeasureSessionState(active = true)
         } else {
@@ -146,47 +162,118 @@ internal fun measuredFace(meshId: Long, faceIdx: Int, verts: List<Vec3>, triangl
     return MeasuredFeature.Face(meshId, faceIdx, centroid, direction, verts)
 }
 
+/** How far the readout stands from the lower edge: clear of the bar. */
+internal val MEASURE_ABOVE_BAR = 72.dp
+private val READOUT_HEIGHT = 36.dp
+private val LABEL_BESIDE_LINE = 12.dp
+private val PICKED_EDGE_WIDTH = 3.dp
+
+/** The long arrow: the short one is drawn as a colored emoji where the font lacks it. */
+private const val BOTH_WAYS = "\u27F7"
+private val LINE_WIDTH = 1.5.dp
+private val END_RADIUS = 5.dp
+
+/** Where a label of [size] starts that stands [gap] beside the middle of the line from [a] to [b], to the right of an upright one. */
+internal fun besideLine(a: Offset, b: Offset, size: Size, gap: Float): Offset {
+    val along = b - a
+    val length = along.getDistance()
+    val across = when {
+        length == 0f -> Offset(1f, 0f)
+        along.y > 0f -> Offset(along.y, -along.x) / length
+        else -> Offset(-along.y, along.x) / length
+    }
+    val reach = gap + (abs(across.x) * size.width + abs(across.y) * size.height) / 2f
+    return (a + b) / 2f + across * reach - Offset(size.width, size.height) / 2f
+}
+
 @Composable
 internal fun MeasureHudPill(doc: Ditto3dDocument, modifier: Modifier = Modifier) {
     val session = doc.measureSession
     if (!session.active) return
-    val colors = LocalColors.current
-    val shape = RoundedCornerShape(10.dp)
     val unit = doc.state.viewportPrefs.lengthUnit
     val readout = when {
         session.result != null -> {
             val r = session.result
-            "${r.featureA.label} ↔ ${r.featureB.label}   |   ${r.formatSummary(unit)}"
+            "${r.featureA.label} $BOTH_WAYS ${r.featureB.label}   |   ${r.formatSummary(unit)}"
         }
         session.featureA != null -> Labels.inputMeasureNext(session.featureA.label)
         else -> Labels.inputMeasureFirst()
     }
     Row(
-        modifier = modifier
-            .clip(shape)
-            .background(colors.panelRaised.copy(alpha = 0.92f))
-            .border(1.dp, colors.accent.copy(alpha = 0.65f), shape)
-            .padding(horizontal = 10.dp, vertical = 6.dp),
+        modifier = modifier.floating(Floating.Bar).height(READOUT_HEIGHT).padding(start = 12.dp, end = 8.dp),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Icon(Ditto3dActionIcons.measure, size = 14.dp, tint = colors.accent)
-        Label(readout, style = LocalType.current.small, color = colors.text)
-        if (session.featureA != null || session.result != null) {
+        FloatingContent {
+            Icon(Ditto3dActionIcons.measure, null, size = 16.dp, tint = Ditto.colors.primary)
+            Text(readout)
+            if (session.featureA != null || session.result != null) {
+                IconButton(
+                    DittoIcons.Delete,
+                    Labels.inputMeasureClear(),
+                    { Ditto3dMeasureTool.clear(doc) },
+                    size = IconSize.Small,
+                    tipSide = Side.Above,
+                )
+            }
             IconButton(
-                icon = Icons.Trash,
-                tooltip = Labels.inputMeasureClear(),
-                size = 20.dp,
-                iconSize = 12.dp,
-                onClick = { Ditto3dMeasureTool.clear(doc) },
+                DittoIcons.Close,
+                Labels.inputMeasureClose(),
+                { Ditto3dMeasureTool.close(doc) },
+                size = IconSize.Small,
+                tipSide = Side.Above,
             )
         }
-        IconButton(
-            icon = Icons.Close,
-            tooltip = Labels.inputMeasureClose(),
-            size = 20.dp,
-            iconSize = 12.dp,
-            onClick = { Ditto3dMeasureTool.close(doc) },
-        )
+    }
+}
+
+/** The measured features and the line between them, drawn on the model with its length beside it. */
+@Composable
+internal fun MeasureOnModel(doc: Ditto3dDocument, modifier: Modifier = Modifier) {
+    val session = doc.measureSession
+    val features = session.result?.let { listOf(it.featureA, it.featureB) } ?: listOfNotNull(session.featureA)
+    if (features.isEmpty()) return
+    val picked = Ditto.colors.primary
+    BoxWithConstraints(modifier) {
+        val camera = doc.shownCamera
+        fun onView(point: Vec3): Offset? =
+            camera.projectToPixel(point, constraints.maxWidth, constraints.maxHeight)?.let { (x, y) -> Offset(x, y) }
+        val ends = (session.result?.let { listOf(it.lineA, it.lineB) } ?: features.map { it.anchor }).mapNotNull(::onView)
+        Canvas(Modifier.fillMaxSize()) {
+            for (edge in features.filterIsInstance<MeasuredFeature.Edge>()) {
+                val a = onView(edge.a)
+                val b = onView(edge.b)
+                if (a != null && b != null) drawLine(picked, a, b, PICKED_EDGE_WIDTH.toPx(), StrokeCap.Round)
+            }
+            if (ends.size == 2) drawLine(Color.White, ends[0], ends[1], LINE_WIDTH.toPx())
+            for (end in ends) {
+                drawCircle(Color.White, END_RADIUS.toPx(), end)
+                drawCircle(Color.Black, END_RADIUS.toPx(), end, style = Stroke(LINE_WIDTH.toPx()))
+            }
+        }
+        val result = session.result
+        if (result != null && ends.size == 2) {
+            Box(
+                Modifier
+                    .layout { measurable, limits ->
+                        val label = measurable.measure(limits.copy(minWidth = 0, minHeight = 0))
+                        layout(limits.maxWidth, limits.maxHeight) {
+                            label.place(
+                                besideLine(
+                                    ends[0],
+                                    ends[1],
+                                    Size(label.width.toFloat(), label.height.toFloat()),
+                                    LABEL_BESIDE_LINE.toPx(),
+                                ).round(),
+                            )
+                        }
+                    }
+                    .floating(Floating.Tooltip)
+                    .padding(horizontal = 8.dp, vertical = 5.dp),
+            ) {
+                val length = result.formatLine(doc.state.viewportPrefs.lengthUnit)
+                FloatingContent { Text(length, style = Ditto.type.small.copy(fontWeight = FontWeight.SemiBold)) }
+            }
+        }
     }
 }

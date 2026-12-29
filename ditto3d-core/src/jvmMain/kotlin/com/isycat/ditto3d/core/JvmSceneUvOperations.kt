@@ -1,7 +1,9 @@
 package com.isycat.ditto3d.core
 
+import com.isycat.ditto3d.kernel.SelectionDomain
 import com.isycat.ditto3d.kernel.SelectionOp
 import com.isycat.ditto3d.kernel.UvSculptDabSpec
+import com.isycat.ditto3d.kernel.UvSelectionBox
 import com.isycat.ditto3d.kernel.averageIslandsScale
 import com.isycat.ditto3d.kernel.markSelectedSeams
 import com.isycat.ditto3d.kernel.orientSelected
@@ -69,12 +71,12 @@ internal class JvmSceneUvOperations(private val actor: JvmSceneActor) : SceneUvO
         actor.runOnKernel { it.uv.packUdim(meshId, tileCount, margin) }
     }
 
-    override suspend fun selectIslandAt(meshId: Long, u: Float, v: Float, additive: Boolean) {
-        actor.runOnKernel { it.uv.selectIslandAt(meshId, u, v, additive) }
+    override suspend fun selectIslandAt(meshId: Long, domain: SelectionDomain, u: Float, v: Float, additive: Boolean) {
+        actor.runOnKernel { it.uv.selectIslandAt(meshId, domain, u, v, additive) }
     }
 
-    override suspend fun selectBox(meshId: Long, box: UvSelectionBox, op: SelectionOp) {
-        actor.runOnKernel { it.uv.selectBox(meshId, box.minU, box.minV, box.maxU, box.maxV, op) }
+    override suspend fun selectBox(meshId: Long, domain: SelectionDomain, box: UvSelectionBox, op: SelectionOp) {
+        actor.runOnKernel { it.uv.selectBox(meshId, domain, box, op) }
     }
 
     override suspend fun transformSelected(meshId: Long, step: UvTransformStep) {

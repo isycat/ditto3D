@@ -1,6 +1,8 @@
 package com.isycat.ditto3d.editor
 
-import com.isycat.ditto3d.core.EditContext
+import com.isycat.ditto3d.core.ModelToolMode
+import com.isycat.ditto3d.core.SymmetryKind
+import com.isycat.ditto3d.core.SymmetrySettings
 import com.isycat.ditto3d.kernel.MeshMode
 import com.isycat.ditto3d.kernel.SelectionDomain
 import kotlinx.coroutines.launch
@@ -8,12 +10,8 @@ import kotlin.math.PI
 import com.isycat.ditto3d.i18n.Ditto3dStrings as Labels
 
 private const val DEG_TO_RAD = (PI / 180.0).toFloat()
-
-private fun Ditto3dDocumentActions.activeDomain(): SelectionDomain = when (doc.state.editContext) {
-    EditContext.Vertex -> SelectionDomain.Vertex
-    EditContext.Edge -> SelectionDomain.Edge
-    else -> SelectionDomain.Face
-}
+private const val AXIS_X = 0
+private const val AXIS_Z = 2
 
 fun Ditto3dDocumentActions.runNormalOp(label: String, op: suspend (Ditto3dDocument, Long) -> Unit) {
     runMeshModifier(label) { scene, id -> op(scene, id) }
@@ -35,17 +33,26 @@ fun Ditto3dDocumentActions.spherizeNormalsActive() {
 
 fun Ditto3dDocumentActions.runMeshCleanOp(label: String, op: suspend (Ditto3dDocument, Long) -> Unit) {
     runMeshModifier(label) { scene, id ->
-        scene.primitives.setMode(id, MeshMode.Edit)
-        op(scene, id)
+        scene.withTemporaryMeshMode(id, MeshMode.Edit) { op(scene, id) }
     }
 }
 
-fun Ditto3dDocumentActions.runExtendedSelectOp(label: String, op: suspend (Ditto3dDocument, Long, SelectionDomain) -> Unit) {
-    val id = doc.state.activeObjectId ?: return
-    val domain = activeDomain()
+fun Ditto3dDocumentActions.runExtendedSelectOp(
+    label: String,
+    requiredDomain: SelectionDomain? = null,
+    op: suspend (Ditto3dDocument, Long, SelectionDomain) -> Unit,
+) {
+    val domain = doc.state.activeFeatureDomain ?: return
+    if (requiredDomain != null && domain != requiredDomain) return
+    val ids = doc.state.selectedMeshIds
+    if (ids.isEmpty()) return
     doc.context.scope.launch {
-        doc.primitives.setMode(id, MeshMode.Edit)
-        op(doc, id, domain)
+        if (doc.state.activeFeatureDomain != domain) return@launch
+        for (id in doc.state.selectedMeshIds) {
+            doc.primitives.setMode(id, MeshMode.Edit)
+            op(doc, id, domain)
+        }
+        doc.enforceKernelSelectionInvariant()
         doc.announce(label)
         doc.requestRender()
     }
@@ -53,17 +60,15 @@ fun Ditto3dDocumentActions.runExtendedSelectOp(label: String, op: suspend (Ditto
 
 fun Ditto3dDocumentActions.runExtendedSculptOp(label: String, op: suspend (Ditto3dDocument, Long) -> Unit) {
     runMeshModifier(label) { scene, id ->
-        scene.primitives.setMode(id, MeshMode.Sculpt)
-        op(scene, id)
+        scene.withTemporaryMeshMode(id, MeshMode.Sculpt) { op(scene, id) }
     }
 }
 
 fun Ditto3dStudioActions.runExtendedUvOp(label: String, op: suspend (Ditto3dDocument, Long) -> Unit) {
     val id = doc.state.activeObjectId ?: return
-    doc.context.scope.launch {
+    doc.history.edit(label, EditScope.meshAndPaint(id)) {
         op(doc, id)
-        val syncedPaint = doc.syncPaintAfterUvChange(id)
-        doc.recordGeometryEdit(id, label, coupledPaint = syncedPaint)
+        doc.syncPaintAfterUvChange(id)
         doc.announce(label)
         refreshUvPreview()
         doc.requestRender()
@@ -75,7 +80,7 @@ fun Ditto3dStudioActions.runRigOp(label: String, op: suspend (Ditto3dDocument, L
     val meshIds = Ditto3dHierarchyOps.boundMeshIds(doc, skelId)
     val targets = meshIds.ifEmpty { listOfNotNull(doc.state.activeObjectId) }
     if (targets.isEmpty()) return
-    doc.context.scope.launch {
+    doc.history.edit(label, EditScope(targets)) {
         for (mid in targets) op(doc, mid)
         doc.announce(label)
         doc.requestRender()
@@ -114,8 +119,8 @@ object Ditto3dMeshDispatcher {
         "limited-dissolve" -> doc.actions.runMeshCleanOp(Labels.meshLimitedDissolve()) { s, id -> s.limitedDissolve(id) }
         "fill-holes" -> doc.actions.runMeshCleanOp(Labels.meshFillHoles()) { s, id -> s.fillHoles(id) }
         "split" -> doc.actions.runMeshCleanOp(Labels.meshSplitSelection()) { s, id -> s.splitSelection(id) }
-        "symmetrize" -> doc.actions.runMeshCleanOp(Labels.rigSymmetrize()) { s, id -> s.symmetrize(id, axis = 0) }
-        "snap-sym" -> doc.actions.runMeshCleanOp(Labels.meshSnapToSymmetry()) { s, id -> s.snapToSymmetry(id, axis = 0) }
+        "symmetrize" -> runSymmetrizeActive(doc)
+        "snap-sym" -> runSnapToSymmetryActive(doc)
         "convex-hull" -> doc.actions.runMeshCleanOp(Labels.meshConvexHull()) { s, id -> s.convexHull(id) }
         "origin-geom" -> doc.actions.runMeshCleanOp(Labels.meshOriginToGeometry()) { s, id -> s.setOrigin(id, mode = 1) }
         "origin-world" -> doc.actions.runMeshCleanOp(Labels.meshOriginToWorld()) { s, id -> s.setOrigin(id, mode = 0) }
@@ -138,10 +143,18 @@ object Ditto3dMeshDispatcher {
     }
 
     fun runSelectAction(doc: Ditto3dDocument, op: String) = when (op) {
-        "boundary" -> doc.actions.runExtendedSelectOp(Labels.meshSelectBoundary()) { s, id, _ -> s.selectBoundaryEdges(id) }
-        "non-manifold" -> doc.actions.runExtendedSelectOp(Labels.meshSelectNonManifold()) { s, id, _ -> s.selectByTrait(id, kind = 0) }
-        "loose" -> doc.actions.runExtendedSelectOp(Labels.meshSelectLoose()) { s, id, _ -> s.selectByTrait(id, kind = 1) }
-        "interior" -> doc.actions.runExtendedSelectOp(Labels.meshSelectInteriorFaces()) { s, id, _ -> s.selectByTrait(id, kind = 2) }
+        "boundary" -> doc.actions.runExtendedSelectOp(Labels.meshSelectBoundary(), SelectionDomain.Edge) { s, id, _ ->
+            s.selectBoundaryEdges(id)
+        }
+        "non-manifold" -> doc.actions.runExtendedSelectOp(Labels.meshSelectNonManifold(), SelectionDomain.Edge) { s, id, _ ->
+            s.selectByTrait(id, kind = 0)
+        }
+        "loose" -> doc.actions.runExtendedSelectOp(Labels.meshSelectLoose(), SelectionDomain.Vertex) { s, id, _ ->
+            s.selectByTrait(id, kind = 2)
+        }
+        "interior" -> doc.actions.runExtendedSelectOp(Labels.meshSelectInteriorFaces(), SelectionDomain.Face) { s, id, _ ->
+            s.selectByTrait(id, kind = 3)
+        }
         "checker" -> doc.actions.runExtendedSelectOp(Labels.meshCheckerDeselect()) { s, id, dom -> s.selectCheckerDeselect(id, dom) }
         "mirror" -> doc.actions.runExtendedSelectOp(Labels.meshSelectMirrorX()) { s, id, dom -> s.selectMirror(id, dom, axis = 0) }
         else -> Unit
@@ -196,13 +209,81 @@ object Ditto3dMeshDispatcher {
 
     fun runRigMenuAction(doc: Ditto3dDocument, op: String) = when (op) {
         "subdiv-bone", "sym-x", "recalc-roll", "env-weights" -> {
-            doc.context.scope.launch { doc.runRigMenuAction(op) }
+            val label = when (op) {
+                "subdiv-bone" -> Labels.rigSubdivideBone()
+                "sym-x" -> Labels.rigSymmetrize()
+                "recalc-roll" -> Labels.rigRecalcRoll()
+                else -> Labels.rigEnvWeights()
+            }
+            val skeleton = Ditto3dHierarchyOps.activeSkeletonId(doc)
+            val meshes = if (op == "env-weights") {
+                doc.rigMeshIds(skeleton)
+            } else {
+                Ditto3dHierarchyOps.boundMeshIds(doc, skeleton)
+            }
+            doc.history.edit(label, EditScope(meshes)) { doc.runRigMenuAction(op, meshes) }
             Unit
         }
         "w-norm" -> doc.studio.runRigOp(Labels.rigNormWeights()) { s, id -> s.weightNormalizeAll(id) }
         "w-smooth" -> doc.studio.runRigOp(Labels.rigSmoothWeights()) { s, id -> s.weightSmooth(id) }
         "w-limit" -> doc.studio.runRigOp(Labels.meshLimitTotalWeights()) { s, id -> s.weightLimitTotal(id) }
         else -> Unit
+    }
+
+    internal fun symmetrizeMenuLabel(doc: Ditto3dDocument): String {
+        val badge = symmetryBadge(symmetryToApply(doc))
+        return if (badge != null) "Symmetrize ($badge)" else "Symmetrize"
+    }
+
+    internal fun snapToSymmetryMenuLabel(doc: Ditto3dDocument): String {
+        val badge = symmetryBadge(symmetryToApply(doc))
+        val base = Labels.meshSnapToSymmetry()
+        return if (badge != null) "$base ($badge)" else base
+    }
+
+    /** The symmetry that is on, or else X: these commands need none switched on first. */
+    private fun symmetryToApply(doc: Ditto3dDocument): SymmetrySettings =
+        activeSymmetrySettings(doc).let { if (it.anyActive) it else it.copy(kind = SymmetryKind.Planar, mirrorX = true) }
+
+    private fun activeSymmetrySettings(doc: Ditto3dDocument): SymmetrySettings = when (doc.state.toolMode) {
+        ModelToolMode.Sculpt -> doc.state.brushPrefs.effectiveSymmetry(doc.state.sceneSymmetry)
+        ModelToolMode.Paint -> doc.state.paintBrush.effectiveSymmetry(doc.state.sceneSymmetry)
+        ModelToolMode.MeshEdit -> doc.state.sceneSymmetry
+    }
+
+    private fun symmetryBadge(sym: SymmetrySettings): String? {
+        if (!sym.anyActive) return null
+        val parts = buildList {
+            if (sym.axisMask != 0) {
+                val axes = buildString {
+                    if (sym.mirrorX) append('X')
+                    if (sym.mirrorY) append('Y')
+                    if (sym.mirrorZ) append('Z')
+                }
+                if (axes.isNotEmpty()) add(axes)
+            }
+            if (sym.effectiveRadialCount > 1) {
+                val axisChar = when (sym.radialAxis) {
+                    AXIS_X -> 'X'
+                    AXIS_Z -> 'Z'
+                    else -> 'Y'
+                }
+                add("${sym.effectiveRadialCount}× $axisChar")
+            }
+        }
+        return parts.takeIf { it.isNotEmpty() }?.joinToString(" + ")
+    }
+
+    private fun runSymmetrizeActive(doc: Ditto3dDocument) {
+        val sym = symmetryToApply(doc)
+        val label = symmetrizeMenuLabel(doc)
+        doc.actions.runMeshCleanOp(label) { s, id -> s.symmetrizeWithSymmetry(id, sym) }
+    }
+
+    private fun runSnapToSymmetryActive(doc: Ditto3dDocument) {
+        val sym = symmetryToApply(doc)
+        val label = snapToSymmetryMenuLabel(doc)
+        doc.actions.runMeshCleanOp(label) { s, id -> s.snapToSymmetryWithSymmetry(id, sym) }
     }
 
     private const val ANGLE_30 = 30f

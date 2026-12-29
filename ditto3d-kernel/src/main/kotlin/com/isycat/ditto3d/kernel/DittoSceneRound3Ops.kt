@@ -43,12 +43,6 @@ fun DittoSceneMaterialStack.addNoiseMask(
     seed: Int = 7,
 ): Boolean = (scene.native.round3.dmMatStackAddMaskNoise.invokeExact(stackPtr, layerId, scale, balance, contrast, seed) as Int) != 0
 
-fun DittoSceneMaterialStack.addLayerFilter(layerId: Int, filterKind: Int, p0: Float = 0f, p1: Float = 0f, p2: Float = 0f): Boolean =
-    (scene.native.round3.dmMatStackAddLayerFilter.invokeExact(stackPtr, layerId, filterKind, p0, p1, p2) as Int) != 0
-
-fun DittoSceneMaterialStack.clearLayerFilters(layerId: Int): Boolean =
-    (scene.native.round3.dmMatStackClearLayerFilters.invokeExact(stackPtr, layerId) as Int) != 0
-
 /** Sets 3D paint material alignment (`0=BrushAligned, 1=ModelAligned, 2=WorldAligned, 3=Uv`). */
 fun DittoSceneMaterialStack.setBrushAlignment(alignmentCode: Int): Boolean =
     (scene.native.round3.dmMatStackSetBrushAlignment.invokeExact(stackPtr, alignmentCode) as Int) != 0

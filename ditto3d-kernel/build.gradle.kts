@@ -1,3 +1,4 @@
+import org.jetbrains.kotlin.gradle.ExperimentalKotlinGradlePluginApi
 import org.jetbrains.kotlin.gradle.ExperimentalWasmDsl
 import org.jetbrains.kotlin.gradle.plugin.mpp.KotlinNativeTarget
 import org.jetbrains.kotlin.konan.target.HostManager
@@ -29,13 +30,24 @@ fun rustStaticTarget(target: KonanTarget): String? = when (target) {
     KonanTarget.MINGW_X64 -> "x86_64-pc-windows-gnu"
     KonanTarget.LINUX_X64 -> "x86_64-unknown-linux-gnu"
     KonanTarget.MACOS_ARM64 -> "aarch64-apple-darwin"
+    KonanTarget.IOS_ARM64 -> "aarch64-apple-ios"
+    KonanTarget.IOS_SIMULATOR_ARM64 -> "aarch64-apple-ios-sim"
+    KonanTarget.ANDROID_ARM64 -> "aarch64-linux-android"
     else -> null
 }
 
+/** Mobile archives are opt-in: they need extra Rust targets (`rustup target add ...`) that desktop work does not. */
+val buildMobileKernel = providers.gradleProperty("dittomeshMobile").map { it.toBoolean() }.getOrElse(false)
+
+/** Set by `-PwindowsFromLinux=true`: a Linux machine then builds the Windows program whole (README, "Windows from Linux"). */
+val windowsFromLinux = HostManager.hostIsLinux && providers.gradleProperty("windowsFromLinux").map { it.toBoolean() }.getOrElse(false)
+
 fun matchesHostOs(target: KonanTarget): Boolean = when (target) {
-    KonanTarget.MINGW_X64 -> HostManager.hostIsMingw
+    KonanTarget.MINGW_X64 -> HostManager.hostIsMingw || windowsFromLinux
     KonanTarget.LINUX_X64 -> HostManager.hostIsLinux
     KonanTarget.MACOS_ARM64 -> HostManager.hostIsMac
+    KonanTarget.IOS_ARM64, KonanTarget.IOS_SIMULATOR_ARM64 -> buildMobileKernel && HostManager.hostIsMac
+    KonanTarget.ANDROID_ARM64 -> buildMobileKernel
     else -> false
 }
 
@@ -55,7 +67,30 @@ val bundleNativeLib by tasks.registering(Copy::class) {
 kotlin {
     jvmToolchain(libs.versions.jdk.get().toInt())
     jvm()
-    val nativeTargets = listOf(mingwX64(), linuxX64(), macosArm64())
+    @OptIn(ExperimentalKotlinGradlePluginApi::class)
+    applyDefaultHierarchyTemplate {
+        common {
+            group("native") {
+                group("desktopNative") {
+                    withMingwX64()
+                    withLinuxX64()
+                    withMacosArm64()
+                }
+                group("mobileNative") {
+                    withIos()
+                    withAndroidNative()
+                }
+            }
+        }
+    }
+    val nativeTargets = listOf(
+        mingwX64(),
+        linuxX64(),
+        macosArm64(),
+        iosArm64(),
+        iosSimulatorArm64(),
+        androidNativeArm64(),
+    )
     for (target: KotlinNativeTarget in nativeTargets) {
         val rustTarget = rustStaticTarget(target.konanTarget)
         val staticArchive = staticKernelArchive(target.konanTarget)
@@ -90,14 +125,17 @@ kotlin {
                     "--crate-type",
                     "staticlib",
                 )
-                inputs.file(siblingDittomeshDir.resolve("Cargo.toml"))
-                inputs.dir(siblingDittomeshDir.resolve("crates/dittomesh-core/src"))
-                inputs.file(siblingDittomeshDir.resolve("crates/dittomesh-core/build.rs"))
-                inputs.dir(siblingDittomeshDir.resolve("crates/dittomesh-gpu/src"))
-                inputs.file(siblingDittomeshDir.resolve("crates/dittomesh-gpu/Cargo.toml"))
-                inputs.dir(siblingDittomeshDir.resolve("crates/dittomesh-ffi/src"))
-                inputs.dir(siblingDittomeshDir.resolve("zig"))
-                inputs.dir(siblingIncludeDir)
+                val sources = listOf("crates/dittomesh-core", "crates/dittomesh-gpu", "crates/dittomesh-ffi", "zig", "include", ".cargo")
+                val settings = listOf("Cargo.toml", "Cargo.lock", "rust-toolchain.toml")
+                inputs.files(sources.map { siblingDittomeshDir.resolve(it) }, settings.map { siblingDittomeshDir.resolve(it) })
+                    .withPropertyName("kernelSources")
+                    .ignoreEmptyDirectories()
+                    .withPathSensitivity(PathSensitivity.RELATIVE)
+                for (variable in listOf("DITTOMESH_CPU", "RUSTFLAGS")) {
+                    inputs.property(variable, providers.environmentVariable(variable).orElse(""))
+                }
+                // A fresh checkout with the same kernel takes the archive from Gradle's build cache instead of compiling it again.
+                outputs.cacheIf("the archive depends on the kernel's sources and the toolchain they pin") { true }
                 outputs.file(staticArchive)
             }
         } else {
@@ -130,6 +168,10 @@ kotlin {
             kotlin.srcDir("src/test/kotlin")
             dependencies { implementation(kotlin("test")) }
         }
+        nativeMain {
+            dependencies { implementation(libs.kotlinx.atomicfu) }
+        }
+        getByName("desktopNativeMain").dependencies { implementation(libs.ditto3d.renderer) }
         nativeTest {
             dependencies { implementation(kotlin("test")) }
         }

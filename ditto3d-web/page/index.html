@@ -3,10 +3,15 @@
 <title>ditto3D</title>
 <link rel="icon" href="./favicon.ico">
 <style>
-html,body { margin:0; height:100%; overflow:hidden }
+html,body { margin:0; height:100%; overflow:hidden; overscroll-behavior:none }
 html { background:#111118; color-scheme:dark }
-body { background:transparent }
+/* Fingers and pens drag in the app; the browser must not take the drag for a scroll. */
+body { background:transparent; touch-action:none }
 </style>
+<link rel="preload" href="./ditto-fonts/roboto-flex.ttf" as="fetch" crossorigin>
+<link rel="preload" href="./ditto-fonts/jetbrains-mono.ttf" as="fetch" crossorigin>
+<link rel="preload" href="./ditto-fonts/source-code-pro.ttf" as="fetch" crossorigin>
+<link rel="preload" href="./ditto-fonts/source-code-pro-italic.ttf" as="fetch" crossorigin>
 <script type="importmap">{"imports":{"@js-joda/core":"./js-joda/js-joda.esm.js"}}</script>
 <script type="module" src="./ditto3d.mjs"></script>
 </head><body></body></html>

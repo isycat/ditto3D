@@ -20,30 +20,29 @@ internal fun documentUtilityMenuItems(doc: Ditto3dDocument): List<MenuItem> = li
         enabled = doc.navigation.canGoForward,
     ) { doc.navigation.forward() },
     MenuItem(
-        label = Ditto3dStrings.utilToggleFps(),
-        checked = doc.state.viewportPrefs.showFps,
-    ) { doc.view.toggleShowFps() },
-    MenuItem(
         label = Ditto3dStrings.utilToggleBloom(),
         checked = doc.state.viewportPrefs.bloom,
     ) { doc.toggleViewportBloom() },
     MenuItem(
-        label = "Export\u2026",
+        label = Ditto3dStrings.exportMenu(),
     ) { doc.openExportDialog() },
     MenuItem(
         label = Ditto3dStrings.utilProjectSettings(),
-    ) { doc.projectSettingsDialog = ProjectSettingsDialogState() },
+    ) { doc.openProjectSettings() },
 )
 
 internal fun Ditto3dDocument.updateProjectSettings(transform: (ProjectSettingsState) -> ProjectSettingsState) {
-    state = state.copy(projectSettings = transform(state.projectSettings))
+    val next = transform(state.projectSettings)
+    if (next == state.projectSettings) return
+    state = state.copy(projectSettings = next)
+    changedOutsideHistory()
 }
 
+internal fun Ditto3dDocument.openProjectSettings() = context.show(projectSettingsTab)
+
 internal fun Ditto3dDocument.openChannelSettings(channelId: String? = null) {
-    projectSettingsDialog = ProjectSettingsDialogState(
-        section = ProjectSettingsSection.Channels,
-        focusedChannelId = channelId,
-    )
+    projectSettingsTab.turnTo(ProjectSettingsDocument.CHANNELS, channelId)
+    context.show(projectSettingsTab)
 }
 
 internal fun Ditto3dDocument.addDocumentCustomChannel(name: String, format: ChannelDataFormat, defaultValue: Float) {
@@ -77,7 +76,7 @@ internal fun addPrimitivesSubmenu(doc: Ditto3dDocument): MenuItem = MenuItem(
             ),
         ),
         Ditto3dConstructionOps.constructionAddSubmenu(doc),
-        MenuItem(Ditto3dStrings.actionAddGroupFolder()) { Ditto3dHierarchyOps.addEmptyGroup(doc) },
+        MenuItem(Ditto3dStrings.actionAddGroup()) { Ditto3dHierarchyOps.addEmptyGroup(doc) },
         MenuItem(Ditto3dStrings.actionAddSkeleton()) { Ditto3dHierarchyOps.addSkeletonObject(doc) },
     ),
 )
@@ -93,5 +92,6 @@ internal fun meshContextSubmenus(doc: Ditto3dDocument): List<MenuItem> = listOf(
     Ditto3dBooleanMenuOps.booleanMenu(doc),
     Ditto3dMeshMenus.remeshSubmenu(doc),
     Ditto3dMeshMenus.deformSubmenu(doc),
+    shapeKeysSubmenu(doc),
     Ditto3dMeshMenus.selectSubmenu(doc),
 )

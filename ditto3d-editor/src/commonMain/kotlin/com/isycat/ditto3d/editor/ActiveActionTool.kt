@@ -3,14 +3,14 @@ package com.isycat.ditto3d.editor
 import com.isycat.ditto3d.i18n.Ditto3dStrings
 
 enum class ActionToolKind(val title: String) {
-    VoxelRemesh("Voxel Remesh"),
+    VoxelRemesh("Voxel remesh"),
     Decimate("Decimate"),
-    CleanUp("Clean Up"),
-    SmoothMesh("Smooth Mesh"),
+    CleanUp("Clean up"),
+    SmoothMesh("Smooth mesh"),
     Solidify("Solidify"),
     Mirror("Mirror"),
-    MeshFilter("Mesh Filter"),
-    ClothFilter("Cloth Filter"),
+    MeshFilter("Mesh filter"),
+    ClothFilter("Cloth filter"),
 }
 
 enum class SculptMeshFilterKind {

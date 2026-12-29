@@ -65,35 +65,20 @@ fun DittoSceneMaterialStack.packDirtyBaseAorm(
 
 private const val INT_BYTE_STRIDE = 4L
 
-fun DittoSceneMaterialStack.undoPaint(): Boolean = (scene.native.ops.dmMatStackUndo.invokeExact(stackPtr) as Int) != 0
-
-fun DittoSceneMaterialStack.redoPaint(): Boolean = (scene.native.ops.dmMatStackRedo.invokeExact(stackPtr) as Int) != 0
-
-fun DittoSceneMaterialStack.refreshDimensionsFromNative(meshId: Long): Boolean {
-    val prevW = width
-    val prevH = height
+fun DittoSceneMaterialStack.refreshDimensionsFromNative(): Boolean {
+    val before = listOf(width, height, udimCols, udimRows)
     Arena.ofConfined().use { arena ->
-        val outW = arena.allocate(ValueLayout.JAVA_INT)
-        val outH = arena.allocate(ValueLayout.JAVA_INT)
-        scene.native.creative.dmMatStackChannelPtr.invokeExact(stackPtr, 0, outW, outH) as MemorySegment
-        val w = outW.get(ValueLayout.JAVA_INT, 0L)
-        val h = outH.get(ValueLayout.JAVA_INT, 0L)
-        if (w > 0 && h > 0) {
-            width = w
-            height = h
+        val first = arena.allocate(ValueLayout.JAVA_INT)
+        val second = arena.allocate(ValueLayout.JAVA_INT)
+        scene.native.creative.dmMatStackChannelPtr.invokeExact(stackPtr, 0, first, second) as MemorySegment
+        width = first.get(ValueLayout.JAVA_INT, 0L)
+        height = second.get(ValueLayout.JAVA_INT, 0L)
+        if ((scene.native.creative.dmMatStackUdimGrid.invokeExact(stackPtr, first, second) as Int) != 0) {
+            udimCols = first.get(ValueLayout.JAVA_INT, 0L)
+            udimRows = second.get(ValueLayout.JAVA_INT, 0L)
         }
     }
-    val changed = width != prevW || height != prevH
-    if (changed) {
-        val (cols, rows) = scene.detectUdimGrid(meshId)
-        udimCols = if (cols > 0 && width % cols == 0) {
-            cols
-        } else {
-            (width / height.coerceAtLeast(1)).coerceAtLeast(1)
-        }
-        udimRows = if (rows > 0 && height % rows == 0) rows else 1
-    }
-    return changed
+    return before != listOf(width, height, udimCols, udimRows)
 }
 
 fun DittoSceneMaterialStack.setFillValues(p: FillValuesParams): Boolean = (
@@ -162,3 +147,19 @@ fun DittoSceneMaterialStack.paint3dMaterialDab(meshId: Long, params: MaterialDab
         m?.emissiveArgb ?: MemorySegment.NULL,
     ) as Int
 }
+
+/** Bakes which face group each texel belongs to, for masks. */
+fun DittoSceneMaterialStack.bakeFaceGroups(meshId: Long): Boolean =
+    (scene.native.creative.dmMatStackBakeFaceGroups.invokeExact(stackPtr, scene.scenePtr, meshId) as Int) != 0
+
+/** Bakes the maps that there are none of yet, and keeps the others, which may come from a high-poly mesh. */
+fun DittoSceneMaterialStack.bakeMissingMeshMaps(meshId: Long): Int = scene.native.creative.dmMatStackBakeMissingMeshMaps.invokeExact(
+    stackPtr,
+    scene.scenePtr,
+    meshId,
+    DEFAULT_AO_RAYS,
+    SEAM_DILATION_PX,
+) as Int
+
+internal const val DEFAULT_AO_RAYS = 16
+internal const val SEAM_DILATION_PX = 4

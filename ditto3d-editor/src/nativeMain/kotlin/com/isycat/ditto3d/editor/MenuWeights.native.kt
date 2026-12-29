@@ -2,12 +2,17 @@
 
 package com.isycat.ditto3d.editor
 
+import com.isycat.ditto3d.kernel.cinterop.dm_weight_clear_group
 import com.isycat.ditto3d.kernel.cinterop.dm_weight_limit_total
 import com.isycat.ditto3d.kernel.cinterop.dm_weight_normalize_all
 import com.isycat.ditto3d.kernel.cinterop.dm_weight_smooth
 
 private const val WEIGHT_SMOOTH_FACTOR = 0.5f
 private const val WEIGHT_SMOOTH_ITERS = 2u
+
+internal actual suspend fun Ditto3dDocument.weightClearGroup(meshId: Long, group: Short, autoNormalize: Boolean) {
+    actor.runOnKernel { dm_weight_clear_group(it, meshId.toULong(), group.toUShort(), if (autoNormalize) 1u else 0u) }
+}
 
 internal actual suspend fun Ditto3dDocument.weightLimitTotal(meshId: Long, maxInfluences: Int) {
     actor.runOnKernel { dm_weight_limit_total(it, meshId.toULong(), maxInfluences.toUInt()) }

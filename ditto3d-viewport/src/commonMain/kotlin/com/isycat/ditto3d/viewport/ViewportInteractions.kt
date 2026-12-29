@@ -33,6 +33,20 @@ data class ViewportDragEvent(
     val pressure: Float = 1f,
     val isStylus: Boolean = false,
     val isEraser: Boolean = false,
+    /** Where the pointer went on its way here from the last event, in the same units, where that was not a straight line. */
+    val path: List<PenPoint> = emptyList(),
+)
+
+/** A primary press in the viewport, with what a pen that made it reported. */
+data class ViewportPressEvent(
+    val normX: Float,
+    val normY: Float,
+    val shift: Boolean = false,
+    val ctrl: Boolean = false,
+    val alt: Boolean = false,
+    val pressure: Float = 1f,
+    val isStylus: Boolean = false,
+    val isEraser: Boolean = false,
 )
 
 /**
@@ -45,8 +59,8 @@ data class ViewportInteractions(
     val onOrbit: (deltaYawRad: Float, deltaPitchRad: Float) -> Unit,
     val onPan: (deltaRight: Float, deltaUp: Float) -> Unit,
     val onZoom: (factor: Float) -> Unit,
-    val onLookFrom: (CubeView) -> Unit,
-    val onSpinQuarter: (Int) -> Unit,
+    /** The view cube turns the view to be seen from [facing], with [right] of the model at the right. */
+    val onTurn: (facing: Vec3, right: Vec3) -> Unit,
     val onOrbitStart: (normX: Float, normY: Float) -> Unit = { _, _ -> },
     val onPanStart: (normX: Float, normY: Float) -> Unit = { _, _ -> },
     val onPanPixels: ((dxPx: Float, dyPx: Float, heightPx: Int) -> Unit)? = null,
@@ -55,10 +69,12 @@ data class ViewportInteractions(
     val onSpaceMouseFly: ((motion: SixAxis, seconds: Double, pivot: Vec3, flight: Flight) -> Unit)? = null,
     val findSpaceMousePivot: (() -> Vec3)? = null,
     val onPrimaryPick: (normX: Float, normY: Float, shift: Boolean, ctrl: Boolean) -> Unit = { _, _, _, _ -> },
-    val onPrimaryPress: (normX: Float, normY: Float, shift: Boolean, ctrl: Boolean, alt: Boolean) -> Unit = { _, _, _, _, _ -> },
+    val onPrimaryPress: (ViewportPressEvent) -> Unit = {},
     val onPrimaryDrag: (ViewportDragEvent) -> Unit = {},
     val onPrimaryRelease: (normX: Float, normY: Float, wasDrag: Boolean) -> Unit = { _, _, _ -> },
     val isPrimaryToolDragActive: () -> Boolean = { false },
+    /** Whether a drag that began as the tool's turned out to have begun on empty space, so that it turns the view. */
+    val pressedOnNothing: () -> Boolean = { false },
     val onBoxSelect: (startX: Float, startY: Float, endX: Float, endY: Float, shift: Boolean, ctrl: Boolean) -> Unit =
         { _, _, _, _, _, _ -> },
     val onCircleSelect: (normX: Float, normY: Float, radiusNdc: Float, shift: Boolean, ctrl: Boolean) -> Unit =

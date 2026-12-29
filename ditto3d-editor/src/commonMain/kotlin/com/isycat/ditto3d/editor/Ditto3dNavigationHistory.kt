@@ -91,6 +91,8 @@ internal class Ditto3dNavigationHistory(private val doc: SceneEditorDocument) {
             selectedIds = existingIds,
             activeObjectId = activeId,
         )
+        doc.refreshFaceGroups()
+        doc.showLayersOfSelection()
         val meshIds = existingIds.filter { doc.state.objectById(it)?.isMesh == true }
         if (meshIds.isNotEmpty()) {
             val meshMode = when {

@@ -6,6 +6,12 @@ import kotlin.math.abs
 import kotlin.math.max
 
 /**
+ * Immutable CPU-side snapshot of a mesh's 2D UV edges for zero-race rendering in [UvEditorCanvas].
+ * Each edge stores 4 floats `[u0, v0, u1, v1]` in [edgePairs] and 1 bitmask byte in [edgeFlags].
+ */
+class UvOverlaySnapshot(val edgePairs: FloatArray, val edgeFlags: ByteArray, val edgeCount: Int)
+
+/**
  * Renders a mesh's seam-clean 2D UV layout ([UvOverlaySnapshot] corner `[u0, v0, u1, v1]` pairs)
  * over an optional BaseColor texture backdrop for the UV Editor preview across all platforms.
  */
@@ -17,7 +23,7 @@ object UvCanvasRenderer {
     internal const val UV_SEAM_COLOR = 0xFFE55050.toInt()
     internal const val UV_CUT_COLOR = 0xFFFF8C3B.toInt()
     private const val MIN_PREVIEW_PX = 64
-    private const val CHECKER_CELL = 16
+    private const val CHECKER_SHIFT = 4
     private const val GRID_SUBDIVS = 4
     private const val UV_EDGE_FLOATS = 4
     private const val OFFSET_V0 = 1
@@ -42,20 +48,40 @@ object UvCanvasRenderer {
 
     private fun drawBackdrop(pixels: IntArray, s: Int, backdrop: Texture2D?) {
         val inv = 1f / max(s - 1, 1)
-        for (y in 0 until s) {
-            fillBackdropRow(pixels, y, s, inv, backdrop)
+        val src = backdrop?.takeIf { it.width > 0 && it.height > 0 }
+        if (src != null) {
+            fillTextureBackdrop(pixels, s, inv, src)
+        } else {
+            for (y in 0 until s) {
+                val row = y * s
+                for (x in 0 until s) {
+                    pixels[row + x] = checkerColor(x, y)
+                }
+            }
         }
     }
 
-    private fun fillBackdropRow(pixels: IntArray, y: Int, s: Int, inv: Float, backdrop: Texture2D?) {
-        val row = y * s
-        val v = 1f - y * inv
-        for (x in 0 until s) {
-            pixels[row + x] = backdrop?.sampleArgb(x * inv, v) ?: checkerColor(x, y)
+    private fun fillTextureBackdrop(pixels: IntArray, s: Int, inv: Float, backdrop: Texture2D) {
+        val srcW = backdrop.width
+        val srcH = backdrop.height
+        val xScale = inv * (srcW - 1)
+        val yScale = inv * (srcH - 1)
+        val srcX = IntArray(s) { (it * xScale).toInt().coerceIn(0, srcW - 1) }
+        withTextureLock(backdrop) {
+            val source = backdrop.previewSource()
+            for (y in 0 until s) {
+                val row = y * s
+                val py = (y * yScale).toInt().coerceIn(0, srcH - 1)
+                val srcRow = py * srcW
+                for (x in 0 until s) {
+                    pixels[row + x] = source.argbAt(srcRow + srcX[x])
+                }
+            }
         }
     }
 
-    private fun checkerColor(x: Int, y: Int): Int = if (((x / CHECKER_CELL) + (y / CHECKER_CELL)) % 2 == 0) BG_CHECKER_A else BG_CHECKER_B
+    private fun checkerColor(x: Int, y: Int): Int =
+        if ((((x ushr CHECKER_SHIFT) + (y ushr CHECKER_SHIFT)) and 1) == 0) BG_CHECKER_A else BG_CHECKER_B
 
     private fun drawGrid(pixels: IntArray, s: Int) {
         for (i in 1 until GRID_SUBDIVS) {
@@ -67,16 +93,13 @@ object UvCanvasRenderer {
         }
     }
 
-    private const val MAX_PREVIEW_LINES = 150_000
-
     private fun drawUvEdges(pixels: IntArray, s: Int, overlay: UvOverlaySnapshot) {
         val pairs = overlay.edgePairs
         val flags = overlay.edgeFlags
         val scale = (s - 1).toFloat()
         val count = minOf(overlay.edgeCount, pairs.size / UV_EDGE_FLOATS, flags.size)
-        val stride = if (count > MAX_PREVIEW_LINES) (count / MAX_PREVIEW_LINES).coerceAtLeast(1) else 1
-        var e = 0
-        while (e < count) {
+        val seg = UvSegment()
+        for (e in 0 until count) {
             val base = e * UV_EDGE_FLOATS
             val u0 = pairs[base]
             val v0 = pairs[base + OFFSET_V0]
@@ -88,24 +111,41 @@ object UvCanvasRenderer {
                 (flag and EditOverlayFlags.EDGE_UV_CUT_BIT) != 0 -> UV_CUT_COLOR
                 else -> UV_EDGE_COLOR
             }
-            drawLine(pixels, s, UvSegment(u0 * scale, (1f - v0) * scale, u1 * scale, (1f - v1) * scale), color)
-            e += stride
+            seg.ax = u0 * scale
+            seg.ay = (1f - v0) * scale
+            seg.bx = u1 * scale
+            seg.by = (1f - v1) * scale
+            drawLine(pixels, s, seg, color)
         }
     }
 
-    private class UvSegment(val ax: Float, val ay: Float, val bx: Float, val by: Float)
+    private class UvSegment {
+        var ax: Float = 0f
+        var ay: Float = 0f
+        var bx: Float = 0f
+        var by: Float = 0f
+    }
 
     private fun drawLine(pixels: IntArray, s: Int, seg: UvSegment, color: Int) {
+        val outsideX = (seg.ax < 0f && seg.bx < 0f) || (seg.ax >= s && seg.bx >= s)
+        val outsideY = (seg.ay < 0f && seg.by < 0f) || (seg.ay >= s && seg.by >= s)
+        if (outsideX || outsideY) return
         val dx = seg.bx - seg.ax
         val dy = seg.by - seg.ay
         val steps = max(abs(dx), abs(dy)).toInt().coerceIn(1, s * 2)
         val inv = 1f / steps
+        val stepX = dx * inv
+        val stepY = dy * inv
+        var fx = seg.ax
+        var fy = seg.ay
         for (i in 0..steps) {
-            val px = (seg.ax + dx * i * inv).toInt()
-            val py = (seg.ay + dy * i * inv).toInt()
+            val px = fx.toInt()
+            val py = fy.toInt()
             if (px in 0 until s && py in 0 until s) {
                 pixels[py * s + px] = color
             }
+            fx += stepX
+            fy += stepY
         }
     }
 }

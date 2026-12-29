@@ -11,6 +11,7 @@ import com.isycat.ditto3d.kernel.cinterop.dm_edit_limited_dissolve
 import com.isycat.ditto3d.kernel.cinterop.dm_edit_merge_vertices_by_distance
 import com.isycat.ditto3d.kernel.cinterop.dm_edit_recalculate_normals_outside
 import com.isycat.ditto3d.kernel.cinterop.dm_mesh_assign_face_group_from_selection
+import com.isycat.ditto3d.kernel.cinterop.dm_mesh_face_group_at_tri
 import com.isycat.ditto3d.kernel.cinterop.dm_mesh_select_face_group
 import com.isycat.ditto3d.kernel.cinterop.dm_mesh_set_mode
 import com.isycat.ditto3d.kernel.cinterop.dm_mesh_sync_edit_overlay
@@ -18,11 +19,15 @@ import com.isycat.ditto3d.kernel.cinterop.dm_mesh_sync_render_view
 import com.isycat.ditto3d.kernel.cinterop.dm_mesh_tri_to_face
 import com.isycat.ditto3d.kernel.cinterop.dm_sculpt_face_set_from_masked
 import com.isycat.ditto3d.kernel.cinterop.dm_sculpt_face_set_init_loose
+import com.isycat.ditto3d.kernel.cinterop.dm_sculpt_layer_active
 import com.isycat.ditto3d.kernel.cinterop.dm_sculpt_layer_add
 import com.isycat.ditto3d.kernel.cinterop.dm_sculpt_layer_bake_all
+import com.isycat.ditto3d.kernel.cinterop.dm_sculpt_layer_count
 import com.isycat.ditto3d.kernel.cinterop.dm_sculpt_layer_evaluate
+import com.isycat.ditto3d.kernel.cinterop.dm_sculpt_layer_get
 import com.isycat.ditto3d.kernel.cinterop.dm_sculpt_layer_merge_down
 import com.isycat.ditto3d.kernel.cinterop.dm_sculpt_layer_move
+import com.isycat.ditto3d.kernel.cinterop.dm_sculpt_layer_name
 import com.isycat.ditto3d.kernel.cinterop.dm_sculpt_layer_record_active
 import com.isycat.ditto3d.kernel.cinterop.dm_sculpt_layer_remove
 import com.isycat.ditto3d.kernel.cinterop.dm_sculpt_layer_set_active
@@ -31,16 +36,21 @@ import com.isycat.ditto3d.kernel.cinterop.dm_sculpt_layer_set_strength
 import com.isycat.ditto3d.kernel.cinterop.dm_sculpt_mask_by_face_set
 import com.isycat.ditto3d.kernel.cinterop.dm_sculpt_set_alpha_stencil
 import kotlinx.cinterop.ByteVar
+import kotlinx.cinterop.FloatVar
 import kotlinx.cinterop.IntVar
 import kotlinx.cinterop.UIntVar
 import kotlinx.cinterop.addressOf
 import kotlinx.cinterop.alloc
+import kotlinx.cinterop.allocArray
 import kotlinx.cinterop.convert
 import kotlinx.cinterop.memScoped
 import kotlinx.cinterop.ptr
+import kotlinx.cinterop.readBytes
 import kotlinx.cinterop.reinterpret
 import kotlinx.cinterop.usePinned
 import kotlinx.cinterop.value
+
+private const val LAYER_NAME_BYTES = 256
 
 internal class NativeSceneMeshTools(private val actor: NativeSceneActor) : SceneMeshTools {
     override suspend fun fitConstruction(meshId: Long, context: EditContext, kind: SceneObjectKind): ConstructionData? =
@@ -82,7 +92,7 @@ internal class NativeSceneMeshTools(private val actor: NativeSceneActor) : Scene
         memScoped {
             val assigned = alloc<IntVar>()
             val count = dm_mesh_assign_face_group_from_selection(sc, meshId.toULong(), groupId, assigned.ptr).toInt()
-            count to assigned.value
+            assigned.value to count
         }
     }
 
@@ -98,6 +108,10 @@ internal class NativeSceneMeshTools(private val actor: NativeSceneActor) : Scene
         val id = meshId.toULong()
         dm_mesh_set_mode(sc, id, MeshMode.Edit.code.toUInt())
         dm_mesh_select_face_group(sc, id, groupId, if (additive) 1u else 0u).toInt()
+    }
+
+    override suspend fun faceGroupAt(meshId: Long, triangle: Int): Int = actor.runOnKernel { sc ->
+        dm_mesh_face_group_at_tri(sc, meshId.toULong(), triangle.toUInt())
     }
 
     override suspend fun maskFaceGroup(meshId: Long, groupId: Int) {
@@ -121,6 +135,22 @@ internal class NativeSceneMeshTools(private val actor: NativeSceneActor) : Scene
                     dm_sculpt_set_alpha_stencil(sc, id, pin.addressOf(0), width.toUInt(), height.toUInt())
                 }
             }
+        }
+    }
+
+    override suspend fun listSculptLayers(meshId: Long): SculptLayerStack = actor.runOnKernel { sc ->
+        val id = meshId.toULong()
+        memScoped {
+            val strength = alloc<FloatVar>()
+            val muted = alloc<UIntVar>()
+            val name = allocArray<ByteVar>(LAYER_NAME_BYTES)
+            val layers = List(dm_sculpt_layer_count(sc, id).toInt()) { index ->
+                check(dm_sculpt_layer_get(sc, id, index.toUInt(), strength.ptr, muted.ptr) != 0)
+                val length = dm_sculpt_layer_name(sc, id, index.toUInt(), name, LAYER_NAME_BYTES.toUInt()).toInt()
+                val text = name.readBytes(length.coerceIn(0, LAYER_NAME_BYTES)).decodeToString().trimEnd('\u0000')
+                SculptLayerInfo(text, strength.value, muted.value != 0u)
+            }
+            SculptLayerStack(layers, dm_sculpt_layer_active(sc, id))
         }
     }
 

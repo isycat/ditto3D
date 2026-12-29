@@ -2,16 +2,21 @@ package com.isycat.ditto3d.editor
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.hoverable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -20,317 +25,178 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.input.pointer.PointerIcon
-import androidx.compose.ui.input.pointer.pointerHoverIcon
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.isycat.compose.ditto.AnswerRow
+import com.isycat.compose.ditto.ButtonGroup
+import com.isycat.compose.ditto.Choice
+import com.isycat.compose.ditto.DialogKind
+import com.isycat.compose.ditto.DialogKinds
+import com.isycat.compose.ditto.DialogKindsWidth
+import com.isycat.compose.ditto.Ditto
+import com.isycat.compose.ditto.DittoIcons
+import com.isycat.compose.ditto.IconButton
+import com.isycat.compose.ditto.LabelColumn
+import com.isycat.compose.ditto.Limits
+import com.isycat.compose.ditto.ListDialogFrame
+import com.isycat.compose.ditto.NumberField
+import com.isycat.compose.ditto.PropertyRow
+import com.isycat.compose.ditto.PropertyRows
+import com.isycat.compose.ditto.ScrollColumn
+import com.isycat.compose.ditto.Switch
+import com.isycat.compose.ditto.Text
+import com.isycat.compose.ditto.pressable
+import com.isycat.ditto3d.i18n.Ditto3dStrings
+import com.isycat.ditto3d.kernel.GlbTextureFormat
 import com.isycat.ditto3d.kernel.MeshExportFormat
-import com.isycat.ditto3d.viewport.DittoPillSegmented
-import com.isycat.ditto3d.viewport.TippedFieldRow
-import com.isycat.ditto3d.viewport.trackFocusedInput
-import toolkit.ui.IconButton
-import toolkit.ui.Icons
-import toolkit.ui.Label
-import toolkit.ui.LocalColors
-import toolkit.ui.LocalType
-import toolkit.ui.Separator
-import toolkit.ui.TextInput
-import toolkit.ui.rememberHover
 
-private val EXPORT_DIALOG_WIDTH = 460.dp
-private val EXPORT_DIALOG_CORNER = 12.dp
-private val COLOR_PRESET_COUNTS = listOf(2, 4, 8, 16)
-private val BOUNDARY_DETAIL_LABELS = listOf("Off", "Low", "Medium", "High")
-private const val MIN_BAMBU_COLORS = 1
-private const val MAX_BAMBU_COLORS = 16
-private const val DEFAULT_BAMBU_COLORS = 4
-private const val DEFAULT_BOUNDARY_DETAIL = 2
-private const val MAX_BOUNDARY_DETAIL = 3
+private val EXPORT_DIALOG_WIDTH = 720.dp
+private val EXPORT_MIN_HEIGHT = 250.dp
+private val COUNT_WIDTH = 56.dp
+private val COLOR_PRESET_COUNTS = listOf(2, 4, 8, MAX_BAMBU_COLORS)
+private val ROW_SHAPE = RoundedCornerShape(12.dp)
 
-/** Paint/color encoding method when exporting a `.3mf` package. */
-enum class ThreeMfPaintMethod(val code: Int, val label: String, val summary: String) {
-    GeometryOnly(
-        code = 0,
-        label = "None (Geometry Only)",
-        summary = "Pure 3MF Core geometry with no paint colors or slicer-specific metadata.",
-    ),
-    StandardMaterials(
-        code = 1,
-        label = "Standard 3MF Color",
-        summary = "Standard 3MF Materials Extension color groups without slicer-specific tags.",
-    ),
-    BambuPaint(
-        code = 2,
-        label = "Bambu Studio / OrcaSlicer Paint",
-        summary = "Multi-color MMU filament segmentation (paint_color) and AMS filament palette.",
-    ),
-}
-
-/** User-configured parameters for the unified Export dialog. */
-data class ExportDialogState(
-    val format: MeshExportFormat = MeshExportFormat.ThreeMf,
-    val threeMfPaintMethod: ThreeMfPaintMethod = ThreeMfPaintMethod.StandardMaterials,
-    val bambuColorCount: Int = DEFAULT_BAMBU_COLORS,
-    val bambuBoundaryDetail: Int = DEFAULT_BOUNDARY_DETAIL,
-) {
-    fun clamped(): ExportDialogState = copy(
-        bambuColorCount = bambuColorCount.coerceIn(MIN_BAMBU_COLORS, MAX_BAMBU_COLORS),
-        bambuBoundaryDetail = bambuBoundaryDetail.coerceIn(0, MAX_BOUNDARY_DETAIL),
-    )
-}
-
+/** Asks in what format the active mesh is written: the formats at the left, and what the chosen one takes beside them. */
 @Composable
 internal fun Ditto3dExportDialog(doc: Ditto3dDocument, initial: ExportDialogState) {
-    val colors = LocalColors.current
-    val type = LocalType.current
-    val shape = RoundedCornerShape(EXPORT_DIALOG_CORNER)
     var form by remember(initial) { mutableStateOf(initial.clamped()) }
     val activeMeshId = doc.state.activeObjectId ?: doc.state.order.firstOrNull()
     val activeName = activeMeshId?.let { doc.state.objectById(it)?.name?.takeIf(String::isNotBlank) } ?: doc.title
-
-    ModalBackdrop(onDismiss = { doc.exportDialog = null }) {
-        Column(
-            modifier = Modifier
-                .width(EXPORT_DIALOG_WIDTH)
-                .clip(shape)
-                .background(colors.panel)
-                .border(1.dp, colors.borderStrong, shape),
-        ) {
-            ExportDialogHeader(onClose = { doc.exportDialog = null })
-            Separator()
-            Column(
-                modifier = Modifier.fillMaxWidth().padding(14.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                Label("Target: $activeName", style = type.small, color = colors.textSecondary)
-                ExportFormatSection(form.format) { next -> form = form.copy(format = next) }
-                if (form.format == MeshExportFormat.ThreeMf) {
-                    Separator()
-                    ThreeMfOptionsSection(form) { next -> form = next.clamped() }
+    val close = { doc.exportDialog = null }
+    val export = {
+        if (activeMeshId != null) {
+            doc.lastExportSettings = form
+            close()
+            doc.exportWithDialogConfig(form)
+        }
+    }
+    ListDialogFrame(
+        title = Ditto3dStrings.exportTitle(),
+        onClose = close,
+        // As high as its settings, and no higher than the window.
+        modifier = Modifier.width(EXPORT_DIALOG_WIDTH).height(IntrinsicSize.Min),
+        listWidth = DialogKindsWidth,
+        onEnter = export,
+        answers = { AnswerRow(Ditto3dStrings.exportMain(), export, onCancel = close, enabled = activeMeshId != null, gap = 8.dp) },
+        list = {
+            val kinds = EXPORT_FORMATS.map { DialogKind(it, it.shortLabel(), it.icon(), "${it.fileKind()} (*.${it.fileExtension()})") }
+            DialogKinds(kinds, form.format, { form = form.copy(format = it) })
+        },
+    ) {
+        ScrollColumn(Modifier.heightIn(min = EXPORT_MIN_HEIGHT)) {
+            PropertyRows(Modifier.fillMaxWidth().padding(20.dp), remember { LabelColumn(DIALOG_LABELS) }) {
+                Text(form.format.formatDescription(), style = Ditto.type.caption, color = Ditto.colors.onSurfaceVariant, lines = 2)
+                PropertyRow(Ditto3dStrings.exportTarget(), tip = Ditto3dStrings.exportTargetTip()) {
+                    Text(activeName, Modifier.weight(1f))
                 }
-                Separator()
-                ExportDialogFooter(
-                    enabled = activeMeshId != null,
-                    onCancel = { doc.exportDialog = null },
-                    onExport = {
-                        val finalConfig = form.clamped()
-                        doc.lastExportSettings = finalConfig
-                        doc.exportDialog = null
-                        doc.exportWithDialogConfig(finalConfig)
-                    },
-                )
+                if (form.format == MeshExportFormat.ThreeMf) ThreeMfOptions(form) { form = it.clamped() }
+                if (form.format == MeshExportFormat.Glb) GlbOptions(form) { form = it }
             }
         }
     }
 }
 
 @Composable
-private fun ExportDialogHeader(onClose: () -> Unit) {
-    val colors = LocalColors.current
-    val type = LocalType.current
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .background(colors.panelRaised)
-            .padding(horizontal = 14.dp, vertical = 10.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Label("Export", style = type.heading, color = colors.accent, modifier = Modifier.weight(1f))
-        IconButton(Icons.Close, "Close", size = 22.dp, iconSize = 12.dp, onClick = onClose)
+private fun NameAndLine(name: String, line: String) {
+    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        Text(name, style = Ditto.type.body.copy(fontWeight = FontWeight.SemiBold), color = Ditto.colors.onSurface)
+        Text(line, style = Ditto.type.caption, color = Ditto.colors.onSurfaceVariant, lines = 2)
     }
 }
 
 @Composable
-private fun ExportFormatSection(selected: MeshExportFormat, onSelect: (MeshExportFormat) -> Unit) {
-    val colors = LocalColors.current
-    val type = LocalType.current
-    val formats = listOf(
-        MeshExportFormat.ThreeMf,
-        MeshExportFormat.Glb,
-        MeshExportFormat.Fbx,
-        MeshExportFormat.Stl,
-        MeshExportFormat.Usda,
+private fun GlbOptions(form: ExportDialogState, onChange: (ExportDialogState) -> Unit) {
+    HelpedRow(Ditto3dStrings.exportTextures(), form.glbTextures.summary()) {
+        ButtonGroup(
+            GlbTextureFormat.entries.map { Choice(it, it.label()) },
+            form.glbTextures,
+            { onChange(form.copy(glbTextures = it)) },
+            Modifier.weight(1f),
+            fill = true,
+        )
+    }
+    val name = Ditto3dStrings.exportMaterialx()
+    HelpedRow(name, Ditto3dStrings.exportMaterialxAbout()) {
+        Switch(form.withMaterialX, { onChange(form.copy(withMaterialX = it)) }, name)
+    }
+}
+
+@Composable
+private fun ColumnScope.ThreeMfOptions(form: ExportDialogState, onChange: (ExportDialogState) -> Unit) {
+    Text(
+        Ditto3dStrings.exportPaintMethod(),
+        Modifier.padding(top = 6.dp),
+        Ditto.type.small.copy(fontWeight = FontWeight.SemiBold),
+        Ditto.colors.primary,
     )
-    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        TippedFieldRow("Format", "Output file format written to disk.") {
-            DittoPillSegmented(
-                selected = selected,
-                options = formats,
-                label = { it.shortLabel() },
-                onSelect = onSelect,
-            )
-        }
-        Label(selected.formatDescription(), style = type.small, color = colors.textMuted)
-    }
-}
-
-@Composable
-private fun ThreeMfOptionsSection(form: ExportDialogState, onChange: (ExportDialogState) -> Unit) {
-    val colors = LocalColors.current
-    val type = LocalType.current
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Label("3MF Paint Export Method", style = type.body, color = colors.text)
+    Column(Modifier.selectableGroup(), Arrangement.spacedBy(6.dp)) {
         ThreeMfPaintMethod.entries.forEach { method ->
-            PaintMethodCard(
-                method = method,
-                selected = form.threeMfPaintMethod == method,
-                onClick = { onChange(form.copy(threeMfPaintMethod = method)) },
+            MethodCard(method, form.threeMfPaintMethod == method) { onChange(form.copy(threeMfPaintMethod = method)) }
+        }
+    }
+    if (form.threeMfPaintMethod == ThreeMfPaintMethod.BambuPaint) BambuOptions(form, onChange)
+}
+
+@Composable
+private fun MethodCard(method: ThreeMfPaintMethod, on: Boolean, onChoose: () -> Unit) {
+    val colors = Ditto.colors
+    Row(
+        Modifier.fillMaxWidth().semantics { selected = on }
+            .pressable(
+                ROW_SHAPE,
+                role = Role.RadioButton,
+                ground = if (on) colors.secondaryContainer else colors.surfaceContainer,
+                onClick = onChoose,
             )
-        }
-        if (form.threeMfPaintMethod == ThreeMfPaintMethod.BambuPaint) {
-            BambuPaintOptions(form, onChange)
-        }
-    }
-}
-
-@Composable
-private fun PaintMethodCard(method: ThreeMfPaintMethod, selected: Boolean, onClick: () -> Unit) {
-    val colors = LocalColors.current
-    val type = LocalType.current
-    val hover = rememberHover()
-    val shape = RoundedCornerShape(6.dp)
-    val bg = when {
-        selected -> colors.selection
-        hover.hovered -> colors.hover
-        else -> colors.field.copy(alpha = 0.55f)
-    }
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(shape)
-            .background(bg)
-            .border(1.dp, if (selected) colors.accent else colors.border, shape)
-            .hoverable(hover.source)
-            .clickable(hover.source, indication = null, onClick = onClick)
-            .pointerHoverIcon(PointerIcon.Hand)
-            .padding(horizontal = 10.dp, vertical = 7.dp),
-        verticalArrangement = Arrangement.spacedBy(2.dp),
+            .then(if (on) Modifier.border(2.dp, colors.primary, ROW_SHAPE) else Modifier)
+            .padding(horizontal = 14.dp, vertical = 10.dp),
+        Arrangement.spacedBy(12.dp),
     ) {
-        Label(method.label, style = type.body, color = if (selected) colors.text else colors.textSecondary)
-        Label(method.summary, style = type.small, color = colors.textMuted)
+        val mark = if (on) colors.primary else colors.onSurfaceVariant
+        Box(Modifier.padding(1.dp).size(16.dp).border(1.5.dp, mark, CircleShape), Alignment.Center) {
+            if (on) Box(Modifier.size(8.dp).background(mark, CircleShape))
+        }
+        NameAndLine(method.label(), method.summary())
     }
 }
 
 @Composable
-private fun BambuPaintOptions(form: ExportDialogState, onChange: (ExportDialogState) -> Unit) {
-    var colorText by remember(form.bambuColorCount) { mutableStateOf(form.bambuColorCount.toString()) }
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        TippedFieldRow(
-            "Filament Colors",
-            "Maximum number of quantized filament slots exported for Bambu Studio / OrcaSlicer (1 to 16).",
-        ) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                DialogActionButton("-", primary = false, enabled = form.bambuColorCount > MIN_BAMBU_COLORS) {
-                    onChange(form.copy(bambuColorCount = form.bambuColorCount - 1))
-                }
-                TextInput(
-                    value = colorText,
-                    onCommit = { raw ->
-                        val parsed = raw.trim().toIntOrNull()
-                        if (parsed != null) {
-                            onChange(form.copy(bambuColorCount = parsed))
-                        } else {
-                            colorText = form.bambuColorCount.toString()
-                        }
-                    },
-                    modifier = Modifier.width(56.dp).trackFocusedInput(),
-                )
-                DialogActionButton("+", primary = false, enabled = form.bambuColorCount < MAX_BAMBU_COLORS) {
-                    onChange(form.copy(bambuColorCount = form.bambuColorCount + 1))
-                }
-            }
-        }
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.End),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            COLOR_PRESET_COUNTS.forEach { count ->
-                ColorCountPill(
-                    count = count,
-                    selected = form.bambuColorCount == count,
-                    onClick = { onChange(form.copy(bambuColorCount = count)) },
-                )
-            }
-        }
-        TippedFieldRow(
-            "Boundary Detail",
-            "Adaptive watertight edge subdivision along painted color boundaries.",
-        ) {
-            val detailLevels = listOf(0, 1, 2, MAX_BOUNDARY_DETAIL)
-            DittoPillSegmented(
-                selected = form.bambuBoundaryDetail.coerceIn(0, MAX_BOUNDARY_DETAIL),
-                options = detailLevels,
-                label = { BOUNDARY_DETAIL_LABELS[it] },
-                onSelect = { level -> onChange(form.copy(bambuBoundaryDetail = level)) },
-            )
-        }
+private fun BambuOptions(form: ExportDialogState, onChange: (ExportDialogState) -> Unit) {
+    val count = form.bambuColorCount
+    val setCount = { next: Int -> onChange(form.copy(bambuColorCount = next)) }
+    val name = Ditto3dStrings.exportFilaments()
+    HelpedRow(name, Ditto3dStrings.exportFilamentsAbout()) {
+        IconButton(DittoIcons.Remove, Ditto3dStrings.exportFilamentsFewer(), { setCount(count - 1) }, enabled = count > MIN_BAMBU_COLORS)
+        NumberField(
+            value = count.toDouble(),
+            onSet = { setCount(it.toInt()) },
+            name = name,
+            modifier = Modifier.width(COUNT_WIDTH),
+            onLive = { setCount(it.toInt()) },
+            limits = Limits(MIN_BAMBU_COLORS.toDouble(), MAX_BAMBU_COLORS.toDouble(), fills = false),
+            decimals = 0,
+        )
+        IconButton(DittoIcons.Add, Ditto3dStrings.exportFilamentsMore(), { setCount(count + 1) }, enabled = count < MAX_BAMBU_COLORS)
+        Spacer(Modifier.weight(1f))
+        ButtonGroup(COLOR_PRESET_COUNTS.map { Choice(it, "$it") }, count, setCount)
     }
-}
-
-@Composable
-private fun ColorCountPill(count: Int, selected: Boolean, onClick: () -> Unit) {
-    val colors = LocalColors.current
-    val type = LocalType.current
-    val hover = rememberHover()
-    val shape = RoundedCornerShape(5.dp)
-    val bg = when {
-        selected -> colors.selection
-        hover.hovered -> colors.hover
-        else -> Color.Transparent
+    val levels =
+        listOf(
+            Ditto3dStrings.exportDetailOff(),
+            Ditto3dStrings.exportDetailLow(),
+            Ditto3dStrings.exportDetailMedium(),
+            Ditto3dStrings.exportDetailHigh(),
+        )
+    HelpedRow(Ditto3dStrings.exportDetail(), Ditto3dStrings.exportDetailAbout()) {
+        ButtonGroup(
+            levels.mapIndexed { level, word -> Choice(level, word) },
+            form.bambuBoundaryDetail,
+            { onChange(form.copy(bambuBoundaryDetail = it)) },
+            Modifier.weight(1f),
+            fill = true,
+        )
     }
-    Box(
-        modifier = Modifier
-            .clip(shape)
-            .background(bg)
-            .border(1.dp, if (selected) colors.accent else colors.border, shape)
-            .hoverable(hover.source)
-            .clickable(hover.source, indication = null, onClick = onClick)
-            .pointerHoverIcon(PointerIcon.Hand)
-            .padding(horizontal = 8.dp, vertical = 3.dp),
-    ) {
-        Label("$count", style = type.small, color = if (selected) colors.text else colors.textSecondary)
-    }
-}
-
-@Composable
-private fun ExportDialogFooter(enabled: Boolean, onCancel: () -> Unit, onExport: () -> Unit) {
-    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-        DialogActionButton("Cancel", primary = false, onClick = onCancel)
-        Spacer(Modifier.width(8.dp))
-        DialogActionButton("Export\u2026", primary = true, enabled = enabled, onClick = onExport)
-    }
-}
-
-internal fun MeshExportFormat.shortLabel(): String = when (this) {
-    MeshExportFormat.ThreeMf -> "3MF"
-    MeshExportFormat.Glb -> "GLB"
-    MeshExportFormat.Fbx -> "FBX"
-    MeshExportFormat.Stl -> "STL"
-    MeshExportFormat.Usda -> "USD"
-}
-
-internal fun MeshExportFormat.fileExtension(): String = when (this) {
-    MeshExportFormat.ThreeMf -> "3mf"
-    MeshExportFormat.Glb -> "glb"
-    MeshExportFormat.Fbx -> "fbx"
-    MeshExportFormat.Stl -> "stl"
-    MeshExportFormat.Usda -> "usda"
-}
-
-internal fun MeshExportFormat.fileFilterDescription(): String = when (this) {
-    MeshExportFormat.ThreeMf -> "3MF Package (*.3mf)"
-    MeshExportFormat.Glb -> "glTF Binary (*.glb)"
-    MeshExportFormat.Fbx -> "Autodesk FBX (*.fbx)"
-    MeshExportFormat.Stl -> "STL Mesh (*.stl)"
-    MeshExportFormat.Usda -> "OpenUSD ASCII (*.usda)"
-}
-
-private fun MeshExportFormat.formatDescription(): String = when (this) {
-    MeshExportFormat.ThreeMf -> "3D Manufacturing Format for 3D printing and optional multi-color slicing."
-    MeshExportFormat.Glb -> "glTF 2.0 Binary mesh and PBR material interchange."
-    MeshExportFormat.Fbx -> "Autodesk FBX binary mesh for DCC tools and game engines."
-    MeshExportFormat.Stl -> "Binary STL triangle mesh for geometry-only 3D printing."
-    MeshExportFormat.Usda -> "OpenUSD ASCII scene description."
 }

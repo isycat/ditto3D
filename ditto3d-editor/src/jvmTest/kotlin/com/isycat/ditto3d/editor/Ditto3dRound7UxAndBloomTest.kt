@@ -27,11 +27,11 @@ import com.isycat.ditto3d.core.defaultBrushPresets
 import com.isycat.ditto3d.kernel.DittoScene
 import com.isycat.ditto3d.kernel.MeshMode
 import com.isycat.ditto3d.kernel.SelectionDomain
-import com.isycat.ditto3d.viewport.GpuViewportRenderer
 import com.isycat.ditto3d.viewport.PbrTextureSet
 import com.isycat.ditto3d.viewport.RenderMeshInput
 import com.isycat.ditto3d.viewport.Texture2D
 import com.isycat.ditto3d.viewport.ViewportRenderRequest
+import com.isycat.ditto3d.viewport.VulkanViewportRenderer
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -109,6 +109,16 @@ class Ditto3dRound7UxAndBloomTest {
         assertTrue(toggledSculpt.showGridFor(MacroMode.Model, ModelToolMode.Sculpt))
         assertFalse(toggledSculpt.showGridFor(MacroMode.Model, ModelToolMode.Paint))
 
+        // The light behind the model is on in Sculpt and Paint, and follows Preferences elsewhere until it is toggled there.
+        val edit = ModelToolMode.MeshEdit
+        assertTrue(vp.showBackgroundFor(MacroMode.Model, ModelToolMode.Sculpt, preferred = false))
+        assertTrue(vp.showBackgroundFor(MacroMode.Model, ModelToolMode.Paint, preferred = false))
+        assertFalse(vp.showBackgroundFor(MacroMode.Model, edit, preferred = false))
+        assertTrue(vp.showBackgroundFor(MacroMode.Rig, edit, preferred = true))
+        val toggledEdit = vp.withBackgroundToggled(MacroMode.Model, edit, preferred = false)
+        assertTrue(toggledEdit.showBackgroundFor(MacroMode.Model, edit, preferred = false))
+        assertFalse(vp.withBackgroundToggled(MacroMode.Model, ModelToolMode.Paint, false).showBackgroundPaint)
+
         // Accessibility basic actions default OFF for both Action Bar and Right-Click Menu, customizable independently.
         val acc = AccessibilityPreferencesState()
         for (action in BasicQuickAction.entries) {
@@ -182,9 +192,9 @@ class Ditto3dRound7UxAndBloomTest {
                 showGrid = false,
                 bloom = false,
             )
-            GpuViewportRenderer().use { gpu ->
-                val noBloom = gpu.renderToImageBitmap(baseReq).toPixelMap()
-                val withBloom = gpu.renderToImageBitmap(baseReq.copy(bloom = true)).toPixelMap()
+            VulkanViewportRenderer(scene).use { gpu ->
+                val noBloom = gpu.frame(baseReq).toPixelMap()
+                val withBloom = gpu.frame(baseReq.copy(bloom = true)).toPixelMap()
                 return countBrightenedHaloPixels(noBloom, withBloom)
             }
         }

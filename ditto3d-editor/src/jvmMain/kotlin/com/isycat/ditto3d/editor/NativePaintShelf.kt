@@ -1,7 +1,11 @@
 package com.isycat.ditto3d.editor
 
+import com.isycat.ditto3d.core.LayerFilterBytes
+import com.isycat.ditto3d.core.MaskEffectBytes
+import com.isycat.ditto3d.kernel.layerFilters
 import com.isycat.ditto3d.kernel.layerHierarchyAt
 import com.isycat.ditto3d.kernel.listLayers
+import com.isycat.ditto3d.kernel.maskEffects
 import com.isycat.ditto3d.kernel.registerCustomChannel
 import com.isycat.dittomat.DittoMatData
 import com.isycat.dittomat.DittoMatRegistry
@@ -23,5 +27,7 @@ internal fun mapMaterialLayers(stack: com.isycat.ditto3d.kernel.DittoSceneMateri
             depth = hierarchy.depth,
             parentGroupId = hierarchy.parentGroupId,
             anchorName = hierarchy.anchorName,
+            maskEffects = MaskEffectBytes.decode(stack.maskEffects(info.id)),
+            filters = LayerFilterBytes.decode(stack.layerFilters(info.id)),
         )
     }

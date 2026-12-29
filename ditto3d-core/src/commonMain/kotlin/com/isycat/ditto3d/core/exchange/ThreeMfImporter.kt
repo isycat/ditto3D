@@ -2,7 +2,8 @@ package com.isycat.ditto3d.core.exchange
 
 import nl.adaptivity.xmlutil.XmlReader
 
-class Parsed3mfMesh(val name: String, val positionsXyz: FloatArray, val triIndices: IntArray, val vertexColorsRgba: FloatArray? = null)
+/** [triangleColors] has a 0xRRGGBB for each triangle, or a negative number where the file gives none. */
+class Parsed3mfMesh(val name: String, val positionsXyz: FloatArray, val triIndices: IntArray, val triangleColors: IntArray? = null)
 
 private class Raw3mfObject(
     val id: String,
@@ -34,11 +35,10 @@ private class Emit3mfFrame(
 
 private const val BUF_INIT_CAP = 1024
 private const val VEC3_STEP = 3
-private const val RGBA_STRIDE = 4
 private const val UNCOLORED_PACKED = -1
+private const val UNSET_INDEX = -1
 private const val SHIFT_R = 16
 private const val SHIFT_G = 8
-private const val BYTE_MASK = 0xFF
 private const val BYTE_MAX_F = 255f
 
 private class FloatBuf(initialCapacity: Int = BUF_INIT_CAP) {
@@ -76,7 +76,7 @@ private class IntBuf(initialCapacity: Int = BUF_INIT_CAP) {
     fun toArray(): IntArray = if (size == data.size) data else data.copyOf(size)
 }
 
-private class ModelParseState(val palette: ThreeMfPaletteData) {
+private class ModelParseState(val palette: ThreeMfPaletteData, val filamentPacked: IntArray) {
     var unitScale: Float = MM_SCALE
     var inBuild: Boolean = false
     var currentObjId: String? = null
@@ -84,6 +84,8 @@ private class ModelParseState(val palette: ThreeMfPaletteData) {
     var currentObjPid: String? = null
     var currentObjPindex: Int = 0
     var currentObjExtruder: Int = 1
+    var currentObjGroup: List<Int>? = null
+    var currentObjDefaultPacked: Int = UNCOLORED_PACKED
     var curVerts: FloatBuf? = null
     var curTris: IntBuf? = null
     var curTriColors: IntBuf? = null
@@ -94,6 +96,11 @@ private class ModelParseState(val palette: ThreeMfPaletteData) {
     val colorGroups = LinkedHashMap<String, List<Int>>()
     val objects = LinkedHashMap<String, Raw3mfObject>()
     val buildItems = ArrayList<Raw3mfComponent>()
+
+    fun packedFilamentColor(extruder1Based: Int): Int {
+        val idx = extruder1Based - 1
+        return if (idx in filamentPacked.indices) filamentPacked[idx] else UNCOLORED_PACKED
+    }
 
     companion object {
         const val MM_SCALE = 0.001f
@@ -116,7 +123,6 @@ object ThreeMfImporter {
     private const val TY_IDX = 10
     private const val TZ_IDX = 11
     private const val TRI_STRIDE = 3
-    private const val ALPHA_OFFSET = 3
     private const val MAX_COMPONENT_DEPTH = 32
     private const val MM_SCALE = 0.001f
     private const val CM_SCALE = 0.01f
@@ -124,6 +130,7 @@ object ThreeMfImporter {
     private const val FOOT_SCALE = 0.3048f
     private const val MICRON_SCALE = 1e-6f
 
+    private val WHITESPACE_REGEX = Regex("\\s+")
     private val IDENTITY = floatArrayOf(
         1f, 0f, 0f,
         0f, 1f, 0f,
@@ -142,8 +149,9 @@ object ThreeMfImporter {
         val palette = ThreeMfColorDecoder.readMetadata(archive, entries)
         val modelEntries = entries.filterKeys { it.endsWith(MODEL_SUFFIX) }
         val rootPath = findPrimaryModelPath(modelEntries.keys) ?: return emptyList()
+        val filamentPacked = IntArray(palette.filamentColorsRgb.size) { packRgb(palette.filamentColorsRgb[it]) }
         val models = modelEntries.mapValues { (path, entry) ->
-            val state = ModelParseState(palette)
+            val state = ModelParseState(palette, filamentPacked)
             archive.readElements(entry, { handleStartElement(it, state) }, { handleEndElement(it, state) })
             Raw3mfModel(path, state.unitScale, state.objects, state.buildItems)
         }
@@ -201,7 +209,7 @@ object ThreeMfImporter {
             "mesh" -> {
                 s.curVerts = FloatBuf()
                 s.curTris = IntBuf()
-                s.curTriColors = IntBuf()
+                s.curTriColors = null
                 s.curHasAnyColor = false
             }
             "component" -> parseComponentRef(r)?.let { s.curComps?.add(it) }
@@ -211,41 +219,83 @@ object ThreeMfImporter {
     }
 
     private fun parseVertex(r: XmlReader, s: ModelParseState) {
-        val x = r.attribute("x")?.toFloatOrNull() ?: 0f
-        val y = r.attribute("y")?.toFloatOrNull() ?: 0f
-        val z = r.attribute("z")?.toFloatOrNull() ?: 0f
+        var x = 0f
+        var y = 0f
+        var z = 0f
+        for (i in 0 until r.attributeCount) {
+            val name = r.getAttributeLocalName(i)
+            when (name) {
+                "x", "X" -> x = r.getAttributeValue(i).toFloatOrNull() ?: 0f
+                "y", "Y" -> y = r.getAttributeValue(i).toFloatOrNull() ?: 0f
+                "z", "Z" -> z = r.getAttributeValue(i).toFloatOrNull() ?: 0f
+            }
+        }
         s.curVerts?.add3(x, y, z)
     }
 
+    private fun parseIndexAttr(r: XmlReader, index: Int): Int = r.getAttributeValue(index).toIntOrNull() ?: UNSET_INDEX
+
     private fun parseTriangle(r: XmlReader, s: ModelParseState) {
-        val v1 = r.attribute("v1")?.toIntOrNull()
-        val v2 = r.attribute("v2")?.toIntOrNull()
-        val v3 = r.attribute("v3")?.toIntOrNull()
-        if (v1 == null || v2 == null || v3 == null) return
-        s.curTris?.add3(v1, v2, v3)
-        val packed = resolveTrianglePackedColor(r, s)
-        if (packed != UNCOLORED_PACKED) s.curHasAnyColor = true
-        s.curTriColors?.add1(packed)
+        var v1 = UNSET_INDEX
+        var v2 = UNSET_INDEX
+        var v3 = UNSET_INDEX
+        var paintHex: String? = null
+        var pid: String? = null
+        var p1 = UNSET_INDEX
+        for (i in 0 until r.attributeCount) {
+            when (val name = r.getAttributeLocalName(i)) {
+                "v1" -> v1 = parseIndexAttr(r, i)
+                "v2" -> v2 = parseIndexAttr(r, i)
+                "v3" -> v3 = parseIndexAttr(r, i)
+                "paint_color" -> paintHex = r.getAttributeValue(i)
+                "pid" -> pid = r.getAttributeValue(i)
+                "p1" -> p1 = parseIndexAttr(r, i)
+                else -> when (name.lowercase()) {
+                    "v1" -> v1 = parseIndexAttr(r, i)
+                    "v2" -> v2 = parseIndexAttr(r, i)
+                    "v3" -> v3 = parseIndexAttr(r, i)
+                    "paint_color" -> paintHex = r.getAttributeValue(i)
+                    "pid" -> pid = r.getAttributeValue(i)
+                    "p1" -> p1 = parseIndexAttr(r, i)
+                }
+            }
+        }
+        if (v1 < 0 || v2 < 0 || v3 < 0) return
+        val tris = s.curTris ?: return
+        val triIndex = tris.size / TRI_STRIDE
+        tris.add3(v1, v2, v3)
+        val packed = resolveTrianglePackedColor(paintHex, pid, p1, s)
+        recordTriangleColor(s, triIndex, packed)
     }
 
-    private fun resolveTrianglePackedColor(r: XmlReader, s: ModelParseState): Int {
-        val paintHex = r.attribute("paint_color")
-        if (!paintHex.isNullOrBlank() && s.palette.filamentColorsRgb.isNotEmpty()) {
-            val ext = ThreeMfColorDecoder.decodePaintColorExtruder(paintHex, s.currentObjExtruder)
-            val rgb = s.palette.filamentColor(ext) ?: s.palette.filamentColor(s.currentObjExtruder)
-            if (rgb != null) return packRgb(rgb)
+    private fun recordTriangleColor(s: ModelParseState, triIndex: Int, packed: Int) {
+        val colors = s.curTriColors
+        if (colors != null) {
+            if (packed != UNCOLORED_PACKED) s.curHasAnyColor = true
+            colors.add1(packed)
+            return
         }
-        val pid = r.attribute("pid") ?: s.currentObjPid
-        val group = pid?.let { s.colorGroups[it] }
+        if (packed == UNCOLORED_PACKED) return
+        val lazy = IntBuf((triIndex + 1).coerceAtLeast(BUF_INIT_CAP))
+        repeat(triIndex) { lazy.add1(UNCOLORED_PACKED) }
+        lazy.add1(packed)
+        s.curTriColors = lazy
+        s.curHasAnyColor = true
+    }
+
+    private fun resolveTrianglePackedColor(paintHex: String?, attrPid: String?, attrP1: Int, s: ModelParseState): Int {
+        if (!paintHex.isNullOrBlank() && s.filamentPacked.isNotEmpty()) {
+            val ext = ThreeMfColorDecoder.decodePaintColorExtruder(paintHex, s.currentObjExtruder)
+            val fil = s.packedFilamentColor(ext)
+            val packed = if (fil != UNCOLORED_PACKED) fil else s.currentObjDefaultPacked
+            if (packed != UNCOLORED_PACKED) return packed
+        }
+        val group = if (attrPid != null) s.colorGroups[attrPid] else s.currentObjGroup
         if (group != null && group.isNotEmpty()) {
-            val p1 = r.attribute("p1")?.toIntOrNull() ?: s.currentObjPindex
+            val p1 = if (attrP1 >= 0) attrP1 else s.currentObjPindex
             if (p1 in group.indices) return group[p1]
         }
-        return if (s.palette.filamentColorsRgb.isNotEmpty()) {
-            s.palette.filamentColor(s.currentObjExtruder)?.let(::packRgb) ?: UNCOLORED_PACKED
-        } else {
-            UNCOLORED_PACKED
-        }
+        return s.currentObjDefaultPacked
     }
 
     private fun beginColorGroup(r: XmlReader, s: ModelParseState) {
@@ -269,6 +319,12 @@ object ThreeMfImporter {
         s.currentObjPid = r.attribute("pid")?.trim()?.takeIf { it.isNotEmpty() }
         s.currentObjPindex = r.attribute("pindex")?.toIntOrNull() ?: 0
         s.currentObjExtruder = s.palette.defaultExtruderByObjId[id] ?: 1
+        s.currentObjGroup = s.currentObjPid?.let { s.colorGroups[it] }
+        s.currentObjDefaultPacked = if (s.filamentPacked.isNotEmpty()) {
+            s.packedFilamentColor(s.currentObjExtruder)
+        } else {
+            UNCOLORED_PACKED
+        }
         s.curVerts = null
         s.curTris = null
         s.curTriColors = null
@@ -318,7 +374,7 @@ object ThreeMfImporter {
 
     private fun parseTransform(raw: String): FloatArray {
         if (raw.isBlank()) return IDENTITY
-        val parts = raw.trim().split(Regex("\\s+"))
+        val parts = raw.trim().split(WHITESPACE_REGEX)
         if (parts.size != MATRIX_LEN) return IDENTITY
         val m = FloatArray(MATRIX_LEN)
         for (i in 0 until MATRIX_LEN) {
@@ -369,98 +425,109 @@ object ThreeMfImporter {
         val srcVerts = obj.vertices ?: return null
         val srcTris = obj.triangles ?: return null
         val vertCount = srcVerts.size / TRI_STRIDE
-        if (vertCount == 0 || srcTris.size < TRI_STRIDE) return null
+        val triCount = srcTris.size / TRI_STRIDE
+        if (vertCount == 0 || triCount == 0) return null
         val pos = transformPositionsToYUp(srcVerts, vertCount, m, unitScale)
-        val tris = filterValidTriangles(srcTris, vertCount)
-        if (tris.isEmpty()) return null
-        val vColors = obj.triColorsPacked?.let { buildVertexColors(vertCount, srcTris, it) }
-        return Parsed3mfMesh(name, pos, tris, vColors)
+        val mirrored = mirrors(m)
+        val (tris, colors) = if (allTrianglesValid(srcTris, triCount, vertCount)) {
+            val outTris = copyAllTriangles(srcTris, triCount, mirrored)
+            val outColors = obj.triColorsPacked?.let { all -> if (all.size == triCount) all else all.copyOf(triCount) }
+            outTris to outColors
+        } else {
+            filterValidTriangles(srcTris, obj.triColorsPacked, vertCount, mirrored) ?: return null
+        }
+        return Parsed3mfMesh(name, pos, tris, colors?.takeIf { it.any { color -> color != UNCOLORED_PACKED } })
     }
 
-    private fun buildVertexColors(vertCount: Int, srcTris: IntArray, triColors: IntArray): FloatArray? {
-        val rgba = FloatArray(vertCount * RGBA_STRIDE)
-        val counts = IntArray(vertCount)
-        val triTotal = minOf(srcTris.size / TRI_STRIDE, triColors.size)
-        for (t in 0 until triTotal) {
-            val packed = triColors[t]
-            if (packed == UNCOLORED_PACKED) continue
-            val r = ((packed ushr SHIFT_R) and BYTE_MASK) / BYTE_MAX_F
-            val g = ((packed ushr SHIFT_G) and BYTE_MASK) / BYTE_MAX_F
-            val b = (packed and BYTE_MASK) / BYTE_MAX_F
-            val base = t * TRI_STRIDE
-            for (k in 0 until TRI_STRIDE) {
-                val vi = srcTris[base + k]
-                if (vi in 0 until vertCount) {
-                    val o = vi * RGBA_STRIDE
-                    rgba[o] += r
-                    rgba[o + 1] += g
-                    rgba[o + 2] += b
-                    counts[vi]++
-                }
+    private fun copyAllTriangles(srcTris: IntArray, triCount: Int, mirrored: Boolean): IntArray {
+        if (!mirrored) return srcTris.copyOf(triCount * TRI_STRIDE)
+        return IntArray(triCount * TRI_STRIDE).also { dst ->
+            for (t in 0 until triCount) {
+                val b = t * TRI_STRIDE
+                dst[b] = srcTris[b]
+                dst[b + 1] = srcTris[b + 2]
+                dst[b + 2] = srcTris[b + 1]
             }
         }
-        var colored = 0
-        for (v in 0 until vertCount) {
-            val c = counts[v]
-            val o = v * RGBA_STRIDE
-            if (c > 0) {
-                val inv = 1f / c.toFloat()
-                rgba[o] *= inv
-                rgba[o + 1] *= inv
-                rgba[o + 2] *= inv
-                rgba[o + ALPHA_OFFSET] = 1f
-                colored++
-            } else {
-                rgba[o] = 1f
-                rgba[o + 1] = 1f
-                rgba[o + 2] = 1f
-                rgba[o + ALPHA_OFFSET] = 1f
-            }
+    }
+
+    private fun filterValidTriangles(
+        srcTris: IntArray,
+        srcColors: IntArray?,
+        vertCount: Int,
+        mirrored: Boolean,
+    ): Pair<IntArray, IntArray?>? {
+        val valid = validTriangles(srcTris, vertCount)
+        if (valid.isEmpty()) return null
+        val tris = IntArray(valid.size * TRI_STRIDE)
+        // A mirrored part has its outside where the order of its corners says inside.
+        val (second, third) = if (mirrored) 2 to 1 else 1 to 2
+        for ((out, t) in valid.withIndex()) {
+            tris[out * TRI_STRIDE] = srcTris[t * TRI_STRIDE]
+            tris[out * TRI_STRIDE + 1] = srcTris[t * TRI_STRIDE + second]
+            tris[out * TRI_STRIDE + 2] = srcTris[t * TRI_STRIDE + third]
         }
-        return if (colored > 0) rgba else null
+        val colors = srcColors?.let { all -> IntArray(valid.size) { all[valid[it]] } }
+        return tris to colors
     }
 
     private fun packRgb(rgb: FloatArray): Int {
-        val r = (rgb[0].coerceIn(0f, 1f) * BYTE_MAX_F).toInt()
-        val g = (rgb[1].coerceIn(0f, 1f) * BYTE_MAX_F).toInt()
-        val b = (rgb[2].coerceIn(0f, 1f) * BYTE_MAX_F).toInt()
+        val r = (rgb[0].coerceIn(0f, 1f) * BYTE_MAX_F + 0.5f).toInt()
+        val g = (rgb[1].coerceIn(0f, 1f) * BYTE_MAX_F + 0.5f).toInt()
+        val b = (rgb[2].coerceIn(0f, 1f) * BYTE_MAX_F + 0.5f).toInt()
         return (r shl SHIFT_R) or (g shl SHIFT_G) or b
     }
 
     private fun transformPositionsToYUp(srcVerts: FloatArray, vertCount: Int, m: FloatArray, unitScale: Float): FloatArray {
         val pos = FloatArray(srcVerts.size)
+        val m00 = m[0] * unitScale
+        val m01 = m[1] * unitScale
+        val m02 = m[2] * unitScale
+        val m10 = m[ROW_1_OFF] * unitScale
+        val m11 = m[ROW_1_OFF + 1] * unitScale
+        val m12 = m[ROW_1_OFF + 2] * unitScale
+        val m20 = m[ROW_2_OFF] * unitScale
+        val m21 = m[ROW_2_OFF + 1] * unitScale
+        val m22 = m[ROW_2_OFF + 2] * unitScale
+        val tx = m[TX_IDX] * unitScale
+        val ty = m[TY_IDX] * unitScale
+        val tz = m[TZ_IDX] * unitScale
         for (v in 0 until vertCount) {
             val b = v * TRI_STRIDE
             val x = srcVerts[b]
             val y = srcVerts[b + 1]
             val z = srcVerts[b + 2]
-            val wx = (x * m[0] + y * m[ROW_1_OFF] + z * m[ROW_2_OFF] + m[TX_IDX]) * unitScale
-            val wy = (x * m[1] + y * m[ROW_1_OFF + 1] + z * m[ROW_2_OFF + 1] + m[TY_IDX]) * unitScale
-            val wz = (x * m[2] + y * m[ROW_1_OFF + 2] + z * m[ROW_2_OFF + 2] + m[TZ_IDX]) * unitScale
-            pos[b] = wx
-            pos[b + 1] = wz
-            pos[b + 2] = -wy
+            pos[b] = x * m00 + y * m10 + z * m20 + tx
+            pos[b + 1] = x * m02 + y * m12 + z * m22 + tz
+            pos[b + 2] = -(x * m01 + y * m11 + z * m21 + ty)
         }
         return pos
     }
 
-    private fun filterValidTriangles(srcTris: IntArray, vertCount: Int): IntArray {
-        val validTris = IntArray(srcTris.size)
-        var outTris = 0
-        for (t in 0 until srcTris.size / TRI_STRIDE) {
+    private fun mirrors(m: FloatArray): Boolean {
+        val x = m[0] * (m[ROW_1_OFF + 1] * m[ROW_2_OFF + 2] - m[ROW_1_OFF + 2] * m[ROW_2_OFF + 1])
+        val y = m[1] * (m[ROW_1_OFF + 2] * m[ROW_2_OFF] - m[ROW_1_OFF] * m[ROW_2_OFF + 2])
+        val z = m[2] * (m[ROW_1_OFF] * m[ROW_2_OFF + 1] - m[ROW_1_OFF + 1] * m[ROW_2_OFF])
+        return x + y + z < 0f
+    }
+
+    private fun allTrianglesValid(srcTris: IntArray, triCount: Int, vertCount: Int): Boolean {
+        for (t in 0 until triCount) {
             val b = t * TRI_STRIDE
-            val i0 = srcTris[b]
-            val i1 = srcTris[b + 1]
-            val i2 = srcTris[b + 2]
-            if (isValidTriangle(i0, i1, i2, vertCount)) {
-                val ob = outTris * TRI_STRIDE
-                validTris[ob] = i0
-                validTris[ob + 1] = i1
-                validTris[ob + 2] = i2
-                outTris++
-            }
+            if (!isValidTriangle(srcTris[b], srcTris[b + 1], srcTris[b + 2], vertCount)) return false
         }
-        return if (outTris * TRI_STRIDE == validTris.size) validTris else validTris.copyOf(outTris * TRI_STRIDE)
+        return true
+    }
+
+    /** The places of the triangles that have three different corners, all of them in the mesh. */
+    private fun validTriangles(srcTris: IntArray, vertCount: Int): IntArray {
+        val valid = IntArray(srcTris.size / TRI_STRIDE)
+        var count = 0
+        for (t in valid.indices) {
+            val b = t * TRI_STRIDE
+            if (isValidTriangle(srcTris[b], srcTris[b + 1], srcTris[b + 2], vertCount)) valid[count++] = t
+        }
+        return if (count == valid.size) valid else valid.copyOf(count)
     }
 
     private fun isValidTriangle(i0: Int, i1: Int, i2: Int, vertCount: Int): Boolean {

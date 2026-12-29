@@ -2,8 +2,6 @@
 
 package com.isycat.ditto3d.core
 
-import kotlinx.coroutines.await
-
 private const val WASM_MOD_SNAP_FIELDS = 7
 private const val WASM_MOD_SNAP_PX = 1
 private const val WASM_MOD_SNAP_PY = 2
@@ -44,6 +42,28 @@ internal class WasmModelingOperations(private val actor: WasmSceneActor) : Scene
             ),
         ),
     ).await<JsNumber>().toInt()
+
+    override suspend fun loopCutLines(meshId: Long, startEdge: Int, cuts: Int, offset: Float): ToolLines =
+        ToolLines(lines("modelingLoopCutLines", meshId.toString(), startEdge.toString(), cuts.toString(), offset.toString()))
+
+    override suspend fun edgeSlideLines(meshId: Long, factor: Float, clamp: Boolean, even: Boolean): ToolLines = ToolLines.slid(
+        lines("modelingEdgeSlideLines", meshId.toString(), factor.toString(), if (clamp) "1" else "0", if (even) "1" else "0"),
+    )
+
+    override suspend fun vertexSlideLines(meshId: Long, factor: Float, guideDir: Vec3, clamp: Boolean): ToolLines = ToolLines.slid(
+        lines(
+            "modelingVertexSlideLines",
+            meshId.toString(),
+            factor.toString(),
+            guideDir.x.toString(),
+            guideDir.y.toString(),
+            guideDir.z.toString(),
+            if (clamp) "1" else "0",
+        ),
+    )
+
+    private suspend fun lines(command: String, vararg args: String): FloatArray =
+        actor.worker.command(command, strPayload(args.toList())).await<JsAny>().toFloats()
 
     override suspend fun knifeCutPolyline(meshId: Long, points: List<Vec3>, viewDir: Vec3): Int {
         if (points.size < 2) return 0

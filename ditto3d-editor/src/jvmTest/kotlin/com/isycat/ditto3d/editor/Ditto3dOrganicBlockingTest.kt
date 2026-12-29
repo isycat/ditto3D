@@ -5,6 +5,7 @@ import com.isycat.ditto3d.core.JvmSceneActor
 import com.isycat.ditto3d.core.MetaballElementSpec
 import com.isycat.ditto3d.core.MetaballFieldSpec
 import com.isycat.ditto3d.core.MetaballPrimKind
+import com.isycat.ditto3d.core.OrganicObjectData
 import com.isycat.ditto3d.core.Vec3
 import kotlinx.coroutines.runBlocking
 import kotlin.test.Test

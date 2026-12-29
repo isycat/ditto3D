@@ -58,7 +58,10 @@ data class NativeMaterialLayerInfo(
 
 data class DecodedRgba8Image(val width: Int, val height: Int, val argbPixels: IntArray)
 
-data class D3dSceneImportResult(val meshIds: LongArray, val hasSkeleton: Boolean)
+class D3dSceneImportResult(val meshIds: LongArray, val rigs: List<DittoSceneRig>)
+
+fun DittoSceneSurface.isVisible(meshId: Long): Boolean =
+    (scene.native.surface.dmMeshGetVisible.invokeExact(scene.scenePtr, meshId) as Int) != 0
 
 /**
  * High-level Kotlin wrapper over `dittomesh` 8467ac4+ surface rendering, seam-clean UV overlay,
@@ -322,3 +325,10 @@ object DittoNativeImages {
 }
 
 fun DittoSceneSurface.hasUvs(meshId: Long): Boolean = (scene.native.surface.dmMeshHasUvs.invokeExact(scene.scenePtr, meshId) as Int) != 0
+
+fun DittoSceneSurface.hidesBacks(meshId: Long, slot: Int): Boolean =
+    (scene.native.surface.dmMeshMaterialHidesBacks.invokeExact(scene.scenePtr, meshId, slot) as Int) != 0
+
+/** Returns whether this changed anything. */
+fun DittoSceneSurface.setHidesBacks(meshId: Long, slot: Int, hides: Boolean): Boolean =
+    (scene.native.surface.dmMeshSetMaterialHidesBacks.invokeExact(scene.scenePtr, meshId, slot, if (hides) 1 else 0) as Int) != 0

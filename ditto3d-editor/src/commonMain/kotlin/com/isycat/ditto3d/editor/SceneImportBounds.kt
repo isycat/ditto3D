@@ -2,7 +2,6 @@ package com.isycat.ditto3d.editor
 
 private const val IMPORT_BRUSH_RADIUS_RATIO = 0.16f
 private const val IMPORT_BRUSH_TRIGGER_RATIO = 0.45f
-private const val IMPORT_MIN_BRUSH_RADIUS = 0.004f
 private const val IMPORT_MAX_ADAPTED_RADIUS = 0.35f
 
 internal fun unionImportedBounds(boundsList: List<com.isycat.ditto3d.core.BoundingBox>): com.isycat.ditto3d.core.BoundingBox? {
@@ -34,7 +33,7 @@ internal fun adaptImportBrushScale(
 ): com.isycat.ditto3d.core.SceneDocumentState {
     val r = bounds.radius
     if (!r.isFinite() || r <= 0f) return state
-    val target = (r * IMPORT_BRUSH_RADIUS_RATIO).coerceIn(IMPORT_MIN_BRUSH_RADIUS, IMPORT_MAX_ADAPTED_RADIUS)
+    val target = (r * IMPORT_BRUSH_RADIUS_RATIO).coerceIn(MIN_BRUSH_RADIUS, IMPORT_MAX_ADAPTED_RADIUS)
     val nextSculpt = if (state.brushPrefs.radius > r * IMPORT_BRUSH_TRIGGER_RATIO) {
         state.brushPrefs.copy(radius = target)
     } else {

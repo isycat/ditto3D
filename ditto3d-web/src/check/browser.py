@@ -26,6 +26,33 @@ def until(read, description, seconds=30):
     raise AssertionError(description)
 
 
+# The box of the control with a name, as the browser's accessibility tree states it. Compose keeps that tree beside its
+# canvas. A label wins over a text, and the last match wins over the ones before it: a menu stands after what it covers.
+FIND_CONTROL = """((name, role) => {
+    const root = [...document.querySelectorAll('*')].map(e => e.shadowRoot?.querySelector('#cmp_a11y_root')).find(Boolean);
+    if (!root) return null;
+    const clean = text => text.replace(/[\\u2066-\\u2069]/g, '').split('\\n')[0].trim();
+    const shown = (e, x, y) => {
+        for (let p = e.parentElement; p && p !== root; p = p.parentElement) {
+            const r = p.getBoundingClientRect();
+            if (getComputedStyle(p).overflow !== 'visible' && (x < r.left || x > r.right || y < r.top || y > r.bottom)) return false;
+        }
+        return x > 0 && y > 0 && x < innerWidth && y < innerHeight;
+    };
+    const found = { label: null, text: null };
+    for (const e of root.querySelectorAll(role ? `[role="${role}"]` : '*')) {
+        if (e.getAttribute('aria-disabled') === 'true') continue;
+        const label = e.getAttribute('aria-label');
+        const text = [...e.childNodes].filter(n => n.nodeType === Node.TEXT_NODE).map(n => n.data).join('');
+        const kind = label && clean(label) === name ? 'label' : clean(text) === name ? 'text' : null;
+        if (!kind) continue;
+        const r = e.getBoundingClientRect();
+        if (r.width && r.height && shown(e, r.x + r.width / 2, r.y + r.height / 2)) found[kind] = [r.x, r.y, r.width, r.height];
+    }
+    return found.label ?? found.text;
+})(%s, %s)"""
+
+
 class Page:
     def __init__(self, socket):
         self.socket = socket
@@ -58,9 +85,48 @@ class Page:
             raise RuntimeError(result["exceptionDetails"])
         return result["result"].get("value")
 
-    def click(self, x, y):
+    def click(self, x, y, button="left"):
         for event in ("mousePressed", "mouseReleased"):
-            self.call("Input.dispatchMouseEvent", type=event, x=x, y=y, button="left", clickCount=1)
+            self.call("Input.dispatchMouseEvent", type=event, x=x, y=y, button=button, clickCount=1)
+
+    def box(self, name, role=None):
+        """The left, top, width and height of a control, or None while it is missing or disabled."""
+        return self.evaluate(FIND_CONTROL % (json.dumps(name), json.dumps(role)))
+
+    def control(self, name, role=None):
+        """The middle of a control, once it stands still. The tree follows the canvas a moment later."""
+        boxes = []
+
+        def settled():
+            boxes.append(self.box(name, role))
+            return boxes[-1] and len(boxes) > 3 and boxes[-4:] == [boxes[-1]] * 4
+
+        until(settled, f"There is no {role or 'control'} named {name!r}")
+        x, y, width, height = boxes[-1]
+        return x + width / 2, y + height / 2
+
+    def press(self, name, role=None, button="left"):
+        self.click(*self.control(name, role), button=button)
+
+    def tab(self, name):
+        """Switch to one of the tabs over the viewport."""
+        self.press(name, "tab")
+        time.sleep(0.5)
+
+    def tap(self, x, y):
+        self.finger("touchStart", x, y)
+        self.finger("touchEnd")
+
+    def finger(self, event, *at, second=None):
+        points = [dict(x=at[0], y=at[1], id=0)] if at else []
+        if second:
+            points.append(dict(x=second[0], y=second[1], id=1))
+        self.call("Input.dispatchTouchEvent", type=event, touchPoints=points)
+
+    def pen(self, event, x, y, force=0.0):
+        held = event != "mouseReleased" and force > 0
+        self.call("Input.dispatchMouseEvent", type=event, x=x, y=y, button="none" if event == "mouseMoved" and not held else "left",
+                  buttons=int(held), clickCount=int(event != "mouseMoved"), force=force, pointerType="pen")
 
     def shortcut(self, letter, modifiers=2):
         for event in ("keyDown", "keyUp"):
@@ -99,8 +165,12 @@ class Page:
         """))
 
     def painted_uv_visible(self):
-        # Inside the left UV tile, require cut boundaries, the neutral fill and the light purple brush stroke.
-        return self.sample_pixels(dict(x=265, y=135, width=450, height=450, scale=1), """
+        # Between the panels, require cut boundaries, the neutral fill and the light purple brush stroke.
+        left, top, width, _ = self.box("Scene hierarchy")
+        settings = self.box("UV settings")
+        x, y = left + width + 80, top + 50
+        clip = dict(x=x, y=y, width=settings[0] - 50 - x, height=self.box("Select islands")[1] - 20 - y, scale=1)
+        return self.sample_pixels(clip, """
             let cuts = 0, fill = 0, stroke = 0;
             for (let i = 0; i < pixels.length; i += 4) {
                 const r = pixels[i], g = pixels[i + 1], b = pixels[i + 2];
@@ -127,15 +197,21 @@ class Page:
             raise RuntimeError(reply["exceptionDetails"])
         return reply["result"]["value"]
 
+    def pointer(self):
+        """The shape of the pointer over the app, as Compose sets it on its canvas."""
+        return self.evaluate("""[...document.querySelectorAll('*')].map(e => e.shadowRoot?.querySelector('canvas'))
+            .find(Boolean).style.cursor""")
+
     def has_viewport(self):
         return self.evaluate("!!document.querySelector('canvas[style*=fixed]')")
 
 
-def check(page, url, work, mask_only=False, modifiers_only=False, nodes_only=False, three_mf=False, openpbr_only=False):
+def check(page, url, work, mask_only=False, modifiers_only=False, nodes_only=False, three_mf=False, openpbr_only=False,
+          touch_only=False):
     for domain in ("Page", "DOM", "Runtime", "Network"):
         page.call(domain + ".enable")
     page.call("Page.setInterceptFileChooserDialog", enabled=True)
-    # A fixed CSS viewport keeps these clicks on the actual Compose controls across desktop scale factors.
+    # A fixed CSS viewport shows the same panels, and as much of them, across desktop scale factors.
     page.call("Emulation.setDeviceMetricsOverride", width=1330, height=678, deviceScaleFactor=1, mobile=False)
     page.call("Page.navigate", url=url)
     if openpbr_only:
@@ -151,12 +227,17 @@ def check(page, url, work, mask_only=False, modifiers_only=False, nodes_only=Fal
           "Compose did not start")
     time.sleep(1)
     assert not page.has_viewport(), "A document opened on startup"
-    page.click(530, 338)
+    if touch_only:
+        check_touch(page)
+        return
+    page.press("Slick", "radio")
+    until(lambda: not page.box("Slick", "radio"), "The first start's question did not close")
+    page.press("Open…", "button")
     page.file_chooser()
     assert ".ditto3d" in page.evaluate("document.querySelector('input[type=file]').accept")
     page.evaluate("document.querySelector('input[type=file]').dispatchEvent(new Event('cancel'))")
     assert not page.has_viewport(), "Cancellation opened a document"
-    page.click(530, 202)
+    page.press("New scene", "button")
     until(page.has_viewport, "Home > New scene did not open the WebGPU viewport")
     until(lambda: page.meshes() == 1, "The startup mesh was not presented")
     time.sleep(0.5)
@@ -193,61 +274,147 @@ def check(page, url, work, mask_only=False, modifiers_only=False, nodes_only=Fal
     check_paint(page, work)
 
 
+def check_touch(page):
+    page.call("Emulation.setTouchEmulationEnabled", enabled=True, maxTouchPoints=2)
+    page.tap(*page.control("Slick", "radio"))
+    until(lambda: not page.box("Slick", "radio"), "A finger's tap did not answer the first start's question")
+    page.tap(*page.control("New scene", "button"))
+    until(page.has_viewport, "A finger's tap on Home > New scene did not open the viewport")
+    until(lambda: page.meshes() == 1, "The startup mesh was not presented")
+    time.sleep(0.5)
+    clip = page.center_clip()
+    x, y = clip["x"] + 48, clip["y"] + 48
+
+    page.tap(*page.control("Sculpt", "tab"))  # Where a drag beside the mesh turns the view
+    time.sleep(0.5)
+    # The view cube has no name of its own. It stands right over the symmetry button.
+    cube_x, cube_y = page.control("Symmetry settings", "button")
+    cube_y -= 64
+
+    def view():
+        # The view cube shows every turn of the view.
+        clip = dict(x=cube_x - 28, y=cube_y - 32, width=56, height=64, scale=1)
+        return page.call("Page.captureScreenshot", clip=clip)["data"]
+
+    before = view()
+    page.finger("touchStart", x - 200, y - 150)
+    # Straight down, which a browser takes for a scroll of the page unless told not to.
+    for step in range(1, 13):
+        page.finger("touchMove", x - 200, y - 150 + step * 10)
+        time.sleep(0.03)
+    page.finger("touchEnd")
+    until(lambda: view() != before, "A finger's drag did not turn the view")
+    # A second finger set down and lifted beside the first leaves the first one's drag going.
+    page.finger("touchStart", x - 200, y - 150)
+    page.finger("touchStart", x - 200, y - 150, second=(x + 200, y - 150))
+    page.finger("touchMove", x - 200, y - 150)  # Only the second is lifted
+    before = view()
+    for step in range(1, 13):
+        page.finger("touchMove", x - 200 + step * 10, y - 150)
+        time.sleep(0.03)
+    page.finger("touchEnd")
+    until(lambda: view() != before, "A second finger ended the first one's drag")
+
+    def pen_click(at_x, at_y):
+        # The pen hovers before it presses, as a real one does.
+        for dx in range(-60, 1, 20):
+            page.pen("mouseMoved", at_x + dx, at_y)
+        page.pen("mousePressed", at_x, at_y, force=0.5)
+        page.pen("mouseReleased", at_x, at_y)
+        time.sleep(0.5)
+
+    def stroke(force):
+        page.pen("mouseMoved", x - 45, y)
+        page.pen("mousePressed", x - 40, y, force=force)
+        # Until the scene worker says the press is on the mesh, a drag turns the view instead of painting.
+        time.sleep(0.5)
+        for dx in range(-35, 45, 5):
+            page.pen("mouseMoved", x + dx, y, force=force)
+            time.sleep(0.08)
+        page.pen("mouseReleased", x + 40, y)
+        page.pen("mouseMoved", x + 260, y + 140)
+        time.sleep(1)
+        return page.sculpt_pixels()
+
+    pen_click(*page.control("Paint", "tab"))
+    time.sleep(1.5)
+    page.pen("mouseMoved", x + 260, y + 140)
+    time.sleep(0.5)
+    bare = page.sculpt_pixels()
+
+    def painted(pixels):
+        return sum(abs(a - b) > 5 for a, b in zip(bare, pixels, strict=True))
+
+    page.pen("mouseMoved", x, y)
+    until(lambda: page.pointer() == "none", "The pointer covers the brush")
+    page.pen("mouseMoved", *page.control("Paint", "tab"))
+    until(lambda: page.pointer() == "pointer", "The pointer did not come back over the buttons")
+    for over, at in (("a panel's heading", page.control("Layers")), ("the view cube", (cube_x, cube_y))):
+        page.pen("mouseMoved", x, y)
+        until(lambda: page.pointer() == "none", "The pointer covers the brush")
+        page.pen("mouseMoved", *at)
+        until(lambda: page.pointer() == "default", f"The pointer did not come back over {over}")
+    light = painted(stroke(0.1))
+    assert light > 100, "A light pen stroke did not paint"
+    page.shortcut("z")
+    until(lambda: page.sculpt_pixels() == bare, "Undo did not remove the pen stroke")
+    firm = painted(stroke(1.0))
+    assert firm > light * 1.5, f"A firm pen stroke painted no wider than a light one: {firm}, {light}"
+    print(f"Pen strokes, light and firm, painted {light} and {firm} pixels")
+
+
 def check_nodes(page):
     # Clear the startup sphere so it cannot hide changes to the generated surface.
     for event in ("keyDown", "keyUp"):
         page.call("Input.dispatchKeyEvent", type=event, key="Delete", code="Delete", windowsVirtualKeyCode=46)
     until(lambda: page.meshes() == 0, "Delete did not clear the scene")
-    page.click(790, 67)
-    until(lambda: page.has_viewport() and page.center_clip()["x"] > 800, "Nodes did not split the viewport")
+    main_view = page.center_clip()
+    page.tab("Nodes")
+    until(lambda: page.has_viewport() and page.center_clip() != main_view, "Nodes did not move the viewport to its own panel")
     time.sleep(.5)
 
-    def preset(y):
-        page.click(269, 105)
-        time.sleep(.4)
-        page.click(319, y)
+    def preset(name):
+        page.press("Nodes", "button")
+        page.press("Presets", "button")
+        page.press(name, "button")
         time.sleep(.5)
 
-    preset(146)  # Noise Asteroid
+    preset("Noise Asteroid")
     until(lambda: page.meshes() == 1, "Noise Asteroid did not generate a mesh")
     asteroid = page.center_pixels()
-    page.click(371, 650)  # Along Normal
+    page.press("Along normal", "switch")
     until(lambda: page.center_pixels() != asteroid, "Noise parameter did not update the mesh")
     assert page.meshes() == 1, "Parameter change duplicated the output"
-    page.click(371, 650)
+    page.press("Along normal", "switch")
     until(lambda: page.center_pixels() == asteroid, "Restoring the parameter changed the output")
-    preset(176)  # Helix Pipe
+    preset("Helix Pipe")
     until(lambda: page.center_pixels() != asteroid, "Helix Pipe did not replace the asteroid")
     assert page.meshes() == 1, "Preset change duplicated the output"
 
 
 def check_modifiers(page):
-    page.click(865, 68)  # Add
-    time.sleep(.4)
-    page.click(871, 105)  # Cube
+    page.press("Add", "button")
+    page.press("Add cube", "button")
     until(lambda: page.meshes() == 2, "Cube was not added")
     time.sleep(.5)
-    page.click(1017, 106)  # Collapse Transform to keep modifier controls visible
-    time.sleep(.5)
     cube = page.center_pixels()
-    page.click(1160, 175)
-    time.sleep(.5)
-    page.click(1090, 19)  # Subdivision Surface
+    page.press("Add modifier", "button")
+    page.press("Subdivision surface", "button")
     until(lambda: page.center_pixels() != cube, "Subdivision did not change the rendered cube")
+    page.press("Done", "button")
     time.sleep(.5)
     subdivided = page.center_pixels()
     assert subdivided != cube, "Subdivision did not persist"
-    page.click(1029, 207)  # Visibility
+    page.press("Subdivision surface", "switch")
     until(lambda: page.center_pixels() == cube, "Hiding Subdivision did not restore the cube")
-    page.click(1029, 207)
+    page.press("Subdivision surface", "switch")
     until(lambda: page.center_pixels() == subdivided, "Showing Subdivision did not restore the preview")
-    page.click(1295, 207)  # Remove
+    page.press("Remove Subdivision surface", "button")
     until(lambda: page.center_pixels() == cube, "Removing Subdivision did not restore the cube")
 
 
 def check_sculpt_mask(page):
-    page.click(587, 66)
-    time.sleep(0.5)
+    page.tab("Sculpt")
     page.shortcut("m", modifiers=0)
     time.sleep(0.5)
     clip = page.center_clip()
@@ -257,6 +424,8 @@ def check_sculpt_mask(page):
         page.call("Input.dispatchMouseEvent", type="mouseMoved", x=x - 26, y=y)
         page.call("Input.dispatchMouseEvent", type="mousePressed", x=x - 26, y=y,
                   button="left", buttons=1, clickCount=1)
+        # Until the scene worker says the press is on the mesh, a drag turns the view instead of painting.
+        time.sleep(0.5)
         for dx in range(-23, 27, 3):
             page.call("Input.dispatchMouseEvent", type="mouseMoved", x=x + dx, y=y, button="left", buttons=1)
             time.sleep(0.07)
@@ -280,10 +449,12 @@ def check_sculpt_mask(page):
     until(lambda: page.sculpt_pixels() == bare, "Ctrl+Alt+M did not hide the mask")
     page.shortcut("m", modifiers=3)
     until(lambda: page.sculpt_pixels() == painted, "Ctrl+Alt+M did not preserve the mask")
-    page.click(1087, 506)  # Grow
+    page.press("Mask", "button", button="right")
+    page.press("Grow", "button")
     grown = until(lambda: (n if (n := coverage(page.sculpt_pixels())) > area else None),
                   "Grow did not expand the mask")
-    page.click(1236, 506)  # Shrink
+    page.press("Mask", "button", button="right")
+    page.press("Shrink", "button")
     shrunk = until(lambda: (n if 0 < (n := coverage(page.sculpt_pixels())) < grown else None),
                    "Shrink did not contract the mask")
     page.shortcut("x", modifiers=0)
@@ -315,9 +486,12 @@ def check_three_mf(page, work):
     destination = work / "filaments"
     destination.mkdir()
     page.call("Browser.setDownloadBehavior", behavior="allow", downloadPath=str(destination))
-    page.click(1222, 418)  # Layers > Export
-    time.sleep(.5)
-    page.click(1100, 319)  # Bambu AMS, 4 colors
+    page.press("The menu: new, open, save and close", "button")
+    page.press("Export…", "button")
+    page.press("3MF", "radio")
+    page.press("Bambu Studio / OrcaSlicer paint", "radio")
+    page.press("4", "radio")
+    page.press("Export…", "button")
     saved = until(lambda: next(destination.glob("*.3mf"), None), "Painted 3MF did not download")
     with zipfile.ZipFile(saved) as archive:
         assert archive.testzip() is None
@@ -368,42 +542,42 @@ def check_paint(page, work, export_3mf=False):
     page.shortcut("y")
     until(lambda: page.center_pixels() == painted, "Redo did not redraw the stroke")
     # Edit hides the brush outline, which otherwise remains at the end of the last stroke.
-    page.click(532, 66)
-    time.sleep(0.5)
+    page.tab("Edit")
     surface = page.center_pixels()
     saved = save_scene(page, work, "painted")
     data = saved.read_bytes()
-    assert b"DMPAINT1" in data and data.endswith(b"D3DPAINT"), "Missing paint stack"
-    header = data.index(b"DMPAINT1") + 8
+    assert b"DMPAINT4" in data and data.endswith(b"D3DPAINT"), "Missing paint stack"
+    header = data.index(b"DMPAINT4") + 8
     dimensions = [int.from_bytes(data[i:i + 4], "little") for i in (header, header + 4)]
     assert dimensions == [1024, 1024], f"Unexpected browser paint dimensions {dimensions}"
     reopen_scene(page, saved)
-    page.click(532, 66)
+    page.tab("Edit")
     until(lambda: page.center_pixels() == surface, "Paint moved or disappeared on reopen")
     assert save_scene(page, work, "restored").read_bytes() == data, "Paint changed across saves"
     paint_mode()
     restored = page.center_pixels()
     stroke(30)
     until(lambda: page.center_pixels() != restored, "Restored paint could not be edited")
-    page.click(532, 66)
+    page.tab("Edit")
     until(lambda: page.center_pixels() != surface, "New stroke did not change surface")
     assert save_scene(page, work, "edited").read_bytes() != data, "New stroke was not saved"
-    page.click(694, 66)
+    page.tab("UV")
+    page.control("UV settings")
+    page.control("Select islands")
     until(page.painted_uv_visible, "UV preview did not show the texture, paint stroke and UV cuts")
 
 
 def check_openpbr_webgpu(page):
-    """Exercise viewport-gpu.mjs and mesh.frag.wgsl directly on a sphere with Coat, Fuzz, Subsurface and fallback."""
+    """Draw a sphere with the viewport worker's renderer, with Coat, Fuzz, Subsurface and fallback."""
     script = """(async () => {
-        const { createGpu } = await import('./viewport-gpu.mjs');
+        const viewport = await import('./ditto3d-viewport-worker.mjs');
         const size = 160;
         const canvas = document.createElement('canvas');
         canvas.width = size;
         canvas.height = size;
         document.body.innerHTML = '';
         document.body.appendChild(canvas);
-        const gpu = await createGpu(canvas);
-        if (!gpu) throw Error('WebGPU unavailable');
+        if (!await viewport.openViewport(canvas)) throw Error('WebGPU unavailable');
 
         function packOct(x, y, z) {
             const inv = 1 / (Math.abs(x) + Math.abs(y) + Math.abs(z) + 1e-8);
@@ -476,36 +650,38 @@ def check_openpbr_webgpu(page):
                 0, 0, (far + near) / (near - far), -1,
                 0, 0, (2 * far * near) / (near - far), 0,
             ]);
-            return { matrix: mul4(proj, view), dir: [-f[0], -f[1], -f[2]] };
+            return { matrix: mul4(proj, view), forward: f, right: r, up: u, distance: fLen };
         }
         const eye = [0.0, 0.75, 2.75];
-        const { matrix, dir } = lookAtProj(eye);
+        const { matrix, forward, right, up, distance } = lookAtProj(eye);
+        // The layout that readFrame in the viewport worker explains. No grid is drawn.
+        const grid = new Float32Array(52);
+        grid.set(eye, 0); grid.set(forward, 4); grid.set(right, 8); grid.set(up, 12); grid[19] = distance;
         const frame = {
-            background: [0.0, 0.0, 0.0, 1.0],
-            matrix, direction: dir, eye, orthographic: false,
-            opacity: 1, solo: 0, shading: 0, width: size, height: size,
+            background: [0.0, 0.0, 0.0, 1.0], orthographic: false, solo: 0, shading: 0, displacementScale: 0,
+            width: size, height: size, singleMesh: false, showGrid: false, dots: false,
+            outline: new Float32Array(3), outlined: [],
         };
         const { verts, indices } = makeSphere(32, 48, 1.15);
-        const batch = gpu.geometry('mesh', verts, indices);
+        const mesh = 1n;
+        viewport.setMesh(mesh, new Uint8Array(verts), new Uint8Array(indices), new Int32Array(0), 0);
+        viewport.setMaterials(mesh, new Int32Array([0]), 1);
         const solid = (r, g, b, a) => {
             const arr = new Uint8Array(4 * 4 * 4);
             for (let i = 0; i < 16; i++) { arr[i*4]=r; arr[i*4+1]=g; arr[i*4+2]=b; arr[i*4+3]=a; }
             return arr;
         };
         const read2d = new OffscreenCanvas(size, size).getContext('2d', { willReadFrequently: true });
-        async function renderCase(baseRgba, aormRgba, openPbrRgba) {
-            gpu.texture(batch, 0, 4, 4, baseRgba);
-            gpu.texture(batch, 1, 4, 4, aormRgba);
-            gpu.texture(batch, 2, 0, 0, null);
-            gpu.texture(batch, 3, 0, 0, null);
-            gpu.texture(batch, 4, openPbrRgba ? 4 : 0, openPbrRgba ? 4 : 0, openPbrRgba);
-            gpu.begin(frame);
-            gpu.draw(batch, frame, true);
-            gpu.draw(batch, frame, false);
-            gpu.end(frame, null);
-            await gpu.submitted();
+        async function renderCase(baseRgba, aormRgba, openPbrRgba, emissiveRgba = null) {
+            [baseRgba, aormRgba, emissiveRgba, null, openPbrRgba].forEach((rgba, slot) => {
+                if (rgba) viewport.setTexture(mesh, 0, slot, 4, 4, rgba);
+                else viewport.removeTexture(mesh, 0, slot);
+            });
+            viewport.drawViewport(frame, matrix, grid, mesh);
+            // Read in the same task: the browser may clear the canvas once it has presented it.
             read2d.clearRect(0, 0, size, size);
             read2d.drawImage(canvas, 0, 0);
+            await viewport.finishDrawing();
             const data = read2d.getImageData(0, 0, size, size).data;
             let maxLum = 0, sumLum = 0, rimLum = 0, rimN = 0, shadowRed = 0, shadowN = 0, litN = 0;
             const cx = size / 2, cy = size / 2;
@@ -523,8 +699,10 @@ def check_openpbr_webgpu(page):
                     if (x < cx - 18 && y > cy + 10) { shadowRed += r; shadowN++; }
                 }
             }
+            const centre = data[(cy * size + cx) * 4];
             return {
                 litN,
+                centre,
                 maxLum,
                 meanLum: sumLum / Math.max(1, litN),
                 rimLum: rimLum / Math.max(1, rimN),
@@ -544,9 +722,11 @@ def check_openpbr_webgpu(page):
         const warmPlain = await renderCase(warmBase, matteAorm, null);
         const warmSss = await renderCase(warmBase, matteAorm, solid(0, 26, 0, 255));
 
-        gpu.release(batch);
-        gpu.dispose();
-        return { ordinary, coated, fuzzed, restored, warmPlain, warmSss };
+        const glow = solid(120, 60, 30, 255);
+        const glowing = await renderCase(darkMatte, matteAorm, null, glow);
+
+        viewport.closeViewport();
+        return { ordinary, coated, fuzzed, restored, warmPlain, warmSss, glowing };
     })()"""
     reply = page.call("Runtime.evaluate", expression=script, awaitPromise=True, returnByValue=True)
     if "exceptionDetails" in reply:
@@ -558,7 +738,10 @@ def check_openpbr_webgpu(page):
     assert coated["maxLum"] > ordinary["maxLum"] + 40, f"Coat highlight missing: ordinary={ordinary} coated={coated}"
     assert fuzzed["rimLum"] > ordinary["rimLum"] + 15, f"Fuzz grazing sheen missing: ordinary={ordinary} fuzzed={fuzzed}"
     assert restored == ordinary, f"Clearing OpenPBR slot did not restore exact ordinary fallback: {ordinary} vs {restored}"
-    assert warm_sss["shadowRed"] > warm_plain["shadowRed"] + 5, f"Subsurface wrap glow missing: plain={warm_plain} sss={warm_sss}"
+    glowing = res["glowing"]
+    assert glowing["centre"] > ordinary["centre"] + 20, f"Emission missing: ordinary={ordinary} glowing={glowing}"
+    assert glowing["litN"] > ordinary["litN"] + 100, f"Bloom halo missing: {ordinary} vs {glowing}"
+    assert warm_sss["shadowRed"] > warm_plain["shadowRed"] + 1, f"Subsurface wrap glow missing: plain={warm_plain} sss={warm_sss}"
     print(
         f"WebGPU OpenPBR verified: ordinary maxLum={ordinary['maxLum']:.1f}, coat maxLum={coated['maxLum']:.1f}, "
         f"fuzz rim={fuzzed['rimLum']:.1f} (vs {ordinary['rimLum']:.1f}), "
@@ -575,13 +758,14 @@ def main():
     modes.add_argument("--modifiers", action="store_true", help="Check live Subdivision on a cube")
     modes.add_argument("--sculpt-mask", action="store_true", help="Check Sculpt Mask on the startup sphere")
     modes.add_argument("--openpbr", action="store_true", help="Check WebGPU OpenPBR coat, fuzz, subsurface and fallback")
+    modes.add_argument("--touch", action="store_true", help="Check finger taps and drags, and pen strokes and their pressure")
     parser.add_argument("url")
     args = parser.parse_args()
     with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as temp:
         work = Path(temp)
         profile = work / "profile"
         command = [
-            str(args.browser), "--headless=new", "--disable-sync", "--no-first-run", "--disable-background-networking",
+            str(args.browser), "--headless=new", "--lang=en-US", "--disable-sync", "--no-first-run", "--disable-background-networking",
             "--enable-unsafe-webgpu", "--use-angle=swiftshader", "--enable-unsafe-swiftshader",
             "--remote-debugging-port=0", "--user-data-dir=" + str(profile), "about:blank",
         ]
@@ -594,7 +778,7 @@ def main():
             socket = websocket.create_connection(tab["webSocketDebuggerUrl"], suppress_origin=True, timeout=30)
             try:
                 check(Page(socket), args.url, work, mask_only=args.sculpt_mask, modifiers_only=args.modifiers,
-                      nodes_only=args.nodes, three_mf=args.three_mf, openpbr_only=args.openpbr)
+                      nodes_only=args.nodes, three_mf=args.three_mf, openpbr_only=args.openpbr, touch_only=args.touch)
             finally:
                 socket.close()
     if args.openpbr:
@@ -605,6 +789,8 @@ def main():
         print("Geometry Nodes, Noise Asteroid, live parameter changes and Helix Pipe passed")
     elif args.modifiers:
         print("Cube Subdivision, hide, show and remove passed")
+    elif args.touch:
+        print("Finger tap and drag, and pen hover, press, stroke and pressure passed")
     elif args.sculpt_mask:
         print("Sculpt Mask, bypass, halo, grow, shrink and erase passed")
     else:

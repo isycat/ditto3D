@@ -1,132 +1,175 @@
 package com.isycat.ditto3d.editor
 
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import com.isycat.compose.ditto.DittoIcons
+import com.isycat.compose.ditto.IconButton
+import com.isycat.compose.ditto.IconSize
+import com.isycat.compose.ditto.ItemList
+import com.isycat.compose.ditto.ListItem
+import com.isycat.compose.ditto.MenuItem
+import com.isycat.compose.ditto.PanelSpec
 import com.isycat.ditto3d.core.ShapeKeyInfo
 import com.isycat.ditto3d.i18n.Ditto3dStrings
-import kotlinx.coroutines.launch
-import toolkit.ui.Button
-import toolkit.ui.IconButton
-import toolkit.ui.Icons
-import toolkit.ui.Label
-import toolkit.ui.LocalColors
-import toolkit.ui.LocalType
+import toolkit.ui.MenuItem as MeshMenuItem
 
-private val SHAPEKEY_NAME_WIDTH = 72.dp
+private val WEIGHT_WIDTH = 72.dp
 
+/** The shape key whose row is chosen, of the mesh [meshId]. */
+internal data class PickedShapeKey(val meshId: Long, val index: Int)
+
+/** The mesh whose shapes are mixed: the active one, or else the one that the skeleton moves. */
+internal fun SceneEditorDocument.shapeKeyMesh(): Long? {
+    val active = state.activeObject()
+    if (active?.isMesh == true) return active.id
+    val moved = Ditto3dHierarchyOps.boundMeshIds(this, Ditto3dHierarchyOps.activeSkeletonId(this))
+    return moved.firstOrNull { state.objectById(it)?.isMesh == true }
+}
+
+/** Keeps the list to the mesh whose shapes are mixed, which can change without another object becoming the active one. */
 @Composable
-internal fun ObjectShapeKeysSection(doc: SceneEditorDocument, meshId: Long) {
-    val colors = LocalColors.current
-    LaunchedEffect(meshId) {
-        doc.activeShapeKeys = doc.primitives.shapeKeys.list(meshId)
-    }
-    val keys = doc.activeShapeKeys
+internal fun ShapeKeySync(doc: SceneEditorDocument) {
+    val meshId = doc.shapeKeyMesh()
+    LaunchedEffect(meshId) { doc.listShapeKeys() }
+}
 
-    InspectorSection(title = Ditto3dStrings.shapekeysSection(), icon = Icons.Smooth, defaultCollapsed = true) {
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-            Button(Ditto3dStrings.shapekeysCaptureBasis(), modifier = Modifier.weight(1f)) {
-                doc.context.scope.launch {
-                    doc.primitives.shapeKeys.captureBasis(meshId)
-                    doc.activeShapeKeys = doc.primitives.shapeKeys.list(meshId)
-                    doc.announce(Ditto3dStrings.shapekeysCaptureBasis())
-                }
-            }
-            Button(Ditto3dStrings.shapekeysAddKey(), modifier = Modifier.weight(1f)) {
-                val nextName = "Key ${keys.size + 1}"
-                doc.context.scope.launch {
-                    doc.primitives.shapeKeys.addFromCurrent(meshId, nextName)
-                    doc.activeShapeKeys = doc.primitives.shapeKeys.list(meshId)
-                    doc.announce(nextName)
-                }
-            }
-        }
-        if (keys.isEmpty()) {
-            Label(Ditto3dStrings.shapekeysEmptyHint(), style = LocalType.current.small, color = colors.textMuted)
-        } else {
-            Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                for (key in keys) {
-                    ShapeKeyRow(doc, meshId, key)
-                }
-            }
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                Button(Ditto3dStrings.shapekeysBakeMix(), modifier = Modifier.weight(1f)) {
-                    val mixName = "Mix ${keys.size + 1}"
-                    doc.context.scope.launch {
-                        doc.primitives.shapeKeys.bakeMix(meshId, mixName)
-                        doc.activeShapeKeys = doc.primitives.shapeKeys.list(meshId)
-                        doc.announce(mixName)
-                    }
-                }
-                Button(Ditto3dStrings.shapekeysResetBasis(), modifier = Modifier.weight(1f)) {
-                    doc.context.scope.launch {
-                        doc.primitives.shapeKeys.resetToBasis(meshId)
-                        doc.refreshGeometryAfterEdit(meshId)
-                        doc.announce(Ditto3dStrings.shapekeysResetBasis())
-                    }
-                }
-            }
-        }
-    }
+/** The shapes of a mesh and how much of each is in it. The eye mutes one without losing its weight. */
+internal fun shapeKeysPanel(doc: Ditto3dDocument, meshId: Long): PanelSpec = workspacePanel(
+    PanelKey.RigShapeKeys,
+    Ditto3dStrings.shapekeysSection(),
+    Ditto3dActionIcons.shapeKeys,
+    actions = {
+        IconButton(
+            DittoIcons.Add,
+            Ditto3dStrings.shapekeysAddKey(),
+            { doc.captureShapeKey(meshId) },
+            enabled = doc.state.objectById(meshId)?.locked == false,
+        )
+    },
+    menu = {
+        val any = doc.activeShapeKeys.isNotEmpty()
+        listOf(
+            MenuItem(Ditto3dStrings.shapekeysCaptureBasis()) { doc.setShapeBasis(meshId) },
+            MenuItem(Ditto3dStrings.shapekeysBakeMix(), enabled = any) { doc.bakeShapeMix(meshId) },
+            MenuItem(Ditto3dStrings.shapekeysResetBasis(), enabled = any) { doc.resetToShapeBasis(meshId) },
+        )
+    },
+    empty = doc.activeShapeKeys.isEmpty(),
+) { ShapeKeyList(doc, meshId) }
+
+/** Shapes are made in Edit and Sculpt, and mixed in Rig. */
+internal fun shapeKeysSubmenu(doc: Ditto3dDocument): MeshMenuItem {
+    val mesh = doc.state.activeObject()?.takeIf { it.isMesh && !it.locked }?.id
+    return MeshMenuItem(
+        label = Ditto3dStrings.shapekeysSection(),
+        enabled = mesh != null,
+        children = listOf(
+            MeshMenuItem(Ditto3dStrings.shapekeysCaptureBasis(), enabled = mesh != null) { mesh?.let(doc::setShapeBasis) },
+            MeshMenuItem(Ditto3dStrings.shapekeysAddKey(), enabled = mesh != null) { mesh?.let(doc::captureShapeKey) },
+        ),
+    )
 }
 
 @Composable
-private fun ShapeKeyRow(doc: SceneEditorDocument, meshId: Long, key: ShapeKeyInfo) {
-    val colors = LocalColors.current
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(4.dp),
-    ) {
-        IconButton(
-            icon = if (key.muted) Icons.EyeOff else Icons.Eye,
-            tooltip = Ditto3dStrings.shapekeysMuteTip(),
-            tint = if (key.muted) colors.textDisabled else colors.textSecondary,
-            size = 20.dp,
-            iconSize = 12.dp,
-        ) {
-            val nextMuted = !key.muted
-            doc.activeShapeKeys = doc.activeShapeKeys.map { if (it.index == key.index) it.copy(muted = nextMuted) else it }
-            doc.context.scope.launch {
-                doc.primitives.shapeKeys.setMuted(meshId, key.index, nextMuted)
-                doc.refreshGeometryAfterEdit(meshId)
-            }
-        }
-        Label(
-            key.name,
-            style = LocalType.current.small,
-            color = if (key.muted) colors.textMuted else colors.text,
-            modifier = Modifier.width(SHAPEKEY_NAME_WIDTH),
-        )
-        DpiPercentSlider(
-            value = key.weight,
-            onChange = { w ->
-                doc.activeShapeKeys = doc.activeShapeKeys.map { if (it.index == key.index) it.copy(weight = w) else it }
-                doc.context.scope.launch {
-                    doc.primitives.shapeKeys.setWeight(meshId, key.index, w)
-                    doc.refreshGeometryAfterEdit(meshId)
-                }
-            },
-            modifier = Modifier.weight(1f),
-        )
-        IconButton(
-            icon = Icons.Close,
-            tooltip = Ditto3dStrings.shapekeysRemoveTip(),
-            size = 20.dp,
-            iconSize = 10.dp,
-        ) {
-            doc.context.scope.launch {
-                doc.primitives.shapeKeys.remove(meshId, key.index)
-                doc.activeShapeKeys = doc.primitives.shapeKeys.list(meshId)
-                doc.refreshGeometryAfterEdit(meshId)
-            }
-        }
+private fun ShapeKeyList(doc: Ditto3dDocument, meshId: Long) {
+    val picked = doc.pickedShapeKey?.takeIf { it.meshId == meshId }?.index
+    ItemList(
+        items = doc.activeShapeKeys.map { key ->
+            ListItem(
+                key = key.index,
+                name = key.name,
+                icon = Ditto3dActionIcons.shapeKeys,
+                hidden = key.muted,
+                field = {
+                    Spacer(Modifier.weight(1f))
+                    PercentField(
+                        name = key.name,
+                        value = key.weight,
+                        onChange = { doc.setShapeKeyWeight(meshId, key, it) },
+                        modifier = Modifier.width(WEIGHT_WIDTH),
+                    )
+                    if (key.index == picked) {
+                        IconButton(
+                            DittoIcons.Delete,
+                            Ditto3dStrings.shapekeysRemoveTip(),
+                            { doc.removeShapeKey(meshId, key) },
+                            size = IconSize.Small,
+                        )
+                    }
+                },
+            )
+        },
+        picked = picked,
+        onPick = { index -> doc.pickedShapeKey = index?.let { PickedShapeKey(meshId, it) } },
+        onHide = { index, _ -> doc.activeShapeKeys.firstOrNull { it.index == index }?.let { doc.setShapeKeyMuted(meshId, it, !it.muted) } },
+    )
+}
+
+/** Reads the shapes that the panel in Rig shows from the kernel again. */
+internal suspend fun SceneEditorDocument.listShapeKeys() {
+    val meshId = shapeKeyMesh()
+    val keys = meshId?.let { primitives.shapeKeys.list(it) }.orEmpty()
+    if (shapeKeyMesh() == meshId) activeShapeKeys = keys
+}
+
+/** What the mesh looks like now is what its shapes are measured from. */
+internal fun SceneEditorDocument.setShapeBasis(meshId: Long) = editShapes(meshId, Ditto3dStrings.shapekeysCaptureBasis()) {
+    primitives.shapeKeys.captureBasis(meshId)
+    null
+}
+
+/** Keeps what the mesh looks like now as a shape of its own. */
+internal fun SceneEditorDocument.captureShapeKey(meshId: Long) = editShapes(meshId, Ditto3dStrings.shapekeysAddKey()) {
+    val name = "Key ${primitives.shapeKeys.list(meshId).size + 1}"
+    primitives.shapeKeys.addFromCurrent(meshId, name)
+    name
+}
+
+private fun SceneEditorDocument.bakeShapeMix(meshId: Long) = editShapes(meshId, Ditto3dStrings.shapekeysBakeMix()) {
+    val name = "Mix ${primitives.shapeKeys.list(meshId).size + 1}"
+    primitives.shapeKeys.bakeMix(meshId, name)
+    name
+}
+
+private fun SceneEditorDocument.resetToShapeBasis(meshId: Long) = editShapes(meshId, Ditto3dStrings.shapekeysResetBasis()) {
+    primitives.shapeKeys.resetToBasis(meshId)
+    refreshGeometryAfterEdit(meshId)
+    null
+}
+
+private fun Ditto3dDocument.removeShapeKey(meshId: Long, key: ShapeKeyInfo) {
+    pickedShapeKey = null
+    editShapes(meshId, Ditto3dStrings.shapekeysRemoveTip()) {
+        primitives.shapeKeys.remove(meshId, key.index)
+        refreshGeometryAfterEdit(meshId)
+        null
+    }
+}
+
+/** Does [edit] to the shapes of a mesh as one step, and says the name of the shape that it made, or [label]. */
+private fun SceneEditorDocument.editShapes(meshId: Long, label: String, edit: suspend () -> String?) =
+    history.edit(label, EditScope.mesh(meshId)) {
+        val made = edit()
+        listShapeKeys()
+        announce(made ?: label)
+    }
+
+private fun SceneEditorDocument.setShapeKeyWeight(meshId: Long, key: ShapeKeyInfo, weight: Float) {
+    activeShapeKeys = activeShapeKeys.map { if (it.index == key.index) it.copy(weight = weight) else it }
+    history.edit(key.name, EditScope.mesh(meshId, merge = "shape key ${key.index}")) {
+        primitives.shapeKeys.setWeight(meshId, key.index, weight)
+        refreshGeometryAfterEdit(meshId)
+    }
+}
+
+private fun SceneEditorDocument.setShapeKeyMuted(meshId: Long, key: ShapeKeyInfo, muted: Boolean) {
+    activeShapeKeys = activeShapeKeys.map { if (it.index == key.index) it.copy(muted = muted) else it }
+    history.edit(Ditto3dStrings.shapekeysMuteTip(), EditScope.mesh(meshId)) {
+        primitives.shapeKeys.setMuted(meshId, key.index, muted)
+        refreshGeometryAfterEdit(meshId)
     }
 }

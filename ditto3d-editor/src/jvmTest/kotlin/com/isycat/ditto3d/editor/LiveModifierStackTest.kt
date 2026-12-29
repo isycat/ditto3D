@@ -64,6 +64,7 @@ class LiveModifierStackTest {
             assertTrue(actor.setModifierEnabled(cube, 0, true))
             assertTrue(actor.setModifierEnabled(cube, 1, true))
             assertTrue(actor.moveModifier(cube, 1, 0))
+            val before = actor.history.position(cube)
             actor.applyModifierAt(cube, 0)
             // Array (2 copies) still lives non-destructively on top of the applied Subsurf base!
             assertEquals(subInfo.triangleCount * 2, actor.objectInfo(cube, "Cube").triangleCount)
@@ -73,7 +74,7 @@ class LiveModifierStackTest {
             assertEquals(subInfo.triangleCount, actor.objectInfo(cube, "Cube").triangleCount)
 
             // Undoing the single Apply restores the original 12-triangle cube.
-            actor.stepHistory(cube, forward = false)
+            actor.history.seek(cube, before)
             assertEquals(12, actor.objectInfo(cube, "Cube").triangleCount)
         } finally {
             actor.close()

@@ -2,8 +2,6 @@
 
 package com.isycat.ditto3d.core
 
-import kotlinx.coroutines.await
-
 private const val WASM_AUDIT_FIELDS = 10
 private const val AUDIT_IDX_TRI = 3
 private const val AUDIT_IDX_BOUNDARY = 4

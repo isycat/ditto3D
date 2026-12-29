@@ -2,8 +2,6 @@
 
 package com.isycat.ditto3d.core
 
-import kotlinx.coroutines.await
-
 private const val WASM_QUAD_CORNERS = 4
 private const val WASM_SNAP_FLOATS = 6
 private const val WASM_SNAP_NX = 3

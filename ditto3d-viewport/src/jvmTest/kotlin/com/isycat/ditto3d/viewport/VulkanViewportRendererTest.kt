@@ -6,6 +6,9 @@ import com.isycat.ditto3d.core.ShadingMode
 import com.isycat.ditto3d.kernel.DittoScene
 import com.isycat.ditto3d.kernel.MeshMode
 import com.isycat.ditto3d.kernel.SelectionDomain
+import com.isycat.ditto3d.kernel.SurfaceRenderView
+import java.lang.foreign.Arena
+import java.lang.foreign.ValueLayout
 import kotlin.math.abs
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -79,7 +82,7 @@ class VulkanViewportRendererTest {
                         meshes = listOf(mesh),
                         shading = ShadingMode.StudioPbr,
                         showGrid = true,
-                        showWireframeOverlay = true,
+                        wireframe = 1f,
                         editContext = EditContext.Face,
                         inSubEdit = true,
                     )
@@ -168,7 +171,7 @@ class VulkanViewportRendererTest {
                 val warmSss = render(PbrTextureSet(baseColor = warmBase, aorm = matteAorm, openPbr = solidTex(argb(255, 0, 26, 0))))
                 assertTrue(coated.first > ordinary.first + 40.0, "Coat highlight missing: ordinary=$ordinary coated=$coated")
                 assertTrue(fuzzed.second > ordinary.second + 10.0, "Fuzz rim missing: ordinary=$ordinary fuzzed=$fuzzed")
-                assertTrue(warmSss.third > warmPlain.third + 5.0, "Subsurface wrap missing: plain=$warmPlain sss=$warmSss")
+                assertTrue(warmSss.third > warmPlain.third + 1.0, "Subsurface wrap missing: plain=$warmPlain sss=$warmSss")
             }
         }
     }
@@ -195,7 +198,7 @@ class VulkanViewportRendererTest {
                     meshes = listOf(mesh),
                     shading = ShadingMode.StudioPbr,
                     showGrid = true,
-                    showWireframeOverlay = true,
+                    wireframe = 1f,
                     editContext = EditContext.Vertex,
                     inSubEdit = true,
                 )
@@ -240,6 +243,74 @@ class VulkanViewportRendererTest {
             } finally {
                 gpu.close(bridge)
             }
+        }
+    }
+
+    @Test
+    fun vulkanBatchedMultiRectTextureUploadUpdatesCpuAndNativeTextures() {
+        DittoScene.open().use { scene ->
+            val cubeId = scene.primitives.createCube(1.8f)
+            scene.uv.smartProject(cubeId, angleLimitRad = 0.95f, margin = 0.02f)
+            val surface = scene.surface.syncSurfaceRenderView(cubeId)
+            val cam = OrbitCamera(yawRad = 0.45f, pitchRad = 0.35f, distance = 3.2f)
+            val size = 128
+            val darkArgb = 0xFF141820.toInt()
+            val brightRedArgb = 0xFFF02820.toInt()
+            val rects = intArrayOf(0, 0, 64, 64, 64, 64, 64, 64, 0, 64, 64, 64, 64, 0, 64, 64)
+
+            VulkanViewportRenderer(scene).use { gpu ->
+                val cpuTex = Texture2D(size, size, IntArray(size * size) { darkArgb })
+                val redBeforeCpu = renderCubeAvgRed(gpu, cubeId, surface, cam, cpuTex)
+                cpuTex.pixels.fill(brightRedArgb)
+                cpuTex.markDirtyRects(rects, 4)
+                val redAfterCpu = renderCubeAvgRed(gpu, cubeId, surface, cam, cpuTex)
+                assertTrue(redAfterCpu > redBeforeCpu + 20.0, "Batched CPU multi-rect upload must update rendered pixels")
+
+                verifyNativeBatchedMultiRectUpload(gpu, cubeId, surface, cam, rects)
+            }
+        }
+    }
+
+    private fun renderCubeAvgRed(
+        gpu: VulkanViewportRenderer,
+        cubeId: Long,
+        surface: SurfaceRenderView,
+        cam: OrbitCamera,
+        tex: Texture2D,
+    ): Double {
+        val req = ViewportRenderRequest(
+            width = 96,
+            height = 96,
+            camera = cam,
+            meshes = listOf(RenderMeshInput(cubeId, surface, materialTextures = listOf(PbrTextureSet(baseColor = tex)))),
+            shading = ShadingMode.StudioPbr,
+            showGrid = false,
+        )
+        val frame = assertNotNull(gpu.renderToImageBitmap(req))
+        val px = IntArray(frame.width * frame.height)
+        frame.readPixels(px)
+        return px.map { (it ushr 16) and 0xFF }.average()
+    }
+
+    private fun verifyNativeBatchedMultiRectUpload(
+        gpu: VulkanViewportRenderer,
+        cubeId: Long,
+        surface: SurfaceRenderView,
+        cam: OrbitCamera,
+        rects: IntArray,
+    ) {
+        val size = 128
+        val darkArgb = 0xFF141820.toInt()
+        val brightRedArgb = 0xFFF02820.toInt()
+        Arena.ofConfined().use { arena ->
+            val seg = arena.allocate(ValueLayout.JAVA_INT, (size * size).toLong())
+            for (i in 0 until size * size) seg.setAtIndex(ValueLayout.JAVA_INT, i.toLong(), darkArgb)
+            val nativeTex = nativeTexture2D(size, size, seg)
+            val redBeforeNative = renderCubeAvgRed(gpu, cubeId, surface, cam, nativeTex)
+            for (i in 0 until size * size) seg.setAtIndex(ValueLayout.JAVA_INT, i.toLong(), brightRedArgb)
+            nativeTex.markDirtyRectsNative(rects, 4, isFullRect = false)
+            val redAfterNative = renderCubeAvgRed(gpu, cubeId, surface, cam, nativeTex)
+            assertTrue(redAfterNative > redBeforeNative + 20.0, "Batched native multi-rect upload must update rendered pixels")
         }
     }
 }

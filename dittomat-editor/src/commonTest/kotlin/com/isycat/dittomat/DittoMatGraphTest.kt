@@ -5,16 +5,14 @@ import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 
-private const val EXPECTED_NODE_KIND_COUNT = 46
 private const val TEST_GRAPH_SIZE = 64
 private const val COBBLESTONE_NODE_COUNT = 7
 private const val COBBLESTONE_REUSED_COUNT = 6
 
 class DittoMatGraphTest {
     @Test
-    fun all46SubstanceDesignerNodeKindsAndPresetsSerializeAndEvaluate() {
-        assertEquals(EXPECTED_NODE_KIND_COUNT, MatGraphNodeKind.entries.size)
-        assertEquals(EXPECTED_NODE_KIND_COUNT, MatGraphNodeKind.entries.map { it.code }.toSet().size)
+    fun nodeKindsAndPresetsSerializeAndEvaluate() {
+        assertEquals(MatGraphNodeKind.entries.size, MatGraphNodeKind.entries.map { it.code }.toSet().size)
 
         for (preset in MatGraphPreset.entries) {
             val graph = DittoMatGraphPresets.build(preset)

@@ -62,22 +62,6 @@ class DittoMeshRound3Native internal constructor(private val linker: Linker, pri
             ValueLayout.JAVA_INT,
         ),
     )
-    val dmMatStackAddLayerFilter: MethodHandle = downcall(
-        "dm_mat_stack_add_layer_filter",
-        FunctionDescriptor.of(
-            ValueLayout.JAVA_INT,
-            ValueLayout.ADDRESS,
-            ValueLayout.JAVA_INT,
-            ValueLayout.JAVA_INT,
-            ValueLayout.JAVA_FLOAT,
-            ValueLayout.JAVA_FLOAT,
-            ValueLayout.JAVA_FLOAT,
-        ),
-    )
-    val dmMatStackClearLayerFilters: MethodHandle = downcall(
-        "dm_mat_stack_clear_layer_filters",
-        FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.JAVA_INT),
-    )
     val dmMatStackSetBrushAlignment: MethodHandle = downcall(
         "dm_mat_stack_set_brush_alignment",
         FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.JAVA_INT),

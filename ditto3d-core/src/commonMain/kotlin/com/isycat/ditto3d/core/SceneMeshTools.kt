@@ -17,10 +17,19 @@ interface SceneMeshTools : SceneSculptLayers {
     suspend fun initFaceSets(meshId: Long)
     suspend fun selectFaceGroup(meshId: Long, groupId: Int, additive: Boolean): Int
     suspend fun maskFaceGroup(meshId: Long, groupId: Int)
+
+    /** The group of a triangle of the mesh, 0 for none. */
+    suspend fun faceGroupAt(meshId: Long, triangle: Int): Int
     suspend fun setAlphaStencil(meshId: Long, width: Int, height: Int, alpha: FloatArray?)
 }
 
+data class SculptLayerInfo(val name: String, val strength: Float, val muted: Boolean)
+
+/** The sculpt layers of a mesh. [active] is the one that strokes go to, or -1. */
+data class SculptLayerStack(val layers: List<SculptLayerInfo> = emptyList(), val active: Int = -1)
+
 interface SceneSculptLayers {
+    suspend fun listSculptLayers(meshId: Long): SculptLayerStack
     suspend fun addSculptLayer(meshId: Long, name: String): Int
     suspend fun setSculptLayerStrength(meshId: Long, index: Int, strength: Float)
     suspend fun setSculptLayerMuted(meshId: Long, index: Int, muted: Boolean)

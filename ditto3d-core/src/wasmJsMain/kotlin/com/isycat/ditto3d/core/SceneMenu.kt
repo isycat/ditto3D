@@ -2,8 +2,6 @@
 
 package com.isycat.ditto3d.core
 
-import kotlinx.coroutines.await
-
 /** Keep both mesh handles at full u64 precision across the worker boundary. */
 suspend fun WasmSceneActor.sceneMenu(op: String, meshId: Long, vararg args: Number, other: Long = 0L): String {
     val values = JsArray<JsNumber>()

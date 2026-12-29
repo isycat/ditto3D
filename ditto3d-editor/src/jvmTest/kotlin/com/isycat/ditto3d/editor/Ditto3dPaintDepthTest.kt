@@ -8,6 +8,7 @@ import com.isycat.ditto3d.core.PaintColorSpace
 import com.isycat.ditto3d.core.PaintStencilPattern
 import com.isycat.ditto3d.kernel.AnchorMaskRefParams
 import com.isycat.ditto3d.kernel.CloneDab3dParams
+import com.isycat.ditto3d.kernel.DittoScene
 import com.isycat.ditto3d.kernel.DittoSceneMaterialStack
 import com.isycat.ditto3d.kernel.FalloffCurve
 import com.isycat.ditto3d.kernel.PaintDab3dParams
@@ -15,7 +16,6 @@ import com.isycat.ditto3d.kernel.ReprojectStrokesParams
 import com.isycat.ditto3d.kernel.StencilDab3dParams
 import com.isycat.ditto3d.kernel.addAnchorMaskRef
 import com.isycat.ditto3d.kernel.addGroupLayer
-import com.isycat.ditto3d.kernel.exportMaterialX
 import com.isycat.ditto3d.kernel.importMaterialX
 import com.isycat.ditto3d.kernel.layerHierarchyAt
 import com.isycat.ditto3d.kernel.listLayers
@@ -72,7 +72,7 @@ class Ditto3dPaintDepthTest {
                     val baseId = stack.addFillLayer(0.2f, 0.35f, 0.75f, 0.1f, 0.45f)
                     val paintId = stack.addPaintLayer()
                     assertGroupsAnchorsAndBlend(stack, baseId, paintId)
-                    assertHdrUdimAndMtlx(stack, meshId)
+                    assertHdrUdimAndMtlx(scene, stack, meshId)
                 } finally {
                     stack.close()
                 }
@@ -122,15 +122,19 @@ class Ditto3dPaintDepthTest {
         assertTrue(stack.setChannelOverride(paintId, 0, enabled = true, blendMode = PaintBlendMode.Multiply.code, opacity = TEST_OPACITY))
     }
 
-    private fun assertHdrUdimAndMtlx(stack: DittoSceneMaterialStack, meshId: Long) {
+    private fun assertHdrUdimAndMtlx(scene: DittoScene, stack: DittoSceneMaterialStack, meshId: Long) {
         assertTrue(stack.setColorFormat(PaintColorDepth.Bit16.code, PaintColorSpace.AcesCg.code, hdrUnclamped = true))
         stack.evaluateDirty()
         stack.reprojectStrokes(ReprojectStrokesParams(meshId, TEST_STACK_RES, TEST_STACK_RES, TEST_UDIM_COLS, 1))
         assertEquals(TEST_UDIM_COLS, stack.udimCols)
         assertEquals(TEST_STACK_RES * TEST_UDIM_COLS, stack.width)
-        val xml = stack.exportMaterialX("GoldCoat").decodeToString()
+        val document = checkNotNull(materialXFile(scene.interchange.exportMaterialFile(meshId, listOf(stack), "GoldCoat", "", 0)))
+        val xml = document.bytes.decodeToString()
         assertTrue(xml.contains("<open_pbr_surface"))
-        val importedId = stack.importMaterialX(xml)
+        assertTrue(xml.contains("_base_color.&lt;UDIM&gt;.png"), xml)
+        val texture = checkNotNull(materialXFile(scene.interchange.exportMaterialFile(meshId, listOf(stack), "GoldCoat", "", 1)))
+        assertTrue(texture.path.endsWith("_base_color.1001.png"), texture.path)
+        val importedId = stack.importMaterialX(readMaterialXFill(xml).xml)
         assertTrue(importedId > 0)
         assertTrue(stack.listLayers().any { it.id == importedId })
     }

@@ -1,101 +1,82 @@
-import { createGpu } from "./viewport-gpu.mjs";
+const loading = import("./ditto3d-viewport-worker.mjs");
+const bytes = array => new Uint8Array(array.buffer ?? array, array.byteOffset ?? 0, array.byteLength);
+const join = (first, second) => {
+    if (first.length === 0) return second;
+    if (second.length === 0) return first;
+    const both = new Float32Array(first.length + second.length);
+    both.set(first);
+    both.set(second, first.length);
+    return both;
+};
 
-let backend, canvas, symmetryPlane, hasEmissive = false;
-let firstFrame = true;
-let cursorBatch, extraLines;
-const meshes = new Map();
-const hidden = new Set();
+let renderer, foreground = new Float32Array(), cursor = new Float32Array(), firstFrame = true;
 
-async function initialize(message) {
-    canvas = message.canvas;
-    backend = await createGpu(canvas);
-    if (!backend) {
-        postMessage({ unavailable: true });
-        return;
-    }
-    postMessage({ name: backend.name });
+// The page shows the pictures itself, so that what it draws over a picture changes in the same moment.
+const canvas = new OffscreenCanvas(1, 1);
+
+async function initialize() {
+    const name = await renderer.openViewport(canvas);
+    postMessage(name === null || name === undefined ? { unavailable: true } : { name: "WebGPU" });
 }
 
 function upload(mesh) {
-    const previous = meshes.get(mesh.id);
-    function geometry(key, shape, data, indices) {
-        const old = previous?.[key];
-        if (old && !data.byteLength && !old.count) return old;
-        const batch = backend.geometry(shape, data, indices);
-        if (old) backend.replace(old, batch);
-        return batch;
-    }
-    const surface = mesh.patches ? previous.surface : geometry("surface", "mesh", mesh.vertices, mesh.indices);
-    if (mesh.patches) backend.updateVertices(surface, mesh.patches);
-    meshes.set(mesh.id, {
-        surface,
-        points: geometry("points", "point", mesh.points),
-        seams: geometry("seams", "line", mesh.seams)
-    });
+    if (mesh.patches) for (const patch of mesh.patches) renderer.moveVertices(mesh.id, patch.offset, patch.bytes);
+    else renderer.setMesh(mesh.id, bytes(mesh.vertices), bytes(mesh.indices), mesh.runs ?? new Int32Array(), mesh.runs?.length ?? 0);
+    renderer.setMeshOverlays(mesh.id, bytes(mesh.points), bytes(mesh.seams));
 }
 
-async function draw(frame, cursor) {
-    const start = performance.now();
-    if (canvas.width !== frame.width) canvas.width = frame.width;
-    if (canvas.height !== frame.height) canvas.height = frame.height;
-    backend.begin(frame);
-    const active = meshes.get(frame.active);
-    function* visible() {
-        if (frame.singleMesh) {
-            if (active) yield active;
-        } else {
-            for (const [id, mesh] of meshes) if (!hidden.has(id)) yield mesh;
+function texture({ id, material, slot, width, height, bytes: rgba, rects }) {
+    if (!rgba) renderer.removeTexture(id, material, slot);
+    else if (rects) {
+        const packed = new Int32Array(rects.length * 4);
+        for (let i = 0; i < rects.length; i++) {
+            const r = rects[i];
+            const b = i * 4;
+            packed[b] = r.x;
+            packed[b + 1] = r.y;
+            packed[b + 2] = r.width;
+            packed[b + 3] = r.height;
         }
+        renderer.updateTexture(id, material, slot, packed, rgba);
     }
-    for (const mesh of visible()) backend.draw(mesh.surface, frame, true);
-    for (const mesh of visible()) backend.draw(mesh.surface, frame, false);
-    if (frame.grid) backend.grid(frame.grid);
-    if (frame.dots && active && !hidden.has(frame.active)) {
-        backend.draw(active.seams, frame, false);
-        backend.draw(active.points, frame, false);
+    else renderer.setTexture(id, material, slot, width, height, rgba);
+}
+
+async function draw(frame, moved) {
+    const start = performance.now();
+    if (moved) {
+        cursor = moved;
+        renderer.setTopLines(bytes(join(foreground, cursor)));
     }
-    if (symmetryPlane) backend.draw(symmetryPlane, frame, false);
-    if (extraLines) backend.foreground(extraLines);
-    cursorBatch = backend.foreground(cursorBatch, cursor);
-    backend.end(frame, hasEmissive && frame.shading !== 3 ? visible() : null);
+    renderer.drawViewport(frame, frame.matrix, frame.grid, frame.active ?? 0n);
     if (firstFrame) {
-        await backend.submitted();
+        await renderer.finishDrawing();
         firstFrame = false;
     }
-    postMessage({ drawMs: performance.now() - start, meshCount: meshes.size });
+    const picture = canvas.transferToImageBitmap();
+    postMessage({ drawMs: performance.now() - start, meshCount: renderer.meshCount(), picture }, [picture]);
 }
 
 self.onmessage = async ({ data }) => {
     try {
+        renderer ??= await loading;
         switch (data.op) {
-            case "open": await initialize(data); break;
+            case "open": await initialize(); break;
             case "add": upload(data.mesh); break;
             case "overlays":
-                if (symmetryPlane) backend.release(symmetryPlane);
-                if (extraLines) backend.release(extraLines);
-                symmetryPlane = data.planes.length ? backend.geometry("sym_plane", data.planes) : null;
-                extraLines = data.lines.length ? backend.geometry("line", data.lines) : null;
+                foreground = data.lines;
+                renderer.setSymmetryPlanes(bytes(data.planes));
+                renderer.setTopLines(bytes(join(foreground, cursor)));
                 break;
-            case "visible":
-                if (data.visible) hidden.delete(data.id); else hidden.add(data.id);
-                break;
-            case "remove": {
-                const mesh = meshes.get(data.id);
-                if (mesh) Object.values(mesh).forEach(batch => backend.release(batch));
-                meshes.delete(data.id);
-                hidden.delete(data.id);
-                break;
-            }
-            case "texture": {
-                const mesh = meshes.get(data.id);
-                if (mesh) {
-                    backend.texture(mesh.surface, data.slot, data.width, data.height, data.bytes, data.rects);
-                    if (data.slot === 2 && data.bytes) hasEmissive = true;
-                }
-                break;
-            }
+            case "litFaces": renderer.setLitFaces(bytes(data.faces)); break;
+            case "gridSpots": renderer.setGridSpots(data.spots, data.spots.length); break;
+            case "visible": renderer.setMeshVisible(data.id, data.visible); break;
+            case "remove": renderer.removeMesh(data.id); break;
+            case "texture": texture(data); break;
+            case "materials": renderer.setMaterials(data.id, data.uses, data.uses.length); break;
+            case "hiddenBacks": renderer.setHiddenBacks(data.id, data.slots, data.slots.length); break;
             case "frame": await draw(data.frame, data.cursor); break;
-            case "close": backend.dispose(); close(); break;
+            case "close": renderer.closeViewport(); close(); break;
         }
     } catch (error) {
         postMessage({ error: String(error) });

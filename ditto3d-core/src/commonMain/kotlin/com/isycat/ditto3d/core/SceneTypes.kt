@@ -1,7 +1,9 @@
 package com.isycat.ditto3d.core
 
+import kotlinx.serialization.Serializable
 import kotlin.math.sqrt
 
+@Serializable
 data class Vec3(val x: Float = 0f, val y: Float = 0f, val z: Float = 0f) {
     operator fun plus(other: Vec3): Vec3 = Vec3(x + other.x, y + other.y, z + other.z)
     operator fun minus(other: Vec3): Vec3 = Vec3(x - other.x, y - other.y, z - other.z)
@@ -32,6 +34,7 @@ data class Vec3(val x: Float = 0f, val y: Float = 0f, val z: Float = 0f) {
     }
 }
 
+@Serializable
 data class BoundingBox(val min: Vec3, val max: Vec3) {
     val center: Vec3
         get() = Vec3((min.x + max.x) * 0.5f, (min.y + max.y) * 0.5f, (min.z + max.z) * 0.5f)
@@ -198,15 +201,16 @@ enum class ActiveToolKind {
     PaintBrush,
 }
 
-data class ActiveToolState(
-    val kind: ActiveToolKind = ActiveToolKind.None,
-    val numericDelta: String = "",
-    val axisLock: Char? = null,
-    val radius: Float = 0.25f,
-    val strength: Float = 0.5f,
-) {
+data class ActiveToolState(val kind: ActiveToolKind = ActiveToolKind.None, val radius: Float = 0.25f, val strength: Float = 0.5f) {
     val isOpen: Boolean get() = kind != ActiveToolKind.None
 }
+
+/** One of the materials of a mesh. Faces of a material that [hidesBacks] don't show where they are seen from behind. */
+data class MaterialSlot(val name: String, val hidesBacks: Boolean)
+
+/** One way that a mesh is painted, such as a variant in other colors. Its [id] stays with it whatever becomes of the others. */
+@Serializable
+data class PaintLook(val id: Int, val name: String)
 
 data class SceneObjectInfo(
     val id: Long,
@@ -223,8 +227,16 @@ data class SceneObjectInfo(
     val triangleCount: Int = 0,
     val edgeCount: Int = 0,
     val bounds: BoundingBox = BoundingBox.UNIT,
+    /** In the order of the mesh. A mesh without materials has one that has no name. */
+    val materials: List<MaterialSlot> = emptyList(),
     val construction: ConstructionData? = null,
     val targetGroupId: Long? = null,
+    /** The materials of a mesh that has paint layers for each of them. Empty where one set of layers covers the whole mesh. */
+    val paintSlots: List<String> = emptyList(),
+    /** The looks of a mesh, each painted by itself. Empty for a mesh with only one. */
+    val looks: List<PaintLook> = emptyList(),
+    /** The id of the look that shows. */
+    val look: Int = 0,
 ) {
     val isMesh: Boolean get() = kind == SceneObjectKind.Mesh
     val isConstruction: Boolean
@@ -233,11 +245,12 @@ data class SceneObjectInfo(
             kind == SceneObjectKind.ConstructionPoint
 }
 
-enum class TopMenuPlacement(val label: String) {
-    NextToModePill("Next to Mode Pill"),
-    TopLeftAfterHierarchy("Top-Left (After Hierarchy)"),
+enum class TopMenuPlacement {
+    NextToModePill,
+    TopLeftAfterHierarchy,
 }
 
+@Serializable
 data class ViewportPreferencesState(
     val projection: ProjectionMode = ProjectionMode.PerspectiveWithOrthoFaces,
     val orthoWhenFaceOn: Boolean = false,
@@ -252,17 +265,35 @@ data class ViewportPreferencesState(
     val showGridSculpt: Boolean = false,
     val showGridPaint: Boolean = false,
     val showGridRig: Boolean = true,
-    val showWireframeOverlay: Boolean = false,
+    /** Whether the grid shows only around the objects. */
+    val dynamicGrid: Boolean = true,
+    /** How strong the lines of every grid are, from 0, where none is drawn, to 1. */
+    val gridOpacity: Float = 0.2f,
+    /** Whether a soft light shows behind the model outside Sculpt and Paint, where a document does not say. */
+    val showBackground: Boolean = false,
+    val showBackgroundHere: Boolean? = null,
+    val showBackgroundSculpt: Boolean = true,
+    val showBackgroundPaint: Boolean = true,
+    /** Whether meshes show their paint. Paint mode always does. */
+    val showPaint: Boolean = true,
+    val showPaintEdit: Boolean = true,
+    val showPaintSculpt: Boolean = true,
+    /** How strong the wireframe over the model is. UV mode shows it from the start, as seams are cut along the edges. */
+    val wireframe: ModeShares = ModeShares(uv = 1f),
+    /** What turning the wireframe on again comes back to. */
+    val wireframeLastOn: ModeShares = ModeShares.everywhere(1f),
+    /** How strong the bones over the model are. */
+    val bones: ModeShares = ModeShares.everywhere(1f),
+    /** Only read, from when the wireframe was on or off: in UV mode, and in all others. */
+    val showWireframeOverlay: Boolean? = null,
+    val showWireframeUv: Boolean? = null,
     val backfaceCulling: Boolean = false,
     val xraySelection: Boolean = false,
     val orbitStyle: OrbitStyle = OrbitStyle.Turntable,
     val gizmoScale: Float = 1.0f,
     val brushSelectRadiusPx: Float = 36f,
     val lengthUnit: LengthUnit = LengthUnit.Centimeters,
-    val showFps: Boolean = true,
     val bloom: Boolean = true,
-    val environmentPreset: EnvironmentLookdevPreset = EnvironmentLookdevPreset.StudioNeutral,
-    val iblExposure: Float = 1.0f,
     val topMenuPlacement: TopMenuPlacement = TopMenuPlacement.NextToModePill,
 ) {
     fun shadingFor(macro: MacroMode, tool: ModelToolMode): ShadingMode = when (macro) {
@@ -302,6 +333,42 @@ data class ViewportPreferencesState(
         }
         else -> copy(showGrid = !showGrid)
     }
+
+    /** [preferred] is what Preferences say for the modes where the document has not been told otherwise. */
+    fun showBackgroundFor(macro: MacroMode, tool: ModelToolMode, preferred: Boolean): Boolean = when {
+        macro != MacroMode.Model || tool == ModelToolMode.MeshEdit -> showBackgroundHere ?: preferred
+        tool == ModelToolMode.Sculpt -> showBackgroundSculpt
+        else -> showBackgroundPaint
+    }
+
+    fun withBackgroundToggled(macro: MacroMode, tool: ModelToolMode, preferred: Boolean): ViewportPreferencesState {
+        val next = !showBackgroundFor(macro, tool, preferred)
+        return when {
+            macro != MacroMode.Model || tool == ModelToolMode.MeshEdit -> copy(showBackgroundHere = next)
+            tool == ModelToolMode.Sculpt -> copy(showBackgroundSculpt = next)
+            else -> copy(showBackgroundPaint = next)
+        }
+    }
+
+    /** The grid where it shows from the start: everywhere but in Sculpt and Paint, which have it off. */
+    fun withGrid(on: Boolean): ViewportPreferencesState = copy(showGrid = on, showGridEdit = on, showGridRig = on)
+
+    /** How the modes that show materials look. Edit and Sculpt keep looks of their own. */
+    fun withMaterialShading(mode: ShadingMode): ViewportPreferencesState = copy(shading = mode, shadingPaint = mode, shadingOther = mode)
+}
+
+fun ViewportPreferencesState.showPaintFor(macro: MacroMode, tool: ModelToolMode): Boolean = when {
+    macro != MacroMode.Model -> showPaint
+    tool == ModelToolMode.MeshEdit -> showPaintEdit
+    tool == ModelToolMode.Sculpt -> showPaintSculpt
+    else -> true
+}
+
+fun ViewportPreferencesState.withPaintToggled(macro: MacroMode, tool: ModelToolMode): ViewportPreferencesState = when {
+    macro != MacroMode.Model -> copy(showPaint = !showPaint)
+    tool == ModelToolMode.MeshEdit -> copy(showPaintEdit = !showPaintEdit)
+    tool == ModelToolMode.Sculpt -> copy(showPaintSculpt = !showPaintSculpt)
+    else -> this
 }
 
 enum class SculptAlphaPreset {
@@ -325,12 +392,18 @@ data class ProportionalEditState(
     val connectedOnly: Boolean = false,
 )
 
+/** How many edges of dynamic detail lie along the radius of a brush until a detail is set. */
+private const val USUAL_EDGES_PER_RADIUS = 40f
+
 data class BrushPreferencesState(
     val radius: Float = 0.35f,
     val strength: Float = 0.35f,
-    val dyntopoEnabled: Boolean = true,
-    val dyntopoDetailSize: Float = 0.08f,
-    val voxelRemeshSize: Float = 0.12f,
+    val dyntopoEnabled: Boolean = false,
+    /** The edge length of dynamic detail that was set, or null while it follows the size of the brush. */
+    val dyntopoDetailSize: Float? = null,
+    val remeshOnlyLowers: Boolean = false,
+    /** The voxel size that was set, or null while it follows the size of the model. */
+    val voxelRemeshSize: Float? = null,
     val falloffOrdinal: Int = 0,
     val falloffHardness: Float = 0f,
     val alphaPreset: SculptAlphaPreset = SculptAlphaPreset.None,
@@ -358,6 +431,10 @@ data class BrushPreferencesState(
     val symmetryMask: Int
         get() = (if (symmetryX) 1 else 0) or (if (symmetryY) 2 else 0) or (if (symmetryZ) 4 else 0)
 
+    /** The edge length that dynamic detail cuts to. */
+    val detailEdge: Float
+        get() = dyntopoDetailSize ?: (radius / USUAL_EDGES_PER_RADIUS)
+
     val lazyMouse: Boolean
         get() = lazyMouseSmoothing > 0.001f
 
@@ -381,10 +458,10 @@ enum class PaintToolKind {
 
 enum class PaintStencilPattern(val label: String) {
     Checker("Checker"),
-    Vents("Slotted Vents"),
-    HexGrid("Hex Grid"),
+    Vents("Slotted vents"),
+    HexGrid("Hex grid"),
     Rivets("Rivets"),
-    Stripes("Hazard Stripes"),
+    Stripes("Hazard stripes"),
     ;
 
     val code: Int get() = ordinal
@@ -392,7 +469,7 @@ enum class PaintStencilPattern(val label: String) {
 
 enum class AnchorMaskChannel(val label: String) {
     Mask("Mask"),
-    BaseColor("Base Color"),
+    BaseColor("Base color"),
     Height("Height"),
     Roughness("Roughness"),
     Metallic("Metallic"),
@@ -422,20 +499,20 @@ enum class PaintColorSpace(val label: String) {
 /** All 24 Substance Painter / Photoshop blend modes mapped 1:1 to `dittomesh` `LayerBlendMode` ordinals `0..23`. */
 enum class PaintBlendMode(val label: String) {
     Normal("Normal"),
-    PassThrough("Pass Through"),
+    PassThrough("Pass through"),
     Multiply("Multiply"),
     Divide("Divide"),
-    Add("Linear Dodge (Add)"),
+    Add("Linear dodge (add)"),
     Subtract("Subtract"),
     Screen("Screen"),
     Overlay("Overlay"),
-    SoftLight("Soft Light"),
-    HardLight("Hard Light"),
-    LinearLight("Linear Light"),
-    VividLight("Vivid Light"),
-    PinLight("Pin Light"),
-    ColorDodge("Color Dodge"),
-    ColorBurn("Color Burn"),
+    SoftLight("Soft light"),
+    HardLight("Hard light"),
+    LinearLight("Linear light"),
+    VividLight("Vivid light"),
+    PinLight("Pin light"),
+    ColorDodge("Color dodge"),
+    ColorBurn("Color burn"),
     Darken("Darken"),
     Lighten("Lighten"),
     Difference("Difference"),
@@ -444,7 +521,7 @@ enum class PaintBlendMode(val label: String) {
     Saturation("Saturation"),
     Color("Color"),
     Luminosity("Luminosity"),
-    NormalCombine("Normal Combine"),
+    NormalCombine("Normal combine"),
     ;
 
     val code: Int get() = ordinal
@@ -469,7 +546,7 @@ enum class PaintBlendMode(val label: String) {
 }
 
 enum class PaintAlphaPreset(val label: String) {
-    None("Soft Round (Default)"),
+    None("Soft Round (default)"),
     HardRound("Hard Round"),
     Square("Square"),
     Grunge("Grunge"),
@@ -477,6 +554,59 @@ enum class PaintAlphaPreset(val label: String) {
     Scratches("Scratches"),
     Bolts("Bolts"),
     Weave("Weave"),
+    Dirt("Dirt"),
+    Specks("Specks"),
+    Smears("Smears"),
+    Bark("Bark"),
+    BarkCracks("Bark Cracks"),
+    Blot("Blot"),
+    FineLines("Fine Lines"),
+    Chalk("Chalk"),
+    RoughPatch("Rough Patch"),
+    Scales("Scales"),
+    Splats("Splats"),
+    Smoke("Smoke"),
+    Grass("Grass"),
+    Bristles("Bristles"),
+    PittedRock("Pitted Rock"),
+    Watercolor("Watercolor"),
+    SpongeBlots("Sponge Blots"),
+    Drops("Drops"),
+    Stitch("Stitch"),
+    CrossStitch("Cross Stitch"),
+    Zigzag("Zigzag"),
+    Zipper("Zipper"),
+    Rope("Rope"),
+    Chain("Chain"),
+    Leaf("Leaf"),
+    Twig("Twig"),
+    Footprints("Footprints"),
+    Nail("Nail"),
+    Screw("Screw"),
+    Arrow("Arrow"),
+    Veins("Veins"),
+    SkinPores("Skin Pores"),
+    Wrinkles("Wrinkles"),
+    Leaks("Leaks"),
+    Fibers("Fibers"),
+    Crystals("Crystals"),
+    Dots("Dots"),
+    Ink("Ink"),
+    CrackedMud("Cracked Mud"),
+    ConcreteCracks("Concrete Cracks"),
+    RustPits("Rust Pits"),
+    Stone("Stone"),
+    Pebbles("Pebbles"),
+    LeafLitter("Leaf Litter"),
+    BarkPlates("Bark Plates"),
+    BarkRidges("Bark Ridges"),
+    Leather("Leather"),
+    Linen("Linen"),
+    Hatching("Hatching"),
+    WornPaint("Worn Paint"),
+    Painterly("Painterly"),
+    Charcoal("Charcoal"),
+    Scribbles("Scribbles"),
 }
 
 private const val EXPORT_STANDARD_CODE = -1
@@ -504,6 +634,8 @@ enum class SmartMaterialPreset(val label: String) {
     MossyStone("Mossy Stone"),
     MuddySteel("Muddy Steel"),
     ScratchedChrome("Scratched Chrome"),
+    StreakedConcrete("Rain-Streaked Concrete"),
+    DustyPlastic("Dusty Plastic"),
 }
 
 enum class ParticleBrushKind {
@@ -538,9 +670,9 @@ enum class BrushAlignmentMode {
 enum class PolygonFillModeKind(val label: String) {
     Triangle("Triangle"),
     Face("Polygon"),
-    UvIsland("UV Island"),
-    ConnectedMesh("Connected Shell"),
-    FaceGroup("Face Group"),
+    UvIsland("UV island"),
+    ConnectedMesh("Connected shell"),
+    FaceGroup("Face group"),
     ;
 
     val code: Int get() = ordinal
@@ -587,6 +719,7 @@ data class PaintBrushState(
     val symmetryLink: SymmetryLinkMode = SymmetryLinkMode.Linked,
     val customSymmetry: SymmetrySettings = SymmetrySettings(),
     val materialPresetName: String? = null,
+    val materialId: String? = null,
     val materialTiling: Float = 1.0f,
     val alignmentMode: BrushAlignmentMode = BrushAlignmentMode.MaterialDefault,
     val alphaPreset: PaintAlphaPreset = PaintAlphaPreset.None,
@@ -596,6 +729,8 @@ data class PaintBrushState(
     val sizeJitter: Float = 0f,
     val flowJitter: Float = 0f,
     val angleJitter: Float = 0f,
+    /** The top of the tip points where the stroke goes. */
+    val followsPath: Boolean = false,
     val scatter: Float = 0f,
     val maskPaintWhite: Boolean = true,
     val emissionMode: BrushEmissionMode = BrushEmissionMode.Standard,
@@ -608,7 +743,6 @@ data class PaintBrushState(
     val cloneSource: Vec3? = null,
     val stencilPattern: PaintStencilPattern = PaintStencilPattern.Checker,
     val stencilScale: Float = 0.5f,
-    val stencilAngleDeg: Float = 0f,
     val colorDepth: PaintColorDepth = PaintColorDepth.Bit8,
     val colorSpace: PaintColorSpace = PaintColorSpace.Srgb,
     val hdrUnclamped: Boolean = false,
@@ -623,6 +757,9 @@ data class PaintBrushState(
             (if (paintEmissive) EMISSIVE_CHANNEL_BIT else 0) or
             (if (paintOpacity) OPACITY_CHANNEL_BIT else 0)
 
+    val materialLink: MaterialLink?
+        get() = materialPresetName?.let { MaterialLink(materialId, it) }
+
     val lazyMouse: Boolean
         get() = lazySmoothing > 0.001f
 
@@ -636,6 +773,7 @@ data class PaintBrushState(
 @kotlinx.serialization.Serializable
 data class FillLayerConfig(
     val materialPresetName: String? = null,
+    val materialId: String? = null,
     val baseR: Float = 0.72f,
     val baseG: Float = 0.72f,
     val baseB: Float = 0.75f,
@@ -655,7 +793,13 @@ data class FillLayerConfig(
     val tileEdgeBlend: Float = 0f,
     val projection: FillProjectionKind = FillProjectionKind.Uv,
     val customValues: Map<String, Float> = emptyMap(),
-)
+) {
+    val materialLink: MaterialLink?
+        get() = materialPresetName?.let { MaterialLink(materialId, it) }
+}
+
+/** Points at a material by id. Scenes and brush presets saved before materials had ids only have the name. */
+data class MaterialLink(val id: String?, val name: String)
 
 enum class UvToolKind {
     Select,
@@ -696,13 +840,6 @@ data class UvPreferencesState(
     val relaxIterations: Int = 8,
     val peltTension: Float = 0f,
     val udimTiles: Int = 1,
-)
-
-data class InterchangePreferencesState(
-    val fbxScale: Float = 1.0f,
-    val convertZUpToYUp: Boolean = true,
-    val autoFrameOnImport: Boolean = true,
-    val aiFeaturesEnabled: Boolean = false,
 )
 
 data class SceneStats(val objectCount: Int, val totalVertices: Int, val totalTriangles: Int, val totalEdges: Int)

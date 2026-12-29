@@ -2,9 +2,9 @@ package com.isycat.ditto3d.core
 
 import com.isycat.ditto3d.kernel.DittoMeshLibrary
 import com.isycat.ditto3d.kernel.DittoScene
+import com.isycat.ditto3d.kernel.DittoSceneRig
 import com.isycat.ditto3d.kernel.GeoBytecodeSpec
 import com.isycat.ditto3d.kernel.MeshExportFormat
-import com.isycat.ditto3d.kernel.MeshExporter
 import com.isycat.ditto3d.kernel.MeshMode
 import com.isycat.ditto3d.kernel.RayQuery
 import com.isycat.ditto3d.kernel.SceneRayHit
@@ -12,23 +12,33 @@ import com.isycat.ditto3d.kernel.SceneRaycaster
 import com.isycat.ditto3d.kernel.SelectionDomain
 import com.isycat.ditto3d.kernel.applyAllModifiers
 import com.isycat.ditto3d.kernel.applyModifierAt
+import com.isycat.ditto3d.kernel.bones
 import com.isycat.ditto3d.kernel.clearModifiers
 import com.isycat.ditto3d.kernel.convertSelection
+import com.isycat.ditto3d.kernel.enforceSelectionInvariant
+import com.isycat.ditto3d.kernel.hidesBacks
+import com.isycat.ditto3d.kernel.importedPictures
+import com.isycat.ditto3d.kernel.isVisible
 import com.isycat.ditto3d.kernel.listFaceGroups
 import com.isycat.ditto3d.kernel.moveModifier
 import com.isycat.ditto3d.kernel.removeModifier
+import com.isycat.ditto3d.kernel.setHidesBacks
 import com.isycat.ditto3d.kernel.setModifierEnabled
 import com.isycat.ditto3d.kernel.setModifierSlot
 import com.isycat.ditto3d.kernel.setWeightPreview
+import com.isycat.ditto3d.kernel.splitImported
 import com.isycat.ditto3d.kernel.subdivideCatmullClark
+import com.isycat.ditto3d.kernel.takeImportedMaterials
 import com.isycat.ditto3d.kernel.transformSelectedMat4
 import com.isycat.ditto3d.kernel.translateSelected
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.withContext
 import java.nio.file.Path
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.locks.ReentrantLock
+import kotlin.concurrent.withLock
 
 /**
  * Snapshot of a mesh's metadata read directly from native `DmSurfaceRenderView` + `DmEditOverlayView`
@@ -55,7 +65,6 @@ class JvmSceneActor(private val libraryPath: Path = DittoMeshLibrary.locate()) :
     AutoCloseable,
     ScenePrimitives,
     SceneFileReader,
-    MeshExporter,
     SceneRaycaster {
     override val uv: SceneUvOperations = JvmSceneUvOperations(this)
     override val multires: SceneMultiresOperations = JvmMultiresOperations(this)
@@ -79,7 +88,13 @@ class JvmSceneActor(private val libraryPath: Path = DittoMeshLibrary.locate()) :
 
     fun activeScene(): DittoScene? = scene
 
-    private fun ensureScene(): DittoScene = scene ?: DittoScene.open(libraryPath).also { scene = it }
+    @Volatile
+    private var closed = false
+
+    private fun ensureScene(): DittoScene {
+        if (closed) throw CancellationException("The scene is closed")
+        return scene ?: DittoScene.open(libraryPath).also { scene = it }
+    }
 
     override suspend fun ingestCadTessellation(
         bodyId: Long,
@@ -126,9 +141,6 @@ class JvmSceneActor(private val libraryPath: Path = DittoMeshLibrary.locate()) :
     override suspend fun decimate(meshId: Long, ratio: Float, preserveBoundaries: Boolean) {
         runOnKernel { it.modifiers.decimate(meshId, ratio, preserveBoundaries) }
     }
-    override suspend fun remesh(meshId: Long, voxel: Float, iterations: Int) {
-        runOnKernel { it.modifiers.voxelRemesh(meshId, voxel, iterations) }
-    }
     override suspend fun applyTransform(meshId: Long, matrix: FloatArray, wholeMesh: Boolean, drag: Boolean) {
         runOnKernel { scene ->
             if (wholeMesh) {
@@ -148,8 +160,20 @@ class JvmSceneActor(private val libraryPath: Path = DittoMeshLibrary.locate()) :
 
     override val meshTools: SceneMeshTools = JvmSceneMeshTools(this)
 
-    override suspend fun stepHistory(meshId: Long, forward: Boolean) {
-        runOnKernel { if (forward) it.history.redo(meshId) else it.history.undo(meshId) }
+    override val history = object : SceneMeshHistory {
+        override suspend fun beginEdit(meshId: Long) {
+            runOnKernel { it.history.beginEdit(meshId) }
+        }
+
+        override suspend fun endEdit(meshId: Long): Boolean = runOnKernel { it.history.endEdit(meshId) }
+        override suspend fun position(meshId: Long): Long = runOnKernel { it.history.position(meshId) }
+        override suspend fun seek(meshId: Long, position: Long) {
+            runOnKernel { it.history.seek(meshId, position) }
+        }
+
+        override suspend fun cancel(meshId: Long, position: Long) {
+            runOnKernel { it.history.cancel(meshId, position) }
+        }
     }
 
     override suspend fun setModifierSlot(meshId: Long, index: Int, kind: Int, enabled: Boolean, params: FloatArray): Int =
@@ -189,6 +213,9 @@ class JvmSceneActor(private val libraryPath: Path = DittoMeshLibrary.locate()) :
     override suspend fun convertSelection(meshId: Long, from: SelectionDomain, to: SelectionDomain) {
         runOnKernel { it.edit.convertSelection(meshId, from, to) }
     }
+    override suspend fun enforceSelectionInvariant(allowedMeshIds: LongArray, allowedDomain: SelectionDomain?) {
+        runOnKernel { it.enforceSelectionInvariant(allowedMeshIds, allowedDomain) }
+    }
     override suspend fun setWeightPreview(meshId: Long, boneId: Int) {
         runOnKernel { it.setWeightPreview(meshId, boneId) }
     }
@@ -196,12 +223,15 @@ class JvmSceneActor(private val libraryPath: Path = DittoMeshLibrary.locate()) :
     override suspend fun setVisible(meshId: Long, visible: Boolean) {
         runOnKernel { it.setVisible(meshId, visible) }
     }
+    override suspend fun setMaterialHidesBacks(meshId: Long, slot: Int, hides: Boolean) {
+        runOnKernel { it.surface.setHidesBacks(meshId, slot, hides) }
+    }
     override suspend fun listFaceGroups(meshId: Long) = runOnKernel { it.listFaceGroups(meshId) }
     override suspend fun smartProject(meshId: Long, angle: Float, margin: Float) {
         runOnKernel { it.uv.smartProject(meshId, angle, margin) }
     }
-    override suspend fun setVertexColors(meshId: Long, rgba: FloatArray): Boolean = runOnKernel { scene ->
-        scene.primitives.setVertexColors(meshId, rgba)
+    override suspend fun setTriangleColors(meshId: Long, colors: IntArray): Boolean = runOnKernel { scene ->
+        scene.primitives.setCornerColors(meshId, cornerColors(colors))
     }
     override suspend fun objectInfo(meshId: Long, name: String): SceneObjectInfo = runOnKernel { scene ->
         val summary = summarizeSync(scene, meshId)
@@ -213,29 +243,51 @@ class JvmSceneActor(private val libraryPath: Path = DittoMeshLibrary.locate()) :
             triangleCount = summary.triangleCount,
             edgeCount = summary.edgeCount,
             bounds = summary.bounds,
+            materials = summary.materialNames.ifEmpty { listOf("") }.mapIndexed { slot, material ->
+                MaterialSlot(material, scene.surface.hidesBacks(meshId, slot))
+            },
         )
     }
 
     override suspend fun raycastScene(ray: RayQuery): SceneRayHit? = runOnKernel { it.views.raycastScene(ray) }
 
-    override suspend fun exportMesh(meshId: Long, format: MeshExportFormat): ByteArray = runOnKernel { scene ->
+    suspend fun exportMesh(meshId: Long, format: MeshExportFormat, rig: () -> DittoSceneRig?): ByteArray = runOnKernel { scene ->
         when (format) {
             MeshExportFormat.Stl -> scene.interchange.exportStl(meshId)
             MeshExportFormat.ThreeMf -> scene.interchange.exportThreeMf(meshId)
-            MeshExportFormat.Glb -> scene.interchange.exportGlb(meshId)
-            MeshExportFormat.Fbx -> scene.interchange.exportFbxBinary(meshId)
-            MeshExportFormat.Usda -> scene.interchange.exportUsda(meshId)
+            MeshExportFormat.Glb -> scene.interchange.exportGlb(meshId, rig())
+            MeshExportFormat.Fbx -> scene.interchange.exportFbxBinary(meshId, rig())
+            MeshExportFormat.Usda -> scene.interchange.exportUsda(meshId, rig())
         }
     }
 
-    override suspend fun readSceneFile(extension: String, bytes: ByteArray): List<SceneFileMesh> = runOnKernel { scene ->
-        val ids = if (extension == "ditto3d") {
-            scene.interchange.importD3d(bytes).meshIds.also { check(scene.surface.lastError().isEmpty()) { scene.surface.lastError() } }
-        } else {
-            longArrayOf(scene.interchange.importBytes(extension, bytes)).also { check(it.single() > 0) { scene.surface.lastError() } }
+    override suspend fun readSceneFile(extension: String, bytes: ByteArray): SceneFileContents = runOnKernel { scene ->
+        val (id, rig) = scene.interchange.importWithRig(extension, bytes)
+        check(id > 0) { scene.surface.lastError() }
+        val pictures = scene.importedPictures(id)
+        val meshes = scene.splitImported(id).map { part ->
+            val mesh = fileMesh(scene, part)
+            mesh.copy(materials = scene.takeImportedMaterials(part, mesh.materialNames.size, pictures))
         }
-        ids.map { id -> SceneFileMesh(id, scene.surface.meshName(id), scene.surface.materialNames(id)) }
+        SceneFileContents(meshes, listOfNotNull(rig).map(unownedRigs::add))
     }
+
+    override suspend fun readProject(source: ProjectSource, length: Long): SceneFileContents {
+        val bytes = source.readAll(length)
+        return runOnKernel { scene ->
+            val read = scene.interchange.importProject(bytes)
+            SceneFileContents(read.meshIds.map { fileMesh(scene, it) }, read.rigs.map(unownedRigs::add))
+        }
+    }
+
+    override suspend fun meshIds(): List<Long> = runOnKernel { it.meshIds().toList() }
+
+    override suspend fun materialNames(meshId: Long): List<String> = runOnKernel { it.surface.materialNames(meshId) }
+
+    private fun fileMesh(scene: DittoScene, id: Long) =
+        SceneFileMesh(id, scene.surface.meshName(id), scene.surface.materialNames(id), scene.surface.isVisible(id))
+
+    val unownedRigs = UnownedRigs()
 
     fun nextRevision(): Long = revisionCounter.incrementAndGet()
 
@@ -259,7 +311,7 @@ class JvmSceneActor(private val libraryPath: Path = DittoMeshLibrary.locate()) :
         executor.execute {
             nativeLock.lock()
             try {
-                block(ensureScene())
+                if (!closed) block(ensureScene())
             } finally {
                 nativeLock.unlock()
             }
@@ -272,7 +324,7 @@ class JvmSceneActor(private val libraryPath: Path = DittoMeshLibrary.locate()) :
      */
     fun tryRunInline(block: (DittoScene) -> Unit): Boolean {
         if (executor.isShutdown) return false
-        val active = scene ?: return false
+        if (scene == null) return false
         if (!nativeLock.tryLock()) return false
         return try {
             val current = scene ?: return false
@@ -321,13 +373,35 @@ class JvmSceneActor(private val libraryPath: Path = DittoMeshLibrary.locate()) :
         )
     }
 
-    override fun close() {
-        val active = scene
-        if (active != null) {
-            executor.submit { active.close() }.get()
-            scene = null
-        }
+    override fun close() = close(release = {})
+
+    /** Runs [release] and frees the scene, once the running work is done. Work that still waits in the queue is dropped. */
+    fun close(release: () -> Unit) {
+        if (executor.isShutdown) return
+        executor.submit {
+            nativeLock.withLock {
+                closed = true
+                try {
+                    release()
+                } finally {
+                    scene?.close()
+                    scene = null
+                }
+            }
+        }.get()
         dispatcher.close()
-        executor.shutdown()
     }
+}
+
+/** The skeletons that were read from files and have no object yet. */
+class UnownedRigs {
+    private val byHandle = HashMap<Long, DittoSceneRig>()
+    private var lastHandle = 0L
+
+    internal fun add(rig: DittoSceneRig): SceneFileSkeleton {
+        byHandle[++lastHandle] = rig
+        return SceneFileSkeleton(lastHandle, rig.bones().map { SceneFileBone(it.name, it.parent) })
+    }
+
+    fun take(handle: Long): DittoSceneRig = checkNotNull(byHandle.remove(handle))
 }

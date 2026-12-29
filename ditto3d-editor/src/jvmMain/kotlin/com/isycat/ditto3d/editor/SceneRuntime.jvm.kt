@@ -1,22 +1,30 @@
 package com.isycat.ditto3d.editor
 
 import androidx.compose.ui.graphics.ImageBitmap
-import com.isycat.ditto3d.core.EditContext
 import com.isycat.ditto3d.core.JvmSceneActor
-import com.isycat.ditto3d.core.MacroMode
 import com.isycat.ditto3d.core.SceneFileReader
 import com.isycat.ditto3d.core.ScenePrimitives
+import com.isycat.ditto3d.core.SkeletonClip
 import com.isycat.ditto3d.core.Vec3
-import com.isycat.ditto3d.core.isSubElement
+import com.isycat.ditto3d.core.WorldBone
 import com.isycat.ditto3d.kernel.DittoSceneMaterialStack
 import com.isycat.ditto3d.kernel.DittoSceneRig
 import com.isycat.ditto3d.kernel.MeshExporter
 import com.isycat.ditto3d.kernel.SceneRaycaster
 import com.isycat.ditto3d.kernel.WeightPaintDabArgs
+import com.isycat.ditto3d.kernel.applyPose
+import com.isycat.ditto3d.kernel.bones
+import com.isycat.ditto3d.kernel.clips
 import com.isycat.ditto3d.kernel.computeEnvelopeWeights
 import com.isycat.ditto3d.kernel.evalWorldBones
+import com.isycat.ditto3d.kernel.historyPosition
+import com.isycat.ditto3d.kernel.keepShape
+import com.isycat.ditto3d.kernel.placeBone
 import com.isycat.ditto3d.kernel.poseBoneEulerAndSkin
 import com.isycat.ditto3d.kernel.recalculateRoll
+import com.isycat.ditto3d.kernel.renameBone
+import com.isycat.ditto3d.kernel.retireBone
+import com.isycat.ditto3d.kernel.seekHistory
 import com.isycat.ditto3d.kernel.setWeightPreview
 import com.isycat.ditto3d.kernel.subdivideBone
 import com.isycat.ditto3d.kernel.symmetrizeX
@@ -35,8 +43,10 @@ import kotlin.concurrent.Volatile
 internal actual class SceneRuntime actual constructor(private val doc: Ditto3dDocument) {
     internal val actor = JvmSceneActor()
     actual val raycaster: SceneRaycaster get() = actor
-    actual val meshExporter: MeshExporter get() = actor
-    actual suspend fun exportProject() = doc.paint.exportPaintedScene()
+    actual val meshExporter = MeshExporter { meshId, format, skeletonId ->
+        actor.exportMesh(meshId, format) { rigsByObjectId[skeletonId] }
+    }
+    actual suspend fun exportProject(contents: ProjectContents) = doc.paint.exportKernelProject(contents)
     actual fun updateBrushCursor(cursor: SculptCursorState?) = directViewport.updateBrushCursor(cursor)
     actual val viewportPresentation: ViewportPresentation? get() = directViewport
     internal val directViewport: DirectViewportBridge = DirectViewportBridge()
@@ -59,7 +69,7 @@ internal actual class SceneRuntime actual constructor(private val doc: Ditto3dDo
     actual val sceneFiles: SceneFileReader get() = actor
 
     actual fun requestFastRender() {
-        if (directMeshInputs.isEmpty()) requestRender() else doc.submitGpuFrame(asyncPbo = true)
+        if (directMeshInputs.isEmpty()) requestRender() else doc.submitGpuFrame(asyncReadback = true)
     }
 
     actual fun requestRender(): Unit = with(doc) {
@@ -78,7 +88,7 @@ internal actual class SceneRuntime actual constructor(private val doc: Ditto3dDo
                 val latest = latestTexMap[input.id]
                 if (!latest.isNullOrEmpty() && input.materialTextures.isEmpty()) input.copy(materialTextures = latest) else input
             }
-            submitGpuFrame(asyncPbo = false)
+            submitGpuFrame(asyncReadback = false)
         }
         Unit
     }
@@ -89,9 +99,30 @@ internal actual class SceneRuntime actual constructor(private val doc: Ditto3dDo
             rig.addBone(parent, floatArrayOf(head.x, head.y, head.z), floatArrayOf(tail.x, tail.y, tail.z)).toInt()
         }
 
-        override suspend fun worldBones(skeletonId: Long): List<Pair<Vec3, Vec3>> = actor.runOnKernel {
-            rigsByObjectId[skeletonId]?.evalWorldBones().orEmpty().map { (h, t) ->
-                Vec3(h[0], h[1], h[2]) to Vec3(t[0], t[1], t[2])
+        override suspend fun adopt(skeletonId: Long, handle: Long) {
+            actor.runOnKernel { rigsByObjectId[skeletonId] = actor.unownedRigs.take(handle) }
+        }
+
+        override suspend fun duplicate(skeletonId: Long, copy: Long) {
+            actor.runOnKernel { rigsByObjectId[copy] = rigsByObjectId.getValue(skeletonId).duplicate() }
+        }
+
+        override suspend fun worldBones(skeletonId: Long): List<WorldBone> = actor.runOnKernel {
+            val rig = rigsByObjectId[skeletonId] ?: return@runOnKernel emptyList()
+            rig.evalWorldBones().zip(rig.bones()) { (h, t), bone ->
+                WorldBone.fromKernel(Vec3(h[0], h[1], h[2]), Vec3(t[0], t[1], t[2]), bone.roll)
+            }
+        }
+
+        override suspend fun placeBone(skeletonId: Long, bone: Int, place: WorldBone) {
+            val (head, tail) = place
+            actor.runOnKernel {
+                rigsByObjectId[skeletonId]?.placeBone(
+                    bone,
+                    floatArrayOf(head.x, head.y, head.z),
+                    floatArrayOf(tail.x, tail.y, tail.z),
+                    place.roll,
+                )
             }
         }
 
@@ -115,6 +146,10 @@ internal actual class SceneRuntime actual constructor(private val doc: Ditto3dDo
                     "sym-x" -> target.symmetrizeX()
                     "recalc-roll" -> target.recalculateRoll()
                     "env-weights" -> target.computeEnvelopeWeights(meshId)
+                    "skin" -> target.evaluateAndSkin(meshId)
+                    "rest-mesh" -> target.keepShape(meshId)
+                    "apply-pose" -> target.applyPose()
+                    "retire-bone" -> target.retireBone(bone)
                 }
                 Unit
             }
@@ -125,19 +160,29 @@ internal actual class SceneRuntime actual constructor(private val doc: Ditto3dDo
                 rigsByObjectId[skeletonId]?.poseBoneEulerAndSkin(meshId, bone.toShort(), angles.x, angles.y, angles.z)
             }
         }
+
+        override suspend fun rename(skeletonId: Long, bone: Int, name: String) {
+            actor.runOnKernel { rigsByObjectId[skeletonId]?.renameBone(bone, name) }
+        }
+
+        override suspend fun clips(skeletonId: Long): List<SkeletonClip> = actor.runOnKernel {
+            rigsByObjectId[skeletonId]?.clips().orEmpty().map { (name, seconds) -> SkeletonClip(name, seconds) }
+        }
+
+        override suspend fun position(skeletonId: Long): Long = actor.runOnKernel { rigsByObjectId[skeletonId]?.historyPosition() ?: 0L }
+
+        override suspend fun seek(skeletonId: Long, position: Long) {
+            actor.runOnKernel { rigsByObjectId[skeletonId]?.seekHistory(position) }
+        }
     }
 
     actual fun close() {
         runCatching { gpuThread.close() }
-        actor.nativeLock.lock()
-        try {
+        actor.close {
             doc.paint.closeAll()
             materialStack?.close()
-            rig?.close()
-        } finally {
-            actor.nativeLock.unlock()
+            rigsByObjectId.values.forEach { it.close() }
         }
-        actor.close()
     }
 
     private companion object {
@@ -162,26 +207,13 @@ internal var Ditto3dDocument.directMeshInputs: List<RenderMeshInput>
     }
 internal fun Ditto3dDocument.buildViewportRenderRequest(w: Int, h: Int): ViewportRenderRequest {
     val snap = state
-    val inUvMode = snap.macroMode == MacroMode.Uv
     val inSubEdit = snap.isInMeshSubEdit
-    val uvEditCtx = snap.editContext.takeIf { it.isSubElement } ?: EditContext.Face
-    val effectiveEditCtx = if (inUvMode) uvEditCtx else snap.editContext
+    val effectiveEditCtx = snap.editContext
     val showMaterialBumps = true
     val customSolo = customChannelSolo
     val effectiveMeshes = if (customSolo != null) {
         directMeshInputs.map { input ->
-            val soloTex = customSoloTextures[input.id]
-            if (soloTex != null) {
-                val slots = input.materialTextures
-                val updated = if (slots.isEmpty()) {
-                    listOf(com.isycat.ditto3d.viewport.PbrTextureSet(baseColor = soloTex))
-                } else {
-                    slots.map { it.copy(baseColor = soloTex) }
-                }
-                input.copy(materialTextures = updated)
-            } else {
-                input
-            }
+            input.copy(materialTextures = soloTextures(input.id, input.materialTextures))
         }
     } else {
         directMeshInputs
@@ -193,8 +225,9 @@ internal fun Ditto3dDocument.buildViewportRenderRequest(w: Int, h: Int): Viewpor
         camera = camera,
         meshes = effectiveMeshes,
         shading = snap.viewportPrefs.shadingFor(snap.macroMode, snap.toolMode),
-        showGrid = snap.viewportPrefs.showGridFor(snap.macroMode, snap.toolMode),
-        showWireframeOverlay = snap.viewportPrefs.showWireframeOverlay || inSubEdit,
+        showGrid = drawsGrid(snap),
+        grid = gridStyle(),
+        wireframe = snap.wireframeShare(),
         editContext = effectiveEditCtx,
         inSubEdit = inSubEdit,
         channelSolo = effectiveSolo,
@@ -202,20 +235,15 @@ internal fun Ditto3dDocument.buildViewportRenderRequest(w: Int, h: Int): Viewpor
         symmetryOverlay = symmetryPlane(snap),
         showMaterialBumps = showMaterialBumps,
         bloom = snap.viewportPrefs.bloom,
-        elevateSelected = shouldElevateSelected(snap),
+        heightDisplacementScale = snap.projectSettings.shownHeightDepth,
         constructionOverlays = Ditto3dConstructionOps.collectOverlays(snap),
-        boneSegments = Ditto3dHierarchyOps.collectBoneOverlays(this),
-        measureOverlay = measureSession.toOverlayData(),
+        planeCuts = planeCuts(),
     )
 }
 
-internal fun Ditto3dDocument.submitGpuFrame(asyncPbo: Boolean) {
-    if (directViewport.isDirectGlAvailable()) {
-        directViewport.invalidateScene()
-        return
-    }
+internal fun Ditto3dDocument.submitGpuFrame(asyncReadback: Boolean) {
     directViewport.bumpSceneVersion()
-    gpuThread.submit(asyncPbo = asyncPbo) {
+    gpuThread.submit(asyncReadback = asyncReadback) {
         buildViewportRenderRequest(viewportWidthPx(), viewportHeightPx())
     }
 }

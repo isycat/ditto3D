@@ -1,43 +1,33 @@
 package com.isycat.ditto3d.editor
 
+import com.isycat.ditto3d.core.PaintToolKind
 import com.isycat.ditto3d.core.Vec3
+import com.isycat.ditto3d.kernel.RayHit
 import com.isycat.ditto3d.kernel.RayQuery
 import com.isycat.ditto3d.viewport.PbrTextureSet
 
-internal data class PaintDragStepRequest(
-    val meshId: Long,
-    val ray: RayQuery,
-    val prevDab: Vec3,
-    val minDist: Float,
-    val pressure: Float,
-    val isStylus: Boolean,
-    val isEraser: Boolean,
-)
+/** The next part of a stroke: from where it has got to, along the places the pointer passed since. */
+internal data class PaintDragStepRequest(val set: PaintSet, val start: PaintPathEnd, val samples: List<PaintSample>)
 
-internal data class PaintDragStepOutcome(val hitPos: Vec3, val hitNormal: Vec3, val textures: PbrTextureSet, val rendered: Boolean)
-
-internal suspend fun ScenePaintLayers.defaultStepPaintDragAndRender(
-    request: PaintDragStepRequest,
-    buildPoints: (Vec3, Vec3, Float) -> List<Vec3>,
-): PaintDragStepOutcome? {
-    val hit = doc.input.raycastMesh(request.meshId, request.ray) ?: return null
-    val hitPos = Vec3(hit.posX, hit.posY, hit.posZ)
-    val dist = (hitPos - request.prevDab).length()
-    if (dist < request.minDist) return null
-    val pts = buildPoints(request.prevDab, hitPos, dist)
-    val tex = paintRibbon(
-        meshId = request.meshId,
-        points = pts,
-        triIndex = hit.triIndex,
-        recordUndo = false,
-        pressure = request.pressure,
-        isStylus = request.isStylus,
-        isEraser = request.isEraser,
-    )
-    return PaintDragStepOutcome(
-        hitPos = hitPos,
-        hitNormal = Vec3(hit.normX, hit.normY, hit.normZ),
-        textures = tex,
-        rendered = false,
-    )
+/** How far a stroke got. [textures] is null where it laid no dab, and [hitPos] is where the pointer is on the mesh, if it is. */
+internal data class PaintDragStepOutcome(
+    val end: PaintPathEnd,
+    val hitNormal: Vec3?,
+    val textures: PbrTextureSet?,
+    val rendered: Boolean,
+) {
+    val hitPos: Vec3? get() = end.hit
 }
+
+/** Whether [tool] lays a row of dabs as it is dragged, rather than acting once where it has got to. */
+internal fun paintsEveryDab(tool: PaintToolKind): Boolean = tool != PaintToolKind.PolygonFill && tool != PaintToolKind.Eyedropper
+
+internal fun ScenePaintLayers.traceStep(request: PaintDragStepRequest, cast: (RayQuery) -> RayHit?): PaintTrace =
+    tracePaintPath(request.start, request.samples, paintsEveryDab(doc.state.paintBrush.tool), cast)
+
+internal fun PaintTrace.outcome(textures: PbrTextureSet?, rendered: Boolean) = PaintDragStepOutcome(
+    end = end,
+    hitNormal = lastHit?.let { Vec3(it.normX, it.normY, it.normZ) },
+    textures = textures,
+    rendered = rendered && textures != null,
+)

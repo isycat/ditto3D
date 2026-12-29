@@ -15,15 +15,19 @@ private const val INPUTS_OFFSET = 4L
 private const val PARAMS_OFFSET = 24L
 private const val INT_BYTES = 4L
 private const val FLOAT_BYTES = 4L
+private const val MESH_MAP_BYTES = 24L
+private const val MESH_MAP_WIDTH_OFFSET = 4L
+private const val MESH_MAP_HEIGHT_OFFSET = 8L
+private const val MESH_MAP_PIXELS_OFFSET = 16L
 private const val STATS_EVAL_OFF = 8L
 private const val STATS_REUSED_OFF = 16L
 private const val STATS_PACKS_OFF = 24L
 
 /**
  * Process-wide 16-core incremental Substance Designer `MaterialGraph` evaluator
- * (Java 25 Panama FFM bindings over `dm_mat_graph_eval_*` in `dittomesh.dll`).
+ * (Java 25 Panama FFM bindings over `dm_mat_graph_eval*`).
  */
-object MatGraphNativeEvaluator {
+sealed class MatGraphEvaluatorHandle {
     private val lock = Any()
     private val bindings: Bindings? by lazy { loadBindings() }
     private var handle: MemorySegment = MemorySegment.NULL
@@ -54,7 +58,7 @@ object MatGraphNativeEvaluator {
         synchronized(lock) {
             val h = ensureHandle(b) ?: return MatGraphEvalStats()
             val out = Arena.ofConfined().use { arena ->
-                val seg = arena.allocate(STATS_LAYOUT)
+                val seg = arena.allocate(statsLayout)
                 val ok = (b.stats.invokeExact(h, seg) as Int) != 0
                 if (!ok) MatGraphEvalStats() else decodeStats(seg)
             }
@@ -83,12 +87,19 @@ object MatGraphNativeEvaluator {
         val emSeg = arena.allocate(ValueLayout.JAVA_INT, count.toLong())
         val normSeg = arena.allocate(ValueLayout.JAVA_INT, count.toLong())
 
-        val flags = b.evalSync.invokeExact(
+        val mapsSeg = marshalMeshMaps(arena, req.meshMaps)
+        val programsSeg = marshalFloats(arena, req.programs)
+        val flags = b.eval.invokeExact(
             h,
             req.size,
             nodesSeg,
             req.nodes.size,
             outputsSeg,
+            programsSeg,
+            req.programs.size,
+            mapsSeg,
+            req.meshMaps.size,
+            cancelFlag(req.cancel),
             baseSeg,
             aormSeg,
             emSeg,
@@ -102,6 +113,34 @@ object MatGraphNativeEvaluator {
             emissivePixels = if ((flags and MatGraphKernelFlags.HAS_EMISSIVE) != 0) emSeg.toArray(ValueLayout.JAVA_INT) else null,
             normalPixels = if ((flags and MatGraphKernelFlags.HAS_NORMAL) != 0) normSeg.toArray(ValueLayout.JAVA_INT) else null,
         )
+    }
+
+    /** Another thread writes this flag, possibly after the evaluation ended, so its memory belongs to the garbage collector. */
+    private fun cancelFlag(cancel: MatGraphCancel?): MemorySegment {
+        if (cancel == null) return MemorySegment.NULL
+        val flag = Arena.ofAuto().allocate(ValueLayout.JAVA_INT)
+        cancel.onCancel { flag.set(ValueLayout.JAVA_INT, 0L, 1) }
+        return flag
+    }
+
+    private fun marshalFloats(arena: Arena, values: FloatArray): MemorySegment {
+        if (values.isEmpty()) return MemorySegment.NULL
+        val seg = arena.allocate(ValueLayout.JAVA_FLOAT, values.size.toLong())
+        MemorySegment.copy(values, 0, seg, ValueLayout.JAVA_FLOAT, 0L, values.size)
+        return seg
+    }
+
+    private fun marshalMeshMaps(arena: Arena, maps: List<MatGraphMeshMap>): MemorySegment {
+        if (maps.isEmpty()) return MemorySegment.NULL
+        val seg = arena.allocate(MESH_MAP_BYTES * maps.size, ValueLayout.ADDRESS.byteAlignment())
+        maps.forEachIndexed { index, map ->
+            val base = index * MESH_MAP_BYTES
+            seg.set(ValueLayout.JAVA_INT, base, map.kind)
+            seg.set(ValueLayout.JAVA_INT, base + MESH_MAP_WIDTH_OFFSET, map.width)
+            seg.set(ValueLayout.JAVA_INT, base + MESH_MAP_HEIGHT_OFFSET, map.height)
+            seg.set(ValueLayout.ADDRESS, base + MESH_MAP_PIXELS_OFFSET, marshalFloats(arena, map.rgba))
+        }
+        return seg
     }
 
     private fun marshalNodes(arena: Arena, nodes: List<MatGraphNodeSpec>): MemorySegment {
@@ -132,10 +171,10 @@ object MatGraphNativeEvaluator {
         val clearCache: MethodHandle,
         val stats: MethodHandle,
         val resetStats: MethodHandle,
-        val evalSync: MethodHandle,
+        val eval: MethodHandle,
     )
 
-    private val STATS_LAYOUT: StructLayout = MemoryLayout.structLayout(
+    private val statsLayout: StructLayout = MemoryLayout.structLayout(
         ValueLayout.JAVA_LONG.withName("cache_hits"),
         ValueLayout.JAVA_LONG.withName("nodes_evaluated"),
         ValueLayout.JAVA_LONG.withName("nodes_reused"),
@@ -155,10 +194,15 @@ object MatGraphNativeEvaluator {
                 FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.ADDRESS),
             ),
             resetStats = fn("dm_mat_graph_eval_reset_stats", FunctionDescriptor.ofVoid(ValueLayout.ADDRESS)),
-            evalSync = fn(
-                "dm_mat_graph_eval_sync",
+            eval = fn(
+                "dm_mat_graph_eval",
                 FunctionDescriptor.of(
                     ValueLayout.JAVA_INT,
+                    ValueLayout.ADDRESS,
+                    ValueLayout.JAVA_INT,
+                    ValueLayout.ADDRESS,
+                    ValueLayout.JAVA_INT,
+                    ValueLayout.ADDRESS,
                     ValueLayout.ADDRESS,
                     ValueLayout.JAVA_INT,
                     ValueLayout.ADDRESS,
@@ -173,3 +217,8 @@ object MatGraphNativeEvaluator {
         )
     }.getOrNull()
 }
+
+object MatGraphNativeEvaluator : MatGraphEvaluatorHandle()
+
+/** Evaluates large maps in the background. Previews never wait for it, because each evaluator has its own lock and cache. */
+object MatGraphDetailEvaluator : MatGraphEvaluatorHandle()

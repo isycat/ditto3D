@@ -4,7 +4,6 @@ import com.isycat.ditto3d.core.ModelToolMode
 import com.isycat.ditto3d.core.SceneObjectInfo
 import com.isycat.ditto3d.kernel.SelectionDomain
 import kotlinx.coroutines.launch
-import toolkit.ui.model.Edit
 import com.isycat.ditto3d.i18n.Ditto3dStrings as Labels
 
 internal fun SceneEditorDocument.selectObject(id: Long, additive: Boolean = false) {
@@ -12,78 +11,62 @@ internal fun SceneEditorDocument.selectObject(id: Long, additive: Boolean = fals
     state = state.withSelection(next, activeId = id)
     navigation.recordCurrent()
     refreshFaceGroups()
-    if (state.toolMode == ModelToolMode.Paint) {
-        syncPaintLayers()
-    }
+    showLayersOfSelection()
     requestRender()
     refreshUvPreview()
 }
 
 internal fun SceneEditorDocument.toggleVisibility(id: Long) {
     val obj = state.objectById(id) ?: return
-    val nextVisible = !obj.visible
-    state = state.withUpdatedObject(id) { it.copy(visible = nextVisible) }
-    context.scope.launch {
-        if (obj.isMesh) primitives.setVisible(id, nextVisible)
+    val shows = !obj.visible
+    history.edit(if (shows) Labels.actionShow() else Labels.actionHide(), EditScope()) {
+        state = state.withUpdatedObject(id) { it.copy(visible = shows) }
+        if (obj.isMesh) primitives.setVisible(id, shows)
         requestRender()
     }
 }
 
-internal fun SceneEditorDocument.toggleLock(id: Long) {
-    state = state.withUpdatedObject(id) { it.copy(locked = !it.locked) }
-}
-
-internal fun SceneEditorDocument.duplicateActive() {
-    val id = state.activeObjectId ?: return
-    val src = state.objectById(id) ?: return
-    context.scope.launch {
-        val copyInfo = duplicateInfo(src)
-        undo.perform(
-            object : Edit {
-                override val name: String = Labels.objectDuplicate(src.name)
-                override fun apply() {
-                    state = state.withAddedObject(copyInfo, select = true)
-                    requestRender()
-                }
-
-                override fun revert() {
-                    state = state.withRemovedObject(copyInfo.id)
-                    requestRender()
-                }
-            },
-        )
-        announce(Labels.objectDuplicate(src.name))
+/** Hides or shows objects as one step. */
+internal fun SceneEditorDocument.setHidden(ids: Set<Long>, hidden: Boolean) {
+    val changed = ids.mapNotNull(state::objectById).filter { it.visible == hidden }
+    if (changed.isEmpty()) return
+    history.edit(if (hidden) Labels.actionHide() else Labels.actionShow(), EditScope()) {
+        for (obj in changed) {
+            state = state.withUpdatedObject(obj.id) { it.copy(visible = !hidden) }
+            if (obj.isMesh) primitives.setVisible(obj.id, !hidden)
+        }
+        requestRender()
     }
 }
 
-internal fun SceneEditorDocument.deleteActive() {
-    val id = state.activeObjectId ?: return
-    val existing = state.objectById(id) ?: return
-    undo.perform(
-        object : Edit {
-            override val name: String = Labels.objectDelete(existing.name)
-            override fun apply() {
-                state = state.withRemovedObject(id)
-                context.scope.launch {
-                    if (existing.isMesh) {
-                        primitives.setVisible(id, false)
-                    }
-                    requestRender()
-                }
-            }
+internal fun SceneEditorDocument.duplicateActive() {
+    val src = state.activeObject() ?: return
+    val label = Labels.objectDuplicate(src.name)
+    history.edit(label, EditScope()) { addCopies(listOf(src), label) }
+}
 
-            override fun revert() {
-                state = state.withAddedObject(existing, select = true)
-                context.scope.launch {
-                    if (existing.isMesh) {
-                        primitives.setVisible(id, existing.visible)
-                    }
-                    requestRender()
-                }
-            }
-        },
-    )
-    announce(Labels.objectDelete(existing.name))
+/** Shows new objects and selects those of [select], from within an edit. */
+internal fun SceneEditorDocument.addObjects(
+    added: List<SceneObjectInfo>,
+    label: String,
+    select: Set<Long> = added.mapTo(LinkedHashSet()) { it.id },
+) {
+    state = added.fold(state) { next, info -> next.withAddedObject(info, select = false) }.withSelection(select)
+    announce(label)
+    requestRender()
+    refreshUvPreview()
+}
+
+internal fun SceneEditorDocument.deleteActive() {
+    val existing = state.activeObject() ?: return
+    if (refusesEdits(existing)) return
+    val label = Labels.objectDelete(existing.name)
+    history.edit(label, EditScope()) {
+        state = state.withRemovedObject(existing.id)
+        if (existing.isMesh) primitives.setVisible(existing.id, false)
+        announce(label)
+        requestRender()
+    }
 }
 
 internal fun SceneEditorDocument.clearSubSelectionsForRemoved(removedIds: Set<Long>) {
@@ -103,50 +86,21 @@ internal fun SceneEditorDocument.copyActive() {
     if (ids.isEmpty()) return
     clipboardIds = ids.toList()
     val name = state.objectById(ids.first())?.name ?: Labels.objectItemCount(ids.size)
-    announce(Labels.objectCopied(name))
+    announceBriefly(Labels.objectCopied(name))
 }
 
 /** Pastes copied object(s) from the clipboard as new scene meshes with full undo (`Ctrl+V`). */
 internal fun SceneEditorDocument.pasteClipboard() {
     val sources = clipboardIds.mapNotNull { state.objectById(it) }
     if (sources.isEmpty()) return
-    context.scope.launch {
-        val pasted = sources.map { duplicateInfo(it) }
-        val label = if (pasted.size == 1) Labels.objectPaste(pasted.first().name) else Labels.objectPasteCount(pasted.size)
-        undo.perform(
-            object : Edit {
-                override val name: String = label
-                override fun apply() {
-                    var next = state
-                    for (item in pasted) next = next.withAddedObject(item, select = false)
-                    state = next.withSelection(pasted.map { it.id }.toSet())
-                    requestRender()
-                }
-
-                override fun revert() {
-                    var next = state
-                    for (item in pasted) next = next.withRemovedObject(item.id)
-                    state = next
-                    requestRender()
-                }
-            },
-        )
-        announce(label)
+    val label = if (sources.size ==
+        1
+    ) {
+        Labels.objectPaste(Labels.objectCopyName(sources.first().name))
+    } else {
+        Labels.objectPasteCount(sources.size)
     }
-}
-
-private suspend fun SceneEditorDocument.duplicateInfo(src: SceneObjectInfo): SceneObjectInfo {
-    val id = primitives.duplicate(src.id)
-    val geometry = primitives.objectInfo(id, src.name)
-    return src.copy(
-        id = id,
-        name = Labels.objectCopyName(src.name),
-        location = geometry.bounds.center,
-        vertexCount = geometry.vertexCount,
-        triangleCount = geometry.triangleCount,
-        edgeCount = geometry.edgeCount,
-        bounds = geometry.bounds,
-    )
+    history.edit(label, EditScope()) { addCopies(sources, label) }
 }
 
 internal fun SceneEditorDocument.refreshFaceGroups() {

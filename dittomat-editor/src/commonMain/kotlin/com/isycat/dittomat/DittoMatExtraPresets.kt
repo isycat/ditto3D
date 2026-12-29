@@ -9,6 +9,31 @@ object DittoMatExtraPresets {
         agedConcrete(),
         mossyStone(),
         terracotta(),
+        fromGraph(MatGraphPreset.TreeBark, red = 0.42f, green = 0.35f, blue = 0.28f, roughness = 0.87f),
+        fromGraph(MatGraphPreset.LooseDirt, red = 0.40f, green = 0.32f, blue = 0.24f, roughness = 0.95f),
+        fromGraph(MatGraphPreset.Grunge, red = 0.45f, green = 0.42f, blue = 0.38f, roughness = 0.75f),
+    )
+
+    /**
+     * The example graph [preset] as a material. The color and [roughness] stand for it where no picture fits.
+     * A brush leaves the height alone, because heights as strong as a graph's would paint a cliff at the edge of a stroke.
+     */
+    private fun fromGraph(preset: MatGraphPreset, red: Float, green: Float, blue: Float, roughness: Float) = DittoMatData(
+        name = preset.label,
+        layers = listOf(
+            MatLayer(
+                id = "graph-base",
+                name = preset.label,
+                kind = MatLayerKind.Fill,
+                baseR = red,
+                baseG = green,
+                baseB = blue,
+                roughness = roughness,
+                enableHeight = false,
+            ),
+        ),
+        useGraph = true,
+        graph = DittoMatGraphPresets.build(preset),
     )
 
     private fun brushedSteel(): DittoMatData = DittoMatData(

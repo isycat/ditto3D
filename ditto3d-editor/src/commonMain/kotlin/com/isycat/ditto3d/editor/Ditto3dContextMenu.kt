@@ -61,6 +61,7 @@ internal object Ditto3dContextMenu {
                     Ditto3dMeshDispatcher.runTopologyAction(doc, "shrink-fatten")
                 },
             )
+            addSubEditMeshSubmenus(doc)
             addSubEditFooter(doc, Labels.meshDissolveVertices(), canEdit, hasSelection = v >= 1)
         }
     }
@@ -68,8 +69,7 @@ internal object Ditto3dContextMenu {
     private fun MutableList<MenuItem>.addVertexSmartActions(doc: Ditto3dDocument, v: Int, canEdit: Boolean) {
         when {
             v >= MIN_VERTS_FOR_PLANE -> {
-                val planeLabel = if (v == MIN_VERTS_FOR_PLANE) "Plane from 3 Points" else "Plane from $v Points"
-                add(MenuItem(planeLabel, enabled = canEdit) { Ditto3dConstructionOps.createPlaneFromSelection(doc) })
+                add(Ditto3dConstructionOps.menuItem(doc, ConstructionKind.Plane, enabled = canEdit))
                 add(
                     MenuItem(Labels.meshMakeFace(), shortcut = "F", enabled = canEdit) {
                         Ditto3dMeshDispatcher.runTopologyAction(doc, "make-face")
@@ -79,12 +79,12 @@ internal object Ditto3dContextMenu {
                 add(MenuItem.SEPARATOR)
             }
             v == 2 -> {
-                add(MenuItem("Line from 2 Points", enabled = canEdit) { Ditto3dConstructionOps.createLineFromSelection(doc) })
+                add(Ditto3dConstructionOps.menuItem(doc, ConstructionKind.Line, enabled = canEdit))
                 add(MenuItem(Labels.editConnectVerts(), shortcut = "J", enabled = canEdit) { Ditto3dRound3Actions.connectVertices(doc) })
                 add(MenuItem.SEPARATOR)
             }
             v == 1 -> {
-                add(MenuItem("Point from Vertex", enabled = canEdit) { Ditto3dConstructionOps.createPointFromSelection(doc) })
+                add(Ditto3dConstructionOps.menuItem(doc, ConstructionKind.Point, enabled = canEdit))
                 add(MenuItem.SEPARATOR)
             }
         }
@@ -100,7 +100,7 @@ internal object Ditto3dContextMenu {
                     doc.actions.bevelActive()
                 },
             )
-            add(MenuItem("Smooth Bevel", enabled = canEdit && e >= 1) { Ditto3dRound2Actions.runEditOp(doc, "bevel-smooth") })
+            add(MenuItem(Labels.menuSmoothBevel(), enabled = canEdit && e >= 1) { Ditto3dRound2Actions.runEditOp(doc, "bevel-smooth") })
             add(
                 MenuItem(Labels.meshLoopCut(), shortcut = "Ctrl+R", enabled = canEdit) {
                     Ditto3dModelingTool.activate(doc, InteractiveModelingTool.LoopCut)
@@ -129,10 +129,11 @@ internal object Ditto3dContextMenu {
             add(MenuItem(Labels.meshSubdivide(), shortcut = "Ctrl+Shift+S", enabled = canEdit) { doc.actions.subdivideActive() })
             add(
                 MenuItem(Labels.meshGridFill(), enabled = canEdit && e >= MIN_EDGES_FOR_GRID_FILL) {
-                    Ditto3dModelingTool.runGridFill(doc)
+                    Ditto3dModelingTool.activate(doc, InteractiveModelingTool.GridFill)
                 },
             )
             add(MenuItem(Labels.meshMarkSharp(), enabled = canEdit) { Ditto3dMeshDispatcher.runNormalAction(doc, "sharp-45") })
+            addSubEditMeshSubmenus(doc)
             addSubEditFooter(doc, Labels.meshDissolveEdges(), canEdit, hasSelection = e >= 1)
         }
     }
@@ -140,12 +141,16 @@ internal object Ditto3dContextMenu {
     private fun MutableList<MenuItem>.addEdgeSmartActions(doc: Ditto3dDocument, e: Int, canEdit: Boolean) {
         when {
             e == 1 -> {
-                add(MenuItem("Line from Edge", enabled = canEdit) { Ditto3dConstructionOps.createLineFromSelection(doc) })
+                add(Ditto3dConstructionOps.menuItem(doc, ConstructionKind.Line, enabled = canEdit))
                 add(MenuItem.SEPARATOR)
             }
             e >= 2 -> {
-                add(MenuItem("Plane from Edges", enabled = canEdit) { Ditto3dConstructionOps.createPlaneFromSelection(doc) })
-                add(MenuItem("Bridge Edge Loops", enabled = canEdit) { Ditto3dModelingTool.runBridgeLoops(doc) })
+                add(Ditto3dConstructionOps.menuItem(doc, ConstructionKind.Plane, enabled = canEdit))
+                add(
+                    MenuItem(Labels.menuBridgeEdgeLoops(), enabled = canEdit) {
+                        Ditto3dModelingTool.activate(doc, InteractiveModelingTool.Bridge)
+                    },
+                )
                 add(
                     MenuItem(Labels.meshMakeFace(), shortcut = "F", enabled = canEdit) {
                         Ditto3dMeshDispatcher.runTopologyAction(doc, "make-face")
@@ -176,8 +181,7 @@ internal object Ditto3dContextMenu {
                 },
             )
             if (f >= 1) {
-                val planeLabel = if (f == 1) "Plane from Face" else "Plane from Faces"
-                add(MenuItem(planeLabel, enabled = canEdit) { Ditto3dConstructionOps.createPlaneFromSelection(doc) })
+                add(Ditto3dConstructionOps.menuItem(doc, ConstructionKind.Plane, enabled = canEdit))
             }
             add(MenuItem.SEPARATOR)
             add(
@@ -191,7 +195,6 @@ internal object Ditto3dContextMenu {
                 },
             )
             add(MenuItem(Labels.meshFlipNormals(), enabled = canEdit) { Ditto3dMeshDispatcher.runNormalAction(doc, "flip") })
-            add(Ditto3dMeshMenus.normalsSubmenu(doc))
             add(
                 MenuItem(Labels.meshMakePlanarFaces(), enabled = canEdit && f >= 1) {
                     Ditto3dMeshDispatcher.runTopologyAction(doc, "make-planar")
@@ -203,12 +206,13 @@ internal object Ditto3dContextMenu {
                 },
             )
             add(convertFacesSubmenu(doc, canEdit))
+            addSubEditMeshSubmenus(doc)
             addSubEditFooter(doc, Labels.inputDissolveFaces(), canEdit, hasSelection = f >= 1)
         }
     }
 
     private fun convertFacesSubmenu(doc: Ditto3dDocument, canEdit: Boolean): MenuItem = MenuItem(
-        label = "Convert Faces",
+        label = Labels.menuConvertFaces(),
         enabled = canEdit,
         children = listOf(
             MenuItem(Labels.meshTriangulate(), shortcut = "Ctrl+T", enabled = canEdit) {
@@ -275,10 +279,10 @@ internal object Ditto3dContextMenu {
         val hasVisibleMesh = doc.state.order.any { doc.state.objectById(it)?.let { o -> o.isMesh && o.visible } == true }
         val startSize = size
         if (selectedPlanes.size >= 2) {
-            add(MenuItem("Line from Plane Intersection") { Ditto3dConstructionOps.createLineFromSelection(doc) })
+            add(Ditto3dConstructionOps.menuItem(doc, ConstructionKind.Line))
         }
         if (selectedLines.isNotEmpty() && selectedPlanes.isNotEmpty()) {
-            add(MenuItem("Point from Line & Plane") { Ditto3dConstructionOps.createPointFromSelection(doc) })
+            add(Ditto3dConstructionOps.menuItem(doc, ConstructionKind.Point))
         }
         val showBoolean = selectedMeshes.size >= 2 || ((selectedPlanes.isNotEmpty() || selectedLines.isNotEmpty()) && hasVisibleMesh)
         if (showBoolean) {
@@ -289,20 +293,41 @@ internal object Ditto3dContextMenu {
         }
     }
 
+    private fun MutableList<MenuItem>.addSubEditMeshSubmenus(doc: Ditto3dDocument) {
+        add(MenuItem.SEPARATOR)
+        add(normalsSubmenuWithShortcut(doc))
+        add(Ditto3dMeshMenus.shadingSubmenu(doc))
+        add(Ditto3dMeshMenus.cleanUpSubmenu(doc))
+        add(Ditto3dMeshMenus.meshExtraSubmenu(doc))
+        add(Ditto3dMeshMenus.remeshSubmenu(doc))
+    }
+
     private fun MutableList<MenuItem>.addObjectMeshSubmenus(doc: Ditto3dDocument) {
         add(MenuItem.SEPARATOR)
         add(Ditto3dMeshMenus.shadingSubmenu(doc))
-        add(Ditto3dMeshMenus.normalsSubmenu(doc))
+        add(normalsSubmenuWithShortcut(doc))
         add(originAndTransformSubmenu(doc))
         add(Ditto3dMeshMenus.cleanUpSubmenu(doc))
+        add(Ditto3dMeshMenus.meshExtraSubmenu(doc))
         add(Ditto3dMeshMenus.remeshSubmenu(doc))
         add(Ditto3dMeshMenus.deformSubmenu(doc))
+    }
+
+    private fun normalsSubmenuWithShortcut(doc: Ditto3dDocument): MenuItem {
+        val base = Ditto3dMeshMenus.normalsSubmenu(doc)
+        return MenuItem(
+            label = base.label,
+            shortcut = doc.shortcutHint(Ditto3dKeys.openNormalsMenu),
+            icon = base.icon,
+            enabled = base.enabled,
+            children = base.children,
+        )
     }
 
     private fun originAndTransformSubmenu(doc: Ditto3dDocument): MenuItem {
         val en = canEditMesh(doc)
         return MenuItem(
-            label = "Origin & Transform",
+            label = Labels.menuOriginAndTransform(),
             enabled = en,
             children = listOf(
                 MenuItem(Labels.meshApplyTransform(), enabled = en) { Ditto3dMeshDispatcher.runTopologyAction(doc, "apply-trs") },

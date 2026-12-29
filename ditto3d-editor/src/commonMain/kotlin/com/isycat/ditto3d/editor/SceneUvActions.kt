@@ -2,12 +2,12 @@ package com.isycat.ditto3d.editor
 
 import com.isycat.ditto3d.core.SceneUvOperations
 import com.isycat.ditto3d.core.UvPreferencesState
-import com.isycat.ditto3d.core.UvSelectionBox
-import com.isycat.ditto3d.core.UvTransformStep
 import com.isycat.ditto3d.core.UvUnwrapMethod
 import com.isycat.ditto3d.i18n.Ditto3dStrings
+import com.isycat.ditto3d.kernel.MeshMode
+import com.isycat.ditto3d.kernel.SelectionDomain
 import com.isycat.ditto3d.kernel.SelectionOp
-import com.isycat.ditto3d.kernel.UvSculptDabSpec
+import com.isycat.ditto3d.kernel.UvSelectionBox
 import kotlinx.coroutines.launch
 import kotlin.math.PI
 
@@ -19,42 +19,49 @@ internal fun Ditto3dStudioActions.updateUvPrefs(transform: (UvPreferencesState) 
 
 internal fun Ditto3dDocument.syncPaintUdimGrid() {
     val id = state.activeObjectId ?: return
-    context.scope.launch {
-        syncPaintAfterUvChange(id, saveUndo = false)
+    history.edit(Ditto3dStrings.uvPackUdim(), EditScope(repainted = listOf(id), createsLayers = false)) {
+        syncPaintAfterUvChange(id)
         requestRender()
     }
 }
 
-internal fun Ditto3dDocument.selectUvIslandAt(u: Float, v: Float, additive: Boolean) =
-    updateUvOverlay { id -> selectIslandAt(id, u, v, additive) }
-
-internal fun Ditto3dDocument.selectUvBox(minU: Float, minV: Float, maxU: Float, maxV: Float, additive: Boolean) = updateUvOverlay { id ->
-    selectBox(id, UvSelectionBox(minU, minV, maxU, maxV), if (additive) SelectionOp.Add else SelectionOp.Replace)
+internal fun Ditto3dDocument.selectUvIslandAt(u: Float, v: Float, additive: Boolean) {
+    val domain = state.activeFeatureDomain ?: return
+    selectUvs { id ->
+        selectIslandAt(id, domain, u, v, additive)
+        enforceKernelSelectionInvariant()
+    }
 }
 
-internal fun Ditto3dDocument.transformSelectedUvs(step: UvTransformStep) = updateUvOverlay { id -> transformSelected(id, step) }
+internal fun Ditto3dDocument.selectUvBox(minU: Float, minV: Float, maxU: Float, maxV: Float, additive: Boolean) {
+    val domain = state.activeFeatureDomain ?: return
+    selectUvs { id ->
+        selectBox(id, domain, UvSelectionBox(minU, minV, maxU, maxV), if (additive) SelectionOp.Add else SelectionOp.Replace)
+        enforceKernelSelectionInvariant()
+    }
+}
 
-internal fun Ditto3dDocument.runUvSculptDab(spec: UvSculptDabSpec) = updateUvOverlay(fast = true) { id -> sculptDab(id, spec) }
+/** The mesh that the UV view changes: the active one, or else the first that is selected. */
+internal fun Ditto3dDocument.editedUvMesh(): Long? =
+    state.activeObjectId?.takeIf { it in state.selectedIds && state.objectById(it)?.isMesh == true }
+        ?: state.selectedMeshIds.firstOrNull()
 
-private fun Ditto3dDocument.updateUvOverlay(fast: Boolean = false, change: suspend SceneUvOperations.(Long) -> Unit) {
-    val id = state.activeObjectId ?: return
+private fun Ditto3dDocument.selectUvs(select: suspend SceneUvOperations.(Long) -> Unit) {
+    val id = editedUvMesh() ?: return
+    uvDrag.pause()
     context.scope.launch {
-        primitives.uv.change(id)
-        val snapshot = platform.readUvOverlay(id)
-        if (state.activeObjectId == id) {
-            uvOverlaySnapshot = snapshot
-            if (fast) requestFastRender() else requestRender()
+        history.unrecorded {
+            primitives.uv.select(id)
+            showUvOverlay(id, fast = false)
         }
     }
 }
 
-internal fun Ditto3dDocument.finishUvTransform() {
-    val id = state.activeObjectId ?: return
-    context.scope.launch {
-        val syncedPaint = syncPaintAfterUvChange(id)
-        recordGeometryEdit(id, Ditto3dStrings.uvTransform(), coupledPaint = syncedPaint)
-        refreshUvPreview()
-        requestRender()
+internal suspend fun Ditto3dDocument.showUvOverlay(id: Long, fast: Boolean) {
+    val snapshot = platform.readUvOverlay(id)
+    if (state.activeObjectId == id || id in state.selectedMeshIds) {
+        uvOverlaySnapshot = snapshot
+        if (fast) requestFastRender() else requestRender()
     }
 }
 
@@ -74,27 +81,53 @@ internal fun Ditto3dDocument.runUvUnwrap(method: UvUnwrapMethod = state.uvPrefs.
     }
 }
 
-private val NO_PAINT_SYNC_ACTIONS = setOf("seams", "mark-seam")
+private val NO_PAINT_SYNC_ACTIONS = setOf("mark-seam")
+
+/** Unwrapping more triangles than this along the seams alone takes too long. */
+private const val MAX_SEAM_UNWRAP_TRIANGLES = 250_000
+
+/** Lays the mesh flat along the seams it has, with the chosen method if that one follows seams. */
+private suspend fun Ditto3dDocument.unwrapAlongSeams(id: Long) {
+    val prefs = state.uvPrefs
+    val heavy = (state.objectById(id)?.triangleCount ?: 0) > MAX_SEAM_UNWRAP_TRIANGLES
+    when {
+        heavy -> primitives.smartProject(id, angle = prefs.angleLimitRad, margin = prefs.islandMargin)
+        prefs.unwrapMethod == UvUnwrapMethod.Pelt -> unwrapPelt(id)
+        prefs.unwrapMethod == UvUnwrapMethod.AngleBased -> unwrapLscm(id)
+        else -> unwrapSlim(id)
+    }
+}
+
+private suspend fun Ditto3dDocument.unwrapPelt(id: Long) = with(state.uvPrefs) {
+    primitives.uv.unwrapPelt(id, iterations = relaxIterations, margin = islandMargin, stretcherTension = peltTension)
+}
+
+private suspend fun Ditto3dDocument.unwrapSlim(id: Long) = with(state.uvPrefs) {
+    primitives.uv.unwrapSlim(id, iterations = relaxIterations, margin = islandMargin)
+}
+
+private suspend fun Ditto3dDocument.unwrapLscm(id: Long) = with(state.uvPrefs) {
+    primitives.uv.unwrapLscm(id, margin = islandMargin, relaxIters = relaxIterations)
+}
+
+private val UvPreferencesState.angleLimitRad: Float get() = (angleLimitDeg * PI / 180.0).toFloat()
 
 internal fun Ditto3dDocument.runUvAction(action: String) {
     val id = state.activeObjectId ?: return
     val prefs = state.uvPrefs
-    val angleRad = (prefs.angleLimitDeg * PI / 180.0).toFloat()
     val label = uvActionLabel(action) ?: return
-    context.scope.launch {
+    history.edit(label, EditScope.meshAndPaint(id)) {
         when (action) {
-            "seams" -> primitives.uv.autoSeams(id, angleDeg = prefs.angleLimitDeg)
-            "mark-seam" -> primitives.uv.markSelectedSeams(id, seam = true)
-            "clear-seam" -> primitives.uv.markSelectedSeams(id, seam = false)
-            "pelt" -> primitives.uv.unwrapPelt(
-                id,
-                iterations = prefs.relaxIterations,
-                margin = prefs.islandMargin,
-                stretcherTension = prefs.peltTension,
-            )
-            "unwrap" -> primitives.uv.unwrapSlim(id, iterations = prefs.relaxIterations, margin = prefs.islandMargin)
-            "lscm" -> primitives.uv.unwrapLscm(id, margin = prefs.islandMargin, relaxIters = prefs.relaxIterations)
-            "smart" -> primitives.smartProject(id, angle = angleRad, margin = prefs.islandMargin)
+            "seams" -> {
+                primitives.uv.autoSeams(id, angleDeg = prefs.angleLimitDeg)
+                unwrapAlongSeams(id)
+            }
+            "mark-seam" -> markOrClearSelectedSeams(id, seam = true)
+            "clear-seam" -> markOrClearSelectedSeams(id, seam = false)
+            "pelt" -> unwrapPelt(id)
+            "unwrap" -> unwrapSlim(id)
+            "lscm" -> unwrapLscm(id)
+            "smart" -> primitives.smartProject(id, angle = prefs.angleLimitRad, margin = prefs.islandMargin)
             "box" -> primitives.uv.projectBox(id, scale = 1f)
             "cylinder" -> primitives.uv.projectCylindrical(id)
             "sphere" -> primitives.uv.projectSpherical(id)
@@ -104,12 +137,37 @@ internal fun Ditto3dDocument.runUvAction(action: String) {
             "relax" -> primitives.uv.relaxUvs(id, iterations = prefs.relaxIterations)
             "pack" -> primitives.uv.packUdim(id, tileCount = prefs.udimTiles, margin = prefs.islandMargin)
         }
-        val syncedPaint = if (action !in NO_PAINT_SYNC_ACTIONS) syncPaintAfterUvChange(id) else false
-        recordGeometryEdit(id, label, coupledPaint = syncedPaint)
+        if (action !in NO_PAINT_SYNC_ACTIONS) syncPaintAfterUvChange(id)
+        enforceKernelSelectionInvariant()
         announce(label)
         refreshUvPreview()
         requestRender()
     }
+}
+
+private suspend fun Ditto3dDocument.markOrClearSelectedSeams(id: Long, seam: Boolean) {
+    primitives.setMode(id, MeshMode.Edit)
+    val convertedFromOther = !hasSelected(id, SelectionDomain.Edge) && convertNonEdgeSelectionToEdges(id)
+    primitives.uv.markSelectedSeams(id, seam = seam)
+    if (convertedFromOther) {
+        primitives.clearSelection(id, SelectionDomain.Edge)
+    }
+    enforceKernelSelectionInvariant()
+}
+
+private suspend fun Ditto3dDocument.convertNonEdgeSelectionToEdges(id: Long): Boolean {
+    val source = when {
+        hasSelected(id, SelectionDomain.Face) -> SelectionDomain.Face
+        hasSelected(id, SelectionDomain.Vertex) -> SelectionDomain.Vertex
+        else -> return false
+    }
+    primitives.convertSelection(id, source, SelectionDomain.Edge)
+    return true
+}
+
+private suspend fun Ditto3dDocument.hasSelected(meshId: Long, domain: SelectionDomain): Boolean {
+    val first = input.firstSelected(meshId, domain)
+    return first > 0 || input.isSelected(meshId, domain, 0)
 }
 
 private fun uvActionLabel(action: String): String? = when (action) {

@@ -42,7 +42,7 @@ class SculptAutoMaskAndDataTransferTest {
                 assertTrue(affected > 0, "Color filter $kindCode should update mesh vertices")
             }
 
-            actor.stepHistory(mesh, forward = false)
+            actor.history.seek(mesh, 0L)
             assertTrue(actor.objectInfo(mesh, "Grid").vertexCount > 0)
         } finally {
             actor.close()
@@ -66,10 +66,11 @@ class SculptAutoMaskAndDataTransferTest {
             )
 
             val targetVerts = actor.objectInfo(target, "Target").vertexCount
+            val before = actor.history.position(target)
             val matched = actor.filters.transferMeshData(source, target, MeshTransferFlags.ALL, maxDistance = 0f)
             assertEquals(targetVerts, matched, "All target vertices should project onto coinciding source mesh")
 
-            actor.stepHistory(target, forward = false)
+            actor.history.seek(target, before)
             assertEquals(targetVerts, actor.objectInfo(target, "Target").vertexCount)
         } finally {
             actor.close()

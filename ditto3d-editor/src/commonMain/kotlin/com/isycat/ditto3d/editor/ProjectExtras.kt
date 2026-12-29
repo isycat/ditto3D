@@ -4,6 +4,7 @@ import com.isycat.ditto3d.core.ProjectPaint
 import com.isycat.ditto3d.core.SavedGeoNode
 import com.isycat.ditto3d.core.SavedGeoNodesGraph
 import com.isycat.ditto3d.core.SavedModifierSlot
+import com.isycat.ditto3d.core.SavedProjectSettings
 import com.isycat.ditto3d.core.SceneObjectInfo
 
 private const val PARAM_IDX_2 = 2
@@ -14,13 +15,22 @@ private const val PARAM_IDX_6 = 6
 private const val PARAM_IDX_7 = 7
 private const val BOOL_THRESHOLD = 0.5f
 
-internal fun ObjectModifierItem.toSavedSlot(): SavedModifierSlot =
-    SavedModifierSlot(kind = kind.code, enabled = enabled, collapsed = collapsed, params = toKernelParams().toList())
+/** [meshes] are the meshes of the project in the order of their ordinals. */
+internal fun ObjectModifierItem.toSavedSlot(meshes: List<Long>): SavedModifierSlot = SavedModifierSlot(
+    kind = kind.code,
+    enabled = enabled,
+    collapsed = collapsed,
+    params = toKernelParams().toList(),
+    target = if (kind == ObjectModifierKind.Shrinkwrap) meshes.indexOf(shrinkwrapTargetId).takeIf { it >= 0 } else null,
+)
 
-internal fun SavedModifierSlot.toModifierItem(uid: Long): ObjectModifierItem? {
+/** Projects from before December 2026 ([old]) have the id that the target had, and ids counted the meshes from 1. */
+internal fun SavedModifierSlot.toModifierItem(uid: Long, meshes: List<Long>, old: Boolean = false): ObjectModifierItem? {
     val modKind = ObjectModifierKind.entries.firstOrNull { it.code == kind } ?: return null
-    val base = ObjectModifierItem(uid = uid, kind = modKind, enabled = enabled, collapsed = collapsed)
-    return applySavedParams(base, params)
+    val item = applySavedParams(ObjectModifierItem(uid = uid, kind = modKind, enabled = enabled, collapsed = collapsed), params)
+    if (modKind != ObjectModifierKind.Shrinkwrap) return item
+    val ordinal = if (old) item.shrinkwrapTargetId.toInt() - 1 else target ?: -1
+    return item.copy(shrinkwrapTargetId = meshes.getOrNull(ordinal) ?: 0L)
 }
 
 private fun applySavedParams(base: ObjectModifierItem, p: List<Float>): ObjectModifierItem {
@@ -157,28 +167,45 @@ internal fun SavedGeoNodesGraph.toGraphState(meshIds: List<Long>): GeoNodesGraph
     )
 }
 
-internal suspend fun SceneEditorDocument.restoreProjectExtras(
-    index: ProjectPaint,
-    importedPairs: List<Pair<SceneObjectInfo, List<String>>>,
-): List<Pair<SceneObjectInfo, List<String>>> {
-    val ids = importedPairs.map { it.first.id }
-    val refreshedById = HashMap<Long, SceneObjectInfo>()
-    for ((ordinal, slots) in index.modifiers) {
+private fun SceneEditorDocument.restoreSettings(saved: SavedProjectSettings) {
+    state = state.copy(
+        projectSettings = saved.project,
+        uvPrefs = state.uvPrefs.copy(udimTiles = saved.udimTiles),
+        paintBrush = state.paintBrush.copy(seamBlendPx = saved.seamBlendPx),
+    )
+}
+
+private suspend fun SceneEditorDocument.restoreModifiers(index: ProjectPaint, ids: List<Long>): Map<Long, SceneObjectInfo> {
+    val refreshed = HashMap<Long, SceneObjectInfo>()
+    // What a mesh is wrapped onto has its own modifiers first.
+    val shrinkwrap = ObjectModifierKind.Shrinkwrap.code
+    for ((ordinal, slots) in index.modifiers.entries.sortedBy { (_, slots) -> slots.any { it.kind == shrinkwrap } }) {
         val meshId = ids.getOrNull(ordinal) ?: continue
-        val items = slots.mapNotNull { slot -> slot.toModifierItem(nextModifierUid++) }
+        val items = slots.mapNotNull { slot -> slot.toModifierItem(nextModifierUid++, ids, old = index.objects.isEmpty()) }
         if (items.isEmpty()) continue
         objectModifiers[meshId] = items
         primitives.clearModifiers(meshId)
         for (item in items) {
             primitives.setModifierSlot(meshId, -1, item.kind.code, item.enabled, item.toKernelParams())
         }
-        val label = importedPairs[ordinal].first.name
-        refreshedById[meshId] = primitives.objectInfo(meshId, label)
+        refreshed[meshId] = primitives.objectInfo(meshId, "")
     }
-    index.geoGraph?.let { saved ->
+    return refreshed
+}
+
+/** Restores what the index has about the meshes [ids]. Returns the objects that look different with it. */
+internal suspend fun SceneEditorDocument.restoreProjectExtras(index: ProjectPaint, ids: List<Long>): Map<Long, SceneObjectInfo> {
+    // A project that is added to a scene leaves the settings of that scene.
+    if (state.order.isEmpty()) restoreSettings(index.settings)
+    val refreshed = restoreModifiers(index, ids)
+    index.geoGraph?.takeUnless { usesGeoGraph() }?.let { saved ->
         geoGraphState = saved.toGraphState(ids)
         geoGraphDirty = true
     }
-    if (refreshedById.isEmpty()) return importedPairs
-    return importedPairs.map { (info, materials) -> (refreshedById[info.id] ?: info) to materials }
+    for ((ordinal, data) in index.organic) ids.getOrNull(ordinal)?.let { organicObjectsById = organicObjectsById + (it to data) }
+    for ((ordinal, names) in index.faceGroupNames) {
+        val meshId = ids.getOrNull(ordinal) ?: continue
+        for ((group, name) in names) faceGroupNames[meshId to group] = name
+    }
+    return refreshed
 }

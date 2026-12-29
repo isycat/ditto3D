@@ -17,38 +17,57 @@ internal fun Ditto3dDocument.openExportDialog(initialFormat: MeshExportFormat? =
 internal fun Ditto3dDocument.exportWithDialogConfig(config: ExportDialogState) {
     val clean = config.clamped()
     val meshId = state.activeObjectId ?: state.order.firstOrNull() ?: return
-    val rawName = state.objectById(meshId)?.name?.takeIf { it.isNotBlank() } ?: title
-    val safeName = rawName.replace(Regex("[^A-Za-z0-9_-]"), "_").ifBlank { "model" }
+    val safeName = exportedName(meshId).replace(Regex("[^A-Za-z0-9_-]"), "_").ifBlank { "model" }
     val ext = clean.format.fileExtension()
     val suggested = "$safeName.$ext"
     context.scope.launch {
         val picked = pickExportDestination(clean.format, suggested) ?: return@launch
         val target = if (picked.extension.equals(ext, ignoreCase = true)) picked else FilePath.of("$picked.$ext")
         runCatching {
-            val bytes = when (clean.format) {
-                MeshExportFormat.ThreeMf -> exportThreeMfBytes(meshId, rawName, clean)
-                else -> meshExporter.exportMesh(meshId, clean.format)
-            }
-            check(bytes.isNotEmpty()) { "${clean.format.shortLabel()} export produced empty output" }
-            context.files.write(target, bytes)
+            writeExport(meshId, clean, target)
         }.onSuccess {
-            announce("Exported ${target.name}")
+            announce(Ditto3dStrings.exportDone(target.name))
         }.onFailure { failure ->
             if (failure !is Exception || failure is CancellationException) throw failure
-            announce(Ditto3dStrings.statusExportFailed(failure.message ?: target.name))
+            noticeFailure(Ditto3dStrings.statusExportFailed(failure.message ?: target.name))
         }
     }
 }
+
+/** Writes one object to [target], in the format and with the options of [config]. */
+internal suspend fun Ditto3dDocument.writeExport(meshId: Long, config: ExportDialogState, target: FilePath) {
+    paint.finishEdits()
+    val bytes = when (config.format) {
+        MeshExportFormat.ThreeMf -> exportThreeMfBytes(meshId, exportedName(meshId), config)
+        MeshExportFormat.Glb -> paint.exportPaintedGlb(meshId, config.glbTextures)
+        else -> exportMesh(meshId, config.format)
+    }
+    check(bytes.isNotEmpty()) { "${config.format.shortLabel()} export produced empty output" }
+    context.files.write(target, bytes)
+    if (config.format == MeshExportFormat.Glb && config.withMaterialX) saveMaterialXBeside(target, meshId)
+}
+
+private fun Ditto3dDocument.exportedName(meshId: Long): String = state.objectById(meshId)?.name?.takeIf { it.isNotBlank() } ?: title
+
+/** Saves the MaterialX document and textures of a mesh that has paint or textures beside its [model]. */
+private suspend fun Ditto3dDocument.saveMaterialXBeside(model: FilePath, meshId: Long) {
+    val name = model.nameWithoutExtension
+    val folder = if (exportsHaveFolders) "${name}_textures" else ""
+    paint.saveMaterialXFiles(meshId, name, folder) { context.files.write(model.sibling(it.path), it.bytes) }
+}
+
+internal suspend fun SceneEditorDocument.exportMesh(meshId: Long, format: MeshExportFormat): ByteArray =
+    meshExporter.exportMesh(meshId, format, skeletonOf(meshId))
 
 private suspend fun pickExportDestination(format: MeshExportFormat, suggested: String): FilePath? {
     val ext = format.fileExtension()
     val generalPicker = Ditto3dHostHooks.onPickExportFile
     if (generalPicker != null) {
         return generalPicker(
-            "Export ${format.shortLabel()}",
+            Ditto3dStrings.exportPickerTitle(format.shortLabel()),
             suggested,
             listOf("*.$ext"),
-            format.fileFilterDescription(),
+            format.fileKind(),
         )
     }
     if (format == MeshExportFormat.ThreeMf) {

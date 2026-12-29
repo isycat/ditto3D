@@ -32,17 +32,19 @@ class DittoMatDocumentType : FileDocumentType {
     override val name: String get() = DittoMatStrings.matDocType()
     override val icon: ImageVector get() = Icons.Layers
     override val extensions: List<String> = listOf("dittomat")
+    override val imports: List<String> = listOf(SBS_EXTENSION)
 
     override fun new(context: DocumentContext): EditorDocument = DittoMatDocument(
         context = context,
         initialFile = FilePath.of("Untitled.dittomat"),
         isUntitled = true,
-        initialData = DittoMatData.defaultPresets().first(),
+        initialData = DittoMatData.defaultPresets().first().independentCopy(DittoMatStrings.matUntitled()),
     )
 
     override suspend fun open(context: DocumentContext, file: FilePath): EditorDocument {
+        if (file.extension.equals(SBS_EXTENSION, ignoreCase = true)) return import(context, file)
         val raw = context.files.read(file).decodeToString()
-        val parsed = runCatching { DittoMatData.fromJson(raw) }.getOrElse { DittoMatData.defaultPresets().first() }
+        val parsed = DittoMatData.fromJson(raw)
         DittoMatRegistry.register(parsed)
         return DittoMatDocument(
             context = context,
@@ -52,9 +54,23 @@ class DittoMatDocumentType : FileDocumentType {
         )
     }
 
+    /** Opens as a new material, so that the imported file is never written to. */
+    private suspend fun import(context: DocumentContext, file: FilePath): EditorDocument {
+        val imported = readSbsMaterial(context.files.read(file), file.nameWithoutExtension)
+        return DittoMatDocument(
+            context = context,
+            initialFile = FilePath.of("${file.nameWithoutExtension}.dittomat"),
+            isUntitled = true,
+            initialData = imported.material,
+        ).also {
+            it.importNotes = imported.notes
+            it.recoveredUnsaved = true
+        }
+    }
+
     override suspend fun recover(context: DocumentContext, copy: FilePath, file: FilePath?): EditorDocument {
         val raw = context.files.read(copy).decodeToString()
-        val parsed = runCatching { DittoMatData.fromJson(raw) }.getOrElse { DittoMatData.defaultPresets().first() }
+        val parsed = DittoMatData.fromJson(raw)
         DittoMatRegistry.register(parsed)
         return DittoMatDocument(
             context = context,

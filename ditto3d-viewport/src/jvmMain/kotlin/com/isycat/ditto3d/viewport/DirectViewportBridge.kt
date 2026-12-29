@@ -13,7 +13,6 @@ import androidx.compose.ui.graphics.drawscope.ContentDrawScope
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.graphics.skiaCanvas
 import androidx.compose.ui.node.DrawModifierNode
 import androidx.compose.ui.node.ModifierNodeElement
 import androidx.compose.ui.unit.IntOffset
@@ -34,21 +33,15 @@ import kotlin.math.roundToInt
 import kotlin.math.sin
 
 /**
- * Draw-phase-only viewport frame bridge supporting two paths:
- * 1. **Direct zero-readback GPU texture** inside `SceneWindow`'s shared [GlContext] (Windows/Linux):
- *    renders straight into a VRAM `GL_TEXTURE_2D` adopted by Skia with zero `glReadPixels`, zero
- *    CPU copy, zero Skia bitmap re-upload, and zero frames of presentation latency.
- * 2. **Triple-buffered async PBO ring fallback** for macOS Metal, headless tests, and software surfaces.
- *
- * In both paths, live 3D tangent-plane brush cursors draw strictly in Compose's draw pass with
- * zero 3D re-renders and zero Compose recompositions.
+ * Hands finished viewport frames to Compose without a recomposition: a new frame or brush cursor redraws the
+ * viewport's own layer and nothing else.
  */
 class DirectViewportBridge : ViewportPresentation {
     override val hudText: String get() = fpsHudText.value
 
     @Composable
     override fun Present(fallbackBitmap: ImageBitmap?, cameraProvider: () -> OrbitCamera, modifier: Modifier) {
-        DirectGlViewport(this, fallbackBitmap, cameraProvider, modifier)
+        BridgedViewport(this, fallbackBitmap, cameraProvider, modifier)
     }
 
     private class PresentedFrame(val slotIndex: Int, val bitmap: ImageBitmap)
@@ -67,49 +60,18 @@ class DirectViewportBridge : ViewportPresentation {
 
     @Volatile internal var lastVulkanGpuMs: Double = 0.0
     internal val sceneVersion = AtomicLong(0L)
-    internal val directRenderedCount = AtomicLong(0L)
-    private val directGlActive = AtomicBoolean(false)
-
-    @Volatile
-    internal var directRequestProvider: ((Int, Int) -> ViewportRenderRequest?)? = null
-
-    @Volatile
-    internal var directSyncLock: ReentrantLock? = null
 
     @Volatile
     internal var brushCursor: SculptCursorState? = null
 
     val currentFrame: ImageBitmap? get() = latest.get()?.bitmap
 
-    val hasFrame: Boolean get() = latest.get() != null || directRenderedCount.get() > 0L
+    val hasFrame: Boolean get() = latest.get() != null
 
     val currentSceneVersion: Long get() = sceneVersion.get()
 
-    val directRenderCount: Long get() = directRenderedCount.get()
-
-    fun configureDirectGl(syncLock: ReentrantLock, requestProvider: (Int, Int) -> ViewportRenderRequest?) {
-        directSyncLock = syncLock
-        directRequestProvider = requestProvider
-    }
-
-    /** True once [DirectGlViewportNode] has verified a live OpenGL 3.3+ `SceneWindow` surface. */
-    fun isDirectGlAvailable(): Boolean = directRequestProvider != null && directGlActive.get()
-
-    internal fun setDirectGlActive(active: Boolean) {
-        directGlActive.set(active)
-    }
-
     fun bumpSceneVersion() {
         sceneVersion.incrementAndGet()
-    }
-
-    /**
-     * Marks the 3D scene dirty and invalidates ONLY [DirectGlViewportNode.draw] so the next
-     * `SceneWindow` frame renders directly into the VRAM-resident GPU texture on the same VSync.
-     */
-    fun invalidateScene() {
-        sceneVersion.incrementAndGet()
-        scheduleUiTick()
     }
 
     fun publishFrame(frame: ImageBitmap, slotIndex: Int = -1) {
@@ -120,7 +82,7 @@ class DirectViewportBridge : ViewportPresentation {
 
     /**
      * Updates the live 3D brush ring cursor without triggering Compose recomposition or a 3D GPU re-render:
-     * invalidates ONLY [DirectGlViewportNode.draw] for 144/240 Hz zero-lag cursor tracking.
+     * invalidates ONLY [BridgedViewportNode.draw] for 144/240 Hz zero-lag cursor tracking.
      */
     fun updateBrushCursor(cursor: SculptCursorState?) {
         if (brushCursor == cursor) return
@@ -159,15 +121,6 @@ class DirectViewportBridge : ViewportPresentation {
         }
     }
 
-    internal fun scheduleDeferredRedraw() {
-        if (tickQueued.compareAndSet(false, true)) {
-            SwingUtilities.invokeLater {
-                tickQueued.set(false)
-                frameTick.longValue = frameTick.longValue + 1L
-            }
-        }
-    }
-
     private fun scheduleUiTick() {
         if (SwingUtilities.isEventDispatchThread()) {
             frameTick.longValue = frameTick.longValue + 1L
@@ -186,7 +139,7 @@ class DirectViewportBridge : ViewportPresentation {
  * brush-cursor updates invalidate ONLY the draw pass.
  */
 @Composable
-fun DirectGlViewport(
+fun BridgedViewport(
     bridge: DirectViewportBridge?,
     fallbackBitmap: ImageBitmap?,
     cameraProvider: (() -> OrbitCamera)? = null,
@@ -194,26 +147,25 @@ fun DirectGlViewport(
 ) {
     // Isolate the viewport in its own Skia RenderNode so 144/240 Hz hover & orbit invalidations
     // never re-record floating panels, toolbars, or chrome.
-    Box(modifier.graphicsLayer().then(DirectGlViewportElement(bridge, fallbackBitmap, cameraProvider)))
+    Box(modifier.graphicsLayer().then(BridgedViewportElement(bridge, fallbackBitmap, cameraProvider)))
 }
 
-private data class DirectGlViewportElement(
+private data class BridgedViewportElement(
     val bridge: DirectViewportBridge?,
     val fallbackBitmap: ImageBitmap?,
     val cameraProvider: (() -> OrbitCamera)?,
-) : ModifierNodeElement<DirectGlViewportNode>() {
-    override fun create(): DirectGlViewportNode = DirectGlViewportNode(bridge, fallbackBitmap, cameraProvider)
-    override fun update(node: DirectGlViewportNode) = node.update(bridge, fallbackBitmap, cameraProvider)
+) : ModifierNodeElement<BridgedViewportNode>() {
+    override fun create(): BridgedViewportNode = BridgedViewportNode(bridge, fallbackBitmap, cameraProvider)
+    override fun update(node: BridgedViewportNode) = node.update(bridge, fallbackBitmap, cameraProvider)
 }
 
-private class DirectGlViewportNode(
+private class BridgedViewportNode(
     private var bridge: DirectViewportBridge?,
     private var fallbackBitmap: ImageBitmap?,
     private var cameraProvider: (() -> OrbitCamera)?,
 ) : Modifier.Node(),
     DrawModifierNode {
     private val ringPath = Path()
-    private var directHost: DirectGlTextureHost? = null
     private var cachedVpCamera: OrbitCamera? = null
     private var cachedVpAspect: Float = Float.NaN
     private var cachedVpMatrix: FloatArray? = null
@@ -224,18 +176,9 @@ private class DirectGlViewportNode(
     private var smoothedDrawMs: Double = 0.0
 
     fun update(nextBridge: DirectViewportBridge?, nextFallback: ImageBitmap?, nextCamera: (() -> OrbitCamera)?) {
-        if (bridge !== nextBridge) {
-            directHost?.scheduleRelease()
-            directHost = null
-        }
         bridge = nextBridge
         fallbackBitmap = nextFallback
         cameraProvider = nextCamera
-    }
-
-    override fun onDetach() {
-        directHost?.scheduleRelease()
-        directHost = null
     }
 
     override fun ContentDrawScope.draw() {
@@ -247,21 +190,18 @@ private class DirectGlViewportNode(
         val dstW = size.width.roundToInt().coerceAtLeast(1)
         val dstH = size.height.roundToInt().coerceAtLeast(1)
         val activeBridge = bridge
-        val drewDirect = activeBridge != null && drawDirectGpuTexture(activeBridge, dstW, dstH)
-        if (!drewDirect) {
-            drawBitmapFallback(activeBridge, dstW, dstH)
-        }
+        drawFrame(activeBridge, dstW, dstH)
         if (activeBridge != null) {
             val cursor = activeBridge.brushCursor
             val cam = cameraProvider?.invoke()
             if (cursor != null && cam != null) {
                 drawBrushRing3d(cursor, cam, dstW, dstH)
             }
-            recordFrameTiming(activeBridge, drawStartNs, System.nanoTime(), drewDirect)
+            recordFrameTiming(activeBridge, drawStartNs, System.nanoTime())
         }
     }
 
-    private fun recordFrameTiming(activeBridge: DirectViewportBridge, startNs: Long, endNs: Long, drewDirect: Boolean) {
+    private fun recordFrameTiming(activeBridge: DirectViewportBridge, startNs: Long, endNs: Long) {
         val drawMs = (endNs - startNs) / NANOS_PER_MS
         smoothedDrawMs = if (frameStampCount == 0) drawMs else smoothedDrawMs * FPS_EMA_KEEP + drawMs * FPS_EMA_NEW
         frameStampsNs[frameStampHead] = endNs
@@ -287,39 +227,12 @@ private class DirectGlViewportNode(
         }
         val gpuLabel = activeBridge.gpuRendererName
         val winMsText = "%.1f".format(java.util.Locale.US, smoothedDrawMs)
-        val gpuMs = if (drewDirect) directHost?.lastGpuMs ?: 0.0 else activeBridge.lastVulkanGpuMs
+        val gpuMs = activeBridge.lastVulkanGpuMs
         val gpuPart = if (gpuMs > 0.0) " · ${"%.1f".format(java.util.Locale.US, gpuMs)} ms GPU" else ""
         activeBridge.fpsHudText.value = "$fps FPS · $winMsText ms win$gpuPart · $gpuLabel"
     }
 
-    private fun DrawScope.drawDirectGpuTexture(activeBridge: DirectViewportBridge, w: Int, h: Int): Boolean {
-        val provider = activeBridge.directRequestProvider ?: return false
-        val host = directHost ?: DirectGlTextureHost().also { directHost = it }
-        val gpuImage = host.presentOrCached(
-            canvas = drawContext.canvas.skiaCanvas,
-            query = DirectPresentQuery(
-                width = w,
-                height = h,
-                sceneVersion = activeBridge.sceneVersion.get(),
-                requestProvider = provider,
-                syncLock = activeBridge.directSyncLock,
-            ),
-        )
-        if (gpuImage == null) {
-            activeBridge.setDirectGlActive(false)
-            return false
-        }
-        activeBridge.setDirectGlActive(true)
-        activeBridge.gpuRendererName = host.gpuRendererLabel
-        activeBridge.directRenderedCount.set(host.renderCount)
-        if (host.lastFrameDeferred) {
-            activeBridge.scheduleDeferredRedraw()
-        }
-        drawContext.canvas.skiaCanvas.drawImage(gpuImage, 0f, 0f)
-        return true
-    }
-
-    private fun DrawScope.drawBitmapFallback(activeBridge: DirectViewportBridge?, dstW: Int, dstH: Int) {
+    private fun DrawScope.drawFrame(activeBridge: DirectViewportBridge?, dstW: Int, dstH: Int) {
         val drawBmp: (ImageBitmap) -> Unit = { bmp ->
             if (bmp.width == dstW && bmp.height == dstH) {
                 drawImage(bmp)

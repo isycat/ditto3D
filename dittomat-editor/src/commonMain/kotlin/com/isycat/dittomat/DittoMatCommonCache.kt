@@ -146,13 +146,11 @@ internal object DittoMatCommonCache {
     }
 
     private fun storeResult(key: Long, textures: PbrTextureSet) {
-        val pixelTotal = listOfNotNull(
-            textures.baseColor,
-            textures.aorm,
-            textures.emissive,
-            textures.normal,
-            textures.openPbr,
-        ).sumOf { it.pixels.size }
+        val pixelTotal = (textures.baseColor?.pixels?.size ?: 0) +
+            (textures.aorm?.pixels?.size ?: 0) +
+            (textures.emissive?.pixels?.size ?: 0) +
+            (textures.normal?.pixels?.size ?: 0) +
+            (textures.openPbr?.pixels?.size ?: 0)
         val bytes = pixelTotal * BYTES_PER_INT
         if (bytes > MAX_CACHE_BYTES / 2) return
         evictIfNeeded(bytes)
@@ -271,18 +269,21 @@ internal class DittoMatChannelState(val color: ColorBufs, val surface: SurfaceBu
 
         fun create(count: Int, customChannels: List<CustomChannelDef>): DittoMatChannelState = DittoMatChannelState(
             color = ColorBufs(
-                r = FloatArray(count) { DEFAULT_BASE },
-                g = FloatArray(count) { DEFAULT_BASE },
-                b = FloatArray(count) { DEFAULT_BASE },
+                r = filledFloatArray(count, DEFAULT_BASE),
+                g = filledFloatArray(count, DEFAULT_BASE),
+                b = filledFloatArray(count, DEFAULT_BASE),
             ),
             surface = SurfaceBufs(
-                ao = FloatArray(count) { 1f },
-                rough = FloatArray(count) { DEFAULT_ROUGH },
-                metal = FloatArray(count) { 0f },
-                height = FloatArray(count) { 0f },
-                em = FloatArray(count) { 0f },
+                ao = filledFloatArray(count, 1f),
+                rough = filledFloatArray(count, DEFAULT_ROUGH),
+                metal = FloatArray(count),
+                height = FloatArray(count),
+                em = FloatArray(count),
             ),
-            custom = customChannels.associate { ch -> ch.name to FloatArray(count) { ch.defaultValue.coerceIn(0f, 1f) } },
+            custom = customChannels.associate { ch -> ch.name to filledFloatArray(count, ch.defaultValue.coerceIn(0f, 1f)) },
         )
+
+        private fun filledFloatArray(count: Int, value: Float): FloatArray =
+            if (value == 0f) FloatArray(count) else FloatArray(count).apply { fill(value) }
     }
 }

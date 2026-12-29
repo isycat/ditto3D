@@ -4,14 +4,13 @@ package com.isycat.ditto3d.viewport
 
 import androidx.compose.foundation.Canvas
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.graphics.asComposeImageBitmap
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.registerSkikoComposeImplementation
@@ -19,38 +18,35 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import cnames.structs.DmScene
 import com.isycat.ditto3d.core.EditContext
-import com.isycat.ditto3d.core.NativeSceneActor
 import com.isycat.ditto3d.core.OrbitCamera
+import com.isycat.ditto3d.core.RunNotes
 import com.isycat.ditto3d.core.ShadingMode
 import com.isycat.ditto3d.core.Vec3
 import com.isycat.ditto3d.core.facing
 import com.isycat.ditto3d.kernel.GpuCameraBasis
 import com.isycat.ditto3d.kernel.GpuCameraFrame
 import com.isycat.ditto3d.kernel.GpuFrameSpec
+import com.isycat.ditto3d.kernel.GpuGlowFrame
 import com.isycat.ditto3d.kernel.GpuGridFrame
 import com.isycat.ditto3d.kernel.GpuMaterialSlotSpec
 import com.isycat.ditto3d.kernel.GpuMeshDrawSpec
 import com.isycat.ditto3d.kernel.GpuOverlayVerts
 import com.isycat.ditto3d.kernel.GpuPaletteFrame
 import com.isycat.ditto3d.kernel.GpuRenderFlags
-import com.isycat.ditto3d.kernel.GpuTextureRect
+import com.isycat.ditto3d.kernel.GpuTextureRectBatch
 import com.isycat.ditto3d.kernel.GpuViewportStats
 import com.isycat.ditto3d.kernel.NativeGpuContext
-import com.isycat.ditto3d.kernel.NativePixelTarget
-import kotlinx.cinterop.COpaque
+import com.isycat.ditto3d.kernel.cinterop.dm_scene_show_vertex_colors
 import kotlinx.cinterop.CPointer
-import kotlinx.cinterop.interpretCPointer
-import org.jetbrains.skia.Bitmap
-import org.jetbrains.skia.ColorAlphaType
-import org.jetbrains.skia.ColorType
-import org.jetbrains.skia.ImageInfo
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.roundToInt
 import kotlin.math.sin
+import kotlin.time.Duration.Companion.seconds
 import kotlin.time.DurationUnit
 import kotlin.time.TimeSource
+import kotlin.time.measureTime
 
 data class NativeMeshDrawRequest(
     val id: Long,
@@ -61,11 +57,20 @@ data class NativeMeshDrawRequest(
 
 data class NativeViewportShading(
     val shading: ShadingMode = ShadingMode.StudioPbr,
+    /** Whether meshes show their textures and the colours of their vertices. */
+    val showPaint: Boolean = true,
     val showGrid: Boolean = true,
-    val showWireframeOverlay: Boolean = false,
+    val grid: GridStyle = ViewportPalette.grid,
+    /** The circles on the ground that the grid shows in, as x, z and radius, or null for a grid all around the camera. */
+    val gridSpots: FloatArray? = null,
+    /** Whether a soft light shows behind the model. */
+    val showBackground: Boolean = false,
+    /** How strong the edges over the shaded model are. At 0 they are not made at all. */
+    val wireframe: Float = 0f,
     val channelSolo: PbrChannelSolo = PbrChannelSolo.Lit,
     val showMaterialBumps: Boolean = true,
     val bloom: Boolean = true,
+    val heightDisplacementScale: Float = 0f,
 )
 
 data class NativeViewportOverlays(
@@ -74,7 +79,8 @@ data class NativeViewportOverlays(
     val sculptCursor: SculptCursorState? = null,
     val symmetryOverlay: SymmetryPlaneOverlay? = null,
     val constructionOverlays: List<ConstructionOverlayItem> = emptyList(),
-    val boneSegments: List<BoneOverlaySegment> = emptyList(),
+    val planeCuts: List<PlaneCut> = emptyList(),
+    val litFaceGroup: LitFaceGroup? = null,
 )
 
 data class NativeViewportRenderRequest(
@@ -84,8 +90,9 @@ data class NativeViewportRenderRequest(
     val meshes: List<NativeMeshDrawRequest>,
     val style: NativeViewportShading = NativeViewportShading(),
     val sceneOverlays: NativeViewportOverlays = NativeViewportOverlays(),
+    /** Where the handles belong on the model as it is drawn, whether or not they show. */
+    val handles: Vec3? = null,
 ) {
-    var measureOverlay: MeasureOverlayData? = null
     var explicitOverlays: GpuOverlayVerts? = null
 }
 
@@ -93,30 +100,36 @@ data class NativeViewportRenderRequest(
  * Hardware Vulkan (Windows/Linux) + Metal (macOS) [ViewportPresentation] for Kotlin/Native desktop.
  *
  * Uses `NativeGpuContext` (`dittomesh-gpu` via `wgpu`, statically linked in `libdittomesh.a`) with
- * a recycled 3-slot Skia `Bitmap` ring (`BGRA_8888`, zero per-frame allocation), generation-keyed
+ * a recycled 3-slot Skia `Bitmap` ring ([ShownPictures], zero per-frame allocation), generation-keyed
  * edit overlay caching, honest GPU frame timing HUD, and draw-phase-only 3D brush cursor rendering.
  */
-class NativeViewportBridge(private val onKernelError: ((String) -> Unit)? = null) :
-    ViewportPresentation,
+class NativeViewportBridge(
+    /** Told once when the view cannot be drawn, even after a new start of the graphics card's work. */
+    private val onNotDrawn: () -> Unit = {},
+    private val openGpu: () -> NativeGpuContext? = NativeGpuContext::create,
+) : ViewportPresentation,
     AutoCloseable {
-    private class RingSlot(val bitmap: Bitmap, val composeBitmap: ImageBitmap, val target: NativePixelTarget)
-
     private var gpu: NativeGpuContext? = null
     private var gpuInitialized: Boolean = false
-    private var lastReportedError: String? = null
-    private val ring = arrayOfNulls<RingSlot>(RING_SIZE)
-    private var ringWidth: Int = 0
-    private var ringHeight: Int = 0
-    private var ringCursor: Int = 0
-    private var currentBitmap: ImageBitmap? = null
+    private var closed: Boolean = false
+
+    /** When drawing failed even with a new start, until it works again. */
+    private var gaveUp: TimeSource.Monotonic.ValueTimeMark? = null
+    private val pictures = ShownPictures()
     private val overlayCache = NativeOverlayCache()
-    private val frameTick = mutableLongStateOf(0L)
     private val cursorTick = mutableLongStateOf(0L)
     private val hudState = mutableStateOf("")
     private val resources = GpuResourceTracker()
     private var brushCursor: SculptCursorState? = null
     private val ringPath: Path by lazy { Path() }
     private var smoothedGpuMs: Double = 0.0
+    private var smoothedReadMs: Double = 0.0
+
+    /** Skia copies the bitmap when it is drawn. Its upload to the GPU comes later and isn't in here. */
+    private var smoothedDrawMs: Double = 0.0
+
+    /** When the graphics card was last given a picture to draw. */
+    private var drawStart = TimeSource.Monotonic.markNow()
     private var fpsWindowStart = TimeSource.Monotonic.markNow()
     private var fpsFrameCount: Int = 0
     private var measuredFps: Int = 0
@@ -128,24 +141,53 @@ class NativeViewportBridge(private val onKernelError: ((String) -> Unit)? = null
     }
 
     override val hudText: String get() = hudState.value
-    val hasFrame: Boolean get() = currentBitmap != null
+    override val shownCamera: OrbitCamera? get() = pictures.camera
+    override val shownHandles: Vec3? get() = pictures.handles
+    val hasFrame: Boolean get() = pictures.newest != null
     val backendName: String get() = ensureGpu()?.backendName ?: "Unavailable"
     val overlayRebuildCount: Long get() = overlayCache.rebuildCount
+    var fullTextureUploads: Long = 0L
+        private set
+    var rectTextureUploads: Long = 0L
+        private set
 
     fun stats(): GpuViewportStats = ensureGpu()?.stats() ?: GpuViewportStats()
 
     fun resetStats() {
         ensureGpu()?.resetStats()
         overlayCache.rebuildCount = 0L
+        fullTextureUploads = 0L
+        rectTextureUploads = 0L
     }
 
     private fun ensureGpu(): NativeGpuContext? {
-        if (!gpuInitialized) {
+        if (!gpuInitialized && !closed) {
             gpuInitialized = true
-            gpu = NativeGpuContext.create()
-            gpu?.let { hudState.value = it.backendName }
+            gpu = try {
+                openGpu()
+            } catch (e: IllegalStateException) {
+                RunNotes.keeper?.graphicsFailed("The 3D view could not start: ${e.message}")
+                null
+            }
+            gpu?.let {
+                hudState.value = it.backendName
+                RunNotes.keeper?.drawsWith(it.backendName)
+            }
         }
         return gpu
+    }
+
+    /** Whether the graphics card gave up on the picture that was on its way, so that it has to be drawn again. */
+    val needsRedraw: Boolean get() = gaveUp == null && gpu?.refused != null
+
+    /** Lets go of everything on the graphics card. The next picture starts anew and sends it all again. */
+    private fun dropGpu() {
+        RunNotes.keeper?.graphicsFailed("The graphics card failed to draw the 3D view: ${gpu?.refused}")
+        gpu?.close()
+        gpu = null
+        gpuInitialized = false
+        resources.clear()
+        pictures.forgetStarted()
     }
 
     fun updateBrushCursor(cursor: SculptCursorState?) {
@@ -154,136 +196,124 @@ class NativeViewportBridge(private val onKernelError: ((String) -> Unit)? = null
         cursorTick.longValue = cursorTick.longValue + 1L
     }
 
+    /** Draws the scene. If the graphics card fails, as after a driver's restart, it starts anew once and draws again. */
     fun render(scene: CPointer<DmScene>, request: NativeViewportRenderRequest, asyncReadback: Boolean = false): ImageBitmap? {
-        val ctx = ensureGpu() ?: return null
+        if (gaveUp?.let { it.elapsedNow() < PAUSE_AFTER_GIVING_UP } == true) return null
         val w = request.width.coerceAtLeast(1)
         val h = request.height.coerceAtLeast(1)
         val neededBytes = w * h * BYTES_PER_PIXEL
-        ensureRing(w, h)
-        val slot = requireNotNull(ring[ringCursor])
+        repeat(ATTEMPTS) {
+            val ctx = ensureGpu() ?: return giveUp()
+            pictures.resize(w, h)
+            val written = draw(ctx, scene, request, asyncReadback)
+            if (written < 0) return@repeat dropGpu()
+            gaveUp = null
+            pictures.started(ctx.startedFrame, request.camera, request.handles)
+            return when {
+                written >= neededBytes -> publish(ctx, drawStart.elapsedNow().toDouble(DurationUnit.MILLISECONDS))
+                asyncReadback && written == 0 -> pictures.newest
+                else -> null
+            }
+        }
+        return giveUp()
+    }
 
+    private fun giveUp(): ImageBitmap? {
+        if (gaveUp == null) onNotDrawn()
+        gaveUp = TimeSource.Monotonic.markNow()
+        gpuInitialized = false
+        return null
+    }
+
+    /** Returns how many bytes of a picture went into the free bitmap, or -1 if the graphics card failed. */
+    private fun draw(ctx: NativeGpuContext, scene: CPointer<DmScene>, request: NativeViewportRenderRequest, asyncReadback: Boolean): Int {
         val showOutline = !request.sceneOverlays.inSubEdit && request.style.shading != ShadingMode.Wireframe
         resources.beginFrame()
-        val draws = request.meshes.map { mesh ->
+        // Selected meshes come last, so they show where another mesh has the same surface.
+        val draws = request.meshes.sortedBy { it.selected }.map { mesh ->
             resources.markMeshActive(mesh.id)
             val slots = mesh.materialTextures.map { pbr ->
                 GpuMaterialSlotSpec(
-                    baseTexKey = syncTexture(ctx, pbr.baseColor),
+                    baseTexKey = syncTexture(ctx, pbr.baseColor, colour = true),
                     aormTexKey = syncTexture(ctx, pbr.aorm),
-                    emissiveTexKey = syncTexture(ctx, pbr.emissive),
+                    emissiveTexKey = syncTexture(ctx, pbr.emissive, colour = true),
                     normalTexKey = if (request.style.showMaterialBumps) syncTexture(ctx, pbr.normal) else 0L,
                     openPbrTexKey = syncTexture(ctx, pbr.openPbr),
                     udimCols = pbr.udimCols.coerceAtLeast(1),
                     udimRows = pbr.udimRows.coerceAtLeast(1),
+                    hasGlowStrength = pbr.hasGlowStrength,
                 )
             }
             GpuMeshDrawSpec(
                 meshId = mesh.id,
                 selected = showOutline && mesh.selected,
                 opacity = mesh.opacity,
-                slots = slots,
+                // Hidden textures stay on the graphics card, so they are back at once.
+                slots = if (request.style.showPaint) slots else emptyList(),
             )
         }
         resources.evictUnused(onRemoveTexture = ctx::removeTexture, onRemoveMesh = ctx::removeMesh)
 
-        val spec = buildFrameSpec(request, w, h)
+        dm_scene_show_vertex_colors(scene, if (request.style.showPaint) 1u else 0u)
+        val spec = buildFrameSpec(request, pictures.width, pictures.height)
         val overlays = request.explicitOverlays ?: NativeOverlayBatch.build(scene, request, overlayCache)
-        val renderStart = TimeSource.Monotonic.markNow()
-        val written = ctx.renderFrameToTarget(scene, spec, draws, overlays, slot.target, pipelined = asyncReadback)
-        if (written < 0) {
-            reportKernelError("Viewport render failed")
-            return null
-        }
-        lastReportedError = null
-        if (written < neededBytes) return if (asyncReadback && written == 0) currentBitmap else null
-        val gpuMs = renderStart.elapsedNow().toDouble(DurationUnit.MILLISECONDS)
-        return publishSlot(slot, ctx.backendName, gpuMs)
+        drawStart = TimeSource.Monotonic.markNow()
+        return ctx.renderFrameToTarget(scene, spec, draws, overlays, pictures.free, pipelined = asyncReadback)
     }
 
     /** Drains any in-flight pipelined staging slot into the next free Skia ring slot. */
     fun flushPending(): ImageBitmap? {
         val ctx = gpu ?: return null
-        val slot = ring[ringCursor] ?: return null
-        val neededBytes = ringWidth * ringHeight * BYTES_PER_PIXEL
-        val written = if (neededBytes > 0) ctx.flushReadbackToTarget(slot.target) else 0
-        if (written < 0) reportKernelError("Viewport flush failed")
-        return if (neededBytes > 0 && written >= neededBytes) publishSlot(slot, ctx.backendName, gpuMs = null) else null
+        if (pictures.isEmpty) return null
+        val target = pictures.free
+        return if (ctx.flushReadbackToTarget(target) >= target.capacityBytes) publish(ctx, gpuMs = null) else null
     }
 
-    private fun reportKernelError(fallback: String) {
-        val detail = NativeSceneActor.readLastError().ifBlank { fallback }
-        if (detail != lastReportedError) {
-            lastReportedError = detail
-            onKernelError?.invoke(detail)
-        }
+    /**
+     * Shows a pipelined frame that finished drawing since the last call, without waiting on the GPU.
+     * A stroke calls this between the parts of a step, so the previous step is on screen while the
+     * next one is still being computed. Returns `null` while no newer frame is ready.
+     */
+    fun presentReadyFrame(): ImageBitmap? {
+        val ctx = gpu ?: return null
+        if (pictures.isEmpty) return null
+        val target = pictures.free
+        return if (ctx.takeReadyFrameToTarget(target) >= target.capacityBytes) publish(ctx, gpuMs = null) else null
     }
 
-    private fun publishSlot(slot: RingSlot, backend: String, gpuMs: Double?): ImageBitmap {
-        ringCursor = (ringCursor + 1) % RING_SIZE
-        slot.bitmap.notifyPixelsChanged()
-        currentBitmap = slot.composeBitmap
-        val nextHud = if (gpuMs != null) recordFrameTiming(backend, gpuMs) else null
-        Snapshot.withMutableSnapshot {
-            if (nextHud != null) hudState.value = nextHud
-            frameTick.longValue = frameTick.longValue + 1L
-        }
-        return slot.composeBitmap
+    /** Hands the picture that is now in the free bitmap to the window, which shows it with its next frame. */
+    private fun publish(ctx: NativeGpuContext, gpuMs: Double?): ImageBitmap {
+        smoothedReadMs = smoothed(smoothedReadMs, ctx.copyTime.toDouble(DurationUnit.MILLISECONDS))
+        if (gpuMs != null) recordFrameTiming(ctx.backendName, gpuMs)?.let { hudState.value = it }
+        return pictures.delivered(ctx.deliveredFrame)
     }
 
     @Composable
     override fun Present(fallbackBitmap: ImageBitmap?, cameraProvider: () -> OrbitCamera, modifier: Modifier) {
+        LaunchedEffect(pictures) { pictures.showEach() }
         Canvas(modifier) {
-            frameTick.longValue
             cursorTick.longValue
-            val bmp = currentBitmap ?: fallbackBitmap
             val dstW = size.width.toInt().coerceAtLeast(1)
             val dstH = size.height.toInt().coerceAtLeast(1)
-            if (bmp != null) {
-                if (bmp.width == dstW && bmp.height == dstH) {
-                    drawImage(bmp)
-                } else {
-                    drawImage(bmp, dstOffset = IntOffset.Zero, dstSize = IntSize(dstW, dstH))
+            pictures.withShown { shown ->
+                val bmp = shown ?: fallbackBitmap ?: return@withShown
+                val drawTime = measureTime {
+                    if (bmp.width == dstW && bmp.height == dstH) {
+                        drawImage(bmp)
+                    } else {
+                        drawImage(bmp, dstOffset = IntOffset.Zero, dstSize = IntSize(dstW, dstH))
+                    }
                 }
+                smoothedDrawMs = smoothed(smoothedDrawMs, drawTime.toDouble(DurationUnit.MILLISECONDS))
             }
-            brushCursor?.let { drawBrushRing3d(it, cameraProvider(), dstW, dstH) }
+            brushCursor?.let { drawBrushRing3d(it, shownCamera ?: cameraProvider(), dstW, dstH) }
         }
     }
 
-    private fun ensureRing(w: Int, h: Int) {
-        if (ringWidth == w && ringHeight == h && ring[0] != null) return
-        closeRing()
-        val byteLen = w * h * BYTES_PER_PIXEL
-        val info = ImageInfo(w, h, ColorType.BGRA_8888, ColorAlphaType.OPAQUE)
-        for (i in 0 until RING_SIZE) {
-            val bmp = Bitmap()
-            bmp.allocPixels(info)
-            val pixmap = bmp.peekPixels() ?: error("Skia Bitmap peekPixels returned null for ${w}x$h")
-            check(pixmap.rowBytes == w * BYTES_PER_PIXEL) {
-                "Unexpected Skia rowBytes ${pixmap.rowBytes} for ${w}x$h BGRA_8888"
-            }
-            val ptr = interpretCPointer<COpaque>(pixmap.addr)
-                ?: error("Skia Bitmap pixmap addr is null for ${w}x$h")
-            pixmap.close()
-            ring[i] = RingSlot(bmp, bmp.asComposeImageBitmap(), NativePixelTarget(ptr, byteLen))
-        }
-        ringWidth = w
-        ringHeight = h
-        ringCursor = 0
-    }
-
-    private fun closeRing() {
-        currentBitmap = null
-        for (i in 0 until RING_SIZE) {
-            ring[i]?.bitmap?.close()
-            ring[i] = null
-        }
-        ringWidth = 0
-        ringHeight = 0
-        ringCursor = 0
-    }
+    private fun smoothed(before: Double, now: Double): Double = if (before <= 0.0) now else before * EMA_KEEP + now * EMA_NEW
 
     private fun recordFrameTiming(backend: String, gpuMs: Double): String? {
-        smoothedGpuMs = if (smoothedGpuMs <= 0.0) gpuMs else smoothedGpuMs * EMA_KEEP + gpuMs * EMA_NEW
+        smoothedGpuMs = smoothed(smoothedGpuMs, gpuMs)
         fpsFrameCount++
         val elapsedMs = fpsWindowStart.elapsedNow().toDouble(DurationUnit.MILLISECONDS)
         val windowRolled = elapsedMs >= FPS_WINDOW_MS
@@ -294,36 +324,59 @@ class NativeViewportBridge(private val onKernelError: ((String) -> Unit)? = null
         }
         if (!windowRolled && hudInitialized) return null
         hudInitialized = true
-        val tenths = (smoothedGpuMs * TENTHS_SCALE).roundToInt()
-        val msLabel = "${tenths / TENTHS_DIV}.${tenths % TENTHS_DIV} ms GPU"
+        val msLabel = "${tenths(smoothedGpuMs)} ms GPU · ${tenths(smoothedReadMs + smoothedDrawMs)} ms copy"
         return if (measuredFps > 0) "$measuredFps FPS · $msLabel · $backend" else "$msLabel · $backend"
     }
 
-    private fun syncTexture(ctx: NativeGpuContext, tex: Texture2D?): Long {
+    private fun tenths(ms: Double): String {
+        val tenths = (ms * TENTHS_SCALE).roundToInt()
+        return "${tenths / TENTHS_DIV}.${tenths % TENTHS_DIV}"
+    }
+
+    /**
+     * Uploads a newly packed or full-refreshed [next] texture set to the GPU immediately on the kernel
+     * thread (evicting [previous] first to bound peak VRAM/CPU mip memory), so the first stroke step
+     * after a resolution or fill change only uploads dirty sub-rects.
+     */
+    fun primePaintTextures(next: PbrTextureSet, previous: PbrTextureSet? = null) {
+        val ctx = gpu ?: return
+        if (previous != null && previous !== next) {
+            evictReplaced(ctx, previous, next)
+        }
+        syncTexture(ctx, next.baseColor, colour = true, prime = true)
+        syncTexture(ctx, next.aorm, prime = true)
+        syncTexture(ctx, next.emissive, colour = true, prime = true)
+        syncTexture(ctx, next.normal, prime = true)
+        syncTexture(ctx, next.openPbr, prime = true)
+    }
+
+    /** Evicts every GPU texture held for [textures] right away (kernel thread only). */
+    fun evictPaintTextures(textures: PbrTextureSet?) {
+        val ctx = gpu ?: return
+        if (textures != null) evictReplaced(ctx, textures, keep = null)
+    }
+
+    private fun evictReplaced(ctx: NativeGpuContext, old: PbrTextureSet, keep: PbrTextureSet?) {
+        fun drop(tex: Texture2D?, kept: Texture2D?) {
+            if (tex != null && tex !== kept) resources.evictTexture(tex)?.let(ctx::removeTexture)
+        }
+        drop(old.baseColor, keep?.baseColor)
+        drop(old.aorm, keep?.aorm)
+        drop(old.emissive, keep?.emissive)
+        drop(old.normal, keep?.normal)
+        drop(old.openPbr, keep?.openPbr)
+    }
+
+    private fun syncTexture(ctx: NativeGpuContext, tex: Texture2D?, colour: Boolean = false, prime: Boolean = false): Long {
         if (tex == null || tex.width <= 0 || tex.height <= 0) return 0L
-        return resources.resolveTextureKey(tex) { key, _, sameSize ->
+        return resources.resolveTextureKey(tex, markSeen = !prime) { key, _, sameSize ->
+            if (colour && !sameSize) ctx.markColourTexture(key)
             val (rev, dirtyRects) = tex.consumeRevisionAndDirtyRects()
             val uploaded = if (sameSize && dirtyRects != null && dirtyRects.size >= RECT_STRIDE) {
-                var ok = true
-                var idx = 0
-                while (idx + RECT_H_IDX < dirtyRects.size) {
-                    val rect = GpuTextureRect(
-                        fullWidth = tex.width,
-                        fullHeight = tex.height,
-                        x = dirtyRects[idx],
-                        y = dirtyRects[idx + 1],
-                        rw = dirtyRects[idx + 2],
-                        rh = dirtyRects[idx + RECT_H_IDX],
-                    )
-                    if (!ctx.uploadTextureRectBgra(key, rect, tex.pixels, rev)) {
-                        ok = false
-                        break
-                    }
-                    idx += RECT_STRIDE
-                }
-                ok
+                val batch = GpuTextureRectBatch(tex.width, tex.height, dirtyRects, dirtyRects.size / RECT_STRIDE)
+                ctx.uploadTextureRectsBgra(key, batch, tex.pixels, rev).also { ok -> if (ok) rectTextureUploads++ }
             } else {
-                ctx.uploadTextureBgra(key, tex.width, tex.height, tex.pixels, rev)
+                ctx.uploadTextureBgra(key, tex.width, tex.height, tex.pixels, rev).also { ok -> if (ok) fullTextureUploads++ }
             }
             rev.takeIf { uploaded }
         }
@@ -337,13 +390,15 @@ class NativeViewportBridge(private val onKernelError: ((String) -> Unit)? = null
         val facing = cam.facing()
         val right = cam.right()
         val up = cam.up()
-        val grid = GroundGrid(cam, w, h)
-        val colors = Ditto3dTheme.colors
-        val win = colors.window
+        val grid = GroundGrid(cam, w, h, req.style.grid.pixelsPerDp)
+        val colors = ViewportPalette
+        val ground = (if (req.style.showBackground) ViewportPalette.glowGround else colors.window).let {
+            floatArrayOf(it.red, it.green, it.blue, 1f)
+        }
         val accent = colors.accent
-        val line = colors.textSecondary
-        val axisX = colors.axisX
-        val axisZ = colors.axisZ
+        val line = req.style.grid.line
+        val axisX = req.style.grid.axisX
+        val axisZ = req.style.grid.axisZ
         return GpuFrameSpec(
             width = w,
             height = h,
@@ -360,20 +415,22 @@ class NativeViewportBridge(private val onKernelError: ((String) -> Unit)? = null
             ),
             grid = GpuGridFrame(
                 minorStep = grid.minorStep,
-                fadeRadius = grid.fadeRadius,
+                fadeRadius = grid.reach,
                 halfSize = floatArrayOf(grid.halfW, grid.halfH),
-                centerXz = floatArrayOf(grid.centerX, grid.centerZ),
+                centerXz = floatArrayOf(eye.x, eye.z),
+                spots = req.style.gridSpots,
             ),
             palette = GpuPaletteFrame(
-                topColor = floatArrayOf(win.red, win.green, win.blue, 1f),
-                bottomColor = floatArrayOf(win.red, win.green, win.blue, 1f),
+                topColor = ground,
+                bottomColor = ground,
                 outlineColor = floatArrayOf(accent.red, accent.green, accent.blue, 1f),
-                gridLineColor = floatArrayOf(line.red, line.green, line.blue, 1f),
-                gridAxisXColor = floatArrayOf(axisX.red, axisX.green, axisX.blue, 1f),
-                gridAxisZColor = floatArrayOf(axisZ.red, axisZ.green, axisZ.blue, 1f),
+                gridLineColor = floatArrayOf(line.red, line.green, line.blue, line.alpha),
+                gridAxisXColor = floatArrayOf(axisX.red, axisX.green, axisX.blue, axisX.alpha),
+                gridAxisZColor = floatArrayOf(axisZ.red, axisZ.green, axisZ.blue, axisZ.alpha),
+                glow = viewportGlow().takeIf { req.style.showBackground },
             ),
             flags = GpuRenderFlags(
-                shadingMode = req.style.shading.ordinal,
+                shadingMode = packShadingAndDisplacement(req.style.shading.ordinal, req.style.heightDisplacementScale),
                 channelSolo = req.style.channelSolo.ordinal,
                 showGrid = req.style.showGrid,
                 bloom = req.style.bloom,
@@ -430,7 +487,8 @@ class NativeViewportBridge(private val onKernelError: ((String) -> Unit)? = null
     }
 
     override fun close() {
-        closeRing()
+        closed = true
+        pictures.close()
         overlayCache.invalidate()
         gpu?.close()
         gpu = null
@@ -439,9 +497,11 @@ class NativeViewportBridge(private val onKernelError: ((String) -> Unit)? = null
 
     private companion object {
         const val BYTES_PER_PIXEL = 4
-        const val RING_SIZE = 3
+        const val ATTEMPTS = 2
+
+        /** So that a graphics card which stays broken doesn't hold up everything else at each movement. */
+        val PAUSE_AFTER_GIVING_UP = 2.seconds
         const val RECT_STRIDE = 4
-        const val RECT_H_IDX = 3
         const val EMA_KEEP = 0.85
         const val EMA_NEW = 0.15
         const val FPS_WINDOW_MS = 500.0
@@ -465,3 +525,9 @@ class NativeViewportBridge(private val onKernelError: ((String) -> Unit)? = null
         val RING_SIN = FloatArray(RING_SEGMENTS + 1) { i -> sin((2.0 * PI * i) / RING_SEGMENTS).toFloat() }
     }
 }
+
+private fun viewportGlow() = GpuGlowFrame(
+    color = ViewportPalette.glow.let { floatArrayOf(it.red, it.green, it.blue, 1f) },
+    center = floatArrayOf(ViewportPalette.GLOW_CENTER_X, ViewportPalette.GLOW_CENTER_Y),
+    reach = ViewportPalette.GLOW_REACH,
+)
