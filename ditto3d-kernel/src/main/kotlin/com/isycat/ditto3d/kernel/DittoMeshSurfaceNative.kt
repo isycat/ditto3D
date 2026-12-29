@@ -314,6 +314,14 @@ class DittoMeshSurfaceNative internal constructor(private val linker: Linker, pr
         "dm_skeleton_apply_pose",
         FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS),
     )
+    val dmSkeletonTransform: MethodHandle = downcall(
+        "dm_skeleton_transform",
+        FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.ADDRESS),
+    )
+    val dmSkinTransform: MethodHandle = downcall(
+        "dm_skin_transform",
+        FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.JAVA_LONG, ValueLayout.ADDRESS),
+    )
     val dmSkeletonRetireBone: MethodHandle = downcall(
         "dm_skeleton_retire_bone",
         FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.JAVA_SHORT),

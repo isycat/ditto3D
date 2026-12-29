@@ -231,6 +231,8 @@ data class SceneObjectInfo(
     val materials: List<MaterialSlot> = emptyList(),
     val construction: ConstructionData? = null,
     val targetGroupId: Long? = null,
+    /** Whether a skeleton was taken off its mesh. It then holds none, also not one that it shares a group with. */
+    val detached: Boolean = false,
     /** The materials of a mesh that has paint layers for each of them. Empty where one set of layers covers the whole mesh. */
     val paintSlots: List<String> = emptyList(),
     /** The looks of a mesh, each painted by itself. Empty for a mesh with only one. */

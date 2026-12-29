@@ -29,19 +29,20 @@ internal class GridSpots(private val doc: SceneEditorDocument) {
         return circles
     }
 
-    /** How far a handle has moved the active object so far. Its bounds follow when the drag ends. */
+    /** How far a handle has moved the active object and what goes with it so far. Its bounds follow when the drag ends. */
     private fun draggedBy(state: SceneDocumentState): Vec3? {
         val at = doc.liveGizmoOrigin
-        if (at == null || state.gizmoMode != GizmoMode.Move || state.isInMeshSubEdit) return null
-        return state.middleOfSelection()?.let { at - it }
+        if (at == null || state.gizmoMode != GizmoMode.Move || state.handlesMoveParts) return null
+        return state.middleOfSelection(doc.bonesBySkeletonId)?.let { at - it }
     }
 
     private fun gather(state: SceneDocumentState, moved: Vec3?): FloatArray {
         val shown = state.order.mapNotNull { id -> state.objectsById[id]?.takeIf { it.isMesh && state.isEffectivelyVisible(id) } }
         if (shown.isEmpty()) return floatArrayOf(0f, 0f, SPOT_PER_RADIUS)
         val circles = FloatArray(shown.size * NUMBERS)
+        val dragged = doc.handleDrag?.rig?.meshes ?: listOfNotNull(state.activeObjectId)
         shown.forEachIndexed { index, obj ->
-            val shift = moved?.takeIf { obj.id == state.activeObjectId } ?: Vec3.ZERO
+            val shift = moved?.takeIf { obj.id in dragged } ?: Vec3.ZERO
             val size = obj.bounds.size
             // What stands upright on a point takes no ground, but still gets a grid to stand on.
             val radius = (hypot(size.x, size.z) / 2).takeIf { it > 0f } ?: (size.y / 2).takeIf { it > 0f } ?: 1f

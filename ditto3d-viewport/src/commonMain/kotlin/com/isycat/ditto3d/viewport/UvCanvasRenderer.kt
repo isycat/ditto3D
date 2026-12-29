@@ -52,11 +52,11 @@ object UvCanvasRenderer {
         if (src != null) {
             fillTextureBackdrop(pixels, s, inv, src)
         } else {
+            val rowA = IntArray(s) { if (((it ushr CHECKER_SHIFT) and 1) == 0) BG_CHECKER_A else BG_CHECKER_B }
+            val rowB = IntArray(s) { if (((it ushr CHECKER_SHIFT) and 1) == 0) BG_CHECKER_B else BG_CHECKER_A }
             for (y in 0 until s) {
-                val row = y * s
-                for (x in 0 until s) {
-                    pixels[row + x] = checkerColor(x, y)
-                }
+                val srcRow = if (((y ushr CHECKER_SHIFT) and 1) == 0) rowA else rowB
+                srcRow.copyInto(pixels, destinationOffset = y * s)
             }
         }
     }
@@ -67,21 +67,11 @@ object UvCanvasRenderer {
         val xScale = inv * (srcW - 1)
         val yScale = inv * (srcH - 1)
         val srcX = IntArray(s) { (it * xScale).toInt().coerceIn(0, srcW - 1) }
+        val grid = PreviewGrid(srcW, srcH, s, s)
         withTextureLock(backdrop) {
-            val source = backdrop.previewSource()
-            for (y in 0 until s) {
-                val row = y * s
-                val py = (y * yScale).toInt().coerceIn(0, srcH - 1)
-                val srcRow = py * srcW
-                for (x in 0 until s) {
-                    pixels[row + x] = source.argbAt(srcRow + srcX[x])
-                }
-            }
+            backdrop.previewSource().copySampledSquareTo(pixels, grid, srcX, yScale)
         }
     }
-
-    private fun checkerColor(x: Int, y: Int): Int =
-        if ((((x ushr CHECKER_SHIFT) + (y ushr CHECKER_SHIFT)) and 1) == 0) BG_CHECKER_A else BG_CHECKER_B
 
     private fun drawGrid(pixels: IntArray, s: Int) {
         for (i in 1 until GRID_SUBDIVS) {
@@ -124,12 +114,23 @@ object UvCanvasRenderer {
         var ay: Float = 0f
         var bx: Float = 0f
         var by: Float = 0f
+
+        fun isOutside(s: Int): Boolean {
+            val outX = maxOf(ax, bx) < 0f || minOf(ax, bx) >= s
+            val outY = maxOf(ay, by) < 0f || minOf(ay, by) >= s
+            return outX || outY
+        }
+
+        fun isInterior(s: Int): Boolean {
+            val maxInterior = (s - 2).toFloat()
+            val inX = minOf(ax, bx) >= 1f && maxOf(ax, bx) <= maxInterior
+            val inY = minOf(ay, by) >= 1f && maxOf(ay, by) <= maxInterior
+            return inX && inY
+        }
     }
 
     private fun drawLine(pixels: IntArray, s: Int, seg: UvSegment, color: Int) {
-        val outsideX = (seg.ax < 0f && seg.bx < 0f) || (seg.ax >= s && seg.bx >= s)
-        val outsideY = (seg.ay < 0f && seg.by < 0f) || (seg.ay >= s && seg.by >= s)
-        if (outsideX || outsideY) return
+        if (seg.isOutside(s)) return
         val dx = seg.bx - seg.ax
         val dy = seg.by - seg.ay
         val steps = max(abs(dx), abs(dy)).toInt().coerceIn(1, s * 2)
@@ -138,14 +139,22 @@ object UvCanvasRenderer {
         val stepY = dy * inv
         var fx = seg.ax
         var fy = seg.ay
-        for (i in 0..steps) {
-            val px = fx.toInt()
-            val py = fy.toInt()
-            if (px in 0 until s && py in 0 until s) {
-                pixels[py * s + px] = color
+        if (seg.isInterior(s)) {
+            for (i in 0..steps) {
+                pixels[fy.toInt() * s + fx.toInt()] = color
+                fx += stepX
+                fy += stepY
             }
-            fx += stepX
-            fy += stepY
+        } else {
+            for (i in 0..steps) {
+                val px = fx.toInt()
+                val py = fy.toInt()
+                if (px in 0 until s && py in 0 until s) {
+                    pixels[py * s + px] = color
+                }
+                fx += stepX
+                fy += stepY
+            }
         }
     }
 }

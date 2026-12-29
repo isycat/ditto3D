@@ -1,8 +1,11 @@
 package com.isycat.ditto3d.editor
 
 import com.isycat.ditto3d.core.MacroMode
+import com.isycat.ditto3d.core.ModelToolMode
+import com.isycat.ditto3d.core.Ray3
 import com.isycat.ditto3d.core.Vec3
 import com.isycat.ditto3d.core.WorldBone
+import com.isycat.ditto3d.core.isEffectivelyVisible
 import com.isycat.ditto3d.i18n.Ditto3dStrings
 import com.isycat.ditto3d.kernel.RayQuery
 import com.isycat.ditto3d.kernel.WeightPaintDabArgs
@@ -16,6 +19,9 @@ private const val BONE_PICK_LEN_RATIO = 0.16f
 private const val BONE_PICK_MIN_DIST = 0.03f
 private const val BONE_PICK_MAX_DIST = 0.85f
 private const val BONE_PICK_MIN_DEPTH = 0.05f
+
+/** How near a click has to come to a bone to take its skeleton: nearer than in Rig mode, so that one beside it still deselects. */
+private const val SKELETON_PICK = 0.5f
 private const val BONE_CHILD_LEN = 0.45f
 private const val BONE_STEP_Y = 0.6f
 private const val MIN_VEC_EPS = 1e-6f
@@ -207,17 +213,21 @@ internal object Ditto3dRigWeightOps {
         var bestIdx = -1
         var bestScore = 1f
         for ((idx, bone) in bones.withIndex()) {
-            val (dist, depth) = rayToSegmentHit(ray.origin, ray.direction, bone.head, bone.tail)
-            val boneLen = (bone.tail - bone.head).length()
-            val tol = max(depth * BONE_PICK_ANGULAR_TOL, boneLen * BONE_PICK_LEN_RATIO)
-                .coerceIn(BONE_PICK_MIN_DIST, BONE_PICK_MAX_DIST)
-            val score = dist / tol
+            val score = missedBy(ray, bone)
             if (score < bestScore) {
                 bestScore = score
                 bestIdx = idx
             }
         }
         return bestIdx
+    }
+
+    /** How far [ray] passes from a bone: below 1 it still hits it, and at 0 it goes through its middle. */
+    fun missedBy(ray: Ray3, bone: SkeletonBoneItem): Float {
+        val (dist, depth) = rayToSegmentHit(ray.origin, ray.direction, bone.head, bone.tail)
+        val boneLen = (bone.tail - bone.head).length()
+        val tol = max(depth * BONE_PICK_ANGULAR_TOL, boneLen * BONE_PICK_LEN_RATIO).coerceIn(BONE_PICK_MIN_DIST, BONE_PICK_MAX_DIST)
+        return dist / tol
     }
 
     fun pickBoneAtRay(doc: Ditto3dDocument, normX: Float, normY: Float): Boolean {
@@ -458,6 +468,16 @@ internal object Ditto3dRigWeightOps {
     }
 }
 
+/** The skeleton with the bone that is seen at [ray] in Edit mode. */
+internal fun SceneEditorDocument.skeletonAtRay(ray: Ray3): Long? {
+    val inEdit = state.macroMode == MacroMode.Model && state.toolMode == ModelToolMode.MeshEdit
+    if (!inEdit || state.bonesShare() == 0f) return null
+    return bonesBySkeletonId.filterKeys(state::isEffectivelyVisible)
+        .mapNotNull { (id, bones) -> bones.minOfOrNull { Ditto3dRigWeightOps.missedBy(ray, it) }?.let { id to it } }
+        .filter { (_, missed) -> missed < SKELETON_PICK }
+        .minByOrNull { (_, missed) -> missed }?.first
+}
+
 fun Ditto3dStudioActions.addSkeletonBone() {
     val skelId = Ditto3dHierarchyOps.activeSkeletonId(doc) ?: Ditto3dHierarchyOps.addSkeletonObject(doc)
     val existingBones = doc.bonesBySkeletonId[skelId].orEmpty()
@@ -594,9 +614,12 @@ private fun BonePoses.showRoll(skelId: Long, boneId: Int, rollDeg: Float) {
     byBone[skelId to boneId] = shown.copy(restRollDeg = rollDeg)
 }
 
-private suspend fun syncWorldBonesImmediate(doc: Ditto3dDocument, skelId: Long, fastRender: Boolean) {
+/** Shows the bones of a skeleton where the kernel has moved them. */
+internal suspend fun SceneEditorDocument.showMovedBones(skelId: Long) = syncWorldBonesImmediate(this, skelId, fastRender = false)
+
+private suspend fun syncWorldBonesImmediate(doc: SceneEditorDocument, skelId: Long, fastRender: Boolean) {
     val existing = doc.bonesBySkeletonId[skelId].orEmpty()
-    val posed = doc.platform.skeletons.worldBones(skelId)
+    val posed = doc.skeletons.worldBones(skelId)
     if (posed.isEmpty()) return
     val byId = existing.associateBy { it.id }
     val updated = buildList {

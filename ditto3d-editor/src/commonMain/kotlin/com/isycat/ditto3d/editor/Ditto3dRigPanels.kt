@@ -83,6 +83,9 @@ private fun SkeletonRows(doc: Ditto3dDocument, boneIndex: Int) {
     if (doc.skeletonBones.isNotEmpty()) ActiveBoneRow(doc, boneIndex)
 }
 
+/** Stands for no object among the ids of those that a skeleton can be attached to. */
+private const val NOTHING = Long.MIN_VALUE
+
 private fun chooseSkeleton(doc: Ditto3dDocument, id: Long) {
     if (id == Ditto3dHierarchyOps.activeSkeletonId(doc)) return
     doc.selectObject(id)
@@ -95,9 +98,18 @@ private fun AttachToRow(doc: Ditto3dDocument, skeleton: SceneObjectInfo, objects
     val targets = objects.filter { it.kind == SceneObjectKind.Group || it.isMesh }
     PropertyRow(name) {
         SelectField<Long?>(
-            options = listOf(Option<Long?>(null, Ditto3dStrings.rigLabelActiveMesh())) + targets.map { Option(it.id, it.name) },
-            chosen = skeleton.targetGroupId?.takeIf { id -> targets.any { it.id == id } },
-            onChoose = { Ditto3dHierarchyOps.attachSkeletonTarget(doc, skeleton.id, it) },
+            options = listOf(
+                Option<Long?>(NOTHING, Ditto3dStrings.objectNone()),
+                Option<Long?>(null, Ditto3dStrings.rigLabelActiveMesh()),
+            ) + targets.map { Option(it.id, it.name) },
+            chosen = if (skeleton.detached) NOTHING else skeleton.targetGroupId?.takeIf { id -> targets.any { it.id == id } },
+            onChoose = {
+                if (it == NOTHING) {
+                    doc.detachSkeletons(listOf(skeleton.id))
+                } else {
+                    Ditto3dHierarchyOps.attachSkeletonTarget(doc, skeleton.id, it)
+                }
+            },
             name = name,
             modifier = Modifier.weight(1f),
         )

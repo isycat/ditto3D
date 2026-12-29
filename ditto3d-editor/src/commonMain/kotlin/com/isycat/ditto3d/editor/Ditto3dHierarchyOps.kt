@@ -4,6 +4,7 @@ import com.isycat.ditto3d.core.BoundingBox
 import com.isycat.ditto3d.core.SceneObjectInfo
 import com.isycat.ditto3d.core.SceneObjectKind
 import com.isycat.ditto3d.core.Vec3
+import com.isycat.ditto3d.core.attachedTo
 import com.isycat.ditto3d.core.childrenOf
 import com.isycat.ditto3d.core.isEffectivelyVisible
 import com.isycat.ditto3d.core.skeletonBoundMeshIds
@@ -91,7 +92,7 @@ internal object Ditto3dHierarchyOps {
     fun attachSkeletonTarget(doc: SceneEditorDocument, skeletonId: Long, targetId: Long?) {
         val prev = doc.state
         val skel = prev.objectById(skeletonId)?.takeIf { it.kind == SceneObjectKind.Skeleton } ?: return
-        val next = prev.withUpdatedObject(skeletonId) { it.copy(targetGroupId = targetId) }
+        val next = prev.withUpdatedObject(skeletonId) { it.attachedTo(targetId) }
         val targetName = targetId?.let { prev.objectById(it)?.name } ?: Labels.objectNone()
         commitVirtualState(doc, Labels.objectAttach(skel.name, targetName), prev, next)
     }
@@ -116,7 +117,7 @@ internal object Ditto3dHierarchyOps {
     fun boundMeshIds(doc: SceneEditorDocument, skeletonId: Long?): List<Long> {
         val st = doc.state
         val fromSkel = skeletonId?.let { st.skeletonBoundMeshIds(it) }.orEmpty()
-        if (fromSkel.isNotEmpty()) return fromSkel
+        if (fromSkel.isNotEmpty() || skeletonId?.let(st::objectById)?.detached == true) return fromSkel
         val activeMesh = st.activeObjectId?.takeIf { st.objectById(it)?.isMesh == true }
         return listOfNotNull(activeMesh)
     }
@@ -131,8 +132,10 @@ internal object Ditto3dHierarchyOps {
         for ((id, bones) in doc.bonesBySkeletonId) {
             if (!st.isEffectivelyVisible(id)) continue
             val isActiveSkel = id == activeSkel
-            val byId = bones.associateBy { it.id }
-            for ((idx, bone) in bones.withIndex()) {
+            val moved = doc.bonesMovedBy(id)
+            val placed = if (moved == null) bones else bones.map { it.copy(head = it.head.movedBy(moved), tail = it.tail.movedBy(moved)) }
+            val byId = placed.associateBy { it.id }
+            for ((idx, bone) in placed.withIndex()) {
                 val boneSelected = if (inRig && isActiveSkel) {
                     idx == activeBoneIdx
                 } else {
@@ -149,7 +152,8 @@ internal object Ditto3dHierarchyOps {
 /** The skeleton that a file of the mesh takes along: the one attached to it, or else the active one. */
 internal fun SceneEditorDocument.skeletonOf(meshId: Long): Long? {
     val skeletons = state.order.filter { state.objectById(it)?.kind == SceneObjectKind.Skeleton }
-    return skeletons.firstOrNull { meshId in state.skeletonBoundMeshIds(it) } ?: Ditto3dHierarchyOps.activeSkeletonId(this)
+    return skeletons.firstOrNull { meshId in state.skeletonBoundMeshIds(it) }
+        ?: Ditto3dHierarchyOps.activeSkeletonId(this)?.takeIf { state.objectById(it)?.detached == false }
 }
 
 /** A new skeleton object, attached to [target] and in the middle of it. */

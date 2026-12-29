@@ -44,6 +44,16 @@ suspend fun WasmSceneActor.placeBone(skeletonId: Long, bone: Int, place: WorldBo
     rigCommand("place", skeletonId, 0, bone, head.x, head.y, head.z, tail.x, tail.y, tail.z, place.roll)
 }
 
+/** Moves, turns and scales a whole skeleton. */
+suspend fun WasmSceneActor.transformSkeleton(skeletonId: Long, matrix: FloatArray) {
+    rigCommand("transform", skeletonId, 0, *matrix.toTypedArray())
+}
+
+/** Takes the shape at rest of a mesh along that was moved with its skeleton. */
+suspend fun WasmSceneActor.transformSkin(meshId: Long, matrix: FloatArray) {
+    rigCommand("transform-skin", 0, meshId, *matrix.toTypedArray())
+}
+
 suspend fun WasmSceneActor.weightDab(meshId: Long, dab: WeightPaintDabArgs) {
     with(dab) {
         rigCommand(

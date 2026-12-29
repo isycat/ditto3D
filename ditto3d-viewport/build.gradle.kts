@@ -53,7 +53,6 @@ kotlin {
         named("hostMain") {
             dependencies {
                 implementation(libs.toolkit.widgets)
-                api(libs.compose.lib.ditto)
             }
         }
         jvmMain.dependencies {

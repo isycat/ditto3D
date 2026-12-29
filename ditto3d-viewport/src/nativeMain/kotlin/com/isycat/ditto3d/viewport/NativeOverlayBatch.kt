@@ -5,7 +5,6 @@ package com.isycat.ditto3d.viewport
 import cnames.structs.DmScene
 import com.isycat.ditto3d.core.EditContext
 import com.isycat.ditto3d.core.ShadingMode
-import com.isycat.ditto3d.core.Vec3
 import com.isycat.ditto3d.kernel.GpuOverlayGenerations
 import com.isycat.ditto3d.kernel.GpuOverlayVerts
 import com.isycat.ditto3d.kernel.cinterop.DmEditOverlayView
@@ -281,17 +280,52 @@ internal object NativeOverlayBatch {
                 (fl and EDGE_UV_CUT_BIT) != 0 -> palette.cut
                 else -> baseCol
             }
-            pushVertLine(out, views.verts, a, b, col)
+            pushVertLineUnchecked(out, views.verts, a, b, col)
+        }
+    }
+
+    private class CutSink(private val out: FloatBatch, private val cut: PlaneCut) {
+        private val ink = cut.ink
+
+        fun appendTriangle(va: DmMoonshineVertex48, vb: DmMoonshineVertex48, vc: DmMoonshineVertex48) {
+            val ha = cut.heightOf(va.px, va.py, va.pz)
+            val hb = cut.heightOf(vb.px, vb.py, vb.pz)
+            val hc = cut.heightOf(vc.px, vc.py, vc.pz)
+            val na = ha < 0f
+            val nb = hb < 0f
+            val nc = hc < 0f
+            if (na == nb && nb == nc) return
+            val ab = na != nb
+            val bc = nb != nc
+            out.ensure(LINE_VERTEX_FLOATS * 2)
+            if (ab) putLerp(va, ha, vb, hb) else putLerp(vb, hb, vc, hc)
+            if (ab && bc) putLerp(vb, hb, vc, hc) else putLerp(vc, hc, va, ha)
+        }
+
+        private fun putLerp(p0: DmMoonshineVertex48, h0: Float, p1: DmMoonshineVertex48, h1: Float) {
+            val part = h0 / (h0 - h1)
+            out.put(p0.px + (p1.px - p0.px) * part)
+            out.put(p0.py + (p1.py - p0.py) * part)
+            out.put(p0.pz + (p1.pz - p0.pz) * part)
+            out.put(ink.r)
+            out.put(ink.g)
+            out.put(ink.b)
+            out.put(ink.a)
         }
     }
 
     private fun appendCuts(out: FloatBatch, views: NativeMeshViews, cuts: List<PlaneCut>) {
         val tris = views.rv.tri_indices ?: return
-        for (corner in 0 until views.rv.tri_count.toInt() * CORNERS step CORNERS) {
-            val a = posOf(views.verts, tris[corner].toInt())
-            val b = posOf(views.verts, tris[corner + 1].toInt())
-            val c = posOf(views.verts, tris[corner + 2].toInt())
-            for (cut in cuts) cut.through(a, b, c)?.let { (from, to) -> pushLine(out, from, to, cut.ink) }
+        val sinks = Array(cuts.size) { CutSink(out, cuts[it]) }
+        val verts = views.verts
+        val triCorners = views.rv.tri_count.toInt() * CORNERS
+        for (corner in 0 until triCorners step CORNERS) {
+            val va = verts[tris[corner].toInt()]
+            val vb = verts[tris[corner + 1].toInt()]
+            val vc = verts[tris[corner + 2].toInt()]
+            for (ci in sinks.indices) {
+                sinks[ci].appendTriangle(va, vb, vc)
+            }
         }
     }
 
@@ -325,9 +359,10 @@ internal object NativeOverlayBatch {
             val i1 = tris[t * 3 + 1].toInt()
             val i2 = tris[t * 3 + 2].toInt()
             if (i0 in 0 until views.vCount && i1 in 0 until views.vCount && i2 in 0 until views.vCount) {
-                pushVertVertex(out, views.verts, i0, col)
-                pushVertVertex(out, views.verts, i1, col)
-                pushVertVertex(out, views.verts, i2, col)
+                out.ensure(LINE_VERTEX_FLOATS * CORNERS)
+                pushVertVertexUnchecked(out, views.verts, i0, col)
+                pushVertVertexUnchecked(out, views.verts, i1, col)
+                pushVertVertexUnchecked(out, views.verts, i2, col)
                 outline.add(i0, i1, i2)
             }
         }
@@ -336,10 +371,10 @@ internal object NativeOverlayBatch {
 
     private fun appendIdleVertexDots(out: FloatBatch, verts: CPointer<DmMoonshineVertex48>, vCount: Int, col: Rgba) {
         val step = ((vCount + MAX_IDLE_VERTEX_MARKERS - 1) / MAX_IDLE_VERTEX_MARKERS).coerceAtLeast(1)
-        out.ensure(minOf(vCount, MAX_IDLE_VERTEX_MARKERS) * QUAD_VERTS_PER_POINT * POINT_VERTEX_FLOATS)
+        out.ensure(((vCount + step - 1) / step) * QUAD_VERTS_PER_POINT * POINT_VERTEX_FLOATS)
         var i = 0
         while (i < vCount) {
-            pushVertPointQuad(out, verts, i, col, IDLE_DOT_SIZE_PX)
+            pushVertPointQuadUnchecked(out, verts, i, col, IDLE_DOT_SIZE_PX)
             i += step
         }
     }
@@ -347,26 +382,26 @@ internal object NativeOverlayBatch {
     private fun appendSelectedVertexDots(out: FloatBatch, views: NativeMeshViews, col: Rgba) {
         val words = views.ov.vert_select_words ?: return
         val wordCount = views.ov.vert_select_word_count.toInt()
+        var selectedCount = 0
+        for (wIdx in 0 until wordCount) {
+            selectedCount += words[wIdx].toLong().countOneBits()
+        }
+        if (selectedCount == 0) return
+        out.ensure(selectedCount * QUAD_VERTS_PER_POINT * POINT_VERTEX_FLOATS)
         for (wIdx in 0 until wordCount) {
             var bits = words[wIdx].toLong()
             while (bits != 0L) {
                 val vIdx = wIdx * Long.SIZE_BITS + bits.countTrailingZeroBits()
                 if (vIdx in 0 until views.vCount) {
-                    pushVertPointQuad(out, views.verts, vIdx, col, SEL_DOT_SIZE_PX)
+                    pushVertPointQuadUnchecked(out, views.verts, vIdx, col, SEL_DOT_SIZE_PX)
                 }
                 bits = bits and (bits - 1L)
             }
         }
     }
 
-    private fun posOf(verts: CPointer<DmMoonshineVertex48>, idx: Int): Vec3 {
+    private fun pushVertVertexUnchecked(out: FloatBatch, verts: CPointer<DmMoonshineVertex48>, idx: Int, col: Rgba) {
         val v = verts[idx]
-        return Vec3(v.px, v.py, v.pz)
-    }
-
-    private fun pushVertVertex(out: FloatBatch, verts: CPointer<DmMoonshineVertex48>, idx: Int, col: Rgba) {
-        val v = verts[idx]
-        out.ensure(LINE_VERTEX_FLOATS)
         out.put(v.px)
         out.put(v.py)
         out.put(v.pz)
@@ -377,16 +412,21 @@ internal object NativeOverlayBatch {
     }
 
     private fun pushVertLine(out: FloatBatch, verts: CPointer<DmMoonshineVertex48>, a: Int, b: Int, col: Rgba) {
-        pushVertVertex(out, verts, a, col)
-        pushVertVertex(out, verts, b, col)
+        out.ensure(LINE_VERTEX_FLOATS * 2)
+        pushVertVertexUnchecked(out, verts, a, col)
+        pushVertVertexUnchecked(out, verts, b, col)
     }
 
-    private fun pushVertPointQuad(out: FloatBatch, verts: CPointer<DmMoonshineVertex48>, idx: Int, col: Rgba, sizePx: Float) {
+    private fun pushVertLineUnchecked(out: FloatBatch, verts: CPointer<DmMoonshineVertex48>, a: Int, b: Int, col: Rgba) {
+        pushVertVertexUnchecked(out, verts, a, col)
+        pushVertVertexUnchecked(out, verts, b, col)
+    }
+
+    private fun pushVertPointQuadUnchecked(out: FloatBatch, verts: CPointer<DmMoonshineVertex48>, idx: Int, col: Rgba, sizePx: Float) {
         val v = verts[idx]
         val px = v.px
         val py = v.py
         val pz = v.pz
-        out.ensure(QUAD_VERTS_PER_POINT * POINT_VERTEX_FLOATS)
         for (i in 0 until QUAD_VERTS_PER_POINT) {
             out.put(px)
             out.put(py)

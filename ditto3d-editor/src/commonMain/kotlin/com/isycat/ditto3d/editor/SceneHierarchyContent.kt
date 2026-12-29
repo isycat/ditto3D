@@ -180,7 +180,7 @@ private fun buildHierarchyContextMenu(doc: SceneEditorDocument, obj: SceneObject
             val targets = doc.state.order.mapNotNull { doc.state.objectById(it) }
                 .filter { it.kind == SceneObjectKind.Group || it.isMesh }
             val attachKids = listOf(
-                MenuItem("None", checked = obj.targetGroupId == null) { Ditto3dHierarchyOps.attachSkeletonTarget(doc, id, null) },
+                MenuItem("None", checked = obj.targetGroupId == null) { doc.detachSkeletons(listOf(id)) },
             ) + targets.map { t ->
                 MenuItem(t.name, checked = obj.targetGroupId == t.id) {
                     Ditto3dHierarchyOps.attachSkeletonTarget(doc, id, t.id)
@@ -188,6 +188,7 @@ private fun buildHierarchyContextMenu(doc: SceneEditorDocument, obj: SceneObject
             }
             add(MenuItem("Attach to group / mesh", children = attachKids))
         }
+        detachSkeletonItem(doc, listOf(id))?.let(::add)
         add(MenuItem("Move to group", children = moveChildren))
         add(MenuItem.SEPARATOR)
         add(MenuItem(Ditto3dStrings.actionCopy(), shortcut = "Ctrl+C") { doc.copyActive() })
@@ -202,6 +203,12 @@ private fun buildHierarchyContextMenu(doc: SceneEditorDocument, obj: SceneObject
     }
     val delete = SharedMenuItem(stripMnemonic(Ditto3dStrings.actionDelete()), keys = "Del", deletes = true) { doc.deleteActive() }
     return commands.menuEntries { doc.whyMenusAreOff() } + MenuLine + delete
+}
+
+/** Clears the link between skeletons and meshes for [ids], which may be of either. Null where there is none. */
+internal fun detachSkeletonItem(doc: SceneEditorDocument, ids: Collection<Long>): MenuItem? {
+    val skeletons = doc.attachedSkeletons(ids).ifEmpty { return null }
+    return MenuItem(Ditto3dStrings.objectDetachSkeleton()) { doc.detachSkeletons(skeletons) }
 }
 
 internal fun stripMnemonic(text: String): String = text.replace("&", "")

@@ -124,9 +124,10 @@ internal interface MeshPicking {
 }
 
 internal interface SurfaceInteraction {
-    suspend fun beginDrag(id: Long, whole: Boolean)
-    suspend fun drag(id: Long, matrix: FloatArray, move: ProportionalMoveSpec?, overlay: Boolean)
-    suspend fun endDrag(id: Long, commit: Boolean)
+    /** Starts to move meshes as one. There may be none, where only a skeleton is dragged. */
+    suspend fun beginDrag(ids: List<Long>, whole: Boolean)
+    suspend fun drag(ids: List<Long>, matrix: FloatArray, move: ProportionalMoveSpec?, overlay: Boolean)
+    suspend fun endDrag(ids: List<Long>, commit: Boolean)
     suspend fun sculpt(id: Long, step: SculptStep)
     suspend fun endStroke(id: Long)
 }

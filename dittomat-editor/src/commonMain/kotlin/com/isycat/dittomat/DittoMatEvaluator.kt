@@ -117,27 +117,44 @@ object DittoMatEvaluator {
         for (y in 0 until size) {
             val v = (y + MASK_BIAS) * inv
             evaluator.prepareRow(v)
-            for (x in 0 until size) {
-                val u = (x + MASK_BIAS) * inv
-                out[idx++] = evaluator.sampleX(u)
+            if (!evaluator.isZeroRow()) {
+                evaluator.fillRow(out, idx, size, inv)
             }
+            idx += size
         }
         return out
+    }
+
+    private class NormalTargets(ch: DittoMatChannelState, layer: MatLayer) {
+        val r: FloatArray? = if (layer.enableBaseColor) ch.r else null
+        val g: FloatArray = ch.g
+        val b: FloatArray = ch.b
+        val rough: FloatArray? = if (layer.enableRoughness) ch.rough else null
+        val metal: FloatArray? = if (layer.enableMetallic) ch.metal else null
+        val em: FloatArray? = if (layer.enableEmissive) ch.em else null
+        val height: FloatArray? = if (layer.enableHeight) ch.height else null
+        val aoScale: Float = if (layer.enableHeight) abs(layer.height) * AO_HEIGHT_STRENGTH else 0f
+        val ao: FloatArray? = if (aoScale > 0f) ch.ao else null
     }
 
     internal fun applyPatternLayer(ch: DittoMatChannelState, layer: MatLayer, pattern: FloatArray, opacity: Float) {
         val customTargets = resolveCustomTargets(ch, layer)
         val mode = layer.blendMode
-        if (layer.enableBaseColor) blendRgbPattern(ch, layer, pattern, opacity)
-        if (layer.enableRoughness) blendChannelPattern(ch.rough, layer.roughness, mode, pattern, opacity)
-        if (layer.enableMetallic) blendChannelPattern(ch.metal, layer.metallic, mode, pattern, opacity)
-        if (layer.enableEmissive) blendChannelPattern(ch.em, layer.emissive, mode, pattern, opacity)
-        if (layer.enableHeight) {
-            val aoScale = abs(layer.height) * AO_HEIGHT_STRENGTH
-            if (aoScale > 0f) {
-                blendHeightAndAoPattern(ch, layer, pattern, opacity, aoScale)
-            } else {
+        if (mode == MatBlendMode.Normal) {
+            applyPatternNormalFused(NormalTargets(ch, layer), layer, pattern, opacity)
+        } else {
+            if (layer.enableBaseColor) {
+                blendChannelPattern(ch.r, layer.baseR, mode, pattern, opacity)
+                blendChannelPattern(ch.g, layer.baseG, mode, pattern, opacity)
+                blendChannelPattern(ch.b, layer.baseB, mode, pattern, opacity)
+            }
+            if (layer.enableRoughness) blendChannelPattern(ch.rough, layer.roughness, mode, pattern, opacity)
+            if (layer.enableMetallic) blendChannelPattern(ch.metal, layer.metallic, mode, pattern, opacity)
+            if (layer.enableEmissive) blendChannelPattern(ch.em, layer.emissive, mode, pattern, opacity)
+            if (layer.enableHeight) {
+                val aoScale = abs(layer.height) * AO_HEIGHT_STRENGTH
                 blendChannelPattern(ch.height, layer.height, mode, pattern, opacity)
+                if (aoScale > 0f) applyAoPattern(ch.ao, pattern, opacity, aoScale)
             }
         }
         for (c in customTargets.indices) {
@@ -146,47 +163,41 @@ object DittoMatEvaluator {
         }
     }
 
-    private fun blendRgbPattern(ch: DittoMatChannelState, layer: MatLayer, pattern: FloatArray, opacity: Float) {
-        val mode = layer.blendMode
-        if (mode == MatBlendMode.Normal) {
-            val dstR = ch.r
-            val dstG = ch.g
-            val dstB = ch.b
-            val srcR = layer.baseR
-            val srcG = layer.baseG
-            val srcB = layer.baseB
-            for (i in pattern.indices) {
-                val mask = (pattern[i] * opacity).coerceIn(0f, 1f)
-                if (mask > 0f) {
-                    val inv = 1f - mask
-                    dstR[i] = (dstR[i] * inv + srcR * mask).coerceIn(0f, 2f)
-                    dstG[i] = (dstG[i] * inv + srcG * mask).coerceIn(0f, 2f)
-                    dstB[i] = (dstB[i] * inv + srcB * mask).coerceIn(0f, 2f)
-                }
+    private fun applyPatternNormalFused(targets: NormalTargets, layer: MatLayer, pattern: FloatArray, opacity: Float) {
+        val dstR = targets.r
+        val dstG = targets.g
+        val dstB = targets.b
+        val dstRough = targets.rough
+        val dstMetal = targets.metal
+        val dstEm = targets.em
+        val dstH = targets.height
+        val dstAo = targets.ao
+        val aoScale = targets.aoScale
+        val srcR = layer.baseR
+        val srcG = layer.baseG
+        val srcB = layer.baseB
+        val srcRough = layer.roughness
+        val srcMetal = layer.metallic
+        val srcEm = layer.emissive
+        val srcH = layer.height
+        for (i in pattern.indices) {
+            val mask = (pattern[i] * opacity).coerceIn(0f, 1f)
+            if (mask <= 0f) continue
+            val inv = 1f - mask
+            if (dstR != null) {
+                dstR[i] = (dstR[i] * inv + srcR * mask).coerceIn(0f, 2f)
+                dstG[i] = (dstG[i] * inv + srcG * mask).coerceIn(0f, 2f)
+                dstB[i] = (dstB[i] * inv + srcB * mask).coerceIn(0f, 2f)
             }
-            return
+            if (dstRough != null) dstRough[i] = (dstRough[i] * inv + srcRough * mask).coerceIn(0f, 2f)
+            if (dstMetal != null) dstMetal[i] = (dstMetal[i] * inv + srcMetal * mask).coerceIn(0f, 2f)
+            if (dstEm != null) dstEm[i] = (dstEm[i] * inv + srcEm * mask).coerceIn(0f, 2f)
+            if (dstH != null) dstH[i] = (dstH[i] * inv + srcH * mask).coerceIn(0f, 2f)
+            if (dstAo != null) dstAo[i] = (dstAo[i] - aoScale * mask).coerceIn(MIN_AO, 1f)
         }
-        blendChannelPattern(ch.r, layer.baseR, mode, pattern, opacity)
-        blendChannelPattern(ch.g, layer.baseG, mode, pattern, opacity)
-        blendChannelPattern(ch.b, layer.baseB, mode, pattern, opacity)
     }
 
-    private fun blendHeightAndAoPattern(ch: DittoMatChannelState, layer: MatLayer, pattern: FloatArray, opacity: Float, aoScale: Float) {
-        val dstH = ch.height
-        val dstAo = ch.ao
-        val srcH = layer.height
-        val mode = layer.blendMode
-        if (mode == MatBlendMode.Normal) {
-            for (i in pattern.indices) {
-                val mask = (pattern[i] * opacity).coerceIn(0f, 1f)
-                if (mask > 0f) {
-                    dstH[i] = (dstH[i] * (1f - mask) + srcH * mask).coerceIn(0f, 2f)
-                    dstAo[i] = (dstAo[i] - aoScale * mask).coerceIn(MIN_AO, 1f)
-                }
-            }
-            return
-        }
-        blendChannelPattern(dstH, srcH, mode, pattern, opacity)
+    private fun applyAoPattern(dstAo: FloatArray, pattern: FloatArray, opacity: Float, aoScale: Float) {
         for (i in pattern.indices) {
             val mask = (pattern[i] * opacity).coerceIn(0f, 1f)
             if (mask > 0f) dstAo[i] = (dstAo[i] - aoScale * mask).coerceIn(MIN_AO, 1f)
@@ -318,36 +329,21 @@ object DittoMatEvaluator {
 
     private fun packTextures(ch: DittoMatChannelState, size: Int): PbrTextureSet {
         val count = size * size
-        val basePixels = IntArray(count)
+        val basePixels = packBasePixels(ch, count, findCustom(ch, "opacity"))
         val aormPixels = IntArray(count)
-        var emPixels: IntArray? = null
-        val opacityBuf = findCustom(ch, "opacity")
-        val rBuf = ch.r
-        val gBuf = ch.g
-        val bBuf = ch.b
         val aoBuf = ch.ao
         val roughBuf = ch.rough
         val metalBuf = ch.metal
         val heightBuf = ch.height
-        val emBuf = ch.em
         var minH = heightBuf[0]
         var maxH = minH
         for (i in 0 until count) {
-            val r = rBuf[i]
-            val g = gBuf[i]
-            val b = bBuf[i]
             val h = heightBuf[i]
             if (h < minH) minH = h
             if (h > maxH) maxH = h
-            val alpha = opacityBuf?.get(i) ?: 1f
-            basePixels[i] = packRgba(r, g, b, alpha)
             aormPixels[i] = packRgba(aoBuf[i], roughBuf[i], metalBuf[i], h)
-            val e = emBuf[i]
-            if (e > EMISSIVE_EPSILON) {
-                val dst = emPixels ?: IntArray(count).apply { fill(ALPHA_OPAQUE) }.also { emPixels = it }
-                dst[i] = packRgb(r * e, g * e, b * e)
-            }
         }
+        val emPixels = packEmissivePixels(ch, count)
         val normalPixels = if (maxH - minH < NORMAL_EPS) null else buildSobelNormals(heightBuf, size)
         return PbrTextureSet(
             baseColor = Texture2D(size, size, basePixels),
@@ -356,6 +352,35 @@ object DittoMatEvaluator {
             normal = normalPixels?.let { Texture2D(size, size, it) },
             openPbr = packOpenPbrTexture(ch, size),
         )
+    }
+
+    private fun packBasePixels(ch: DittoMatChannelState, count: Int, opacityBuf: FloatArray?): IntArray {
+        val basePixels = IntArray(count)
+        val rBuf = ch.r
+        val gBuf = ch.g
+        val bBuf = ch.b
+        if (opacityBuf == null) {
+            for (i in 0 until count) basePixels[i] = packRgb(rBuf[i], gBuf[i], bBuf[i])
+        } else {
+            for (i in 0 until count) basePixels[i] = packRgba(rBuf[i], gBuf[i], bBuf[i], opacityBuf[i])
+        }
+        return basePixels
+    }
+
+    private fun packEmissivePixels(ch: DittoMatChannelState, count: Int): IntArray? {
+        val emBuf = ch.em
+        val rBuf = ch.r
+        val gBuf = ch.g
+        val bBuf = ch.b
+        var emPixels: IntArray? = null
+        for (i in 0 until count) {
+            val e = emBuf[i]
+            if (e > EMISSIVE_EPSILON) {
+                val dst = emPixels ?: IntArray(count).apply { fill(ALPHA_OPAQUE) }.also { emPixels = it }
+                dst[i] = packRgb(rBuf[i] * e, gBuf[i] * e, bBuf[i] * e)
+            }
+        }
+        return emPixels
     }
 
     private fun packOpenPbrTexture(ch: DittoMatChannelState, size: Int): Texture2D? {
@@ -537,6 +562,7 @@ internal object DittoMatNoise {
     private const val MASK_CONTRAST_GAIN = 4f
     private const val DIRT_GAIN = 1.15f
     private const val FBM_OCTAVES = 4
+    private const val VORONOI_NEIGHBORS = 9
     private const val VORONOI_INIT_DIST_SQ = 4f
     private const val VORONOI_OFF_X = 17.3f
     private const val VORONOI_OFF_Y = 31.7f
@@ -573,18 +599,21 @@ internal object DittoMatNoise {
         // Row-hoisted Y state updated once per scanline in prepareRow(v) (zero allocations per row/pixel).
         private var rowV = 0f
         private var rowVy = 0f
-        private val octR0 = IntArray(FBM_OCTAVES)
-        private val octR1 = IntArray(FBM_OCTAVES)
-        private val octSy = FloatArray(FBM_OCTAVES)
-        private val octInvSy = FloatArray(FBM_OCTAVES)
-        private var warpR0 = 0
-        private var warpR1 = 0
-        private var warpSy = 0f
-        private var warpInvSy = 1f
-        private val vorRowOff = IntArray(3)
-        private val vorCy = FloatArray(3)
-        private val vorWx = IntArray(3)
-        private val vorCx = FloatArray(3)
+        private var rowIy = 0
+        private val octBlended: Array<FloatArray?> = Array(FBM_OCTAVES) { oct ->
+            if (octaves[oct] != null) FloatArray((p shl oct) + 1) else null
+        }
+        private val warpBlended: FloatArray? = if (warpLut != null) FloatArray(warpPeriod + 1) else null
+        private val vorCells: Array<FloatArray>? = if (voronoiLut != null) Array(3) { FloatArray((p + 2) * 2) } else null
+        private val vorSiteX: FloatArray? = if (voronoiLut != null) FloatArray(VORONOI_NEIGHBORS) else null
+        private val vorSiteDySq: FloatArray? = if (voronoiLut != null) FloatArray(VORONOI_NEIGHBORS) else null
+        private var vorLastIx = Int.MIN_VALUE
+        private val octLastIx = IntArray(FBM_OCTAVES) { Int.MIN_VALUE }
+        private val octA = FloatArray(FBM_OCTAVES)
+        private val octDiff = FloatArray(FBM_OCTAVES)
+        private var rowBrickInY = true
+        private var rowBrickShift = 0f
+        private var rowGradMask = 1f
         private var hasCachedFbm = false
         private var cachedFbm = 0f
         private var hasCachedOct0 = false
@@ -609,44 +638,186 @@ internal object DittoMatNoise {
         fun prepareRow(v: Float) {
             rowV = v
             rowVy = v * sc
+            rowIy = floorInt(rowVy)
+            vorLastIx = Int.MIN_VALUE
+            octLastIx.fill(Int.MIN_VALUE)
+            val brickFy = rowVy - rowIy.toFloat()
+            rowBrickInY = brickFy in BRICK_MIN_Y..BRICK_MAX_Y
+            rowBrickShift = if ((rowIy and 1) != 0) MASK_BIAS else 0f
+            if (hasMask && layer.maskKind == MatMaskKind.Gradient) {
+                val clamped = ((v - maskBias) * maskContrastScale + MASK_BIAS).coerceIn(0f, 1f)
+                rowGradMask = if (layer.maskInvert) 1f - clamped else clamped
+            }
+            if (isZeroRow()) return
             var freq = 1f
             var period = p
             for (oct in 0 until FBM_OCTAVES) {
-                if (octaves[oct] != null) {
-                    val y = rowVy * freq
-                    val iy = floor(y).toInt()
-                    val fy = y - iy.toFloat()
-                    val sy = fy * fy * (SMOOTH_A - SMOOTH_B * fy)
-                    octSy[oct] = sy
-                    octInvSy[oct] = 1f - sy
-                    val mask = octMask[oct]
-                    val y0 = if (mask >= 0) iy and mask else wrapFast(iy, period)
-                    val y1 = if (mask >= 0) (iy + 1) and mask else wrapNext(y0, period)
-                    octR0[oct] = y0 * period
-                    octR1[oct] = y1 * period
+                val lut = octaves[oct]
+                val blended = octBlended[oct]
+                if (lut != null && blended != null) {
+                    fillBlendedRow(lut, blended, rowVy * freq, period, octMask[oct])
                 }
                 freq *= 2f
                 period = period shl 1
             }
-            if (warpLut != null) {
-                val wy = v * warpPeriod.toFloat()
-                val iy = floor(wy).toInt()
-                val fy = wy - iy.toFloat()
-                warpSy = fy * fy * (SMOOTH_A - SMOOTH_B * fy)
-                warpInvSy = 1f - warpSy
-                val y0 = if (warpMask >= 0) iy and warpMask else wrapFast(iy, warpPeriod)
-                val y1 = if (warpMask >= 0) (iy + 1) and warpMask else wrapNext(y0, warpPeriod)
-                warpR0 = y0 * warpPeriod
-                warpR1 = y1 * warpPeriod
+            val wLut = warpLut
+            val wBlended = warpBlended
+            if (wLut != null && wBlended != null) {
+                fillBlendedRow(wLut, wBlended, v * warpPeriod.toFloat(), warpPeriod, warpMask)
             }
-            if (voronoiLut != null) {
-                val iy = floor(rowVy).toInt()
-                for (i in 0 until 3) {
-                    val cy = iy + i - 1
-                    vorCy[i] = cy.toFloat()
-                    val wy = if (pMask >= 0) cy and pMask else wrapFast(cy, p)
-                    vorRowOff[i] = wy * p
+            val vLut = voronoiLut
+            val vCells = vorCells
+            if (vLut != null && vCells != null) {
+                fillVoronoiRows(vLut, vCells, rowVy, rowIy)
+            }
+        }
+
+        fun isZeroRow(): Boolean {
+            val zeroBrick = hasPattern && layer.generator == MatGeneratorKind.Bricks && !rowBrickInY
+            val zeroGrad = hasMask && layer.maskKind == MatMaskKind.Gradient && rowGradMask == 0f
+            return zeroBrick || zeroGrad
+        }
+
+        private fun fillBlendedRow(lut: FloatArray, blended: FloatArray, y: Float, period: Int, mask: Int) {
+            val iy = floorInt(y)
+            val fy = y - iy.toFloat()
+            val sy = fy * fy * (SMOOTH_A - SMOOTH_B * fy)
+            val invSy = 1f - sy
+            val y0 = if (mask >= 0) iy and mask else wrapFast(iy, period)
+            val y1 = if (mask >= 0) (iy + 1) and mask else wrapNext(y0, period)
+            val r0 = y0 * period
+            val r1 = y1 * period
+            for (wx in 0 until period) {
+                blended[wx] = lut[r0 + wx] * invSy + lut[r1 + wx] * sy
+            }
+            blended[period] = blended[0]
+        }
+
+        private fun fillVoronoiRows(lut: FloatArray, cells: Array<FloatArray>, y: Float, iy: Int) {
+            for (r in 0 until 3) {
+                val cy = iy + r - 1
+                val cyF = cy.toFloat()
+                val wy = if (pMask >= 0) cy and pMask else wrapFast(cy, p)
+                val rowBase = wy * p
+                val dst = cells[r]
+                for (wx in 0 until p) {
+                    val srcAt = (rowBase + wx) shl 1
+                    val dstAt = (wx + 1) shl 1
+                    val ry = y - (cyF + lut[srcAt + 1])
+                    dst[dstAt] = lut[srcAt]
+                    dst[dstAt + 1] = ry * ry
                 }
+                val lastAt = p shl 1
+                val padAt = (p + 1) shl 1
+                val firstAt = 2
+                dst[0] = dst[lastAt]
+                dst[1] = dst[lastAt + 1]
+                dst[padAt] = dst[firstAt]
+                dst[padAt + 1] = dst[firstAt + 1]
+            }
+        }
+
+        fun fillRow(out: FloatArray, rowOffset: Int, size: Int, inv: Float) {
+            if (!hasMask && hasPattern) {
+                when (layer.generator) {
+                    MatGeneratorKind.Noise -> if (octBlended[0] != null) {
+                        fillNoiseRow(out, rowOffset, size, inv)
+                    } else {
+                        fillGenericRow(out, rowOffset, size, inv)
+                    }
+                    MatGeneratorKind.Fbm -> if (octBlended[FBM_OCTAVES - 1] != null) {
+                        fillFbmRow(out, rowOffset, size, inv)
+                    } else {
+                        fillGenericRow(out, rowOffset, size, inv)
+                    }
+                    MatGeneratorKind.Voronoi -> if (vorCells != null) {
+                        fillVoronoiRow(out, rowOffset, size, inv)
+                    } else {
+                        fillGenericRow(out, rowOffset, size, inv)
+                    }
+                    MatGeneratorKind.Checker -> fillCheckerRow(out, rowOffset, size, inv)
+                    MatGeneratorKind.Bricks -> fillBrickRow(out, rowOffset, size, inv)
+                    else -> fillGenericRow(out, rowOffset, size, inv)
+                }
+            } else {
+                fillGenericRow(out, rowOffset, size, inv)
+            }
+        }
+
+        private fun fillGenericRow(out: FloatArray, rowOffset: Int, size: Int, inv: Float) {
+            var dst = rowOffset
+            for (x in 0 until size) {
+                out[dst++] = sampleX((x + MASK_BIAS) * inv)
+            }
+        }
+
+        private fun fillNoiseRow(out: FloatArray, rowOffset: Int, size: Int, inv: Float) {
+            val blended = octBlended[0]!!
+            val mask = octMask[0]
+            var lastIx = Int.MIN_VALUE
+            var a = 0f
+            var diff = 0f
+            val step = inv * sc
+            var dst = rowOffset
+            for (x in 0 until size) {
+                val ux = (x + MASK_BIAS) * step
+                val ix = floorInt(ux)
+                if (ix != lastIx) {
+                    lastIx = ix
+                    val x0 = if (mask >= 0) ix and mask else wrapFast(ix, p)
+                    a = blended[x0]
+                    diff = blended[x0 + 1] - a
+                }
+                val fx = ux - ix.toFloat()
+                val sx = fx * fx * (SMOOTH_A - SMOOTH_B * fx)
+                out[dst++] = a + diff * sx
+            }
+        }
+
+        private fun fillFbmRow(out: FloatArray, rowOffset: Int, size: Int, inv: Float) {
+            val step = inv * sc
+            var dst = rowOffset
+            for (x in 0 until size) {
+                val ux = (x + MASK_BIAS) * step
+                var sum = sampleOctRow(ux, rowVy, p, 0) * MASK_BIAS
+                var amp = MASK_BIAS * MASK_BIAS
+                var freq = 2f
+                var period = p shl 1
+                for (oct in 1 until FBM_OCTAVES) {
+                    sum += sampleOctRow(ux * freq, rowVy * freq, period, oct) * amp
+                    freq *= 2f
+                    period = period shl 1
+                    amp *= MASK_BIAS
+                }
+                out[dst++] = sum.coerceIn(0f, 1f)
+            }
+        }
+
+        private fun fillVoronoiRow(out: FloatArray, rowOffset: Int, size: Int, inv: Float) {
+            val step = inv * sc
+            var dst = rowOffset
+            for (x in 0 until size) {
+                out[dst++] = voronoiRow((x + MASK_BIAS) * step)
+            }
+        }
+
+        private fun fillCheckerRow(out: FloatArray, rowOffset: Int, size: Int, inv: Float) {
+            val step = inv * sc
+            val iy = rowIy
+            var dst = rowOffset
+            for (x in 0 until size) {
+                out[dst++] = if ((floorInt((x + MASK_BIAS) * step) + iy) and 1 == 0) 1f else 0f
+            }
+        }
+
+        private fun fillBrickRow(out: FloatArray, rowOffset: Int, size: Int, inv: Float) {
+            val step = inv * sc
+            val shift = rowBrickShift
+            var dst = rowOffset
+            for (x in 0 until size) {
+                val bx = (x + MASK_BIAS) * step + shift
+                val fx = bx - floorInt(bx).toFloat()
+                out[dst++] = if (fx in BRICK_MIN_X..BRICK_MAX_X) 1f else 0f
             }
         }
 
@@ -659,6 +830,7 @@ internal object DittoMatNoise {
             hasCachedFbm = false
             hasCachedOct0 = false
             val pat = if (hasPattern) samplePatternRow(u) else 1f
+            if (pat == 0f) return 0f
             val mask = if (hasMask) sampleMaskRow(u) else 1f
             return pat * mask
         }
@@ -681,12 +853,20 @@ internal object DittoMatNoise {
                     val warp = sampleWarpRow(u * wpf, rowV * wpf) * STRIPE_WARP_AMP
                     MASK_BIAS + MASK_BIAS * sin((ux + warp) * TWO_PI)
                 }
-                MatGeneratorKind.Bricks -> bricks(ux, rowVy)
-                MatGeneratorKind.Checker -> if ((floor(ux).toInt() + floor(rowVy).toInt()) and 1 == 0) 1f else 0f
+                MatGeneratorKind.Bricks -> sampleBrickRow(ux)
+                MatGeneratorKind.Checker -> if ((floorInt(ux) + rowIy) and 1 == 0) 1f else 0f
             }
         }
 
+        private fun sampleBrickRow(ux: Float): Float {
+            if (!rowBrickInY) return 0f
+            val bx = ux + rowBrickShift
+            val fx = bx - floorInt(bx).toFloat()
+            return if (fx in BRICK_MIN_X..BRICK_MAX_X) 1f else 0f
+        }
+
         private fun sampleMaskRow(u: Float): Float {
+            if (layer.maskKind == MatMaskKind.Gradient) return rowGradMask
             val ux = u * sc
             val raw = when (layer.maskKind) {
                 MatMaskKind.None -> 1f
@@ -701,20 +881,19 @@ internal object DittoMatNoise {
         }
 
         private fun sampleOct0(ux: Float): Float {
-            if (!hasCachedOct0) {
-                cachedOct0 = sampleOctRow(ux, rowVy, p, 0)
-                hasCachedOct0 = true
-            }
+            if (hasCachedOct0) return cachedOct0
+            cachedOct0 = sampleOctRow(ux, rowVy, p, 0)
+            hasCachedOct0 = true
             return cachedOct0
         }
 
         private fun sampleFbmCached(ux: Float): Float {
             if (!hasCachedFbm) {
-                var sum = 0f
-                var amp = MASK_BIAS
-                var freq = 1f
-                var period = p
-                for (oct in 0 until FBM_OCTAVES) {
+                var sum = sampleOct0(ux) * MASK_BIAS
+                var amp = MASK_BIAS * MASK_BIAS
+                var freq = 2f
+                var period = p shl 1
+                for (oct in 1 until FBM_OCTAVES) {
                     sum += sampleOctRow(ux * freq, rowVy * freq, period, oct) * amp
                     freq *= 2f
                     period = period shl 1
@@ -727,55 +906,63 @@ internal object DittoMatNoise {
         }
 
         private fun sampleOctRow(x: Float, y: Float, period: Int, oct: Int): Float {
-            val lut = octaves[oct] ?: return valueNoise(x, y, period)
-            val ix = floor(x).toInt()
+            val blended = octBlended[oct] ?: return valueNoise(x, y, period)
+            val ix = floorInt(x)
+            if (ix != octLastIx[oct]) {
+                octLastIx[oct] = ix
+                val mask = octMask[oct]
+                val x0 = if (mask >= 0) ix and mask else wrapFast(ix, period)
+                val a = blended[x0]
+                octA[oct] = a
+                octDiff[oct] = blended[x0 + 1] - a
+            }
             val fx = x - ix.toFloat()
             val sx = fx * fx * (SMOOTH_A - SMOOTH_B * fx)
-            val invSx = 1f - sx
-            val sy = octSy[oct]
-            val invSy = octInvSy[oct]
-            val mask = octMask[oct]
-            val x0 = if (mask >= 0) ix and mask else wrapFast(ix, period)
-            val x1 = if (mask >= 0) (ix + 1) and mask else wrapNext(x0, period)
-            val r0 = octR0[oct]
-            val r1 = octR1[oct]
-            return (lut[r0 + x0] * invSx + lut[r0 + x1] * sx) * invSy +
-                (lut[r1 + x0] * invSx + lut[r1 + x1] * sx) * sy
+            return octA[oct] + octDiff[oct] * sx
         }
 
         private fun sampleWarpRow(x: Float, y: Float): Float {
-            val lut = warpLut ?: return valueNoise(x, y, warpPeriod)
-            val ix = floor(x).toInt()
+            val blended = warpBlended ?: return valueNoise(x, y, warpPeriod)
+            val ix = floorInt(x)
             val fx = x - ix.toFloat()
             val sx = fx * fx * (SMOOTH_A - SMOOTH_B * fx)
-            val invSx = 1f - sx
             val x0 = if (warpMask >= 0) ix and warpMask else wrapFast(ix, warpPeriod)
-            val x1 = if (warpMask >= 0) (ix + 1) and warpMask else wrapNext(x0, warpPeriod)
-            return (lut[warpR0 + x0] * invSx + lut[warpR0 + x1] * sx) * warpInvSy +
-                (lut[warpR1 + x0] * invSx + lut[warpR1 + x1] * sx) * warpSy
+            val a = blended[x0]
+            return a + (blended[x0 + 1] - a) * sx
         }
 
         private fun wrapNext(idx: Int, period: Int): Int = if (idx + 1 == period) 0 else idx + 1
 
         private fun voronoiRow(x: Float): Float {
-            val lut = voronoiLut ?: return voronoi(x, rowVy, p)
-            val ix = floor(x).toInt()
-            for (i in 0 until 3) {
-                val cx = ix + i - 1
-                vorCx[i] = cx.toFloat()
-                vorWx[i] = if (pMask >= 0) cx and pMask else wrapFast(cx, p)
+            val cells = vorCells ?: return voronoi(x, rowVy, p)
+            val siteX = vorSiteX ?: return voronoi(x, rowVy, p)
+            val siteDySq = vorSiteDySq ?: return voronoi(x, rowVy, p)
+            val ix = floorInt(x)
+            if (ix != vorLastIx) {
+                vorLastIx = ix
+                val w = if (pMask >= 0) ix and pMask else wrapFast(ix, p)
+                val cx0 = (ix - 1).toFloat()
+                val cx1 = ix.toFloat()
+                val cx2 = (ix + 1).toFloat()
+                val at0 = w shl 1
+                val at1 = at0 + 2
+                val at2 = at0 + 4
+                for (ri in 0 until 3) {
+                    val row = cells[ri]
+                    val dst = ri * 3
+                    siteX[dst] = cx0 + row[at0]
+                    siteDySq[dst] = row[at0 + 1]
+                    siteX[dst + 1] = cx1 + row[at1]
+                    siteDySq[dst + 1] = row[at1 + 1]
+                    siteX[dst + 2] = cx2 + row[at2]
+                    siteDySq[dst + 2] = row[at2 + 1]
+                }
             }
             var minDistSq = VORONOI_INIT_DIST_SQ
-            for (ri in 0 until 3) {
-                val rowOff = vorRowOff[ri]
-                val cy = vorCy[ri]
-                for (ci in 0 until 3) {
-                    val at = (rowOff + vorWx[ci]) shl 1
-                    val ddx = x - (vorCx[ci] + lut[at])
-                    val ddy = rowVy - (cy + lut[at + 1])
-                    val d2 = ddx * ddx + ddy * ddy
-                    if (d2 < minDistSq) minDistSq = d2
-                }
+            for (k in 0 until VORONOI_NEIGHBORS) {
+                val rx = x - siteX[k]
+                val d2 = rx * rx + siteDySq[k]
+                if (d2 < minDistSq) minDistSq = d2
             }
             return (1f - sqrt(minDistSq)).coerceIn(0f, 1f)
         }
@@ -805,6 +992,11 @@ internal object DittoMatNoise {
             }
         }
         return out
+    }
+
+    private fun floorInt(value: Float): Int {
+        val truncated = value.toInt()
+        return if (value < truncated) truncated - 1 else truncated
     }
 
     private fun wrapFast(v: Int, period: Int): Int = when {

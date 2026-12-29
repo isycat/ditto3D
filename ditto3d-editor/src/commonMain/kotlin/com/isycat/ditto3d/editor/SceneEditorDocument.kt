@@ -292,7 +292,7 @@ abstract class SceneEditorDocument internal constructor(
         internal set
 
     /** While the handles are dragged. */
-    internal var handleDrag: HandleDrag? = null
+    internal var handleDrag: HandleDrag? by mutableStateOf(null)
 
     internal val gridSpots = GridSpots(this)
     internal val faceGroupLight = FaceGroupLight(this)
@@ -465,24 +465,24 @@ internal fun SceneEditorDocument.syncSelectionInvariant(next: SceneDocumentState
     }
 }
 
-/** Where the handles are that move, turn and scale the active object. Only a mesh that is not locked has them. */
+/** Where the handles are that move, turn and scale the active object. Meshes and skeletons that are not locked have them. */
 internal fun SceneEditorDocument.activeGizmoOrigin(): Vec3? {
-    if (state.activeObject()?.let { it.isMesh && !it.locked } != true) return null
+    if (state.activeObject()?.let { it.isMovable && !it.locked } != true) return null
     if (state.macroMode != MacroMode.Model || state.toolMode != ModelToolMode.MeshEdit || state.gizmoMode == GizmoMode.Select) {
         return null
     }
-    val subCent = subSelectionCentroid?.takeIf { state.isInMeshSubEdit }
-    return liveGizmoOrigin ?: subCent ?: state.middleOfSelection()
+    val subCent = subSelectionCentroid?.takeIf { state.handlesMoveParts }
+    return liveGizmoOrigin ?: subCent ?: state.middleOfSelection(bonesBySkeletonId)
 }
 
-internal fun SceneDocumentState.middleOfSelection(): Vec3? {
-    val selected = selectedIds.mapNotNull { objectById(it) }
-    if (selected.isEmpty()) return activeObject()?.bounds?.center
-    val n = selected.size.toFloat()
+internal fun SceneDocumentState.middleOfSelection(bones: BonesBySkeleton): Vec3? {
+    val centers = selectedIds.mapNotNull { objectById(it)?.boundsWith(bones)?.center }
+    if (centers.isEmpty()) return activeObject()?.boundsWith(bones)?.center
+    val n = centers.size.toFloat()
     return Vec3(
-        selected.sumOf { it.bounds.center.x.toDouble() }.toFloat() / n,
-        selected.sumOf { it.bounds.center.y.toDouble() }.toFloat() / n,
-        selected.sumOf { it.bounds.center.z.toDouble() }.toFloat() / n,
+        centers.sumOf { it.x.toDouble() }.toFloat() / n,
+        centers.sumOf { it.y.toDouble() }.toFloat() / n,
+        centers.sumOf { it.z.toDouble() }.toFloat() / n,
     )
 }
 

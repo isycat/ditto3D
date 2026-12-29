@@ -15,6 +15,7 @@ import com.isycat.ditto3d.core.substance.Substances
 import com.isycat.ditto3d.core.substance.lengthAtStart
 import com.isycat.ditto3d.core.substance.shows
 import com.isycat.ditto3d.core.substance.toLittleEndian
+import com.isycat.ditto3d.viewport.Texture2D
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
@@ -75,6 +76,39 @@ class SubstanceMapsTest {
     }
 
     @Test
+    fun allChannelsAndEmissivePackIdenticallyForDirectAndResampledSizes() = runBlocking {
+        answerWith(
+            graphOf(
+                output("color", "baseColor"),
+                output("opacity", "opacity"),
+                output("rough", "roughness"),
+                output("metal", "metallic"),
+                output("height", "height"),
+                output("ao", "ambientOcclusion"),
+                output("emit", "emissive"),
+            ),
+            mapOf(
+                "color" to listOf(200, 100, 50, 255),
+                "opacity" to listOf(128),
+                "rough" to listOf(64),
+                "metal" to listOf(192),
+                "height" to listOf(32),
+                "ao" to listOf(240),
+                "emit" to listOf(186, 128, 0, 255),
+            ),
+        )
+        val source = SubstanceSource(SubstanceFile("all.sbsar", byteArrayOf(9)))
+        val material = substanceMaterial("All", source, 4)
+        val direct = DittoMatEvaluator.evaluate(material, 4)
+        val resampled = DittoMatEvaluator.evaluate(material, 2)
+        assertEquals(0x80C86432.toInt(), direct.baseColor?.pixels?.first())
+        assertEquals(0x20F040C0.toInt(), direct.aorm?.pixels?.first())
+        assertEquals(direct.baseColor?.pixels?.first(), resampled.baseColor?.pixels?.first())
+        assertEquals(direct.aorm?.pixels?.first(), resampled.aorm?.pixels?.first())
+        assertEquals(direct.emissive?.pixels?.first(), resampled.emissive?.pixels?.first())
+    }
+
+    @Test
     fun aRenderedGraphIsNotRenderedAgain() = runBlocking {
         answerWith(graphOf(output("height")), mapOf("height" to listOf(9)))
         val source = SubstanceSource(SubstanceFile("once.sbsar", byteArrayOf(3)))
@@ -123,6 +157,63 @@ class SubstanceMapsTest {
         val chosen = source.with(SubstancePreset("Blue", values))
         assertEquals(mapOf(SubstanceSource.SEED to listOf(5f), "tint" to listOf(0f, 0f, 1f, 1f)), chosen.numbers)
         assertEquals(mapOf("words" to "hi"), chosen.texts)
+    }
+
+    @Test
+    fun resampledDownsamplingMatchesScalarBoxAverageAcrossAllSteps() {
+        val edge = 18
+        val pixels = IntArray(edge * edge) { i ->
+            val a = (i * 37 + 13) and 0xFF
+            val r = (i * 73 + 29) and 0xFF
+            val g = (i * 113 + 53) and 0xFF
+            val b = (i * 151 + 97) and 0xFF
+            (a shl 24) or (r shl 16) or (g shl 8) or b
+        }
+        val tex = Texture2D(edge, edge, pixels)
+        // Covers exact 2x2 (18->9), non-exact 2x2 (18->7), non-pow2 SWAR (18->6, step=3),
+        // pow2 SWAR (18->4, step=4), max SWAR (16->1, step=16), wide (18->1, step=18), and nearest (18->24).
+        for (target in listOf(9, 7, 6, 4, 1, 24)) {
+            assertEquals(scalarBoxResample(tex, target).toList(), tex.resampled(target).pixels.toList(), "target=$target")
+        }
+        val tex16 = Texture2D(16, 16, IntArray(256) { i -> if (i and 1 == 0) 0xFFFFFFFF.toInt() else 0xFFFEFEFE.toInt() })
+        assertEquals(scalarBoxResample(tex16, 1).toList(), tex16.resampled(1).pixels.toList(), "16->1 max SWAR")
+        assertEquals(scalarBoxResample(tex16, 4).toList(), tex16.resampled(4).pixels.toList(), "16->4 pow2 SWAR")
+        assertEquals(scalarBoxResample(tex16, 8).toList(), tex16.resampled(8).pixels.toList(), "16->8 exact 2x2")
+    }
+
+    private fun scalarBoxResample(src: Texture2D, size: Int): IntArray {
+        val step = (src.width / size).coerceAtLeast(1)
+        val out = IntArray(size * size)
+        for (outY in 0 until size) {
+            val top = outY * src.height / size
+            for (outX in 0 until size) {
+                out[outY * size + outX] = scalarBoxCell(src, outX * src.width / size, top, step)
+            }
+        }
+        return out
+    }
+
+    private fun scalarBoxCell(src: Texture2D, left: Int, top: Int, step: Int): Int {
+        val area = step * step
+        val half = area / 2
+        var sumA = 0
+        var sumR = 0
+        var sumG = 0
+        var sumB = 0
+        for (y in top until top + step) {
+            val row = y * src.width
+            for (x in left until left + step) {
+                val px = src.pixels[row + x]
+                sumA += (px ushr 24) and 0xFF
+                sumR += (px ushr 16) and 0xFF
+                sumG += (px ushr 8) and 0xFF
+                sumB += px and 0xFF
+            }
+        }
+        return (((sumA + half) / area) shl 24) or
+            (((sumR + half) / area) shl 16) or
+            (((sumG + half) / area) shl 8) or
+            ((sumB + half) / area)
     }
 
     @Test

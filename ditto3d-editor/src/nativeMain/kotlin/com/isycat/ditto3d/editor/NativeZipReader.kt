@@ -94,25 +94,47 @@ internal class NativeZipReader(private val data: ByteArray) {
 private class HuffTree(lengths: IntArray) {
     private val count = IntArray(MAX_BITS + 1)
     private val symbols: IntArray
+    private val fastLut = IntArray(FAST_SIZE)
 
     init {
         for (len in lengths) if (len in 1..MAX_BITS) count[len]++
         val offsets = IntArray(MAX_BITS + 1)
+        val nextCode = IntArray(MAX_BITS + 1)
         var sum = 0
+        var code = 0
         for (b in 1..MAX_BITS) {
             offsets[b] = sum
             sum += count[b]
+            code = (code + count[b - 1]) shl 1
+            nextCode[b] = code
         }
         symbols = IntArray(sum)
         for (i in lengths.indices) {
             val len = lengths[i]
             if (len in 1..MAX_BITS) {
                 symbols[offsets[len]++] = i
+                val c = nextCode[len]++
+                if (len <= FAST_BITS) {
+                    val rev = reverseBits(c, len)
+                    val step = 1 shl len
+                    val entry = (i shl LEN_SHIFT) or len
+                    var idx = rev
+                    while (idx < FAST_SIZE) {
+                        fastLut[idx] = entry
+                        idx += step
+                    }
+                }
             }
         }
     }
 
     fun decode(bits: BitStream): Int {
+        bits.ensureBits(FAST_BITS)
+        val entry = fastLut[bits.peekBits(FAST_MASK)]
+        if (entry != 0) {
+            bits.dropBits(entry and LEN_MASK)
+            return entry ushr LEN_SHIFT
+        }
         var code = 0
         var first = 0
         var index = 0
@@ -130,33 +152,63 @@ private class HuffTree(lengths: IntArray) {
 
     private companion object {
         const val MAX_BITS = 15
+        const val FAST_BITS = 9
+        const val FAST_SIZE = 1 shl FAST_BITS
+        const val FAST_MASK = FAST_SIZE - 1
+        const val LEN_SHIFT = 4
+        const val LEN_MASK = (1 shl LEN_SHIFT) - 1
+
+        fun reverseBits(value: Int, len: Int): Int {
+            var v = value
+            var r = 0
+            repeat(len) {
+                r = (r shl 1) or (v and 1)
+                v = v ushr 1
+            }
+            return r
+        }
     }
 }
 
 private class BitStream(private val data: ByteArray, private var pos: Int, private val end: Int) {
-    private var bitBuf: Int = 0
+    private var bitBuf: Long = 0L
     private var bitCount: Int = 0
+
+    fun ensureBits(n: Int) {
+        if (bitCount >= n) return
+        while (bitCount <= MAX_REFILL_BITS && pos < end) {
+            bitBuf = bitBuf or ((data[pos++].toLong() and BYTE_MASK_L) shl bitCount)
+            bitCount += BYTE_BITS
+        }
+    }
+
+    fun peekBits(mask: Int): Int = (bitBuf and mask.toLong()).toInt()
+
+    fun dropBits(n: Int) {
+        bitBuf = bitBuf ushr n
+        bitCount = if (bitCount >= n) bitCount - n else 0
+    }
 
     fun readBit(): Int {
         if (bitCount == 0) {
-            bitBuf = if (pos < end) data[pos++].toInt() and BYTE_MASK else 0
-            bitCount = BYTE_BITS
+            if (pos < end) {
+                bitBuf = data[pos++].toLong() and BYTE_MASK_L
+                bitCount = BYTE_BITS
+            } else {
+                return 0
+            }
         }
-        val b = bitBuf and 1
+        val b = (bitBuf and 1L).toInt()
         bitBuf = bitBuf ushr 1
         bitCount--
         return b
     }
 
     fun readBits(n: Int): Int {
-        while (bitCount < n) {
-            val next = if (pos < end) data[pos++].toInt() and BYTE_MASK else 0
-            bitBuf = bitBuf or (next shl bitCount)
-            bitCount += BYTE_BITS
-        }
-        val v = bitBuf and ((1 shl n) - 1)
-        bitBuf = bitBuf ushr n
-        bitCount -= n
+        if (n == 0) return 0
+        ensureBits(n)
+        val v = (bitBuf and ((1L shl n) - 1L)).toInt()
+        dropBits(n)
         return v
     }
 
@@ -172,20 +224,22 @@ private class BitStream(private val data: ByteArray, private var pos: Int, priva
         var outIdx = dstOff
         var remaining = len
         while (remaining > 0 && bitCount >= BYTE_BITS) {
-            dst[outIdx++] = (bitBuf and BYTE_MASK).toByte()
+            dst[outIdx++] = (bitBuf and BYTE_MASK_L).toByte()
             bitBuf = bitBuf ushr BYTE_BITS
             bitCount -= BYTE_BITS
             remaining--
         }
         if (remaining > 0) {
-            data.copyInto(dst, outIdx, pos, (pos + remaining).coerceAtMost(end))
-            pos += remaining
+            val avail = (end - pos).coerceAtLeast(0).coerceAtMost(remaining)
+            data.copyInto(dst, outIdx, pos, pos + avail)
+            pos += avail
         }
     }
 
     private companion object {
-        const val BYTE_MASK = 0xFF
+        const val BYTE_MASK_L = 0xFFL
         const val BYTE_BITS = 8
+        const val MAX_REFILL_BITS = 56
         const val ALIGN_MASK = 7
         const val U16_BITS = 16
     }
@@ -271,17 +325,29 @@ private class RawInflater(data: ByteArray, start: Int, end: Int, expectedSize: I
                     val length = LEN_BASE[lenIdx] + bits.readBits(LEN_EXTRA[lenIdx])
                     val distIdx = distTree.decode(bits)
                     val dist = DIST_BASE[distIdx] + bits.readBits(DIST_EXTRA[distIdx])
-                    ensureCap(length)
-                    var src = outLen - dist
-                    if (dist >= length) {
-                        out.copyInto(out, outLen, src, src + length)
-                        outLen += length
-                    } else {
-                        repeat(length) {
-                            out[outLen++] = out[src++]
-                        }
-                    }
+                    copyMatch(dist, length)
                 }
+            }
+        }
+    }
+
+    private fun copyMatch(dist: Int, length: Int) {
+        ensureCap(length)
+        var src = outLen - dist
+        if (dist == 1) {
+            out.fill(out[src], outLen, outLen + length)
+            outLen += length
+        } else if (dist >= length) {
+            out.copyInto(out, outLen, src, src + length)
+            outLen += length
+        } else {
+            var copied = 0
+            while (copied < length) {
+                val chunk = (length - copied).coerceAtMost(dist)
+                out.copyInto(out, outLen, src, src + chunk)
+                outLen += chunk
+                src += chunk
+                copied += chunk
             }
         }
     }

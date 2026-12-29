@@ -112,6 +112,7 @@ data class SavedObject(
     val construction: ConstructionData? = null,
     /** What a skeleton is attached to. */
     val target: Int? = null,
+    val detached: Boolean = false,
     val skeleton: SavedSkeleton? = null,
     val looks: List<PaintLook> = emptyList(),
     val look: Int = 0,

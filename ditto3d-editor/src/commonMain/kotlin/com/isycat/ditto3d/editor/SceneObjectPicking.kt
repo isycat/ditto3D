@@ -47,9 +47,13 @@ internal fun SceneEditorDocument.selectObjectWithModifiers(hitId: Long, shift: B
 internal fun SceneEditorDocument.pickObjectByRay(normX: Float, normY: Float, shift: Boolean, ctrl: Boolean) {
     val ray = camera.screenRay(normX, normY, viewportAspect())
     context.scope.launch {
-        val hit = raycaster.raycastScene(ray.toQuery())
-        if (hit != null && hit.meshId in state.objectsById) {
-            selectObjectWithModifiers(hit.meshId, shift, ctrl)
+        val mesh = raycaster.raycastScene(ray.toQuery())?.meshId?.takeIf { it in state.objectsById }
+        // Bones lie inside their mesh, so a click takes the mesh first and the skeleton with the next one.
+        val meshIsChosen = !shift && !ctrl && mesh != null && state.selectedIds == setOf(mesh)
+        val skeleton = if (mesh == null || meshIsChosen) skeletonAtRay(ray) else null
+        val picked = skeleton ?: mesh
+        if (picked != null) {
+            selectObjectWithModifiers(picked, shift, ctrl)
         } else if (!shift && !ctrl) {
             val prev = state.selectedIds
             lastObjectPickAnchor = null

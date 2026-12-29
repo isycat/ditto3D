@@ -69,28 +69,32 @@ private fun scratches(x: Float, y: Float): Float {
 }
 
 private fun weave(x: Float, y: Float): Float {
+    val r2 = x * x + y * y
+    if (r2 >= 1f) return 0f
     val threads = 5f * PI.toFloat()
-    return ramp(from = 1f, to = 0.8f, length2(x, y)) * (1f + sin(x * threads) * sin(y * threads)) / 2
+    return ramp(from = 1f, to = 0.8f, sqrt(r2)) * (1f + sin(x * threads) * sin(y * threads)) / 2
 }
 
 /** A bolt head with six sides and a shallow hollow. */
 private fun bolt(x: Float, y: Float): Float {
-    val r = length2(x, y)
-    val rim = 0.76f * (0.92f + 0.08f * cos(atan2(y, x) * 6f))
+    val r2 = x * x + y * y
+    val maxRim = 0.76f
+    if (r2 >= maxRim * maxRim) return 0f
     val hollow = 0.34f
     val depth = 0.25f
-    return when {
-        r >= rim -> 0f
-        r < hollow -> depth
-        else -> 1f
-    }
+    if (r2 < hollow * hollow) return depth
+    val r = sqrt(r2)
+    val rim = maxRim * (0.92f + 0.08f * cos(atan2(y, x) * 6f))
+    return if (r >= rim) 0f else 1f
 }
 
 /** Worn patches with a fine grain. */
 private fun grunge(x: Float, y: Float): Float {
+    val mask = ragged(x, y, seed = 41, rough = 0.3f, soft = 0.35f)
+    if (mask == 0f) return 0f
     val patches = layered(x * 2.6f + 3f, y * 2.6f, 11, 5) * 0.72f + layered(x * 12f, y * 12f, 23, 3) * 0.28f
     val grain = 0.5f + 0.5f * smooth(0.3f, 0.62f, layered(x * 17f, y * 17f, 31, 4))
-    return smooth(from = 0.44f, to = 0.6f, patches) * grain * ragged(x, y, seed = 41, rough = 0.3f, soft = 0.35f)
+    return smooth(from = 0.44f, to = 0.6f, patches) * grain * mask
 }
 
 private class GrainSpec(val seed: Int, val share: Float, val minRadius: Float, val maxRadius: Float)
@@ -105,6 +109,8 @@ private val SPLATTER_FINE = GrainSpec(seed = 139, share = 0.3f, minRadius = 0.12
 
 /** Crumbs of three sizes on a thin film. */
 private fun dirt(x: Float, y: Float): Float {
+    val mask = thinning(x, y, seed = 83, from = 0.55f)
+    if (mask == 0f) return 0f
     val wx = x + bend(x * 9f, y * 9f, 51) * 0.13f
     val wy = y + bend(x * 9f, y * 9f, 57) * 0.13f
     val crumbs = maxOf(
@@ -113,18 +119,20 @@ private fun dirt(x: Float, y: Float): Float {
         grains(wx * 18f, wy * 18f + 0.7f, DIRT_FINE) * 0.8f,
     )
     val film = smooth(0.45f, 0.7f, layered(x * 4f, y * 4f, 79, 4)) * 0.35f
-    return max(crumbs, film) * thinning(x, y, seed = 83, from = 0.55f)
+    return max(crumbs, film) * mask
 }
 
 /** Loose specks, for dust and fine dirt. */
 private fun specks(x: Float, y: Float): Float {
+    val mask = thinning(x, y, seed = 113, from = 0.5f)
+    if (mask == 0f) return 0f
     val wx = x + bend(x * 24f, y * 24f, 91) * 0.05f
     val wy = y + bend(x * 24f, y * 24f, 97) * 0.05f
     val specks = max(
         grains(wx * 11f, wy * 11f, SPECKS_COARSE),
         grains(wx * 24f, wy * 24f, SPECKS_FINE) * 0.85f,
     )
-    return specks * thinning(x, y, seed = 113, from = 0.5f)
+    return specks * mask
 }
 
 /** A drop that burst, with small ones around it. */
@@ -145,30 +153,36 @@ private fun splatter(x: Float, y: Float): Float {
 
 /** Something wiped off upwards or downwards. */
 private fun smears(x: Float, y: Float): Float {
+    val mask = ragged(x, y, seed = 179, rough = 0.35f, soft = 0.45f)
+    if (mask == 0f) return 0f
     val wx = x + bend(x * 1.5f, y * 1.5f, 151) * 0.35f
     val streaks = layered(wx * 9f, y * 1.3f, 157, 4) * 0.6f + layered(wx * 26f, y * 2.4f, 163, 3) * 0.4f
     val gaps = layered(x * 4f, y * 4f, 167, 4)
     val hairs = 0.6f + 0.4f * layered(wx * 40f, y * 5f, 173, 2)
     val worn = streaks * 0.75f + gaps * 0.25f
-    return smooth(from = 0.42f, to = 0.62f, worn) * hairs * ragged(x, y, seed = 179, rough = 0.35f, soft = 0.45f)
+    return smooth(from = 0.42f, to = 0.62f, worn) * hairs * mask
 }
 
 /** Upright plates of bark with fibers in them. */
 private fun bark(x: Float, y: Float): Float {
+    val mask = ragged(x, y, seed = 223, rough = 0.4f, soft = 0.3f)
+    if (mask == 0f) return 0f
     var result = 0f
     withFurrows(x, y) { warpedX, edge, tone ->
         val plates = smooth(0.03f, 0.3f, edge) * (0.68f + 0.32f * tone)
         val fibers = 0.45f + 0.55f * smooth(0.25f, 0.65f, layered(warpedX * 22f, y * 2.6f, 211, 4))
-        result = plates * fibers * ragged(x, y, seed = 223, rough = 0.4f, soft = 0.3f)
+        result = plates * fibers * mask
     }
     return result
 }
 
 /** The furrows between the plates of [bark]. */
 private fun barkCracks(x: Float, y: Float): Float {
+    val mask = ragged(x, y, seed = 229, rough = 0.35f, soft = 0.35f)
+    if (mask == 0f) return 0f
     var result = 0f
     withFurrows(x, y) { _, edge, _ ->
-        result = smooth(from = 0.13f, to = 0.02f, edge) * ragged(x, y, seed = 229, rough = 0.35f, soft = 0.35f)
+        result = smooth(from = 0.13f, to = 0.02f, edge) * mask
     }
     return result
 }
@@ -198,13 +212,19 @@ private inline fun withFurrows(atX: Float, atY: Float, block: (warpedX: Float, e
 
 /** Full in the middle of the dab, with an uneven edge that is [soft] wide and [rough] deep. */
 private fun ragged(x: Float, y: Float, seed: Int, rough: Float, soft: Float): Float {
-    val uneven = length2(x, y) + layered(x * 3.5f, y * 3.5f, seed, 4) * rough
+    val r2 = x * x + y * y
+    if (r2 >= 1f) return 0f
+    val r = sqrt(r2)
+    if (r + rough <= 1f - soft) return 1f
+    val uneven = r + layered(x * 3.5f, y * 3.5f, seed, 4) * rough
     return smooth(from = 1f, to = 1f - soft, uneven)
 }
 
 /** Fades away unevenly from the distance [from] outwards. */
 private fun thinning(x: Float, y: Float, seed: Int, from: Float): Float {
-    val r = length2(x, y)
+    val r2 = x * x + y * y
+    if (r2 >= 1f) return 0f
+    val r = sqrt(r2)
     val uneven = r + bend(x * 5f, y * 5f, seed) * 0.6f
     return smooth(from = 1f, to = from, uneven) * smooth(from = 1f, to = 0.85f, r)
 }

@@ -174,23 +174,30 @@ private class WasmSceneInput(private val doc: Ditto3dDocument) : SceneInput {
         return RayHit(hit[0].toFloat(), hit[1].toInt(), hit[2].toInt(), pos.x, pos.y, pos.z, n.x, n.y, n.z)
     }
 
-    override suspend fun beginDrag(id: Long, whole: Boolean) {
-        call("beginDrag", id, whole.bit())
+    override suspend fun beginDrag(ids: List<Long>, whole: Boolean) {
+        for (id in ids) call("beginDrag", id, whole.bit())
     }
 
-    override suspend fun drag(id: Long, matrix: FloatArray, move: ProportionalMoveSpec?, overlay: Boolean) {
+    override suspend fun drag(ids: List<Long>, matrix: FloatArray, move: ProportionalMoveSpec?, overlay: Boolean) {
         val handles = doc.handleDrag
-        if (move == null) {
-            doc.actor.inputCommand("drag", id, matrix.asList())
-        } else {
-            with(move) { call("proportional", id, dx, dy, dz, radius, falloff.code, connectedOnly.bit()) }
+        for (id in ids) {
+            if (move == null) {
+                doc.actor.inputCommand("drag", id, matrix.asList())
+            } else {
+                with(move) { call("proportional", id, dx, dy, dz, radius, falloff.code, connectedOnly.bit()) }
+            }
         }
-        doc.platform.sceneView.refreshMesh(id) { handles?.moved(matrix) }
+        val view = doc.platform.sceneView
+        for (id in ids) view.refreshMesh(id) { handles?.moved(matrix) }
+        if (ids.isEmpty()) {
+            handles?.moved(matrix)
+            view.showHandles()
+        }
     }
 
-    override suspend fun endDrag(id: Long, commit: Boolean) {
+    override suspend fun endDrag(ids: List<Long>, commit: Boolean) {
         val handles = doc.handleDrag
-        call("endDrag", id, commit.bit())
+        for (id in ids) call("endDrag", id, commit.bit())
         if (!commit) handles?.cancelled()
     }
 

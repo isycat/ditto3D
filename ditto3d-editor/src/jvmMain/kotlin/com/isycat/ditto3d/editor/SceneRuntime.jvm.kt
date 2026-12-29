@@ -28,6 +28,8 @@ import com.isycat.ditto3d.kernel.seekHistory
 import com.isycat.ditto3d.kernel.setWeightPreview
 import com.isycat.ditto3d.kernel.subdivideBone
 import com.isycat.ditto3d.kernel.symmetrizeX
+import com.isycat.ditto3d.kernel.transform
+import com.isycat.ditto3d.kernel.transformSkin
 import com.isycat.ditto3d.kernel.weightPaintDab
 import com.isycat.ditto3d.viewport.DirectViewportBridge
 import com.isycat.ditto3d.viewport.GpuViewportThread
@@ -124,6 +126,14 @@ internal actual class SceneRuntime actual constructor(private val doc: Ditto3dDo
                     place.roll,
                 )
             }
+        }
+
+        override suspend fun transform(skeletonId: Long, matrix: FloatArray) {
+            actor.runOnKernel { rigsByObjectId[skeletonId]?.transform(matrix) }
+        }
+
+        override suspend fun transformSkin(meshId: Long, matrix: FloatArray) {
+            actor.runOnKernel { scene -> scene.transformSkin(meshId, matrix) }
         }
 
         override suspend fun bindSkin(skeletonId: Long, meshId: Long): Boolean = actor.runOnKernel {

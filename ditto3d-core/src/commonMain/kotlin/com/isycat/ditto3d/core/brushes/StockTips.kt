@@ -49,10 +49,21 @@ internal class DirtTip(val hardness: Float = 1f, val shape: Float = USUAL_SHAPE,
     fun draw(size: Int): FloatArray {
         val edge = reach()
         val hardnessOffset = 2f * hardness - 1f
+        val solidLimit = edge - MAX_FRAYED_NEG - SOFT
+        val rimOuterLimit = edge + MAX_FRAYED_RIM + SOFT
+        val allOuterLimit = edge + MAX_FRAYED_POS + SOFT
         return tipPicture(size) { x, y ->
-            val inside = ramp(from = -SOFT, to = SOFT, edge + frayed(x, y) - squareAway(x, y))
+            val sq = squareAway(x, y)
+            val outerLimit = if (max(abs(x), abs(y)) >= RIM_START) rimOuterLimit else allOuterLimit
+            val inside = when {
+                sq >= outerLimit -> 0f
+                sq <= solidLimit -> 1f
+                else -> ramp(from = -SOFT, to = SOFT, edge + frayed(x, y) - sq)
+            }
             if (inside == 0f) {
                 0f
+            } else if (hardnessOffset >= 1f) {
+                inside
             } else {
                 val n = layered(x * 25f, y * 2f, 307, layers = 1)
                 val streak = n * n * STREAKS
@@ -100,6 +111,10 @@ internal class DirtTip(val hardness: Float = 1f, val shape: Float = USUAL_SHAPE,
         const val USUAL_REACH = 0.67f
         const val STREAKS = 0.83f
         const val SOFT = 0.01f
+        const val RIM_START = 0.98f
+        const val MAX_FRAYED_NEG = 0.356f
+        const val MAX_FRAYED_RIM = 0.356f
+        const val MAX_FRAYED_POS = 0.776f
     }
 }
 
@@ -117,52 +132,87 @@ internal class ScratchesTip(
 ) {
     fun draw(size: Int): FloatArray {
         val most = 100
-        val invHalfLength = 2f / (length * LENGTH_OF_ONE)
-        val invHalfWidth = 2f / (width * WIDTH_OF_ONE)
-        val lines = Array(number.coerceIn(0, most)) { line ->
+        val count = number.coerceIn(0, most)
+        val hardnessScale = 2f * hardness
+        if (count == 0 || hardnessScale <= 0f) return FloatArray(size * size)
+        val copies = buildLineCopies(count)
+        val active = arrayOfNulls<LineCopy>(copies.size)
+        val out = FloatArray(size * size)
+        val invSize = 1f / size
+        val step = 2f * invSize
+        val xStart = invSize - 1f
+        val saturateAt = 1f / hardnessScale
+        var idx = 0
+        for (row in 0 until size) {
+            val y = 1f - (row * 2 + 1f) * invSize
+            var activeCount = 0
+            for (i in copies.indices) {
+                val copy = copies[i]
+                if (y >= copy.minY && y <= copy.maxY) active[activeCount++] = copy
+            }
+            if (activeCount == 0) {
+                idx += size
+                continue
+            }
+            var x = xStart
+            repeat(size) {
+                var strongest = 0f
+                for (i in 0 until activeCount) {
+                    val v = active[i]!!.at(x, y)
+                    if (v > strongest) {
+                        strongest = v
+                        if (strongest >= saturateAt) break
+                    }
+                }
+                out[idx++] = (strongest * hardnessScale).coerceIn(0f, 1f)
+                x += step
+            }
+        }
+        return out
+    }
+
+    private fun buildLineCopies(count: Int): ArrayList<LineCopy> {
+        val halfLength = HALF * length * LENGTH_OF_ONE
+        val halfWidth = HALF * width * WIDTH_OF_ONE
+        val copies = ArrayList<LineCopy>(count * PERIODIC_COPIES)
+        for (line in 0 until count) {
             val aside = eitherWay(line, seed = 7122)
             val lean = LEAN + FAN * aside + STRAY * eitherWay(line, seed = 7116)
             val angle = (turn - turnVariation * lean) * 2f * PI.toFloat()
             val c = cos(angle)
             val s = sin(angle)
-            Line(
-                x = aside * SPREAD,
-                y = RISE + eitherWay(line, seed = 7130) * CLIMB,
-                cosLen = c * invHalfLength,
-                sinLen = s * invHalfLength,
-                cosWid = c * invHalfWidth,
-                sinWid = s * invHalfWidth,
-            )
-        }
-        val hardnessScale = 2f * hardness
-        return tipPicture(size) { x, y ->
-            var strongest = 0f
-            for (i in lines.indices) {
-                val v = lines[i].at(x, y)
-                if (v > strongest) strongest = v
+            val lx = aside * SPREAD
+            val ly = RISE + eitherWay(line, seed = 7130) * CLIMB
+            val extentX = abs(c) * halfWidth + abs(s) * halfLength + BOUND_EPS
+            if (lx + extentX < -1f || lx - extentX > 1f) continue
+            val extentY = abs(s) * halfWidth + abs(c) * halfLength + BOUND_EPS
+            for (shift in Y_SHIFTS) {
+                val cy = ly + shift
+                if (cy + extentY >= -1f && cy - extentY <= 1f) {
+                    copies += LineCopy(lx, cy, c, s, halfLength, halfWidth)
+                }
             }
-            (strongest * hardnessScale).coerceIn(0f, 1f)
         }
+        return copies
     }
 
     private fun eitherWay(line: Int, seed: Int) = random(line, 0, seed) * 2f - 1f
 
-    /** A line that goes on at the lower edge where it leaves the upper one. */
-    private class Line(
-        private val x: Float,
-        private val y: Float,
-        private val cosLen: Float,
-        private val sinLen: Float,
-        private val cosWid: Float,
-        private val sinWid: Float,
-    ) {
+    /** One periodic copy of a line with precomputed axis-aligned bounds. */
+    private class LineCopy(private val x: Float, private val y: Float, c: Float, s: Float, halfLength: Float, halfWidth: Float) {
+        private val cosLen = c / halfLength
+        private val sinLen = s / halfLength
+        private val cosWid = c / halfWidth
+        private val sinWid = s / halfWidth
+        private val minX = x - (abs(c) * halfWidth + abs(s) * halfLength + BOUND_EPS)
+        private val maxX = x + (abs(c) * halfWidth + abs(s) * halfLength + BOUND_EPS)
+        val minY = y - (abs(s) * halfWidth + abs(c) * halfLength + BOUND_EPS)
+        val maxY = y + (abs(s) * halfWidth + abs(c) * halfLength + BOUND_EPS)
+
         fun at(atX: Float, atY: Float): Float {
+            if (atX < minX || atX > maxX) return 0f
             val dx = atX - x
             val dy = atY - y
-            return maxOf(part(dx, dy), part(dx, dy - 2f), part(dx, dy + 2f))
-        }
-
-        private fun part(dx: Float, dy: Float): Float {
             val along = dy * cosLen - dx * sinLen
             if (abs(along) >= 1f) return 0f
             val beside = dx * cosWid + dy * sinWid
@@ -172,9 +222,13 @@ internal class ScratchesTip(
     }
 
     private companion object {
+        const val HALF = 0.5f
         const val LENGTH_OF_ONE = 0.635f
         const val WIDTH_OF_ONE = 0.47f
         const val SPREAD = 0.5f
+        const val PERIODIC_COPIES = 3
+        const val BOUND_EPS = 1e-4f
+        val Y_SHIFTS = floatArrayOf(0f, 2f, -2f)
 
         /** How high the middle of the tuft is, and how far lines are moved up and down from there. */
         const val RISE = 0.12f

@@ -64,3 +64,15 @@ fun DittoSceneRig.keepShape(meshId: Long): Boolean =
 /** Takes a bone out of use without changing the numbers of the others. */
 fun DittoSceneRig.retireBone(boneId: Int): Boolean =
     (scene.native.surface.dmSkeletonRetireBone.invokeExact(skelPtr, boneId.toShort()) as Int) != 0
+
+/** Moves, turns and scales the whole skeleton with a column-major matrix. It keeps its pose. */
+fun DittoSceneRig.transform(matrix: FloatArray): Boolean {
+    scene.writeMat4(matrix)
+    return (scene.native.surface.dmSkeletonTransform.invokeExact(skelPtr, scene.mat4Buf) as Int) != 0
+}
+
+/** Tells a mesh that it and its skeleton were moved together. */
+fun DittoScene.transformSkin(meshId: Long, matrix: FloatArray): Boolean {
+    writeMat4(matrix)
+    return (native.surface.dmSkinTransform.invokeExact(scenePtr, meshId, mat4Buf) as Int) != 0
+}

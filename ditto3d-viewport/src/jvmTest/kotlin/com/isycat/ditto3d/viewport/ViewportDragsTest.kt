@@ -28,8 +28,8 @@ class ViewportDragsTest {
     @Test fun altAndTheLeftButtonTurnInEveryMode() =
         LeftDragMode.entries.forEach { assertEquals("orbit", drag(it, PointerButton.Primary, alt), it.name) }
 
-    @Test fun theMiddleButtonTurnsTheViewInEveryModeAndMovesItWithShift() = LeftDragMode.entries.forEach {
-        assertEquals("orbit", drag(it, PointerButton.Tertiary), it.name)
+    @Test fun theMiddleButtonMovesTheViewInEveryModeWithAndWithoutShift() = LeftDragMode.entries.forEach {
+        assertEquals("pan", drag(it, PointerButton.Tertiary), it.name)
         assertEquals("pan", drag(it, PointerButton.Tertiary, shift), it.name)
     }
 

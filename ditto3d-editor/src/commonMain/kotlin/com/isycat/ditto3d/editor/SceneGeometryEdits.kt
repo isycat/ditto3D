@@ -24,23 +24,23 @@ internal fun SceneEditorDocument.renameActiveObject() {
     renamedObject = id
 }
 
-/** The active object if it can be moved, turned and scaled, which takes a mesh that is not locked. */
-private fun SceneEditorDocument.movableMesh(): SceneObjectInfo? = state.activeObject()?.takeIf { it.isMesh && !refusesEdits(it) }
+/** The active object if it can be moved, turned and scaled, which takes a mesh or a skeleton that is not locked. */
+private fun SceneEditorDocument.movableObject(): SceneObjectInfo? = state.activeObject()?.takeIf { it.isMovable && !refusesEdits(it) }
 
-/** Sets exact numeric Rotation (degrees X, Y, Z) on the active mesh around its center. */
+/** Sets exact numeric Rotation (degrees X, Y, Z) on the active object around its center. */
 internal fun SceneEditorDocument.rotateActiveTo(rxDeg: Float, ryDeg: Float, rzDeg: Float, step: Any? = null) {
-    val obj = movableMesh() ?: return
+    val obj = movableObject() ?: return
     rotateTo(listOf(obj.id), step) { Vec3(rxDeg, ryDeg, rzDeg) }
 }
 
-/** Sets exact numeric Scale (X, Y, Z) on the active mesh around its center. */
+/** Sets exact numeric Scale (X, Y, Z) on the active object around its center. */
 internal fun SceneEditorDocument.scaleActiveTo(sx: Float, sy: Float, sz: Float, step: Any? = null) {
-    val obj = movableMesh() ?: return
+    val obj = movableObject() ?: return
     scaleTo(listOf(obj.id), step) { Vec3(sx, sy, sz) }
 }
 
 internal fun SceneEditorDocument.translateActiveTo(targetX: Float, targetY: Float, targetZ: Float, step: Any? = null) {
-    val obj = movableMesh() ?: return
+    val obj = movableObject() ?: return
     translateTo(listOf(obj.id), step) { Vec3(targetX, targetY, targetZ) }
 }
 

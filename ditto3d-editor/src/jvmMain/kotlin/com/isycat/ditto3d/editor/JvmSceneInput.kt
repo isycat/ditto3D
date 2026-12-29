@@ -252,28 +252,32 @@ private class JvmSceneInput(private val doc: Ditto3dDocument) : SceneInput {
         scene.views.raycastMesh(id, query)
     }
 
-    override suspend fun beginDrag(id: Long, whole: Boolean) {
+    override suspend fun beginDrag(ids: List<Long>, whole: Boolean) {
         actor.runOnKernel { scene ->
-            if (whole) {
-                for (domain in SelectionDomain.entries) scene.edit.clearSelection(id, domain)
-            } else {
-                scene.setMode(id, MeshMode.Edit)
+            for (id in ids) {
+                if (whole) {
+                    for (domain in SelectionDomain.entries) scene.edit.clearSelection(id, domain)
+                } else {
+                    scene.setMode(id, MeshMode.Edit)
+                }
+                scene.edit.beginTransformDrag(id)
             }
-            scene.edit.beginTransformDrag(id)
         }
     }
 
-    override suspend fun drag(id: Long, matrix: FloatArray, move: ProportionalMoveSpec?, overlay: Boolean) {
+    override suspend fun drag(ids: List<Long>, matrix: FloatArray, move: ProportionalMoveSpec?, overlay: Boolean) {
         actor.runOnKernel { scene ->
-            if (move == null) scene.edit.updateTransformDrag(id, matrix) else scene.edit.proportionalTranslate(id, move)
-            sync(scene, id, overlay)
+            for (id in ids) {
+                if (move == null) scene.edit.updateTransformDrag(id, matrix) else scene.edit.proportionalTranslate(id, move)
+                sync(scene, id, overlay)
+            }
         }
         doc.requestFastRender()
     }
 
-    override suspend fun endDrag(id: Long, commit: Boolean) {
+    override suspend fun endDrag(ids: List<Long>, commit: Boolean) {
         actor.runOnKernel { scene ->
-            if (commit) scene.edit.endTransformDrag(id) else scene.edit.cancelTransformDrag(id)
+            for (id in ids) if (commit) scene.edit.endTransformDrag(id) else scene.edit.cancelTransformDrag(id)
         }
     }
 

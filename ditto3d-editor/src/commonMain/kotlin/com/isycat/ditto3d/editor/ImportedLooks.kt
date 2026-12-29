@@ -48,17 +48,25 @@ internal class ImportedLooks {
         val dropsOpacity = material.opaque && withContext(Dispatchers.Default) { picture.pixels.any { it ushr ALPHA_SHIFT != BYTE_MAX } }
         val counted = if (material.opaque) material.baseColor.take(COLOURS) else material.baseColor
         if (!dropsOpacity && counted.all { it == 1f }) return picture
-        val rLut = srgbTimes(red)
-        val gLut = srgbTimes(green)
+        val rLut = srgbTimesShifted(red, RED_SHIFT)
+        val gLut = srgbTimesShifted(green, GREEN_SHIFT)
         val bLut = srgbTimes(blue)
-        val aLut = if (material.opaque) null else IntArray(BYTE_MAX + 1) { (it * opacity).roundToInt().inByte() shl ALPHA_SHIFT }
         val from = picture.pixels
         val opaqueAlpha = BYTE_MAX shl ALPHA_SHIFT
-        return madePixels(picture.file?.name.orEmpty(), picture.width, picture.height) { out ->
-            for (i in from.indices) {
-                val px = from[i]
-                val a = aLut?.get(px.alpha) ?: opaqueAlpha
-                out[i] = a or (rLut[px.red] shl RED_SHIFT) or (gLut[px.green] shl GREEN_SHIFT) or bLut[px.blue]
+        return if (material.opaque) {
+            madePixels(picture.file?.name.orEmpty(), picture.width, picture.height) { out ->
+                for (i in from.indices) {
+                    val px = from[i]
+                    out[i] = opaqueAlpha or rLut[px.red] or gLut[px.green] or bLut[px.blue]
+                }
+            }
+        } else {
+            val aLut = IntArray(BYTE_MAX + 1) { (it * opacity).roundToInt().inByte() shl ALPHA_SHIFT }
+            madePixels(picture.file?.name.orEmpty(), picture.width, picture.height) { out ->
+                for (i in from.indices) {
+                    val px = from[i]
+                    out[i] = aLut[px.alpha] or rLut[px.red] or gLut[px.green] or bLut[px.blue]
+                }
             }
         }
     }
@@ -68,14 +76,14 @@ internal class ImportedLooks {
         val colour = material.emissive.withinOne()
         if (colour.all { it == 0f }) return null
         if (colour.all { it == 1f }) return picture
-        val rLut = srgbTimes(colour[0])
-        val gLut = srgbTimes(colour[1])
+        val rLut = srgbTimesShifted(colour[0], RED_SHIFT)
+        val gLut = srgbTimesShifted(colour[1], GREEN_SHIFT)
         val bLut = srgbTimes(colour[2])
         val from = picture.pixels
         return madePixels(picture.file?.name.orEmpty(), picture.width, picture.height) { out ->
             for (i in from.indices) {
                 val px = from[i]
-                out[i] = (px and ALPHA_MASK) or (rLut[px.red] shl RED_SHIFT) or (gLut[px.green] shl GREEN_SHIFT) or bLut[px.blue]
+                out[i] = (px and ALPHA_MASK) or rLut[px.red] or gLut[px.green] or bLut[px.blue]
             }
         }
     }
@@ -84,12 +92,13 @@ internal class ImportedLooks {
         val picture = picture(material.normalPicture) ?: return null
         val scale = material.normalScale
         if (scale == 1f) return picture
-        val xyLut = IntArray(BYTE_MAX + 1) { (FLAT + (it - FLAT) * scale).roundToInt().inByte() }
+        val xLut = IntArray(BYTE_MAX + 1) { (FLAT + (it - FLAT) * scale).roundToInt().inByte() shl RED_SHIFT }
+        val yLut = IntArray(BYTE_MAX + 1) { (FLAT + (it - FLAT) * scale).roundToInt().inByte() shl GREEN_SHIFT }
         val from = picture.pixels
         return madePixels(picture.file?.name.orEmpty(), picture.width, picture.height) { out ->
             for (i in from.indices) {
                 val px = from[i]
-                out[i] = (px and ALPHA_BLUE_MASK) or (xyLut[px.red] shl RED_SHIFT) or (xyLut[px.green] shl GREEN_SHIFT)
+                out[i] = (px and ALPHA_BLUE_MASK) or xLut[px.red] or yLut[px.green]
             }
         }
     }
@@ -105,9 +114,23 @@ internal class ImportedLooks {
         if (asItIs) return metalRough
         val w = finest.width
         val h = finest.height
-        val occLut = IntArray(BYTE_MAX + 1) { (BYTE_MAX + (it - BYTE_MAX) * strength).roundToInt().inByte() }
-        val roughLut = IntArray(BYTE_MAX + 1) { (it * material.roughness).roundToInt().inByte() }
-        val metalLut = IntArray(BYTE_MAX + 1) { (it * material.metallic).roundToInt().inByte() }
+        val luts = SurfaceLuts(
+            occ = IntArray(BYTE_MAX + 1) { (BYTE_MAX + (it - BYTE_MAX) * strength).roundToInt().inByte() shl RED_SHIFT },
+            rough = IntArray(BYTE_MAX + 1) { (it * material.roughness).roundToInt().inByte() shl GREEN_SHIFT },
+            metal = IntArray(BYTE_MAX + 1) { (it * material.metallic).roundToInt().inByte() },
+        )
+        val sameSize = (metalRough == null || (metalRough.width == w && metalRough.height == h)) &&
+            (occlusion == null || (occlusion.width == w && occlusion.height == h))
+        return if (sameSize) {
+            packSurfaceDirect(finest, metalRough?.pixels, occlusion?.pixels, luts)
+        } else {
+            packSurfaceScaled(finest, metalRough, occlusion, luts)
+        }
+    }
+
+    private suspend fun packSurfaceScaled(finest: Texture2D, metalRough: Texture2D?, occlusion: Texture2D?, luts: SurfaceLuts): Texture2D? {
+        val w = finest.width
+        val h = finest.height
         val mr = metalRough?.scaledTo(w, h)
         val occ = occlusion?.scaledTo(w, h)
         return madePixels(finest.file?.name.orEmpty(), w, h) { out ->
@@ -119,11 +142,38 @@ internal class ImportedLooks {
                 for (x in 0 until w) {
                     val look = mr?.at(mrRow, x) ?: WHITE
                     val shade = occ?.at(occRow, x)?.red ?: BYTE_MAX
-                    out[dst++] = neutralA or (occLut[shade] shl RED_SHIFT) or (roughLut[look.green] shl GREEN_SHIFT) or metalLut[look.blue]
+                    out[dst++] = neutralA or luts.occ[shade] or luts.rough[look.green] or luts.metal[look.blue]
                 }
             }
         }
     }
+
+    private suspend fun packSurfaceDirect(finest: Texture2D, mrPixels: IntArray?, occPixels: IntArray?, luts: SurfaceLuts): Texture2D? =
+        madePixels(finest.file?.name.orEmpty(), finest.width, finest.height) { out ->
+            val neutralA = NEUTRAL_HEIGHT shl ALPHA_SHIFT
+            val defaultOcc = luts.occ[BYTE_MAX]
+            val defaultLook = luts.rough[BYTE_MAX] or luts.metal[BYTE_MAX]
+            when {
+                mrPixels != null && occPixels != null -> for (i in out.indices) {
+                    val look = mrPixels[i]
+                    out[i] = neutralA or luts.occ[occPixels[i].red] or luts.rough[look.green] or luts.metal[look.blue]
+                }
+                mrPixels != null -> {
+                    val head = neutralA or defaultOcc
+                    for (i in out.indices) {
+                        val look = mrPixels[i]
+                        out[i] = head or luts.rough[look.green] or luts.metal[look.blue]
+                    }
+                }
+                occPixels != null -> {
+                    val fixed = neutralA or defaultLook
+                    for (i in out.indices) {
+                        out[i] = fixed or luts.occ[occPixels[i].red]
+                    }
+                }
+                else -> out.fill(neutralA or defaultOcc or defaultLook)
+            }
+        }
 
     /** Occlusion, roughness and metal from a picture for each. */
     private suspend fun joined(beside: PicturesBeside): Texture2D? {
@@ -131,6 +181,34 @@ internal class ImportedLooks {
         val finest = listOfNotNull(occlusion, roughness, metal).maxByOrNull { it.width * it.height } ?: return null
         val w = finest.width
         val h = finest.height
+        val sameSize = (occlusion == null || (occlusion.width == w && occlusion.height == h)) &&
+            (roughness == null || (roughness.width == w && roughness.height == h)) &&
+            (metal == null || (metal.width == w && metal.height == h))
+        return if (sameSize) {
+            joinDirect(w, h, occlusion?.pixels, roughness?.pixels, metal?.pixels)
+        } else {
+            joinScaled(w, h, occlusion, roughness, metal)
+        }
+    }
+
+    private suspend fun joinDirect(w: Int, h: Int, occPx: IntArray?, rghPx: IntArray?, metPx: IntArray?): Texture2D? =
+        madePixels("AORM", w, h) { out ->
+            val neutralA = NEUTRAL_HEIGHT shl ALPHA_SHIFT
+            if (occPx != null && rghPx != null && metPx != null) {
+                for (i in out.indices) {
+                    out[i] = neutralA or (occPx[i].red shl RED_SHIFT) or (rghPx[i].red shl GREEN_SHIFT) or metPx[i].red
+                }
+            } else {
+                for (i in out.indices) {
+                    val o = occPx?.get(i)?.red ?: BYTE_MAX
+                    val r = rghPx?.get(i)?.red ?: HALF
+                    val m = metPx?.get(i)?.red ?: 0
+                    out[i] = neutralA or (o shl RED_SHIFT) or (r shl GREEN_SHIFT) or m
+                }
+            }
+        }
+
+    private suspend fun joinScaled(w: Int, h: Int, occlusion: Texture2D?, roughness: Texture2D?, metal: Texture2D?): Texture2D? {
         val occ = occlusion?.scaledTo(w, h)
         val rgh = roughness?.scaledTo(w, h)
         val met = metal?.scaledTo(w, h)
@@ -249,5 +327,10 @@ private fun byteOf(value: Float) = (value * BYTE_MAX).roundToInt().inByte()
 
 private fun srgbByte(linear: Float) = byteOf(linearToSrgb(linear.coerceIn(0f, 1f)))
 
+private class SurfaceLuts(val occ: IntArray, val rough: IntArray, val metal: IntArray)
+
 /** What every sRGB byte becomes when its light is multiplied by [factor]. */
 private fun srgbTimes(factor: Float) = IntArray(BYTE_MAX + 1) { srgbByte(srgbToLinear(it.toFloat() / BYTE_MAX) * factor) }
+
+private fun srgbTimesShifted(factor: Float, shift: Int) =
+    IntArray(BYTE_MAX + 1) { srgbByte(srgbToLinear(it.toFloat() / BYTE_MAX) * factor) shl shift }

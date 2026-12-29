@@ -13,10 +13,13 @@ internal object TgaImage {
     private const val RLE_FLAG = 0x80
     private const val RLE_COUNT_MASK = 0x7F
     private const val BYTES_PER_PIXEL = 4
+    private const val RGB_CHANNELS = 3
     private const val ALPHA_CHANNEL_OFFSET = 3
     private const val SHIFT_R = 16
     private const val SHIFT_G = 8
     private const val SHIFT_A = 24
+    private const val OPAQUE_ALPHA = BYTE_MASK shl SHIFT_A
+    private const val GRAY_EXPAND = 0x010101
     private const val MAX_TGA_DIM = 8192
     private const val TGA_W_LO = 12
     private const val TGA_W_HI = 13
@@ -70,34 +73,59 @@ internal object TgaImage {
 
     private fun readPackets(bytes: ByteArray, header: TgaHeader, pixels: IntArray): Boolean {
         if (!header.rle) return readUncompressed(bytes, header, pixels)
-        val w = header.w
-        val h = header.h
-        val ch = header.channels
+        val writer = PixelWriter(bytes, pixels, header)
         val count = pixels.size
         var at = header.dataOffset
         var written = 0
-        var x = 0
-        var y = 0
         while (written < count && at < bytes.size) {
             val packet = bytes[at++].toInt() and BYTE_MASK
             val length = (packet and RLE_COUNT_MASK) + 1
             val repeated = packet and RLE_FLAG != 0
-            val size = ch * (if (repeated) 1 else length)
+            val size = header.channels * (if (repeated) 1 else length)
             if (length > count - written || size > bytes.size - at) return false
-            val solid = if (repeated) pixel(bytes, at, ch) else 0
+            writePacket(writer, at, written, length, repeated)
+            written += length
+            at += size
+        }
+        return written == count
+    }
+
+    private fun writePacket(writer: PixelWriter, at: Int, written: Int, length: Int, repeated: Boolean) {
+        val header = writer.header
+        val w = header.w
+        val h = header.h
+        var x = written % w
+        var y = written / w
+        val solid = if (repeated) writer.pixelAt(at) else 0
+        if (header.rightOrigin) {
             for (i in 0 until length) {
                 val row = if (header.topOrigin) y else h - 1 - y
-                val column = if (header.rightOrigin) w - 1 - x else x
-                pixels[row * w + column] = if (repeated) solid else pixel(bytes, at + i * ch, ch)
+                writer.writePixel(row * w + (w - 1 - x), if (repeated) solid else writer.pixelAt(at + i * header.channels))
                 if (++x == w) {
                     x = 0
                     y++
                 }
             }
-            written += length
-            at += size
+            return
         }
-        return written == count
+        var rem = length
+        var src = at
+        while (rem > 0) {
+            val span = rem.coerceAtMost(w - x)
+            val dst = (if (header.topOrigin) y else h - 1 - y) * w + x
+            if (repeated) {
+                writer.fill(solid, dst, span)
+            } else {
+                writer.forward(src, dst, span)
+                src += span * header.channels
+            }
+            x += span
+            if (x == w) {
+                x = 0
+                y++
+            }
+            rem -= span
+        }
     }
 
     private fun readUncompressed(bytes: ByteArray, header: TgaHeader, pixels: IntArray): Boolean {
@@ -106,21 +134,75 @@ internal object TgaImage {
         val ch = header.channels
         var at = header.dataOffset
         if (bytes.size - at < pixels.size * ch) return false
+        val writer = PixelWriter(bytes, pixels, header)
+        val rowBytes = w * ch
         for (y in 0 until h) {
             val rowOff = (if (header.topOrigin) y else h - 1 - y) * w
-            if (header.rightOrigin) {
-                for (x in w - 1 downTo 0) {
-                    pixels[rowOff + x] = pixel(bytes, at, ch)
-                    at += ch
+            if (header.rightOrigin) writer.backward(at, rowOff, w) else writer.forward(at, rowOff, w)
+            at += rowBytes
+        }
+        return true
+    }
+
+    private class PixelWriter(private val bytes: ByteArray, private val pixels: IntArray, val header: TgaHeader) {
+        private val channels = header.channels
+        fun fill(solid: Int, dst: Int, count: Int) = pixels.fill(solid, dst, dst + count)
+
+        fun writePixel(dst: Int, value: Int) {
+            pixels[dst] = value
+        }
+
+        fun pixelAt(offset: Int): Int = pixel(bytes, offset, channels)
+
+        fun forward(start: Int, dst: Int, count: Int) {
+            var at = start
+            when (channels) {
+                BYTES_PER_PIXEL -> for (i in 0 until count) {
+                    val b = bytes[at].toInt() and BYTE_MASK
+                    val g = bytes[at + 1].toInt() and BYTE_MASK
+                    val r = bytes[at + 2].toInt() and BYTE_MASK
+                    val a = bytes[at + ALPHA_CHANNEL_OFFSET].toInt() and BYTE_MASK
+                    pixels[dst + i] = (a shl SHIFT_A) or (r shl SHIFT_R) or (g shl SHIFT_G) or b
+                    at += BYTES_PER_PIXEL
                 }
-            } else {
-                for (x in 0 until w) {
-                    pixels[rowOff + x] = pixel(bytes, at, ch)
-                    at += ch
+                RGB_CHANNELS -> for (i in 0 until count) {
+                    val b = bytes[at].toInt() and BYTE_MASK
+                    val g = bytes[at + 1].toInt() and BYTE_MASK
+                    val r = bytes[at + 2].toInt() and BYTE_MASK
+                    pixels[dst + i] = OPAQUE_ALPHA or (r shl SHIFT_R) or (g shl SHIFT_G) or b
+                    at += RGB_CHANNELS
+                }
+                else -> for (i in 0 until count) {
+                    val g = bytes[at++].toInt() and BYTE_MASK
+                    pixels[dst + i] = OPAQUE_ALPHA or (g * GRAY_EXPAND)
                 }
             }
         }
-        return true
+
+        fun backward(start: Int, dst: Int, count: Int) {
+            var at = start
+            when (channels) {
+                BYTES_PER_PIXEL -> for (x in count - 1 downTo 0) {
+                    val b = bytes[at].toInt() and BYTE_MASK
+                    val g = bytes[at + 1].toInt() and BYTE_MASK
+                    val r = bytes[at + 2].toInt() and BYTE_MASK
+                    val a = bytes[at + ALPHA_CHANNEL_OFFSET].toInt() and BYTE_MASK
+                    pixels[dst + x] = (a shl SHIFT_A) or (r shl SHIFT_R) or (g shl SHIFT_G) or b
+                    at += BYTES_PER_PIXEL
+                }
+                RGB_CHANNELS -> for (x in count - 1 downTo 0) {
+                    val b = bytes[at].toInt() and BYTE_MASK
+                    val g = bytes[at + 1].toInt() and BYTE_MASK
+                    val r = bytes[at + 2].toInt() and BYTE_MASK
+                    pixels[dst + x] = OPAQUE_ALPHA or (r shl SHIFT_R) or (g shl SHIFT_G) or b
+                    at += RGB_CHANNELS
+                }
+                else -> for (x in count - 1 downTo 0) {
+                    val g = bytes[at++].toInt() and BYTE_MASK
+                    pixels[dst + x] = OPAQUE_ALPHA or (g * GRAY_EXPAND)
+                }
+            }
+        }
     }
 
     private fun pixel(bytes: ByteArray, offset: Int, channels: Int): Int {

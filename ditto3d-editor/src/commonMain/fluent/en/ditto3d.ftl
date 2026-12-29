@@ -407,8 +407,8 @@ action-tris-to-quads = Tris to quads
 gesture-orbit = Orbit viewport
 gesture-pan = Pan viewport
 gesture-zoom = Zoom viewport
-gesture-orbit-input = Middle-drag / Alt+Drag
-gesture-pan-input = Shift + Middle-drag
+gesture-orbit-input = Alt+Drag
+gesture-pan-input = Middle-drag
 gesture-zoom-input = Scroll wheel
 pick-import-mesh = Import 3D mesh
 pick-alpha-image = Load image (PNG, WebP, TGA)
@@ -716,6 +716,7 @@ object-skeleton = Skeleton { $count }
 object-add = Add { $name }
 object-none = None
 object-attach = Attach { $name } to { $target }
+object-detach-skeleton = Detach skeleton
 
 # Construction geometry
 construction-menu = Construction

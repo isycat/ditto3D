@@ -78,12 +78,18 @@ class DittoMatEvaluatorTest {
         val presets = DittoMatData.defaultPresets().take(6)
         for (preset in presets) {
             val fast = DittoMatEvaluator.evaluate(preset, size = 64)
+            val common = DittoMatCommonCache.evaluate(preset, size = 64, soloCustomChannel = null)
             val ref = DittoMatEvaluator.evaluateReference(preset, size = 64)
             assertTexturesClose(preset.name, "baseColor", fast.baseColor, ref.baseColor)
             assertTexturesClose(preset.name, "aorm", fast.aorm, ref.aorm)
             assertTexturesClose(preset.name, "emissive", fast.emissive, ref.emissive)
             assertTexturesClose(preset.name, "normal", fast.normal, ref.normal)
             assertTexturesClose(preset.name, "openPbr", fast.openPbr, ref.openPbr)
+            assertTexturesClose(preset.name, "commonBaseColor", common.baseColor, ref.baseColor)
+            assertTexturesClose(preset.name, "commonAorm", common.aorm, ref.aorm)
+            assertTexturesClose(preset.name, "commonEmissive", common.emissive, ref.emissive)
+            assertTexturesClose(preset.name, "commonNormal", common.normal, ref.normal)
+            assertTexturesClose(preset.name, "commonOpenPbr", common.openPbr, ref.openPbr)
         }
         val coatPreset = DittoMatData.defaultPresets().first { it.name == "Glazed Ceramic" }
         val soloFast = DittoMatEvaluator.evaluate(coatPreset, size = 64, soloCustomChannel = "Coat")

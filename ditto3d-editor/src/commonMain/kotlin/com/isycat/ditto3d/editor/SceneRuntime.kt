@@ -40,8 +40,17 @@ internal interface ClipOperations {
     suspend fun clips(skeletonId: Long): List<SkeletonClip>
 }
 
+internal interface SkeletonMoves {
+    /** Moves, turns and scales a whole skeleton with a column-major matrix. It keeps its pose. */
+    suspend fun transform(skeletonId: Long, matrix: FloatArray)
+
+    /** Tells a mesh that it and its skeleton were moved together, so that the bones bend it as before. Part of an edit of the mesh. */
+    suspend fun transformSkin(meshId: Long, matrix: FloatArray)
+}
+
 internal interface SkeletonOperations :
     SkeletonHistory,
+    SkeletonMoves,
     ClipOperations {
     suspend fun addBone(skeletonId: Long, parent: Int, head: Vec3, tail: Vec3): Int
     suspend fun worldBones(skeletonId: Long): List<WorldBone>

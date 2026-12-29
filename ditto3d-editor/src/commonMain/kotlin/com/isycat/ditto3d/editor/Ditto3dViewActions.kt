@@ -110,9 +110,8 @@ class Ditto3dViewActions internal constructor(internal val doc: SceneEditorDocum
     }
 
     fun frameSelection() {
-        val targetBounds = doc.state.activeObject()?.bounds
-            ?: doc.state.order.firstOrNull()?.let { doc.state.objectById(it)?.bounds }
-            ?: return
+        val target = doc.state.activeObject() ?: doc.state.order.firstOrNull()?.let(doc.state::objectById) ?: return
+        val targetBounds = target.boundsWith(doc.bonesBySkeletonId)
         val nextCam = doc.camera.frameBounds(targetBounds)
         doc.camera = nextCam
         doc.state = doc.state.copy(camera = nextCam)

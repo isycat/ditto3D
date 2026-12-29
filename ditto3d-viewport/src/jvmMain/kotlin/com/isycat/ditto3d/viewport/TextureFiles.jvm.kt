@@ -3,16 +3,92 @@ package com.isycat.ditto3d.viewport
 import com.isycat.ditto3d.kernel.DittoNativeImages
 import java.lang.foreign.MemorySegment
 import java.lang.foreign.ValueLayout
+import java.nio.ByteOrder
 import java.nio.file.Files
 import java.nio.file.Path
 
 internal actual inline fun <T> withTextureLock(texture: Texture2D, block: () -> T): T = synchronized(texture, block)
+
+private const val BGRA_PIXEL_BYTES = 4
+private val IS_LITTLE_ENDIAN = ByteOrder.nativeOrder() == ByteOrder.LITTLE_ENDIAN
 
 private class NativePixels(val segment: MemorySegment) : TexturePixelSource {
     override fun argbAt(index: Int): Int = segment.getAtIndex(ValueLayout.JAVA_INT, index.toLong())
 
     override fun copyArgbTo(destination: IntArray, count: Int) {
         MemorySegment.copy(segment, ValueLayout.JAVA_INT, 0L, destination, 0, count)
+    }
+
+    override fun copySampledSquareTo(dst: IntArray, grid: PreviewGrid, srcX: IntArray, yScale: Float) {
+        val size = grid.dstWidth
+        val srcW = grid.srcWidth
+        val srcH = grid.srcHeight
+        if (size == srcW && size == srcH) {
+            MemorySegment.copy(segment, ValueLayout.JAVA_INT, 0L, dst, 0, size * size)
+            return
+        }
+        for (y in 0 until size) {
+            val row = y * size
+            val py = (y * yScale).toInt().coerceIn(0, srcH - 1)
+            val srcRow = py * srcW
+            for (x in 0 until size) {
+                dst[row + x] = segment.getAtIndex(ValueLayout.JAVA_INT, (srcRow + srcX[x]).toLong())
+            }
+        }
+    }
+
+    override fun copyPreviewBgraTo(grid: PreviewGrid, opaqueAlpha: Int, dstBgra: ByteArray) {
+        val w = grid.dstWidth
+        val h = grid.dstHeight
+        val srcW = grid.srcWidth
+        val srcH = grid.srcHeight
+        if (w == srcW && h == srcH) {
+            val count = w * h
+            if (opaqueAlpha == 0 && IS_LITTLE_ENDIAN) {
+                MemorySegment.copy(segment, ValueLayout.JAVA_BYTE, 0L, dstBgra, 0, count * BGRA_PIXEL_BYTES)
+                return
+            }
+            var dst = 0
+            for (i in 0 until count) {
+                writeBgraPixel(dstBgra, dst, segment.getAtIndex(ValueLayout.JAVA_INT, i.toLong()) or opaqueAlpha)
+                dst += BGRA_PIXEL_BYTES
+            }
+            return
+        }
+        val srcX = IntArray(w) { ((it * 2 + 1) * srcW) / (2 * w) }
+        var dst = 0
+        for (y in 0 until h) {
+            val rowOff = (((y * 2 + 1) * srcH) / (2 * h)) * srcW
+            for (x in 0 until w) {
+                writeBgraPixel(dstBgra, dst, segment.getAtIndex(ValueLayout.JAVA_INT, (rowOff + srcX[x]).toLong()) or opaqueAlpha)
+                dst += BGRA_PIXEL_BYTES
+            }
+        }
+    }
+
+    override fun copyChannelPreviewBgraTo(grid: PreviewGrid, extractByte: ChannelByte, dstBgra: ByteArray) {
+        val w = grid.dstWidth
+        val h = grid.dstHeight
+        val srcW = grid.srcWidth
+        val srcH = grid.srcHeight
+        if (w == srcW && h == srcH) {
+            val count = w * h
+            var dst = 0
+            for (i in 0 until count) {
+                writeBgraGray(dstBgra, dst, extractByte.of(segment.getAtIndex(ValueLayout.JAVA_INT, i.toLong())))
+                dst += BGRA_PIXEL_BYTES
+            }
+            return
+        }
+        val srcX = IntArray(w) { ((it * 2 + 1) * srcW) / (2 * w) }
+        var dst = 0
+        for (y in 0 until h) {
+            val rowOff = (((y * 2 + 1) * srcH) / (2 * h)) * srcW
+            for (x in 0 until w) {
+                writeBgraGray(dstBgra, dst, extractByte.of(segment.getAtIndex(ValueLayout.JAVA_INT, (rowOff + srcX[x]).toLong())))
+                dst += BGRA_PIXEL_BYTES
+            }
+        }
     }
 }
 

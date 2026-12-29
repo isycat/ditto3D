@@ -151,8 +151,18 @@ internal class BrowserSceneView(private val doc: SceneEditorDocument, private va
             surface.select(doc.state.activeObjectId)
             syncLight(surface)
             onShown()
-            surface.handles = state.handlePlace(doc.handleDrag, doc.subSelectionCentroid)
+            surface.handles = placeOfHandles(state)
         }
+    }
+
+    private fun placeOfHandles(state: SceneDocumentState) =
+        state.handlePlace(doc.handleDrag, doc.subSelectionCentroid, doc.bonesBySkeletonId)
+
+    /** Shows the handles where they are now, though no mesh has changed. */
+    fun showHandles() {
+        val surface = presentation as? WebViewport ?: return
+        surface.handles = placeOfHandles(doc.state)
+        refreshFrame()
     }
 
     fun refreshMeshes() {
@@ -203,7 +213,7 @@ internal class BrowserSceneView(private val doc: SceneEditorDocument, private va
             if (!syncMeshObject(surface, revision, state, id, boundMeshIds, selections)) return
         }
         updateSelection(state, selections)
-        surface.handles = state.handlePlace(doc.handleDrag, doc.subSelectionCentroid)
+        surface.handles = placeOfHandles(state)
     }
 
     private suspend fun syncMeshObject(

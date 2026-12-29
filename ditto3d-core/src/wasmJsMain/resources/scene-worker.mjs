@@ -250,6 +250,11 @@ function execute(k, op, bytes) {
                 case "sym-x": return rig && k.dm_skeleton_symmetrize_x(rig);
                 case "recalc-roll": return rig && k.dm_skeleton_recalculate_roll(rig, 0, 0, 1, 0);
                 case "place": return rig && k.dm_skeleton_place_bone(rig, ...args);
+                case "transform":
+                case "transform-skin": return withAllocation(k, 64, ptr => {
+                    new Float32Array(k.memory.buffer, ptr, 16).set(args);
+                    return op === "transform" ? rig && k.dm_skeleton_transform(rig, ptr) : k.dm_skin_transform(scene, meshId, ptr);
+                });
                 case "name": {
                     const name = Uint8Array.from(args.slice(1));
                     return rig && withAllocation(k, name.length + 1, ptr => {

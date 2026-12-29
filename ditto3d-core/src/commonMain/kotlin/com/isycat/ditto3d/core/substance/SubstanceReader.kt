@@ -36,6 +36,7 @@ class SubstanceResult internal constructor(info: PictureInfo, private val bytes:
     val height: Int = info.height
     val channels: Int = info.channels
     val hasColor: Boolean get() = channels > 1
+    val isEightBit: Boolean get() = depth == 1
     private val offset = baseOffset + info.offset
     private val depth = info.bits / Byte.SIZE_BITS
     private val invScale = if (depth == Float.SIZE_BYTES) 0f else 1f / ((1 shl (depth * Byte.SIZE_BITS)) - 1)
@@ -83,6 +84,176 @@ class SubstanceResult internal constructor(info: PictureInfo, private val bytes:
         }
     }
 
+    /** Reads one full row as normalized floats (`width` elements if 1 channel, else `width * channels`) into [dst]. */
+    fun readRowFloats(y: Int, dst: FloatArray) {
+        val count = width * channels
+        var base = offset + y * count * depth
+        when (depth) {
+            1 -> for (i in 0 until count) dst[i] = (bytes[base + i].toInt() and BYTE_MASK) * invScale
+            Short.SIZE_BYTES -> for (i in 0 until count) {
+                dst[i] = readU16(base) * invScale
+                base += Short.SIZE_BYTES
+            }
+            Float.SIZE_BYTES -> for (i in 0 until count) {
+                dst[i] = Float.fromBits(bytes.littleEndianInt(base))
+                base += Float.SIZE_BYTES
+            }
+            else -> for (i in 0 until count) {
+                dst[i] = bytes.littleEndian(base, depth) * invScale
+                base += depth
+            }
+        }
+    }
+
+    /** Reads one full row as 0..255 gray values into [dst], avoiding float conversion for 8-bit single-channel maps. */
+    fun readRowGrayBytes(y: Int, dst: IntArray, invert: Boolean = false) {
+        val stride = channels * depth
+        var base = offset + y * width * stride
+        if (channels <= 1) {
+            readRowGraySingleChannel(base, stride, dst, invert)
+            return
+        }
+        val d2 = depth * 2
+        if (depth == 1) {
+            for (x in 0 until width) {
+                val r = (bytes[base].toInt() and BYTE_MASK) * invScale
+                val g = (bytes[base + 1].toInt() and BYTE_MASK) * invScale
+                val b = (bytes[base + 2].toInt() and BYTE_MASK) * invScale
+                val luma = LUMA_R * r + LUMA_G * g + LUMA_B * b
+                dst[x] = toByte(if (invert) 1f - luma else luma)
+                base += stride
+            }
+            return
+        }
+        for (x in 0 until width) {
+            val luma = LUMA_R * readAt(base) + LUMA_G * readAt(base + depth) + LUMA_B * readAt(base + d2)
+            dst[x] = toByte(if (invert) 1f - luma else luma)
+            base += stride
+        }
+    }
+
+    private fun readRowGraySingleChannel(rowBase: Int, stride: Int, dst: IntArray, invert: Boolean) {
+        var base = rowBase
+        when (depth) {
+            1 -> if (invert) {
+                for (x in 0 until width) dst[x] = BYTE_MASK - (bytes[base + x].toInt() and BYTE_MASK)
+            } else {
+                for (x in 0 until width) dst[x] = bytes[base + x].toInt() and BYTE_MASK
+            }
+            Short.SIZE_BYTES -> if (invert) {
+                for (x in 0 until width) {
+                    dst[x] = toByte(1f - readU16(base) * invScale)
+                    base += stride
+                }
+            } else {
+                for (x in 0 until width) {
+                    dst[x] = toByte(readU16(base) * invScale)
+                    base += stride
+                }
+            }
+            else -> for (x in 0 until width) {
+                val v = readAt(base)
+                dst[x] = toByte(if (invert) 1f - v else v)
+                base += stride
+            }
+        }
+    }
+
+    /** Packs one full row as `0xAARRGGBB` into [dst] at [dstOffset], optionally overriding alpha from [alphaBytes]. */
+    fun readRowArgb(y: Int, dst: IntArray, dstOffset: Int, alphaBytes: IntArray? = null) {
+        val stride = channels * depth
+        val base = offset + y * width * stride
+        if (depth == 1) {
+            readRowArgb8(base, stride, dst, dstOffset, alphaBytes)
+            return
+        }
+        readRowArgbHighDepth(base, stride, dst, dstOffset, alphaBytes)
+    }
+
+    private fun readRowArgb8(rowBase: Int, stride: Int, dst: IntArray, dstOffset: Int, alphaBytes: IntArray?) {
+        var base = rowBase
+        val opaque = BYTE_MASK shl BYTE_3_SHIFT
+        when {
+            channels <= 1 && alphaBytes == null -> for (x in 0 until width) {
+                val g = bytes[base + x].toInt() and BYTE_MASK
+                dst[dstOffset + x] = opaque or (g shl BYTE_2_SHIFT) or (g shl Byte.SIZE_BITS) or g
+            }
+            channels <= 1 && alphaBytes != null -> for (x in 0 until width) {
+                val g = bytes[base + x].toInt() and BYTE_MASK
+                val a = alphaBytes[x]
+                dst[dstOffset + x] = (a shl BYTE_3_SHIFT) or (g shl BYTE_2_SHIFT) or (g shl Byte.SIZE_BITS) or g
+            }
+            channels >= ALPHA_CHANNEL_COUNT && alphaBytes == null -> for (x in 0 until width) {
+                val r = bytes[base].toInt() and BYTE_MASK
+                val g = bytes[base + 1].toInt() and BYTE_MASK
+                val b = bytes[base + 2].toInt() and BYTE_MASK
+                val a = bytes[base + BYTE_3_OFFSET].toInt() and BYTE_MASK
+                dst[dstOffset + x] = (a shl BYTE_3_SHIFT) or (r shl BYTE_2_SHIFT) or (g shl Byte.SIZE_BITS) or b
+                base += stride
+            }
+            alphaBytes == null -> for (x in 0 until width) {
+                val r = bytes[base].toInt() and BYTE_MASK
+                val g = bytes[base + 1].toInt() and BYTE_MASK
+                val b = bytes[base + 2].toInt() and BYTE_MASK
+                dst[dstOffset + x] = opaque or (r shl BYTE_2_SHIFT) or (g shl Byte.SIZE_BITS) or b
+                base += stride
+            }
+            else -> for (x in 0 until width) {
+                val r = bytes[base].toInt() and BYTE_MASK
+                val g = bytes[base + 1].toInt() and BYTE_MASK
+                val b = bytes[base + 2].toInt() and BYTE_MASK
+                val a = alphaBytes[x]
+                dst[dstOffset + x] = (a shl BYTE_3_SHIFT) or (r shl BYTE_2_SHIFT) or (g shl Byte.SIZE_BITS) or b
+                base += stride
+            }
+        }
+    }
+
+    private fun readRowArgbHighDepth(rowBase: Int, stride: Int, dst: IntArray, dstOffset: Int, alphaBytes: IntArray?) {
+        var base = rowBase
+        val alphaOff = BYTE_3_OFFSET * depth
+        val hasAlphaChannel = channels >= ALPHA_CHANNEL_COUNT
+        val d2 = depth * 2
+        if (channels <= 1) {
+            for (x in 0 until width) {
+                val a = alphaBytes?.get(x) ?: BYTE_MASK
+                val g = toByte(readAt(base))
+                dst[dstOffset + x] = (a shl BYTE_3_SHIFT) or (g shl BYTE_2_SHIFT) or (g shl Byte.SIZE_BITS) or g
+                base += stride
+            }
+            return
+        }
+        for (x in 0 until width) {
+            val a = alphaBytes?.get(x) ?: if (hasAlphaChannel) toByte(readAt(base + alphaOff)) else BYTE_MASK
+            val r = toByte(readAt(base))
+            val g = toByte(readAt(base + depth))
+            val b = toByte(readAt(base + d2))
+            dst[dstOffset + x] = (a shl BYTE_3_SHIFT) or (r shl BYTE_2_SHIFT) or (g shl Byte.SIZE_BITS) or b
+            base += stride
+        }
+    }
+
+    /** Packs one full 8-bit row through an sRGB-to-linear byte LUT into `0xFFRRGGBB` in [dst]. */
+    fun readRowMappedOpaque(y: Int, dst: IntArray, dstOffset: Int, lut: IntArray) {
+        val stride = channels * depth
+        var base = offset + y * width * stride
+        val opaque = BYTE_MASK shl BYTE_3_SHIFT
+        if (channels <= 1) {
+            for (x in 0 until width) {
+                val g = lut[bytes[base + x].toInt() and BYTE_MASK]
+                dst[dstOffset + x] = opaque or (g shl BYTE_2_SHIFT) or (g shl Byte.SIZE_BITS) or g
+            }
+        } else {
+            for (x in 0 until width) {
+                val r = lut[bytes[base].toInt() and BYTE_MASK]
+                val g = lut[bytes[base + 1].toInt() and BYTE_MASK]
+                val b = lut[bytes[base + 2].toInt() and BYTE_MASK]
+                dst[dstOffset + x] = opaque or (r shl BYTE_2_SHIFT) or (g shl Byte.SIZE_BITS) or b
+                base += stride
+            }
+        }
+    }
+
     private fun readAt(at: Int): Float = when (depth) {
         1 -> (bytes[at].toInt() and BYTE_MASK) * invScale
         Short.SIZE_BYTES -> readU16(at) * invScale
@@ -91,6 +262,12 @@ class SubstanceResult internal constructor(info: PictureInfo, private val bytes:
     }
 
     private fun readU16(at: Int): Int = (bytes[at].toInt() and BYTE_MASK) or ((bytes[at + 1].toInt() and BYTE_MASK) shl Byte.SIZE_BITS)
+
+    private fun toByte(value: Float): Int = when {
+        value <= 0f -> 0
+        value >= 1f -> BYTE_MASK
+        else -> (value * BYTE_MASK + ROUND_HALF).toInt().coerceIn(0, BYTE_MASK)
+    }
 }
 
 /** Where a picture is in the bytes beside a message. */
@@ -201,6 +378,11 @@ private const val BYTE_MASK = 0xFF
 private const val BYTE_2_SHIFT = 16
 private const val BYTE_3_SHIFT = 24
 private const val BYTE_3_OFFSET = 3
+private const val ALPHA_CHANNEL_COUNT = 4
+private const val ROUND_HALF = 0.5f
+private const val LUMA_R = 0.299f
+private const val LUMA_G = 0.587f
+private const val LUMA_B = 0.114f
 
 private fun ByteArray.littleEndianInt(at: Int): Int = (this[at].toInt() and BYTE_MASK) or
     ((this[at + 1].toInt() and BYTE_MASK) shl Byte.SIZE_BITS) or

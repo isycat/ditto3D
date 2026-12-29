@@ -447,9 +447,9 @@ private fun classifyDrag(step: PointerFrameStep, leftDragMode: LeftDragMode, int
         leftDragMode == LeftDragMode.SculptOrOrbit &&
             interactions.matchesBrushGesture(primary, secondary, step.control, step.alt, step.shift) ->
             ActiveDragKind.BRUSH_ADJUST
-        // Alt+Left and Middle always orbit, and Shift+Middle pans.
+        // Alt+Left always orbits, middle always pans.
         step.alt && primary -> ActiveDragKind.ORBIT
-        middle -> if (step.shift) ActiveDragKind.PAN else ActiveDragKind.ORBIT
+        middle -> ActiveDragKind.PAN
         // In Edit selection modes, Right-drag orbits (Shift+Right pans) since Left-drag draws selection.
         secondary -> if (isEditSelectMode(leftDragMode) && !step.shift) ActiveDragKind.ORBIT else ActiveDragKind.PAN
         primary -> when {

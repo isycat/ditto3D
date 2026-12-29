@@ -49,7 +49,9 @@ import com.isycat.ditto3d.kernel.cinterop.dm_skeleton_set_bone_name
 import com.isycat.ditto3d.kernel.cinterop.dm_skeleton_set_pose_trs
 import com.isycat.ditto3d.kernel.cinterop.dm_skeleton_subdivide_bone
 import com.isycat.ditto3d.kernel.cinterop.dm_skeleton_symmetrize_x
+import com.isycat.ditto3d.kernel.cinterop.dm_skeleton_transform
 import com.isycat.ditto3d.kernel.cinterop.dm_skin_capture_rest_pose
+import com.isycat.ditto3d.kernel.cinterop.dm_skin_transform
 import com.isycat.ditto3d.kernel.cinterop.dm_weight_paint_dab
 import com.isycat.ditto3d.kernel.cinterop.dm_weight_preview_to_color0
 import com.isycat.ditto3d.viewport.NativeMeshDrawRequest
@@ -148,7 +150,7 @@ internal actual class SceneRuntime actual constructor(private val doc: Ditto3dDo
     ) {
         NativeSceneActor.enforceSelectionInvariantSync(sc, snap.selectedMeshIds.toLongArray(), snap.activeFeatureDomain)
         val req = doc.renderRequest(snap, snap.isInMeshSubEdit, texturesOverride)
-        viewport.render(sc, req.copy(handles = snap.handlePlace(doc.handleDrag, chosen)), asyncReadback = true)
+        viewport.render(sc, req.copy(handles = snap.handlePlace(doc.handleDrag, chosen, doc.bonesBySkeletonId)), asyncReadback = true)
     }
 
     /** Shows the previous step's frame if the GPU has finished it. Never waits; kernel thread only. */
@@ -183,12 +185,13 @@ internal actual class SceneRuntime actual constructor(private val doc: Ditto3dDo
         val inSubEdit = snap.isInMeshSubEdit
         val req = doc.renderRequest(snap, inSubEdit)
         val drag = doc.handleDrag
+        val bones = doc.bonesBySkeletonId
         if (computeSubSelection) chosenIsOld = true
         doc.context.scope.launch {
             val subInfo = actor.runLatest(ticket) { sc ->
                 NativeSceneActor.enforceSelectionInvariantSync(sc, snap.selectedMeshIds.toLongArray(), snap.activeFeatureDomain)
                 val info = if (chosenIsOld) readSelection(sc, snap) else null
-                viewport.render(sc, req.copy(handles = snap.handlePlace(drag, chosen)), asyncReadback = asyncReadback)
+                viewport.render(sc, req.copy(handles = snap.handlePlace(drag, chosen, bones)), asyncReadback = asyncReadback)
                 info
             } ?: return@launch
             doc.subSelectionCounts = subInfo.first
@@ -264,6 +267,17 @@ internal actual class SceneRuntime actual constructor(private val doc: Ditto3dDo
                 val target = rigsByObjectId[skeletonId] ?: return@runOnKernel
                 dm_skeleton_place_bone(target, bone.toUShort(), head.x, head.y, head.z, tail.x, tail.y, tail.z, place.roll)
             }
+        }
+
+        override suspend fun transform(skeletonId: Long, matrix: FloatArray) {
+            actor.runOnKernel {
+                val target = rigsByObjectId[skeletonId] ?: return@runOnKernel
+                matrix.usePinned { dm_skeleton_transform(target, it.addressOf(0)) }
+            }
+        }
+
+        override suspend fun transformSkin(meshId: Long, matrix: FloatArray) {
+            actor.runOnKernel { sc -> matrix.usePinned { dm_skin_transform(sc, meshId.toULong(), it.addressOf(0)) } }
         }
 
         override suspend fun bindSkin(skeletonId: Long, meshId: Long): Boolean = actor.runOnKernel { sc ->

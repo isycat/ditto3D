@@ -141,37 +141,120 @@ private fun PbrTextureSet.resampled(size: Int): PbrTextureSet = PbrTextureSet(
 )
 
 private const val ALPHA_SHIFT = 24
+private const val BYTE_SHIFT = 8
+private const val HALF_WORD_SHIFT = 16
+private const val WORD_MASK = 0xFFFF
+private const val RB_MASK = 0x00FF00FF
+private const val STEP_2X2 = 2
+private const val SHIFT_2X2 = 2
+private const val SWAR_HALF_2X2 = 0x00020002
+private const val SWAR_MAX_STEP = 16
 
 /** Each pixel is the mean of those that it covers, or the one that covers it. */
-private fun Texture2D.resampled(size: Int): Texture2D {
+internal fun Texture2D.resampled(size: Int): Texture2D {
+    if (width == size && height == size) return this
     val src = pixels
     val step = (width / size).coerceAtLeast(1)
     val out = IntArray(size * size)
-    val srcX = IntArray(size) { it * width / size }
-    if (step == 1) {
-        for (outY in 0 until size) {
-            val srcRow = (outY * height / size) * width
-            val dstRow = outY * size
-            for (outX in 0 until size) out[dstRow + outX] = src[srcRow + srcX[outX]]
-        }
+    if (step == STEP_2X2 && width == size * STEP_2X2 && height == size * STEP_2X2) {
+        downsample2x2Exact(src, width, size, out)
         return Texture2D(size, size, out)
     }
-    val sampler = BlockDownsampler(src, width, step)
-    for (outY in 0 until size) {
-        val top = outY * height / size
-        val dstRow = outY * size
-        for (outX in 0 until size) out[dstRow + outX] = sampler.sample(srcX[outX], top)
+    val srcX = IntArray(size) { it * width / size }
+    when (step) {
+        1 -> resampleNearest(size, srcX, out)
+        STEP_2X2 -> downsample2x2(size, srcX, out)
+        else -> {
+            val sampler = BlockDownsampler(src, width, step)
+            for (outY in 0 until size) {
+                val top = outY * height / size
+                val dstRow = outY * size
+                for (outX in 0 until size) out[dstRow + outX] = sampler.sample(srcX[outX], top)
+            }
+        }
     }
     return Texture2D(size, size, out)
+}
+
+private fun Texture2D.resampleNearest(size: Int, srcX: IntArray, out: IntArray) {
+    val src = pixels
+    for (outY in 0 until size) {
+        val srcRow = (outY * height / size) * width
+        val dstRow = outY * size
+        for (outX in 0 until size) out[dstRow + outX] = src[srcRow + srcX[outX]]
+    }
+}
+
+private fun average2x2(p0: Int, p1: Int, p2: Int, p3: Int): Int {
+    val rb = ((p0 and RB_MASK) + (p1 and RB_MASK) + (p2 and RB_MASK) + (p3 and RB_MASK) + SWAR_HALF_2X2) ushr SHIFT_2X2 and RB_MASK
+    val ag0 = (p0 ushr BYTE_SHIFT) and RB_MASK
+    val ag1 = (p1 ushr BYTE_SHIFT) and RB_MASK
+    val ag2 = (p2 ushr BYTE_SHIFT) and RB_MASK
+    val ag3 = (p3 ushr BYTE_SHIFT) and RB_MASK
+    val ag = (ag0 + ag1 + ag2 + ag3 + SWAR_HALF_2X2) ushr SHIFT_2X2 and RB_MASK
+    return (ag shl BYTE_SHIFT) or rb
+}
+
+private fun downsample2x2Exact(src: IntArray, width: Int, size: Int, out: IntArray) {
+    for (outY in 0 until size) {
+        val row0 = (outY shl 1) * width
+        val row1 = row0 + width
+        val dstRow = outY * size
+        var sx = 0
+        for (outX in 0 until size) {
+            out[dstRow + outX] = average2x2(src[row0 + sx], src[row0 + sx + 1], src[row1 + sx], src[row1 + sx + 1])
+            sx += STEP_2X2
+        }
+    }
+}
+
+private fun Texture2D.downsample2x2(size: Int, srcX: IntArray, out: IntArray) {
+    val src = pixels
+    for (outY in 0 until size) {
+        val row0 = (outY * height / size) * width
+        val row1 = row0 + width
+        val dstRow = outY * size
+        for (outX in 0 until size) {
+            val sx = srcX[outX]
+            out[dstRow + outX] = average2x2(src[row0 + sx], src[row0 + sx + 1], src[row1 + sx], src[row1 + sx + 1])
+        }
+    }
 }
 
 private class BlockDownsampler(private val src: IntArray, private val width: Int, private val step: Int) {
     private val area = step * step
     private val half = area ushr 1
+    private val halfPair = (half shl HALF_WORD_SHIFT) or half
     private val pow2 = area and (area - 1) == 0
     private val shift = area.countTrailingZeroBits()
+    private val swarSafe = step <= SWAR_MAX_STEP
 
-    fun sample(left: Int, top: Int): Int {
+    fun sample(left: Int, top: Int): Int = if (swarSafe) sampleSwar(left, top) else sampleWide(left, top)
+
+    private fun sampleSwar(left: Int, top: Int): Int {
+        var sumRb = 0
+        var sumAg = 0
+        for (y in top until top + step) {
+            val row = y * width
+            for (x in left until left + step) {
+                val px = src[row + x]
+                sumRb += px and RB_MASK
+                sumAg += (px ushr BYTE_SHIFT) and RB_MASK
+            }
+        }
+        if (pow2) {
+            val rb = ((sumRb + halfPair) ushr shift) and RB_MASK
+            val ag = ((sumAg + halfPair) ushr shift) and RB_MASK
+            return (ag shl BYTE_SHIFT) or rb
+        }
+        val a = ((sumAg ushr HALF_WORD_SHIFT) + half) / area
+        val r = ((sumRb ushr HALF_WORD_SHIFT) + half) / area
+        val g = ((sumAg and WORD_MASK) + half) / area
+        val b = ((sumRb and WORD_MASK) + half) / area
+        return (a shl ALPHA_SHIFT) or (r shl RED_SHIFT) or (g shl GREEN_SHIFT) or b
+    }
+
+    private fun sampleWide(left: Int, top: Int): Int {
         var sumA = 0
         var sumR = 0
         var sumG = 0

@@ -14,9 +14,9 @@ data class PlaneCut(val origin: Vec3, val normal: Vec3, val color: Color, val me
 
     /** Where the plane crosses the triangle. One that lies in the plane counts as in front of it. */
     internal fun through(a: Vec3, b: Vec3, c: Vec3): Pair<Vec3, Vec3>? {
-        val ha = heightOf(a)
-        val hb = heightOf(b)
-        val hc = heightOf(c)
+        val ha = heightOf(a.x, a.y, a.z)
+        val hb = heightOf(b.x, b.y, b.z)
+        val hc = heightOf(c.x, c.y, c.z)
         val na = ha < 0f
         val nb = hb < 0f
         val nc = hc < 0f
@@ -28,8 +28,8 @@ data class PlaneCut(val origin: Vec3, val normal: Vec3, val color: Color, val me
         return first to second
     }
 
-    private fun heightOf(point: Vec3): Float {
-        val d = (point.x - origin.x) * normal.x + (point.y - origin.y) * normal.y + (point.z - origin.z) * normal.z
+    internal fun heightOf(x: Float, y: Float, z: Float): Float {
+        val d = (x - origin.x) * normal.x + (y - origin.y) * normal.y + (z - origin.z) * normal.z
         return if (abs(d) < ON_PLANE_EPS) 0f else d
     }
 

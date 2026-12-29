@@ -692,6 +692,7 @@ object-skeleton = Squelette { $count }
 object-add = Ajouter { $name }
 object-none = Aucun
 object-attach = Attacher { $name } à { $target }
+object-detach-skeleton = Détacher le squelette
 
 # Construction geometry
 construction-menu = Construction
@@ -822,8 +823,8 @@ action-select-faces-first = Sélectionnez d’abord des faces
 gesture-orbit = Orbiter dans la vue
 gesture-pan = Déplacer la vue
 gesture-zoom = Zoomer la vue
-gesture-orbit-input = Clic milieu / Alt+Glisser
-gesture-pan-input = Maj + Clic milieu
+gesture-orbit-input = Alt+Glisser
+gesture-pan-input = Clic milieu
 gesture-zoom-input = Molette
 pick-import-mesh = Importer un maillage 3D
 pick-alpha-image = Charger une image (PNG, WebP, TGA)

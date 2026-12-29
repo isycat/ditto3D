@@ -148,7 +148,7 @@ class ViewInWorkspaceTest {
 
     @Test
     fun undoAndRedoRightAfterADragAreTheViews() = withWorkspace { workspace ->
-        workspace.dragArrow()
+        workspace.dragHandle(GizmoPartId.AxisX)
         val moved = checkNotNull(state.activeObject()).location
         assertTrue(moved != Vec3.ZERO)
         workspace.press(Key.Z, ctrl = true)
@@ -164,7 +164,7 @@ class ViewInWorkspaceTest {
 
     @Test
     fun whatIsTypedForAHandleIsNotUndoneWithTheDrag() = withWorkspace { workspace ->
-        workspace.dragArrow()
+        workspace.dragHandle(GizmoPartId.AxisX)
         val moved = state.activeObject()?.location
         workspace.press(Key.Five)
         workspace.press(Key.Z, ctrl = true)
@@ -173,8 +173,31 @@ class ViewInWorkspaceTest {
         assertEquals(moved, state.activeObject()?.location)
     }
 
-    /** Moves the cube by its arrow along X, whose number then has the keyboard. */
-    private suspend fun WorkspaceDriver.dragArrow() {
+    @Test
+    fun aMoveThatIsNotAlongAnArrowHasNoNumber() = withWorkspace { workspace ->
+        for (part in listOf(GizmoPartId.PlaneXY, GizmoPartId.PlaneXZ, GizmoPartId.PlaneYZ, GizmoPartId.Center)) {
+            val before = checkNotNull(state.activeObject()).location
+            workspace.dragHandle(part) { assertNull(transformField, "$part held") }
+            val moved = checkNotNull(state.activeObject()).location
+            assertTrue(moved != before, "$part")
+            assertNull(transformField, "$part")
+            workspace.press(Key.Five)
+            assertNull(transformField, "$part, then a digit")
+            awaitIdle()
+            assertEquals(moved, state.activeObject()?.location, "$part")
+        }
+        workspace.press(Key.X)
+        assertEquals(GizmoPartId.AxisX, shownTransformField()?.part)
+        workspace.press(Key.Escape)
+        workspace.press(Key.W)
+        workspace.press(Key.Five)
+        // The window sends the letter after its key. The field waits for it, also in the test after this one.
+        workspace.type("5")
+        assertNotNull(shownTransformField())
+    }
+
+    /** Moves the cube by [part] of its handles. The number of an arrow has the keyboard afterwards. */
+    private suspend fun WorkspaceDriver.dragHandle(part: GizmoPartId, held: () -> Unit = {}) {
         press(Key.W)
         doc.interaction.gizmo.apply {
             val origin = checkNotNull(doc.activeGizmoOrigin())
@@ -184,11 +207,12 @@ class ViewInWorkspaceTest {
             val spot = spots.first {
                 val at = Offset(it.x * width, it.y * height)
                 val query = GizmoHitQuery(GizmoMode.Move, origin, doc.camera, width, height, at, doc.viewportDensity)
-                ViewportHandles.hitTest(query) == GizmoPartId.AxisX
+                ViewportHandles.hitTest(query) == part
             }
             beginDrag(spot.x, spot.y)
             for (step in 1..3) {
                 continueDrag(ViewportDragEvent(spot.x + step * 0.03f, spot.y + step * 0.01f, 0f, 0f, shift = false, ctrl = false))
+                held()
             }
             finishDrag(commit = true)
         }

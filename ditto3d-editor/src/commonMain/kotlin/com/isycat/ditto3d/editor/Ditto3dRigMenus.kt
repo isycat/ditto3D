@@ -13,6 +13,7 @@ internal object Ditto3dRigMenus {
         val hasBoundMesh = doc.rigMeshIds(skelId).isNotEmpty()
         val canBind = hasBoundMesh && hasBones
         val isWeight = doc.rigSubMode == RigSubMode.WeightPaint
+        val attached = doc.attachedSkeletons(listOfNotNull(skelId))
         val canTransfer = Ditto3dWeightTransfer.sources(doc).isNotEmpty()
         return listOf(
             MenuItem(
@@ -32,6 +33,9 @@ internal object Ditto3dRigMenus {
                     MenuItem(Labels.meshBindHeatWeights(), enabled = canBind) { doc.studio.bindSkinWeights() },
                     MenuItem(Labels.meshBindEnvelopeWeights(), enabled = canBind) {
                         Ditto3dMeshDispatcher.runRigMenuAction(doc, "env-weights")
+                    },
+                    MenuItem(Labels.objectDetachSkeleton(), enabled = attached.isNotEmpty()) {
+                        doc.detachSkeletons(attached)
                     },
                     MenuItem.SEPARATOR,
                     MenuItem(Labels.rigPoseReset(), enabled = hasBones) { Ditto3dRigBoneOps.resetPose(doc) },
@@ -103,6 +107,7 @@ internal fun rigContextMenu(doc: Ditto3dDocument): List<MenuItem> {
                 Ditto3dMeshDispatcher.runRigMenuAction(doc, "env-weights")
             },
         )
+        detachSkeletonItem(doc, listOfNotNull(skelId))?.let(::add)
         add(MenuItem(Labels.rigPoseReset(), enabled = hasBones) { Ditto3dRigBoneOps.resetPose(doc) })
         if (isWeight && canBind) {
             add(MenuItem.SEPARATOR)

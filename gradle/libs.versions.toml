@@ -3,15 +3,13 @@ xmlutil = "0.91.3"
 jdk = "25"
 kotlin = "2.4.21"
 compose = "1.13.0"
-compose-kmp = "1.13.0-25"
+compose-kmp = "1.13.0-28"
 material3 = "1.9.0"
 skiko = "0.156.1"
 kotlinx-coroutines = "1.10.2"
 kotlinx-atomicfu = "0.28.0"
 kotlinx-serialization = "1.9.0"
-isycat-host = "0.54.0"
-# Ahead of the one the host brings, which has no movable view cube beside panels docked low. Goes once a host brings this or a later one.
-compose-lib = "1.0.48"
+isycat-host = "0.56.0"
 isycat-fluent = "0.2.0"
 dittomesh-kernel = "0.1.0-SNAPSHOT"
 ditto3d-renderer = "0.1.0-SNAPSHOT"
@@ -32,7 +30,6 @@ editor-module-frame = { module = "com.isycat:editor-module-frame", version.ref =
 toolkit-app-shell = { module = "com.isycat:toolkit-app-shell", version.ref = "isycat-host" }
 toolkit-shell = { module = "com.isycat:toolkit-shell", version.ref = "isycat-host" }
 toolkit-ui = { module = "com.isycat:toolkit-ui", version.ref = "isycat-host" }
-compose-lib-ditto = { module = "com.isycat.compose:compose-lib-ditto", version.ref = "compose-lib" }
 toolkit-widgets = { module = "com.isycat:toolkit-widgets", version.ref = "isycat-host" }
 toolkit-files = { module = "com.isycat:toolkit-files", version.ref = "isycat-host" }
 toolkit-text = { module = "com.isycat:toolkit-text", version.ref = "isycat-host" }

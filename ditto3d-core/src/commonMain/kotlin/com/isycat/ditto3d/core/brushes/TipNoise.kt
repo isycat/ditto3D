@@ -3,6 +3,8 @@ package com.isycat.ditto3d.core.brushes
 private const val MOST = 0xFFFFFF
 private const val INV_MOST = 1f / MOST
 private const val HALF = 0.5f
+private const val SMOOTH_THREE = 3f
+private const val SMOOTH_TWO = 2f
 
 /** A random place along a side of a cell, at least [margin] from its ends. */
 internal fun placeInCell(column: Int, row: Int, seed: Int, margin: Float) = margin + (1f - 2f * margin) * random(column, row, seed)
@@ -57,11 +59,14 @@ internal fun random(column: Int, row: Int, seed: Int): Float {
     return bits * INV_MOST
 }
 
-internal fun floorOf(value: Float) = kotlin.math.floor(value).toInt()
+internal fun floorOf(value: Float): Int {
+    val truncated = value.toInt()
+    return if (value < truncated) truncated - 1 else truncated
+}
 
 internal fun mix(from: Float, to: Float, share: Float) = from + (to - from) * share
 
 /** 0 at [from] and 1 at [to], in a straight line. [from] may be the larger one. */
 internal fun ramp(from: Float, to: Float, value: Float) = ((value - from) / (to - from)).coerceIn(0f, 1f)
 
-internal fun smooth(from: Float, to: Float, value: Float): Float = ramp(from, to, value).let { it * it * (1f + 2f * (1f - it)) }
+internal fun smooth(from: Float, to: Float, value: Float): Float = ramp(from, to, value).let { it * it * (SMOOTH_THREE - SMOOTH_TWO * it) }

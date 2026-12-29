@@ -20,15 +20,15 @@ import com.isycat.ditto3d.i18n.Ditto3dStrings
 private const val SCALE_STEP = 0.05
 private const val UNLOCKED_ALPHA = 0.4f
 
-/** Headed by the active object itself, and its place, turn and size if it is a mesh. */
+/** Headed by the active object itself, and its place, turn and size if it is a mesh or a skeleton. */
 internal fun transformPanel(doc: SceneEditorDocument, active: SceneObjectInfo): PanelSpec = workspacePanel(
     key = PanelKey.Transform,
     title = active.name,
     icon = hierarchyKindIcon(active.kind),
     actions = { LockButton(active) { doc.toggleLock(active.id) } },
     onRename = { doc.renameObject(active.id, it) },
-    empty = !active.isMesh,
-) { if (active.isMesh) TransformRows(doc, active) }
+    empty = !active.isMovable,
+) { if (active.isMovable) TransformRows(doc, active) }
 
 /** Faint while [thing] is not locked. */
 @Composable
@@ -44,35 +44,35 @@ private fun LockButton(thing: SceneObjectInfo, onToggle: () -> Unit) = IconButto
 private fun TransformRows(doc: SceneEditorDocument, active: SceneObjectInfo) {
     val steps = remember(active.id) { LiveSteps() }
     val length = doc.sceneLength()
-    val meshes = doc.transformed
+    val objects = doc.transformed
 
-    // A locked mesh alone still shows its numbers, and says why they stay when one of them is set.
+    // A locked object alone still shows its numbers, and says why they stay when one of them is set.
     fun set(to: SceneEditorDocument.(List<Long>, Any?, (Vec3) -> Vec3) -> Unit): (Any, (Vec3) -> Vec3) -> Unit = { step, change ->
-        if (!active.locked || meshes.size > 1 || !doc.refusesEdits(active)) doc.to(meshes.map { it.id }, step, change)
+        if (!active.locked || objects.size > 1 || !doc.refusesEdits(active)) doc.to(objects.map { it.id }, step, change)
     }
     TransformField(
         name = Ditto3dStrings.inspectorFieldLocation(),
-        values = meshes.map { it.location },
+        values = objects.map { it.location },
         steps = steps,
         reading = length.reading,
         onSet = set(SceneEditorDocument::translateTo),
     )
     TransformField(
         name = Ditto3dStrings.inspectorFieldRotation(),
-        values = meshes.map { it.rotationDeg },
+        values = objects.map { it.rotationDeg },
         steps = steps,
         reading = Reading.Degrees,
         onSet = set(SceneEditorDocument::rotateTo),
     )
     TransformField(
         name = Ditto3dStrings.inspectorFieldScale(),
-        values = meshes.map { it.scale },
+        values = objects.map { it.scale },
         steps = steps,
         reading = Reading.Plain,
         step = SCALE_STEP,
         onSet = set(SceneEditorDocument::scaleTo),
     )
-    BackFaceRows(doc, active)
+    if (active.isMesh) BackFaceRows(doc, active)
 }
 
 /** A switch for the only material, or one for each. */
@@ -92,7 +92,7 @@ private fun BackFaceRows(doc: SceneEditorDocument, active: SceneObjectInfo) {
     }
 }
 
-/** Three numbers of the selected meshes, each of which reads Mixed where they differ in it, and sets all of them. A drag of one of them, or what is typed in it, is one undo step. */
+/** Three numbers of the selected objects, each of which reads Mixed where they differ in it, and sets all of them. A drag of one of them, or what is typed in it, is one undo step. */
 @Composable
 private fun TransformField(
     name: String,

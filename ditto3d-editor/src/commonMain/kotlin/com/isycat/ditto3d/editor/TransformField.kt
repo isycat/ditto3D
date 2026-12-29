@@ -117,7 +117,7 @@ internal fun Ditto3dDocument.openTransformField(part: GizmoPartId? = null): Bool
         part = shown,
         axis = ViewportHandles.axisDirection(shown) ?: Vec3.UNIT_X,
         pivot = origin,
-        wholeMesh = !state.isInMeshSubEdit,
+        wholeMesh = !state.handlesMoveParts,
     )
     transformFieldClosed = false
     return true
@@ -256,13 +256,19 @@ private fun axisColor(part: GizmoPartId): Color = when (part) {
     GizmoPartId.PlaneXY, GizmoPartId.PlaneYZ, GizmoPartId.PlaneXZ, GizmoPartId.Center -> Color.Unspecified
 }
 
-/** Moves, turns or scales the mesh by what is missing until the number beside its handle is [target]. */
+/** Moves, turns or scales the object by what is missing until the number beside its handle is [target]. */
 internal fun Ditto3dDocument.applyTransformField(target: Float) {
     val field = transformField ?: return
     val matrix = field.missing(target) ?: return
     transformField = field.copy(value = target)
+    if (field.wholeMesh) {
+        if (state.objectById(field.meshId)?.let(::refusesEdits) != false) return
+        val rig = rigOf(field.meshId)
+        history.edit(field.mode.toolLabel(), EditScope(rig.meshes)) { moveRig(rig, listOf(matrix)) }
+        return
+    }
     editGeometry(field.meshId, field.mode.toolLabel(), announce = false) {
-        applyTransform(field.meshId, matrix, wholeMesh = field.wholeMesh, drag = false)
+        applyTransform(field.meshId, matrix, wholeMesh = false, drag = false)
     }
 }
 

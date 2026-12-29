@@ -490,9 +490,7 @@ private class PackedPaintPixels(val rgba: JsAny) : TexturePixelSource {
                 val count = rows * w
                 copyPaintPreviewRows(rgba, wasmMemory, base.toInt(), dims, (rowStart shl PACK_SHIFT) or rows)
                 for (i in 0 until count) {
-                    val v = extractByte.of(Pointer(base + (i shl WORD_SHIFT).toUInt()).loadInt()) and BYTE_MASK
-                    val gray = OPAQUE or (v shl Short.SIZE_BITS) or (v shl Byte.SIZE_BITS) or v
-                    writeBgraPixel(dstBgra, dst, gray)
+                    writeBgraGray(dstBgra, dst, extractByte.of(Pointer(base + (i shl WORD_SHIFT).toUInt()).loadInt()))
                     dst += BGRA_STRIDE
                 }
                 rowStart += rows

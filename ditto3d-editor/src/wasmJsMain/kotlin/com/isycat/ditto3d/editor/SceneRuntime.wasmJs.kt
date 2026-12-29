@@ -17,6 +17,8 @@ import com.isycat.ditto3d.core.renameBone
 import com.isycat.ditto3d.core.seekSkeleton
 import com.isycat.ditto3d.core.skeletonClips
 import com.isycat.ditto3d.core.skeletonPosition
+import com.isycat.ditto3d.core.transformSkeleton
+import com.isycat.ditto3d.core.transformSkin
 import com.isycat.ditto3d.core.weightDab
 import com.isycat.ditto3d.core.worldBones
 import com.isycat.ditto3d.kernel.MeshExporter
@@ -56,6 +58,8 @@ internal actual class SceneRuntime actual constructor(private val doc: Ditto3dDo
         override suspend fun duplicate(skeletonId: Long, copy: Long) = actor.duplicateSkeleton(skeletonId, copy)
         override suspend fun worldBones(skeletonId: Long) = actor.worldBones(skeletonId)
         override suspend fun placeBone(skeletonId: Long, bone: Int, place: WorldBone) = actor.placeBone(skeletonId, bone, place)
+        override suspend fun transform(skeletonId: Long, matrix: FloatArray) = actor.transformSkeleton(skeletonId, matrix)
+        override suspend fun transformSkin(meshId: Long, matrix: FloatArray) = actor.transformSkin(meshId, matrix)
         override suspend fun bindSkin(skeletonId: Long, meshId: Long) = actor.bindSkin(skeletonId, meshId)
         override suspend fun weightDab(meshId: Long, dab: WeightPaintDabArgs) = actor.weightDab(meshId, dab)
 

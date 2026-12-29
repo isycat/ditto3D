@@ -162,6 +162,11 @@ private const val MIN_SPLIT_LOOP_SEGS = 4
 private const val EDGE_HASH_MIX = -7046029254386353131L
 private const val SEAM_CHAIN_FLAG_SELECTED = 1
 private const val SEAM_CHAIN_FLAG_CLOSED = 2
+private const val SEAM_GRID_DIM = 16
+private const val SEAM_GRID_CELLS = SEAM_GRID_DIM * SEAM_GRID_DIM
+private const val SEAM_GRID_MIN_CHAINS = 16
+private const val SEAM_CORNER_COS_SQ = SEAM_CORNER_COS_LIMIT * SEAM_CORNER_COS_LIMIT
+private const val UV_STRETCH_EPS_SQ = UV_STRETCH_EPS * UV_STRETCH_EPS
 
 private val UV_TRANSFORM_TOOLS = setOf(UvToolKind.Move, UvToolKind.Rotate, UvToolKind.Scale)
 
@@ -179,12 +184,15 @@ private class SeamChain(
     val closed: Boolean get() = (flags and SEAM_CHAIN_FLAG_CLOSED) != 0
 }
 
+private class SeamSpatialGrid(val cellStart: IntArray, val cellChains: IntArray)
+
 private class SeamPairIndex(
     val chains: List<SeamChain>,
     val pairOfChain: IntArray,
     val reversedPair: BooleanArray,
     val ambientPath: Path?,
     val selectedPath: Path?,
+    val grid: SeamSpatialGrid?,
 )
 
 private class UvSeamHoverState {
@@ -502,8 +510,12 @@ fun UvEditorCanvas(
             val cols = texUdimCols.coerceAtLeast(1)
             val rows = texUdimRows.coerceAtLeast(1)
 
+            val viewW = size.width
+            val viewH = size.height
+            val rowVisible = oy + sc >= 0f && oy <= viewH
             for (tile in 0 until tiles) {
                 val tx = ox + tile * sc
+                if (!rowVisible || tx + sc < 0f || tx > viewW) continue
                 val tileSrc = if (backdropBitmap != null && tile < cols) {
                     val tw = (backdropBitmap.width / cols).coerceAtLeast(1)
                     val th = (backdropBitmap.height / rows).coerceAtLeast(1)
@@ -900,31 +912,37 @@ private fun collectSplitSeamEdges(pairs: FloatArray, flags: ByteArray, count: In
     val seamMask = EditOverlayFlags.EDGE_SEAM_BIT or EditOverlayFlags.EDGE_UV_CUT_BIT
     val boundaryBit = EditOverlayFlags.EDGE_BOUNDARY_BIT
     val selBit = EditOverlayFlags.EDGE_SELECTED_BIT
-    val maxSeam = min(count, SEAM_MAX_SPLIT_EDGES)
-    val hashes = LongArray(maxSeam)
-    val rawEdges = IntArray(maxSeam)
-    val rawK0 = LongArray(maxSeam)
-    val rawK1 = LongArray(maxSeam)
-    val rawHash = LongArray(maxSeam)
     var rawCount = 0
     for (e in 0 until count) {
         val fl = flags[e].toInt()
         if ((fl and seamMask) != 0 && (fl and boundaryBit) == 0) {
-            if (rawCount >= SEAM_MAX_SPLIT_EDGES) return null
+            rawCount++
+            if (rawCount > SEAM_MAX_SPLIT_EDGES) return null
+        }
+    }
+    if (rawCount < MIN_PAIR_EDGES) return null
+    val hashes = LongArray(rawCount)
+    val rawEdges = IntArray(rawCount)
+    val rawK0 = LongArray(rawCount)
+    val rawK1 = LongArray(rawCount)
+    val rawHash = LongArray(rawCount)
+    var write = 0
+    for (e in 0 until count) {
+        val fl = flags[e].toInt()
+        if ((fl and seamMask) != 0 && (fl and boundaryBit) == 0) {
             val o = e * UV_EDGE_FLOATS
             val ka = quantUvKey(pairs[o], 1f - pairs[o + EDGE_IDX_V0])
             val kb = quantUvKey(pairs[o + EDGE_IDX_U1], 1f - pairs[o + EDGE_IDX_V1])
             val h = undirectedEdgeHash(ka, kb)
-            hashes[rawCount] = h
-            rawEdges[rawCount] = e
-            rawK0[rawCount] = ka
-            rawK1[rawCount] = kb
-            rawHash[rawCount] = h
-            rawCount++
+            hashes[write] = h
+            rawEdges[write] = e
+            rawK0[write] = ka
+            rawK1[write] = kb
+            rawHash[write] = h
+            write++
         }
     }
-    if (rawCount < MIN_PAIR_EDGES) return null
-    hashes.sort(0, rawCount)
+    hashes.sort()
     val coords = FloatArray(rawCount * UV_EDGE_FLOATS)
     val k0 = LongArray(rawCount)
     val k1 = LongArray(rawCount)
@@ -1033,16 +1051,17 @@ private fun buildSeamGraph(split: SplitSeamEdges): SeamGraph {
 private fun traceSeamChains(split: SplitSeamEdges): List<SeamChain> {
     val graph = buildSeamGraph(split)
     val loopOfVert = assignSeamLoopIds(graph)
+    val isCorner = BooleanArray(graph.vertCount) { isCornerOrJunction(it, graph) }
     val used = BooleanArray(split.count)
     val chains = ArrayList<SeamChain>()
     for (i in 0 until split.count) {
-        if (!used[i] && isChainStartEdge(i, graph)) {
-            chains.add(walkSeamChain(i, graph, used, loopOfVert))
+        if (!used[i] && (isCorner[graph.v0[i]] || isCorner[graph.v1[i]])) {
+            chains.add(walkSeamChain(i, graph, isCorner, used, loopOfVert))
         }
     }
     for (i in 0 until split.count) {
         if (!used[i]) {
-            chains.add(walkSeamChain(i, graph, used, loopOfVert))
+            chains.add(walkSeamChain(i, graph, isCorner, used, loopOfVert))
         }
     }
     return chains
@@ -1078,9 +1097,6 @@ private fun markSeamLoopBfs(start: Int, lid: Int, graph: SeamGraph, loopOf: IntA
     }
 }
 
-private fun isChainStartEdge(edgeIdx: Int, graph: SeamGraph): Boolean =
-    isCornerOrJunction(graph.v0[edgeIdx], graph) || isCornerOrJunction(graph.v1[edgeIdx], graph)
-
 private fun isCornerOrJunction(v: Int, graph: SeamGraph): Boolean {
     val s = graph.adjStart[v]
     if (graph.adjStart[v + 1] - s != JUNCTION_DEGREE) return true
@@ -1093,9 +1109,11 @@ private fun isCornerOrJunction(v: Int, graph: SeamGraph): Boolean {
     val dy0 = if (graph.v0[e0] == v) c[o0 + EDGE_IDX_V1] - c[o0 + EDGE_IDX_V0] else c[o0 + EDGE_IDX_V0] - c[o0 + EDGE_IDX_V1]
     val dx1 = if (graph.v0[e1] == v) c[o1 + EDGE_IDX_U1] - c[o1] else c[o1] - c[o1 + EDGE_IDX_U1]
     val dy1 = if (graph.v0[e1] == v) c[o1 + EDGE_IDX_V1] - c[o1 + EDGE_IDX_V0] else c[o1 + EDGE_IDX_V0] - c[o1 + EDGE_IDX_V1]
-    val l0 = sqrt(dx0 * dx0 + dy0 * dy0)
-    val l1 = sqrt(dx1 * dx1 + dy1 * dy1)
-    return l0 < UV_STRETCH_EPS || l1 < UV_STRETCH_EPS || -(dx0 * dx1 + dy0 * dy1) / (l0 * l1) < SEAM_CORNER_COS_LIMIT
+    val l0Sq = dx0 * dx0 + dy0 * dy0
+    val l1Sq = dx1 * dx1 + dy1 * dy1
+    if (l0Sq < UV_STRETCH_EPS_SQ || l1Sq < UV_STRETCH_EPS_SQ) return true
+    val dot = -(dx0 * dx1 + dy0 * dy1)
+    return dot <= 0f || dot * dot < SEAM_CORNER_COS_SQ * (l0Sq * l1Sq)
 }
 
 private class SeamCoordBuf(initialCapacity: Int = INIT_CHAIN_FLOATS) {
@@ -1142,9 +1160,9 @@ private fun nextUnusedEdge(v: Int, graph: SeamGraph, used: BooleanArray): Int {
     return -1
 }
 
-private fun walkSeamChain(startEdge: Int, graph: SeamGraph, used: BooleanArray, loopOfVert: IntArray): SeamChain {
+private fun walkSeamChain(startEdge: Int, graph: SeamGraph, isCorner: BooleanArray, used: BooleanArray, loopOfVert: IntArray): SeamChain {
     val split = graph.split
-    val startFromV0 = isCornerOrJunction(graph.v0[startEdge], graph) || !isCornerOrJunction(graph.v1[startEdge], graph)
+    val startFromV0 = isCorner[graph.v0[startEdge]] || !isCorner[graph.v1[startEdge]]
     val ptBuf = SeamCoordBuf()
     appendEdgeStart(ptBuf, split.coords, startEdge * UV_EDGE_FLOATS, startFromV0)
     var curV = if (startFromV0) graph.v1[startEdge] else graph.v0[startEdge]
@@ -1152,7 +1170,7 @@ private fun walkSeamChain(startEdge: Int, graph: SeamGraph, used: BooleanArray, 
     used[startEdge] = true
     var anySelected = split.selected[startEdge]
     var segCount = 1
-    while (!isCornerOrJunction(curV, graph) && curV != originV) {
+    while (!isCorner[curV] && curV != originV) {
         val nextEdge = nextUnusedEdge(curV, graph, used)
         if (nextEdge < 0) break
         used[nextEdge] = true
@@ -1331,24 +1349,100 @@ private fun buildSeamConnectorPaths(chains: List<SeamChain>, pairOf: IntArray, r
             ambientCount++
         }
     }
-    return SeamPairIndex(chains, pairOf, revOf, ambient, selected)
+    val grid = if (chains.size > SEAM_GRID_MIN_CHAINS) buildSeamSpatialGrid(chains, pairOf) else null
+    return SeamPairIndex(chains, pairOf, revOf, ambient, selected, grid)
+}
+
+private fun seamCell(coord: Float): Int = (coord * SEAM_GRID_DIM).toInt().coerceIn(0, SEAM_GRID_DIM - 1)
+
+private fun buildSeamSpatialGrid(chains: List<SeamChain>, pairOf: IntArray): SeamSpatialGrid {
+    val counts = IntArray(SEAM_GRID_CELLS)
+    for (i in chains.indices) {
+        if (pairOf[i] < 0) continue
+        val b = chains[i].bounds
+        val x0 = seamCell(b.minX)
+        val x1 = seamCell(b.maxX)
+        val y0 = seamCell(b.minY)
+        val y1 = seamCell(b.maxY)
+        for (cy in y0..y1) {
+            val row = cy * SEAM_GRID_DIM
+            for (cx in x0..x1) counts[row + cx]++
+        }
+    }
+    val cellStart = IntArray(SEAM_GRID_CELLS + 1)
+    for (c in 0 until SEAM_GRID_CELLS) cellStart[c + 1] = cellStart[c] + counts[c]
+    val cursor = cellStart.copyOf()
+    val cellChains = IntArray(cellStart[SEAM_GRID_CELLS])
+    for (i in chains.indices) {
+        if (pairOf[i] < 0) continue
+        val b = chains[i].bounds
+        val x0 = seamCell(b.minX)
+        val x1 = seamCell(b.maxX)
+        val y0 = seamCell(b.minY)
+        val y1 = seamCell(b.maxY)
+        for (cy in y0..y1) {
+            val row = cy * SEAM_GRID_DIM
+            for (cx in x0..x1) {
+                cellChains[cursor[row + cx]++] = i
+            }
+        }
+    }
+    return SeamSpatialGrid(cellStart, cellChains)
+}
+
+private fun SeamBounds.containsWithin(x: Float, y: Float, radius: Float): Boolean =
+    x in (minX - radius)..(maxX + radius) && y in (minY - radius)..(maxY + radius)
+
+private fun isCloserChain(d2: Float, i: Int, bestD2: Float, bestIdx: Int): Boolean {
+    if (d2 < bestD2) return true
+    return bestIdx >= 0 && d2 == bestD2 && i < bestIdx
+}
+
+private class SeamHitQuery(val x: Float, val y: Float, val radius: Float, var index: Int, var distSq: Float)
+
+private fun scanSeamCell(chains: List<SeamChain>, grid: SeamSpatialGrid, cell: Int, query: SeamHitQuery) {
+    val start = grid.cellStart[cell]
+    val end = grid.cellStart[cell + 1]
+    val cellChains = grid.cellChains
+    for (p in start until end) {
+        val i = cellChains[p]
+        if (!chains[i].bounds.containsWithin(query.x, query.y, query.radius)) continue
+        val d2 = minDistSqToChain(chains[i].pts, query.x, query.y)
+        if (isCloserChain(d2, i, query.distSq, query.index)) {
+            query.distSq = d2
+            query.index = i
+        }
+    }
 }
 
 private fun hitTestSeamChain(pairIndex: SeamPairIndex, x: Float, y: Float, radius: Float): Int {
     val r2 = radius * radius
+    val chains = pairIndex.chains
+    val grid = pairIndex.grid ?: return hitTestSeamChainLinear(pairIndex, x, y, radius, r2)
+    val cx0 = seamCell(x - radius)
+    val cx1 = seamCell(x + radius)
+    val cy0 = seamCell(y - radius)
+    val cy1 = seamCell(y + radius)
+    val query = SeamHitQuery(x = x, y = y, radius = radius, index = -1, distSq = r2)
+    for (cy in cy0..cy1) {
+        val row = cy * SEAM_GRID_DIM
+        for (cx in cx0..cx1) {
+            scanSeamCell(chains, grid, row + cx, query)
+        }
+    }
+    return query.index
+}
+
+private fun hitTestSeamChainLinear(pairIndex: SeamPairIndex, x: Float, y: Float, radius: Float, r2: Float): Int {
     var bestIdx = -1
     var bestD2 = r2
     val chains = pairIndex.chains
     for (i in chains.indices) {
-        if (pairIndex.pairOfChain[i] < 0) continue
-        val b = chains[i].bounds
-        val inBox = x >= b.minX - radius && x <= b.maxX + radius && y >= b.minY - radius && y <= b.maxY + radius
-        if (inBox) {
-            val d2 = minDistSqToChain(chains[i].pts, x, y)
-            if (d2 < bestD2) {
-                bestD2 = d2
-                bestIdx = i
-            }
+        if (pairIndex.pairOfChain[i] < 0 || !chains[i].bounds.containsWithin(x, y, radius)) continue
+        val d2 = minDistSqToChain(chains[i].pts, x, y)
+        if (d2 < bestD2) {
+            bestD2 = d2
+            bestIdx = i
         }
     }
     return bestIdx

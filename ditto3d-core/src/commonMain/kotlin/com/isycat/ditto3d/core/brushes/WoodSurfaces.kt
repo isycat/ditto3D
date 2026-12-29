@@ -27,6 +27,13 @@ internal object BarkPlates {
     private const val BRIGHT_GAIN = 2.4f
     private const val ALONE_WEIGHT = 0.9f
     private const val SHARED_WEIGHT = 1.3f
+    private const val OPEN_ROWS = 5
+    private const val SMOOTH_THREE = 3f
+    private const val SMOOTH_TWO = 2f
+    private const val GROOVE_REACH = 0.18f
+    private const val CRACK_REACH = 0.11f
+    private const val RIM_MIN_SIDE = 0.07f
+    private const val RIM_MAX_SIDE = 0.25f
 
     private val breaks = Array(COLUMNS * ROWS) { Break(it and COLUMN_MASK, it ushr 5) }
     private val sideOffset = FloatArray(COLUMNS) { (cell(it, 0, use = 9) - MIDDLE) * 0.75f }
@@ -65,9 +72,29 @@ internal object BarkPlates {
         val smallWash = UprightNoise(80, 26, SEED + 41)
         val openRow = FloatArray(COLUMNS)
 
-        fun fillOpenRow(y: Float) {
+        fun prepareRow(y: Float) {
+            acrossLow.prepareRow(y)
+            acrossMid.prepareRow(y)
+            acrossHigh.prepareRow(y)
+            rough.prepareRow(y)
+            broad.prepareRow(y)
+            streak.prepareRow(y)
+            uneven.prepareRow(y)
+            largeWash.prepareRow(y)
+            smallWash.prepareRow(y)
+            fillOpenRow(y)
+        }
+
+        private fun fillOpenRow(y: Float) {
+            val fy = y * OPEN_ROWS
+            val row = floorOf(fy)
+            val ty = fy - row
+            val along = ty * ty * (SMOOTH_THREE - SMOOTH_TWO * ty)
+            val r0 = if (row in 0 until OPEN_ROWS) row else row.mod(OPEN_ROWS)
+            val r1 = if (r0 + 1 < OPEN_ROWS) r0 + 1 else 0
+            val openSeed = SEED + 12
             for (c in 0 until COLUMNS) {
-                val closed = tiled(c * INV_COLUMNS, y, COLUMNS, 5, SEED + 12)
+                val closed = mix(random(c, r0, openSeed), random(c, r1, openSeed), along)
                 openRow[c] = smooth(from = 0.8f, to = 0.62f, closed)
             }
         }
@@ -84,16 +111,24 @@ internal object BarkPlates {
         var idx = 0
         for (py in 0 until size) {
             val y = (py + MIDDLE) * invSize
-            noises.fillOpenRow(y)
+            noises.prepareRow(y)
             for (px in 0 until size) {
                 val x = (px + MIDDLE) * invSize
                 fillPieceAt(x, y, piece, noises)
                 val rimVal = rim(piece)
                 warmth[idx] = rimVal
-                color[idx] = shade(x, y, piece, rimVal, noises)
-                val groove = 0.15f * smooth(from = 0.18f, to = 0f, piece.toSide) * piece.isOpen
-                val flat = min(smooth(from = 0.02f, to = 0.18f, piece.toSide), smooth(from = 0f, to = 0.12f, piece.toEnd))
-                val raised = if (pieceRaised[piece.index]) 0.25f * flat else 0f
+                color[idx] = shade(x, piece, rimVal, noises)
+                val groove = if (piece.isOpen > 0f && piece.toSide < GROOVE_REACH) {
+                    0.15f * smooth(from = GROOVE_REACH, to = 0f, piece.toSide) * piece.isOpen
+                } else {
+                    0f
+                }
+                val raised = if (pieceRaised[piece.index]) {
+                    val flat = min(smooth(from = 0.02f, to = GROOVE_REACH, piece.toSide), smooth(from = 0f, to = 0.12f, piece.toEnd))
+                    0.25f * flat
+                } else {
+                    0f
+                }
                 height[idx] = MIDDLE - groove + raised
                 idx++
             }
@@ -101,12 +136,16 @@ internal object BarkPlates {
         return StockSurface(size, color, height, ROUGHNESS, warmth = warmth)
     }
 
-    private fun shade(x: Float, y: Float, piece: PieceState, rim: Float, noises: BarkNoises): Float {
-        val broad = noises.broad.at(x, y) - MIDDLE
-        val streak = noises.streak.at(x, y) - MIDDLE
-        val bare = 1f + pieceTone[piece.index] + broad * 0.7f + washes(x, y, piece.index, noises) * 0.6f + streak * 0.06f
+    private fun shade(x: Float, piece: PieceState, rim: Float, noises: BarkNoises): Float {
+        val broad = noises.broad.atRow(x) - MIDDLE
+        val streak = noises.streak.atRow(x) - MIDDLE
+        val bare = 1f + pieceTone[piece.index] + broad * 0.7f + washes(x, piece.index, noises) * 0.6f + streak * 0.06f
         val deepest = 0.25f + bare * MIDDLE
-        val crack = 1f - 0.55f * smooth(from = 0.11f, to = 0.02f, piece.toSide) * piece.isOpen
+        val crack = if (piece.isOpen > 0f && piece.toSide < CRACK_REACH) {
+            1f - 0.55f * smooth(from = CRACK_REACH, to = 0.02f, piece.toSide) * piece.isOpen
+        } else {
+            1f
+        }
         val average = 0.45f
         val darkest = 0.1f
         val shade = max(bare, deepest) * curve(piece) * crack + rim * 0.3f
@@ -122,10 +161,10 @@ internal object BarkPlates {
     }
 
     /** Flat, half see-through patches with clear edges, as watercolor dries. */
-    private fun washes(x: Float, y: Float, pieceIndex: Int, noises: BarkNoises): Float {
-        val uneven = (noises.uneven.at(x, y) - MIDDLE) * 0.1f
-        val large = noises.largeWash.at(x, y) + uneven + pieceWashLarge[pieceIndex]
-        val small = noises.smallWash.at(x, y) + uneven + pieceWashSmall[pieceIndex]
+    private fun washes(x: Float, pieceIndex: Int, noises: BarkNoises): Float {
+        val uneven = (noises.uneven.atRow(x) - MIDDLE) * 0.1f
+        val large = noises.largeWash.atRow(x) + uneven + pieceWashLarge[pieceIndex]
+        val small = noises.smallWash.atRow(x) + uneven + pieceWashSmall[pieceIndex]
         val largeWash = (wash(large, MIDDLE) - MIDDLE) * 0.34f + wash(large, 0.68f) * 0.2f
         val smallWash = (wash(small, 0.62f) + wash(small, 0.36f) - 1f) * 0.22f
         return largeWash + smallWash
@@ -138,8 +177,9 @@ internal object BarkPlates {
 
     /** How much of the thin, warm line there is that runs along many cracks, mostly on their left. */
     private fun rim(piece: PieceState): Float {
-        if (!hasRim[piece.crackMod]) return 0f
-        val line = smooth(from = 0.07f, to = 0.12f, piece.toSide) * smooth(from = 0.25f, to = 0.19f, piece.toSide)
+        if (!hasRim[piece.crackMod] || piece.isOpen == 0f) return 0f
+        if (piece.toSide <= RIM_MIN_SIDE || piece.toSide >= RIM_MAX_SIDE) return 0f
+        val line = smooth(from = RIM_MIN_SIDE, to = 0.12f, piece.toSide) * smooth(from = RIM_MAX_SIDE, to = 0.19f, piece.toSide)
         val side = if (piece.isRightOfCrack) 0.35f else 1f
         return line * side * piece.isOpen
     }
@@ -157,30 +197,51 @@ internal object BarkPlates {
     }
 
     private fun fillPieceAt(x: Float, y: Float, out: PieceState, noises: BarkNoises) {
-        val across = x * COLUMNS + (noises.acrossLow.at(x, y) - MIDDLE) * 1.4f +
-            (noises.acrossMid.at(x, y) - MIDDLE) * 0.32f +
-            (noises.acrossHigh.at(x, y) - MIDDLE) * 0.14f
-        var column = floorOf(across) - 1
-        var rightSide = side(column + 1)
-        while (rightSide <= across) {
-            column++
+        val across = x * COLUMNS + (noises.acrossLow.atRow(x) - MIDDLE) * 1.4f +
+            (noises.acrossMid.atRow(x) - MIDDLE) * 0.32f +
+            (noises.acrossHigh.atRow(x) - MIDDLE) * 0.14f
+        var column = floorOf(across)
+        var leftSide = side(column)
+        var rightSide: Float
+        if (leftSide > across) {
+            column--
+            rightSide = leftSide
+            leftSide = side(column)
+        } else {
             rightSide = side(column + 1)
+            while (rightSide <= across) {
+                column++
+                leftSide = rightSide
+                rightSide = side(column + 1)
+            }
         }
-        val leftSide = side(column)
         val fromLeft = across - leftSide
         val toRight = rightSide - across
         val colMod = column and COLUMN_MASK
-        val rough = (noises.rough.at(x, y) - MIDDLE) * ROUGH_SCALE
+        val rough = (noises.rough.atRow(x) - MIDDLE) * ROUGH_SCALE
         val down = y * ROWS + rowShift[colMod] - rough
         val place = fromLeft / (fromLeft + toRight)
         val halfDiff = (fromLeft - toRight) * MIDDLE
-        var row = floorOf(down) - 2
-        var nextEnd = end(colMod, row + 1, place, halfDiff)
-        while (nextEnd <= down) {
-            row++
+        var row = floorOf(down)
+        var prevEnd = end(colMod, row, place, halfDiff)
+        var nextEnd: Float
+        if (prevEnd > down) {
+            row--
+            nextEnd = prevEnd
+            prevEnd = end(colMod, row, place, halfDiff)
+            while (prevEnd > down) {
+                row--
+                nextEnd = prevEnd
+                prevEnd = end(colMod, row, place, halfDiff)
+            }
+        } else {
             nextEnd = end(colMod, row + 1, place, halfDiff)
+            while (nextEnd <= down) {
+                row++
+                prevEnd = nextEnd
+                nextEnd = end(colMod, row + 1, place, halfDiff)
+            }
         }
-        val prevEnd = end(colMod, row, place, halfDiff)
         val toEnd = min(down - prevEnd, nextEnd - down)
         val isRight = fromLeft < toRight
         val crackMod = if (isRight) colMod else (colMod + 1) and COLUMN_MASK
@@ -202,20 +263,20 @@ internal object BarkPlates {
     /** How a board is broken across: straight or slanted, often with a step and one large notch or splinter. */
     private class Break(column: Int, row: Int) {
         private val offset = (cell(column, row, use = 7) - MIDDLE) * 0.7f
-        private val slant = (cell(column, row, use = 31) - MIDDLE) * 1.7f
+        private val slantScaled = (cell(column, row, use = 31) - MIDDLE) * 1.7f * INV_ASPECT
         private val stepAt = 0.15f + 0.7f * cell(column, row, use = 39)
-        private val step = (cell(column, row, use = 40) - MIDDLE) * 0.9f
+        private val stepScaled = (cell(column, row, use = 40) - MIDDLE) * 0.9f * INV_ASPECT
         private val notchAt = 0.2f + 0.6f * cell(column, row, use = 34)
         private val invNotchWidth = 1f / (0.12f + 0.2f * cell(column, row, use = 35))
         private val depth = 0.35f + 0.8f * cell(column, row, use = 36)
         private val direction = if (cell(column, row, use = 37) > MIDDLE) 1f else -1f
-        private val notch = if (cell(column, row, use = 38) > 0.3f) depth * direction else 0f
+        private val notchScaled = if (cell(column, row, use = 38) > 0.3f) depth * direction * INV_ASPECT else 0f
 
         fun at(place: Float, halfDiff: Float): Float {
-            val leaning = slant * halfDiff
-            val notched = if (notch != 0f) notch * max(0f, 1f - abs(place - notchAt) * invNotchWidth) else 0f
-            val stepped = if (place > stepAt) step else 0f
-            return offset + (leaning + notched + stepped) * INV_ASPECT
+            val leaning = slantScaled * halfDiff
+            val notched = if (notchScaled != 0f) notchScaled * max(0f, 1f - abs(place - notchAt) * invNotchWidth) else 0f
+            val stepped = if (place > stepAt) stepScaled else 0f
+            return offset + leaning + notched + stepped
         }
     }
 
@@ -237,6 +298,15 @@ internal object PaintedPlanks {
         val stripHigh = UprightNoise(STRIPS * 2, 7, SEED + 3)
         val group = UprightNoise(6, 4, SEED + 4)
         val fleck = UprightNoise(200, 40, SEED + 5)
+
+        fun prepareRow(y: Float) {
+            waveLow.prepareRow(y)
+            waveHigh.prepareRow(y)
+            stripLow.prepareRow(y)
+            stripHigh.prepareRow(y)
+            group.prepareRow(y)
+            fleck.prepareRow(y)
+        }
     }
 
     fun draw(size: Int): StockSurface {
@@ -249,9 +319,10 @@ internal object PaintedPlanks {
         for (py in 0 until size) {
             val y = (py + MIDDLE) * invSize
             val upper = MIDDLE + MIDDLE * smooth(from = 0.7f, to = 0.3f, y) * smooth(from = 0f, to = 0.1f, y)
+            noises.prepareRow(y)
             for (px in 0 until size) {
                 val x = (px + MIDDLE) * invSize
-                val grain = grain(x, y, upper, noises)
+                val grain = grain(x, upper, noises)
                 color[idx] = MIDDLE + grain * SHADES
                 roughness[idx] = ROUGHNESS - grain * HALF_SHADES
                 idx++
@@ -261,12 +332,12 @@ internal object PaintedPlanks {
     }
 
     /** From -1 in dark strips and flecks to 1 in light strips. */
-    private fun grain(x: Float, y: Float, upper: Float, noises: PlankNoises): Float {
-        val wave = (noises.waveLow.at(x, y) - MIDDLE) * 0.07f + (noises.waveHigh.at(x, y) - MIDDLE) * 0.03f
+    private fun grain(x: Float, upper: Float, noises: PlankNoises): Float {
+        val wave = (noises.waveLow.atRow(x) - MIDDLE) * 0.07f + (noises.waveHigh.atRow(x) - MIDDLE) * 0.03f
         val xw = x + wave
-        val strips = noises.stripLow.at(xw, y) * 0.6f + noises.stripHigh.at(xw, y) * 0.4f
-        val group = smooth(from = 0.5f, to = 0.75f, noises.group.at(x, y)) * upper
-        val fleck = if (group > 0f) smooth(from = 0.7f, to = 0.8f, noises.fleck.at(xw, y)) * group else 0f
+        val strips = noises.stripLow.atRow(xw) * 0.6f + noises.stripHigh.atRow(xw) * 0.4f
+        val group = smooth(from = 0.5f, to = 0.75f, noises.group.atRow(x)) * upper
+        val fleck = if (group > 0f) smooth(from = 0.7f, to = 0.8f, noises.fleck.atRow(xw)) * group else 0f
         val clear = (strips - MIDDLE) * 4.5f
         return (clear - fleck).coerceIn(-1f, 1f)
     }

@@ -93,6 +93,8 @@ private class ScrapedGround(turnVariation: Float) {
     private var activeBundleCount = 0
 
     fun prepareRow(y: Float) {
+        aside.prepareRow(y)
+        down.prepareRow(y)
         var count = 0
         for (i in bundles.indices) {
             val bundle = bundles[i]
@@ -102,8 +104,8 @@ private class ScrapedGround(turnVariation: Float) {
     }
 
     fun at(x: Float, y: Float): Float {
-        val bentX = x + (aside.at(x, y) - MIDDLE) * bend
-        val bentY = y + (down.at(x, y) - MIDDLE) * bend
+        val bentX = x + (aside.atRow(x) - MIDDLE) * bend
+        val bentY = y + (down.atRow(x) - MIDDLE) * bend
         var darkest = Float.MAX_VALUE
         for (i in strokes.indices) darkest = strokes[i].darker(bentX, bentY, darkest)
         val dark = (darkest + dust(bentX, bentY)) * 0.62f
@@ -174,6 +176,9 @@ private class ScratchBundle(private val number: Int) {
     private val reach = length * 1.5f + 0.05f
     private val more = part(5) * 6
     private val scratches = Array(3 + more.toInt()) { Scratch(number * 16 + it, length) }
+    private val minAlong = scratches.minOf { it.minAlong }
+    private val maxAlong = scratches.maxOf { it.maxAlong }
+    private val maxBeside = scratches.maxOf { it.maxBeside(curve) }
 
     private fun part(use: Int) = random(number, use, BUNDLE_SEED)
 
@@ -185,6 +190,7 @@ private class ScratchBundle(private val number: Int) {
         if (abs(fromX) > reach || abs(fromY) > reach) return 0f
         val along = fromX * cos + fromY * sin
         val beside = fromY * cos - fromX * sin
+        if (along <= minAlong || along >= maxAlong || abs(beside) >= maxBeside) return 0f
         var strongest = 0f
         for (i in scratches.indices) {
             val v = scratches[i].at(along, beside, curve)
@@ -203,7 +209,13 @@ private class Scratch(private val number: Int, bundleLength: Float) {
     private val lean = (part(2) - MIDDLE) * 0.12f
     private val halfLength = bundleLength * (0.45f + 0.55f * part(3))
     private val fadeLength = halfLength * 0.7f
+    private val invFadeSpan = 1f / (fadeLength - halfLength)
     private val breaks = part(4) * 50f
+
+    val minAlong: Float get() = start - halfLength
+    val maxAlong: Float get() = start + halfLength
+
+    fun maxBeside(curve: Float): Float = abs(aside) + abs(lean) * halfLength + abs(curve) * halfLength * halfLength + THIN_FROM
 
     private fun part(use: Int) = random(number, use, SCRATCH_SEED)
 
@@ -211,13 +223,19 @@ private class Scratch(private val number: Int, bundleLength: Float) {
         val along = bundleAlong - start
         val absAlong = abs(along)
         if (absAlong >= halfLength) return 0f
-        val beside = bundleBeside - aside - lean * along + curve * along * along
-        val thin = ramp(from = 0.0009f, to = 0.00035f, abs(beside))
-        if (thin <= 0f) return 0f
+        val absBeside = abs(bundleBeside - aside - lean * along + curve * along * along)
+        if (absBeside >= THIN_FROM) return 0f
+        val thin = ((absBeside - THIN_FROM) * INV_THIN_SPAN).coerceIn(0f, 1f)
         val place = along * 70f + breaks
         val here = floorOf(place)
         val pressure = mix(random(here, number, PRESSURE_SEED), random(here + 1, number, PRESSURE_SEED), place - here)
-        val broken = 0.38f
-        return if (pressure > broken) thin * ramp(from = halfLength, to = fadeLength, absAlong) else 0f
+        return if (pressure > BROKEN) thin * ((absAlong - halfLength) * invFadeSpan).coerceIn(0f, 1f) else 0f
+    }
+
+    private companion object {
+        const val THIN_FROM = 0.0009f
+        const val THIN_TO = 0.00035f
+        const val INV_THIN_SPAN = 1f / (THIN_TO - THIN_FROM)
+        const val BROKEN = 0.38f
     }
 }

@@ -328,46 +328,50 @@ private class NativeSceneInput(private val doc: Ditto3dDocument) : SceneInput {
         }
     }
 
-    override suspend fun beginDrag(id: Long, whole: Boolean) {
+    override suspend fun beginDrag(ids: List<Long>, whole: Boolean) {
         actor.runOnKernel { sc ->
-            val uid = id.toULong()
-            if (whole) {
-                for (domain in SelectionDomain.entries) dm_edit_clear_selection(sc, uid, domain.code.toUInt())
-            } else {
-                dm_mesh_set_mode(sc, uid, MeshMode.Edit.code.toUInt())
+            for (uid in ids.map(Long::toULong)) {
+                if (whole) {
+                    for (domain in SelectionDomain.entries) dm_edit_clear_selection(sc, uid, domain.code.toUInt())
+                } else {
+                    dm_mesh_set_mode(sc, uid, MeshMode.Edit.code.toUInt())
+                }
+                dm_edit_begin_transform(sc, uid)
             }
-            dm_edit_begin_transform(sc, uid)
         }
     }
 
-    override suspend fun drag(id: Long, matrix: FloatArray, move: ProportionalMoveSpec?, overlay: Boolean) {
+    override suspend fun drag(ids: List<Long>, matrix: FloatArray, move: ProportionalMoveSpec?, overlay: Boolean) {
         val handles = doc.handleDrag
         actor.runOnKernel { sc ->
-            val uid = id.toULong()
             handles?.moved(matrix)
-            if (move == null) {
-                matrix.usePinned { pin -> dm_edit_update_transform(sc, uid, pin.addressOf(0)) }
-            } else {
-                dm_edit_proportional_translate(
-                    sc,
-                    uid,
-                    move.dx,
-                    move.dy,
-                    move.dz,
-                    move.radius,
-                    move.falloff.code.toUInt(),
-                    if (move.connectedOnly) 1u else 0u,
-                )
+            for (uid in ids.map(Long::toULong)) {
+                if (move == null) {
+                    matrix.usePinned { pin -> dm_edit_update_transform(sc, uid, pin.addressOf(0)) }
+                } else {
+                    dm_edit_proportional_translate(
+                        sc,
+                        uid,
+                        move.dx,
+                        move.dy,
+                        move.dz,
+                        move.radius,
+                        move.falloff.code.toUInt(),
+                        if (move.connectedOnly) 1u else 0u,
+                    )
+                }
             }
         }
         doc.requestFastRender()
     }
 
-    override suspend fun endDrag(id: Long, commit: Boolean) {
+    override suspend fun endDrag(ids: List<Long>, commit: Boolean) {
         val handles = doc.handleDrag
         actor.runOnKernel { sc ->
             if (!commit) handles?.cancelled()
-            if (commit) dm_edit_end_transform(sc, id.toULong()) else dm_edit_cancel_transform(sc, id.toULong())
+            for (uid in ids.map(Long::toULong)) {
+                if (commit) dm_edit_end_transform(sc, uid) else dm_edit_cancel_transform(sc, uid)
+            }
         }
     }
 

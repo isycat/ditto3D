@@ -19,6 +19,20 @@ fun interface TexturePixelSource {
         for (index in 0 until count) destination[index] = argbAt(index)
     }
 
+    fun copySampledSquareTo(dst: IntArray, grid: PreviewGrid, srcX: IntArray, yScale: Float) {
+        val size = grid.dstWidth
+        val srcW = grid.srcWidth
+        val srcH = grid.srcHeight
+        for (y in 0 until size) {
+            val row = y * size
+            val py = (y * yScale).toInt().coerceIn(0, srcH - 1)
+            val srcRow = py * srcW
+            for (x in 0 until size) {
+                dst[row + x] = argbAt(srcRow + srcX[x])
+            }
+        }
+    }
+
     fun copyPreviewBgraTo(grid: PreviewGrid, opaqueAlpha: Int, dstBgra: ByteArray) {
         val w = grid.dstWidth
         val h = grid.dstHeight
@@ -45,9 +59,7 @@ fun interface TexturePixelSource {
         for (y in 0 until h) {
             val rowOff = (((y * 2 + 1) * srcH) / (2 * h)) * srcW
             for (x in 0 until w) {
-                val v = extractByte.of(argbAt(rowOff + srcX[x])) and CHANNEL_BYTE_MASK
-                val gray = CHANNEL_OPAQUE_ALPHA or (v shl Short.SIZE_BITS) or (v shl Byte.SIZE_BITS) or v
-                writeBgraPixel(dstBgra, dst, gray)
+                writeBgraGray(dstBgra, dst, extractByte.of(argbAt(rowOff + srcX[x])))
                 dst += BGRA_PIXEL_BYTES
             }
         }
@@ -60,6 +72,24 @@ private class IntArrayPixelSource(private val data: IntArray) : TexturePixelSour
 
     override fun copyArgbTo(destination: IntArray, count: Int) {
         data.copyInto(destination, endIndex = count)
+    }
+
+    override fun copySampledSquareTo(dst: IntArray, grid: PreviewGrid, srcX: IntArray, yScale: Float) {
+        val size = grid.dstWidth
+        val srcW = grid.srcWidth
+        val srcH = grid.srcHeight
+        if (size == srcW && size == srcH) {
+            data.copyInto(dst, endIndex = size * size)
+            return
+        }
+        for (y in 0 until size) {
+            val row = y * size
+            val py = (y * yScale).toInt().coerceIn(0, srcH - 1)
+            val srcRow = py * srcW
+            for (x in 0 until size) {
+                dst[row + x] = data[srcRow + srcX[x]]
+            }
+        }
     }
 
     override fun copyPreviewBgraTo(grid: PreviewGrid, opaqueAlpha: Int, dstBgra: ByteArray) {
@@ -96,9 +126,7 @@ private class IntArrayPixelSource(private val data: IntArray) : TexturePixelSour
             val count = w * h
             var dst = 0
             for (i in 0 until count) {
-                val v = extractByte.of(data[i]) and CHANNEL_BYTE_MASK
-                val gray = CHANNEL_OPAQUE_ALPHA or (v shl Short.SIZE_BITS) or (v shl Byte.SIZE_BITS) or v
-                writeBgraPixel(dstBgra, dst, gray)
+                writeBgraGray(dstBgra, dst, extractByte.of(data[i]))
                 dst += BGRA_PIXEL_BYTES
             }
             return
@@ -108,9 +136,7 @@ private class IntArrayPixelSource(private val data: IntArray) : TexturePixelSour
         for (y in 0 until h) {
             val rowOff = (((y * 2 + 1) * srcH) / (2 * h)) * srcW
             for (x in 0 until w) {
-                val v = extractByte.of(data[rowOff + srcX[x]]) and CHANNEL_BYTE_MASK
-                val gray = CHANNEL_OPAQUE_ALPHA or (v shl Short.SIZE_BITS) or (v shl Byte.SIZE_BITS) or v
-                writeBgraPixel(dstBgra, dst, gray)
+                writeBgraGray(dstBgra, dst, extractByte.of(data[rowOff + srcX[x]]))
                 dst += BGRA_PIXEL_BYTES
             }
         }
@@ -120,14 +146,21 @@ private class IntArrayPixelSource(private val data: IntArray) : TexturePixelSour
 private const val BGRA_PIXEL_BYTES = 4
 private const val BGRA_ALPHA_OFF = 3
 private const val BGRA_ALPHA_SHIFT = 24
-private const val CHANNEL_BYTE_MASK = 0xFF
-private const val CHANNEL_OPAQUE_ALPHA = 0xFF shl 24
+private const val OPAQUE_ALPHA_BYTE: Byte = -1
 
 internal fun writeBgraPixel(bytes: ByteArray, offset: Int, argb: Int) {
     bytes[offset] = argb.toByte()
     bytes[offset + 1] = (argb ushr Byte.SIZE_BITS).toByte()
     bytes[offset + 2] = (argb ushr Short.SIZE_BITS).toByte()
     bytes[offset + BGRA_ALPHA_OFF] = (argb ushr BGRA_ALPHA_SHIFT).toByte()
+}
+
+internal fun writeBgraGray(bytes: ByteArray, offset: Int, grayByte: Int) {
+    val v = grayByte.toByte()
+    bytes[offset] = v
+    bytes[offset + 1] = v
+    bytes[offset + 2] = v
+    bytes[offset + BGRA_ALPHA_OFF] = OPAQUE_ALPHA_BYTE
 }
 
 internal expect inline fun <T> withTextureLock(texture: Texture2D, block: () -> T): T

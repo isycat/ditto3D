@@ -122,11 +122,7 @@ internal suspend fun ScenePaintLayers.addSubstanceMaterial(file: FilePath) {
 /** A picture for a setting is kept in the project as it is, so it is made no larger than this. */
 private const val MAX_INPUT_EDGE = 1024
 private const val RGBA = 4
-private const val ALPHA = 3
 private const val BYTE_MAX = 255
-
-/** Where red, green, blue and alpha are in a pixel. */
-private val RGBA_SHIFTS = intArrayOf(16, 8, 0, 24)
 
 internal fun Texture2D.forSubstance(name: String, gray: Boolean): SubstancePicture = with(within(MAX_INPUT_EDGE)) {
     if (gray) {
@@ -163,26 +159,8 @@ internal suspend fun tipOf(source: SubstanceSource, onStep: (Int, Int) -> Unit):
     val w = picture.width
     val h = picture.height
     val colors = IntArray(w * h)
-    val opaque = BYTE_MAX shl RGBA_SHIFTS[ALPHA]
-    if (picture.hasColor) {
-        for (y in 0 until h) {
-            val row = y * w
-            for (x in 0 until w) {
-                val r = picture.value(x, y, 0).toByteShare() shl RGBA_SHIFTS[0]
-                val g = picture.value(x, y, 1).toByteShare() shl RGBA_SHIFTS[1]
-                val b = picture.value(x, y, 2).toByteShare() shl RGBA_SHIFTS[2]
-                val a = picture.value(x, y, ALPHA).toByteShare() shl RGBA_SHIFTS[ALPHA]
-                colors[row + x] = r or g or b or a
-            }
-        }
-    } else {
-        for (y in 0 until h) {
-            val row = y * w
-            for (x in 0 until w) {
-                val v = picture.value(x, y, 0).toByteShare()
-                colors[row + x] = opaque or (v shl RGBA_SHIFTS[0]) or (v shl RGBA_SHIFTS[1]) or v
-            }
-        }
+    for (y in 0 until h) {
+        picture.readRowArgb(y, colors, y * w)
     }
     return DecodedBrushAlpha(w, h, brushAlphaPixels(colors), source.file.name, substance = source)
 }

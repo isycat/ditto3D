@@ -36,9 +36,10 @@ private val CHAIN_SIDE_LINE = Line(0f, 0.36f, 0f, 0.64f)
 private val LEAF_STEM_LINE = Line(0f, -0.92f, 0f, -0.6f)
 
 private fun stitch(x: Float, y: Float): Float {
+    val mask = filled(line(x, y, STITCH_LINE) - 0.12f)
+    if (mask == 0f) return 0f
     val twist = 0.8f + 0.2f * sin(y * 26f + x * 14f)
-    val thread = line(x, y, STITCH_LINE) - 0.12f
-    return filled(thread) * twist
+    return mask * twist
 }
 
 private fun crossStitch(x: Float, y: Float): Float {
@@ -92,14 +93,18 @@ private fun leaf(x: Float, y: Float): Float {
 
 /** The flat part of a leaf from -0.7 to 0.9, with its veins drawn weaker. */
 private fun blade(x: Float, y: Float): Float {
+    val ax = abs(x)
+    val maxHalfWidth = 0.432f
     val along = (y + 0.7f) / 1.6f
-    if (along <= 0f || along >= 1f) return 0f
+    if (ax >= maxHalfWidth || along <= 0f || along >= 1f) return 0f
     val halfWidth = 0.42f * sin(PI.toFloat() * along.pow(0.75f)).pow(0.9f)
-    val middleVein = 1f - filled(abs(x) - 0.018f)
-    val slanted = (y - abs(x) * 0.8f) * 7f
+    val body = filled(ax - halfWidth)
+    if (body == 0f) return 0f
+    val middleVein = 1f - filled(ax - 0.018f)
+    val slanted = (y - ax * 0.8f) * 7f
     val sideVein = 1f - ramp(from = 0.12f, to = 0.04f, abs(slanted - floorOf(slanted) - 0.5f)) * 0.7f
     val veined = 0.35f + 0.65f * middleVein * sideVein
-    return filled(abs(x) - halfWidth) * veined
+    return body * veined
 }
 
 private const val TWIG_LEAF_COUNT = 9
@@ -153,21 +158,30 @@ private fun sole(x: Float, y: Float): Float {
     val heel = sqrt(hx * hx + hy * hy) - 1f
     val arch = box(x + 0.02f, y + 0.08f, 0.085f, 0.2f) / 0.15f
     val shape = ramp(from = 0.06f, to = -0.06f, min(min(ball, heel), arch))
+    if (shape == 0f) return 0f
     val tread = ramp(from = -0.7f, to = -0.2f, sin(y * 62f + abs(x) * 25f))
     return shape * tread
 }
 
 private fun nail(x: Float, y: Float): Float {
-    val away = sqrt(x * x + y * y)
-    val dents = 0.1f * noise(x * 6f, y * 6f, 5113)
+    val r2 = x * x + y * y
+    val maxRadius = 0.612f
+    if (r2 >= maxRadius * maxRadius) return 0f
+    val away = sqrt(r2)
     val radius = 0.6f
+    val mask = filled(away - radius)
+    if (mask == 0f) return 0f
+    val dents = 0.1f * noise(x * 6f, y * 6f, 5113)
     val raised = 0.75f + 0.25f * ramp(from = 0.4f, to = 0.55f, away)
-    return filled(away - radius) * (raised - dents)
+    return mask * (raised - dents)
 }
 
 private fun screw(x: Float, y: Float): Float {
+    val r2 = x * x + y * y
+    val outer = 0.62f
+    if (r2 >= outer * outer) return 0f
+    val rim = ramp(from = outer, to = 0.5f, sqrt(r2))
     val slots = min(box(x, y, 0.36f, 0.07f), box(x, y, 0.07f, 0.36f))
-    val rim = ramp(from = 0.62f, to = 0.5f, sqrt(x * x + y * y))
     val slot = 0.9f * filled(slots)
     return rim * (1f - slot)
 }

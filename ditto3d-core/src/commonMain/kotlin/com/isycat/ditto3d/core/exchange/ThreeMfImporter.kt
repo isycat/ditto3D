@@ -89,6 +89,8 @@ private class ModelParseState(val palette: ThreeMfPaletteData, val filamentPacke
     var currentObjDefaultPacked: Int = UNCOLORED_PACKED
     var lastPaintHex: String? = null
     var lastPaintPacked: Int = UNCOLORED_PACKED
+    val paintHexCache = HashMap<String, Int>()
+    val paintCountsScratch = IntArray(ThreeMfColorDecoder.MAX_EXTRUDER_SLOTS)
     var lastAttrPid: String? = null
     var lastAttrGroup: IntArray? = null
     var curVerts: FloatBuf? = null
@@ -303,10 +305,16 @@ object ThreeMfImporter {
 
     private fun resolvePaintHexColor(paintHex: String, s: ModelParseState): Int {
         if (paintHex == s.lastPaintHex) return s.lastPaintPacked
+        s.paintHexCache[paintHex]?.let { cached ->
+            s.lastPaintHex = paintHex
+            s.lastPaintPacked = cached
+            return cached
+        }
         if (paintHex.isBlank()) return UNCOLORED_PACKED
-        val ext = ThreeMfColorDecoder.decodePaintColorExtruder(paintHex, s.currentObjExtruder)
+        val ext = ThreeMfColorDecoder.decodePaintColorExtruder(paintHex, s.currentObjExtruder, s.paintCountsScratch)
         val fil = s.packedFilamentColor(ext)
         val packed = if (fil != UNCOLORED_PACKED) fil else s.currentObjDefaultPacked
+        s.paintHexCache[paintHex] = packed
         s.lastPaintHex = paintHex
         s.lastPaintPacked = packed
         return packed
@@ -350,6 +358,7 @@ object ThreeMfImporter {
         }
         s.lastPaintHex = null
         s.lastPaintPacked = UNCOLORED_PACKED
+        s.paintHexCache.clear()
         s.lastAttrPid = null
         s.lastAttrGroup = null
         s.curVerts = null
@@ -458,12 +467,18 @@ object ThreeMfImporter {
         val mirrored = mirrors(m)
         val (tris, colors) = if (allTrianglesValid(srcTris, triCount, vertCount)) {
             val outTris = copyAllTriangles(srcTris, triCount, mirrored)
-            val outColors = obj.triColorsPacked?.let { all -> if (all.size == triCount) all else all.copyOf(triCount) }
+            val srcColors = obj.triColorsPacked
+            val outColors = when {
+                srcColors == null -> null
+                srcColors.size == triCount -> srcColors
+                else -> srcColors.copyOf(triCount).takeIf { it.any { color -> color != UNCOLORED_PACKED } }
+            }
             outTris to outColors
         } else {
-            filterValidTriangles(srcTris, obj.triColorsPacked, vertCount, mirrored) ?: return null
+            val filtered = filterValidTriangles(srcTris, obj.triColorsPacked, vertCount, mirrored) ?: return null
+            filtered.first to filtered.second?.takeIf { it.any { color -> color != UNCOLORED_PACKED } }
         }
-        return Parsed3mfMesh(name, pos, tris, colors?.takeIf { it.any { color -> color != UNCOLORED_PACKED } })
+        return Parsed3mfMesh(name, pos, tris, colors)
     }
 
     private fun copyAllTriangles(srcTris: IntArray, triCount: Int, mirrored: Boolean): IntArray {

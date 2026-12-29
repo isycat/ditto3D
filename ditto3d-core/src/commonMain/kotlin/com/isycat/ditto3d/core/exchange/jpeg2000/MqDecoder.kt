@@ -2,11 +2,12 @@ package com.isycat.ditto3d.core.exchange.jpeg2000
 
 /** The arithmetic decoder of JPEG 2000 (ISO/IEC 15444-1, annex C). It reads the bytes of [data] from [start] to [end]. */
 internal class MqDecoder(data: ByteArray = ByteArray(0), start: Int = 0, end: Int = 0) {
+    /** Packed `(state shl 1) or mps` per context so the fast path touches one array. */
     private val states = IntArray(CONTEXTS)
-    private val likely = IntArray(CONTEXTS)
     private var data: ByteArray = data
     private var end: Int = end
     private var position = start
+    private var currentByte = BYTE_MASK
     private var code = 0
     private var interval = FULL
     private var bitsLeft = 0
@@ -21,11 +22,11 @@ internal class MqDecoder(data: ByteArray = ByteArray(0), start: Int = 0, end: In
         this.end = end
         this.position = start
         states.fill(0)
-        likely.fill(0)
-        states[0] = STATE_FIRST_ZERO
-        states[CONTEXT_RUN] = STATE_RUN
-        states[CONTEXT_UNIFORM] = STATE_UNIFORM
-        code = byteAt(start) shl CODE_BITS
+        states[0] = STATE_FIRST_ZERO shl 1
+        states[CONTEXT_RUN] = STATE_RUN shl 1
+        states[CONTEXT_UNIFORM] = STATE_UNIFORM shl 1
+        currentByte = byteAt(start)
+        code = currentByte shl CODE_BITS
         interval = FULL
         bitsLeft = 0
         readByte()
@@ -38,8 +39,9 @@ internal class MqDecoder(data: ByteArray = ByteArray(0), start: Int = 0, end: In
 
     private fun readByte() {
         val next = byteAt(position + 1)
-        if (byteAt(position) != BYTE_MASK) {
+        if (currentByte != BYTE_MASK) {
             position++
+            currentByte = next
             code += next shl Byte.SIZE_BITS
             bitsLeft = Byte.SIZE_BITS
         } else if (next > LAST_STUFFED) {
@@ -47,46 +49,48 @@ internal class MqDecoder(data: ByteArray = ByteArray(0), start: Int = 0, end: In
             bitsLeft = Byte.SIZE_BITS
         } else {
             position++
+            currentByte = next
             code += next shl (Byte.SIZE_BITS + 1)
             bitsLeft = Byte.SIZE_BITS - 1
         }
     }
 
     fun bit(context: Int): Int {
-        val state = states[context]
-        val estimate = ESTIMATES[state]
+        val ctx = states[context]
+        val estimate = QE_BY_CTX[ctx]
         interval -= estimate
         val lower = code ushr CODE_BITS < estimate
         if (!lower) {
             code -= estimate shl CODE_BITS
-            if (interval and FULL != 0) return likely[context]
+            if (interval and FULL != 0) return ctx and 1
         }
         // The smaller part of the interval belongs to the less likely bit, whichever of the two that is.
-        val expected = lower == interval < estimate
+        val expected = lower == (interval < estimate)
         if (lower) interval = estimate
-        val bit = if (expected) likely[context] else 1 - likely[context]
-        if (expected) {
-            states[context] = AFTER_LIKELY[state]
-        } else {
-            if (state == 0 || state == SWITCH_STATE_A || state == SWITCH_STATE_B) likely[context] = 1 - likely[context]
-            states[context] = AFTER_UNLIKELY[state]
-        }
-        var needed = interval.countLeadingZeroBits() - CODE_BITS
+        val mps = ctx and 1
+        val bit = if (expected) mps else mps xor 1
+        states[context] = if (expected) NEXT_MPS_CTX[ctx] else NEXT_LPS_CTX[ctx]
+        val needed = interval.countLeadingZeroBits() - CODE_BITS
         if (bitsLeft >= needed) {
             interval = interval shl needed
             code = code shl needed
             bitsLeft -= needed
         } else {
-            while (needed > 0) {
-                if (bitsLeft == 0) readByte()
-                val step = minOf(bitsLeft, needed)
-                interval = interval shl step
-                code = code shl step
-                bitsLeft -= step
-                needed -= step
-            }
+            renormalizeSlow(needed)
         }
         return bit
+    }
+
+    private fun renormalizeSlow(initialNeeded: Int) {
+        var needed = initialNeeded
+        while (needed > 0) {
+            if (bitsLeft == 0) readByte()
+            val step = minOf(bitsLeft, needed)
+            interval = interval shl step
+            code = code shl step
+            bitsLeft -= step
+            needed -= step
+        }
     }
 
     companion object {
@@ -118,5 +122,13 @@ internal class MqDecoder(data: ByteArray = ByteArray(0), start: Int = 0, end: In
             1, 6, 9, 12, 29, 33, 6, 14, 14, 14, 17, 18, 20, 21, 14, 14, 15, 16, 17, 18, 19, 19, 20, 21,
             22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 46,
         )
+        private val QE_BY_CTX = IntArray(ESTIMATES.size * 2) { ESTIMATES[it ushr 1] }
+        private val NEXT_MPS_CTX = IntArray(ESTIMATES.size * 2) { (AFTER_LIKELY[it ushr 1] shl 1) or (it and 1) }
+        private val NEXT_LPS_CTX = IntArray(ESTIMATES.size * 2) { packed ->
+            val state = packed ushr 1
+            val mps = packed and 1
+            val flip = if (state == 0 || state == SWITCH_STATE_A || state == SWITCH_STATE_B) 1 else 0
+            (AFTER_UNLIKELY[state] shl 1) or (mps xor flip)
+        }
     }
 }

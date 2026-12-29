@@ -237,6 +237,10 @@ internal object Ditto3dContextMenu {
         val basic = Ditto3dPreferencesPages.accessibilityPrefs.contextMenu
         return buildList {
             addObjectSmartActions(doc, selectedObjs, selectedMeshes)
+            detachSkeletonItem(doc, selectedObjs.map { it.id })?.let {
+                add(it)
+                add(MenuItem.SEPARATOR)
+            }
             if (activeObj != null) {
                 add(
                     MenuItem(Ditto3dDocument.stripMnemonic(Labels.actionDuplicate()), shortcut = "Ctrl+D") {

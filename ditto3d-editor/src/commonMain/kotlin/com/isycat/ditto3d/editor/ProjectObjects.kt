@@ -30,6 +30,7 @@ internal fun SceneEditorDocument.savedObjects(contents: ProjectContents): List<S
             bounds = info.bounds,
             construction = info.construction,
             target = places[info.targetGroupId],
+            detached = info.detached,
             skeleton = contents.skeletons.indexOf(info.id).takeIf { it >= 0 }?.let { SavedSkeleton(it, savedBones(info.id)) },
             looks = info.looks,
             look = info.look,
@@ -87,6 +88,7 @@ private suspend fun SceneEditorDocument.restoredObject(info: SavedObject, id: Lo
         scale = info.scale,
         construction = info.construction,
         targetGroupId = ids[info.target],
+        detached = info.detached,
         looks = info.looks,
         look = info.look,
     )

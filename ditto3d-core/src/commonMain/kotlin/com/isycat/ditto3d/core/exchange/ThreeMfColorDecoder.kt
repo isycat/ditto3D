@@ -25,7 +25,7 @@ object ThreeMfColorDecoder {
     private const val STATE_SHIFT = 2
     private const val EXTENDED_STATE = 3
     private const val EXTENDED_BASE = 3
-    private const val MAX_EXTRUDER_SLOTS = 32
+    internal const val MAX_EXTRUDER_SLOTS = 32
     private const val MAX_TREE_DEPTH = 24
     private const val WHITE_SAFE_MAX = 0.97f
     private const val HEX_BYTE_MAX = 255f
@@ -121,7 +121,9 @@ object ThreeMfColorDecoder {
      * triangles (`"4"`, `"8"`, `"0C"`, `"7C"`, etc.), with recursive bit-tree fallback for
      * subdivided border triangles.
      */
-    fun decodePaintColorExtruder(hex: String, defaultExtruder: Int): Int {
+    fun decodePaintColorExtruder(hex: String, defaultExtruder: Int): Int = decodePaintColorExtruder(hex, defaultExtruder, null)
+
+    internal fun decodePaintColorExtruder(hex: String, defaultExtruder: Int, scratchCounts: IntArray?): Int {
         val len = hex.length
         val root = if (len > 0) hexNibble(hex[len - 1]) else -1
         if (root < 0) return defaultExtruder
@@ -129,16 +131,21 @@ object ThreeMfColorDecoder {
         return if (split == 0) {
             decodeLeafExtruder(root, hex, len - 2, defaultExtruder)
         } else {
-            decodeSplitTreeDominant(hex, len, defaultExtruder)
+            decodeSplitTreeDominant(hex, len, defaultExtruder, scratchCounts)
         }
     }
 
-    private fun decodeSplitTreeDominant(hex: String, len: Int, defaultExtruder: Int): Int {
-        val counts = IntArray(MAX_EXTRUDER_SLOTS)
+    private fun decodeSplitTreeDominant(hex: String, len: Int, defaultExtruder: Int, scratchCounts: IntArray?): Int {
+        val counts = if (scratchCounts != null && scratchCounts.size >= MAX_EXTRUDER_SLOTS) {
+            scratchCounts.fill(0, 0, MAX_EXTRUDER_SLOTS)
+            scratchCounts
+        } else {
+            IntArray(MAX_EXTRUDER_SLOTS)
+        }
         accumulateSubtree(hex, len - 1, defaultExtruder, counts, depth = 0)
         var bestSlot = defaultExtruder
         var bestCount = 0
-        for (slot in 1 until counts.size) {
+        for (slot in 1 until MAX_EXTRUDER_SLOTS) {
             if (counts[slot] > bestCount) {
                 bestCount = counts[slot]
                 bestSlot = slot

@@ -110,11 +110,26 @@ internal class StepWriter(pictures: List<StepPicture>) {
     }
 
     private fun text(text: String) {
+        if (text.isEmpty()) {
+            int(0)
+            return
+        }
         val utf8 = text.encodeToByteArray()
         int(utf8.size)
         room(utf8.size)
         utf8.copyInto(out, size)
         size += utf8.size
+    }
+
+    private fun floatArray(values: FloatArray) {
+        val bytes = values.size * STRUCT_WORD
+        room(bytes)
+        var at = size
+        for (i in values.indices) {
+            out.putInt(at, values[i].toRawBits())
+            at += STRUCT_WORD
+        }
+        size = at
     }
 
     private fun <T> list(items: Collection<T>, write: (T) -> Unit) {
@@ -252,12 +267,33 @@ internal class StepWriter(pictures: List<StepPicture>) {
             },
         )
         if (view != null) {
-            view.view.numbers.forEach(::float)
-            view.projection.numbers.forEach(::float)
-            view.mirror?.numbers?.forEach(::float)
+            floatArray(view.view.numbers)
+            floatArray(view.projection.numbers)
+            view.mirror?.numbers?.let(::floatArray)
         }
-        list(stroke.points) { floats(it.x, it.y, it.time) }
-        list(stroke.pressure) { floats(it.time, it.pressure) }
+        val points = stroke.points
+        int(points.size)
+        room(points.size * THREE_WORDS)
+        var at = size
+        for (i in points.indices) {
+            val pt = points[i]
+            out.putInt(at, pt.x.toRawBits())
+            out.putInt(at + STRUCT_WORD, pt.y.toRawBits())
+            out.putInt(at + TWO_WORDS, pt.time.toRawBits())
+            at += THREE_WORDS
+        }
+        size = at
+        val pressure = stroke.pressure
+        int(pressure.size)
+        room(pressure.size * TWO_WORDS)
+        at = size
+        for (i in pressure.indices) {
+            val pr = pressure[i]
+            out.putInt(at, pr.time.toRawBits())
+            out.putInt(at + STRUCT_WORD, pr.pressure.toRawBits())
+            at += TWO_WORDS
+        }
+        size = at
     }
 
     private fun painted(stroke: PaintedStroke) = with(stroke) {

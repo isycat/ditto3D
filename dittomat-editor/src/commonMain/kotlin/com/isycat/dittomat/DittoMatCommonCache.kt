@@ -72,7 +72,7 @@ internal object DittoMatCommonCache {
             return hit.textures
         }
 
-        val (startIdx, channels) = restoreDeepestPrefix(material, flatLayers.size, prefixHashes, size, now)
+        val (startIdx, channels) = restoreDeepestPrefix(material, flatLayers, prefixHashes, size, now)
         for (i in startIdx until flatLayers.size) {
             applyCachedLayer(channels, flatLayers[i], size)
             layersBlended++
@@ -89,12 +89,12 @@ internal object DittoMatCommonCache {
 
     private fun restoreDeepestPrefix(
         material: DittoMatData,
-        layerCount: Int,
+        flatLayers: List<MatLayer>,
         prefixHashes: LongArray,
         size: Int,
         now: Long,
     ): Pair<Int, DittoMatChannelState> {
-        for (i in layerCount downTo 1) {
+        for (i in flatLayers.size downTo 1) {
             val entry = prefixes[prefixHashes[i]]
             if (entry != null) {
                 entry.lastUsed = now
@@ -102,8 +102,18 @@ internal object DittoMatCommonCache {
                 return i to entry.snapshot.deepCopy()
             }
         }
+        val first = flatLayers.firstOrNull()
+        if (first != null && isOpaqueUniformNormal(first)) {
+            val folded = DittoMatChannelState.createForOpaqueLayer(size * size, material.customChannels, first)
+            layersBlended++
+            if (flatLayers.size > 1) storePrefix(prefixHashes[1], folded)
+            return 1 to folded
+        }
         return 0 to DittoMatChannelState.create(size * size, material.customChannels)
     }
+
+    private fun isOpaqueUniformNormal(layer: MatLayer): Boolean =
+        layer.opacity.coerceIn(0f, 1f) >= 1f && layer.blendMode == MatBlendMode.Normal && !needsPattern(layer)
 
     private fun applyCachedLayer(channels: DittoMatChannelState, layer: MatLayer, size: Int) {
         val opacity = layer.opacity.coerceIn(0f, 1f)
@@ -268,6 +278,8 @@ internal class DittoMatChannelState(val color: ColorBufs, val surface: SurfaceBu
     companion object {
         private const val DEFAULT_BASE = 0.72f
         private const val DEFAULT_ROUGH = 0.5f
+        private const val AO_HEIGHT_STRENGTH = 0.35f
+        private const val MIN_AO = 0.25f
 
         fun create(count: Int, customChannels: List<CustomChannelDef>): DittoMatChannelState = DittoMatChannelState(
             color = ColorBufs(
@@ -284,6 +296,29 @@ internal class DittoMatChannelState(val color: ColorBufs, val surface: SurfaceBu
             ),
             custom = customChannels.associate { ch -> ch.name to filledFloatArray(count, ch.defaultValue.coerceIn(0f, 1f)) },
         )
+
+        fun createForOpaqueLayer(count: Int, customChannels: List<CustomChannelDef>, layer: MatLayer): DittoMatChannelState {
+            val aoDelta = if (layer.enableHeight) kotlin.math.abs(layer.height) * AO_HEIGHT_STRENGTH else 0f
+            val aoVal = if (aoDelta > 0f) (1f - aoDelta).coerceIn(MIN_AO, 1f) else 1f
+            return DittoMatChannelState(
+                color = ColorBufs(
+                    r = filledFloatArray(count, if (layer.enableBaseColor) layer.baseR.coerceIn(0f, 2f) else DEFAULT_BASE),
+                    g = filledFloatArray(count, if (layer.enableBaseColor) layer.baseG.coerceIn(0f, 2f) else DEFAULT_BASE),
+                    b = filledFloatArray(count, if (layer.enableBaseColor) layer.baseB.coerceIn(0f, 2f) else DEFAULT_BASE),
+                ),
+                surface = SurfaceBufs(
+                    ao = filledFloatArray(count, aoVal),
+                    rough = filledFloatArray(count, if (layer.enableRoughness) layer.roughness.coerceIn(0f, 2f) else DEFAULT_ROUGH),
+                    metal = filledFloatArray(count, if (layer.enableMetallic) layer.metallic.coerceIn(0f, 2f) else 0f),
+                    height = filledFloatArray(count, if (layer.enableHeight) layer.height.coerceIn(0f, 2f) else 0f),
+                    em = filledFloatArray(count, if (layer.enableEmissive) layer.emissive.coerceIn(0f, 2f) else 0f),
+                ),
+                custom = customChannels.associate { ch ->
+                    val value = layer.customValues[ch.name]?.coerceIn(0f, 2f) ?: ch.defaultValue.coerceIn(0f, 1f)
+                    ch.name to filledFloatArray(count, value)
+                },
+            )
+        }
 
         private fun filledFloatArray(count: Int, value: Float): FloatArray =
             if (value == 0f) FloatArray(count) else FloatArray(count).apply { fill(value) }

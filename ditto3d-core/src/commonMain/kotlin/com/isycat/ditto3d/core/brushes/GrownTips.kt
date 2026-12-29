@@ -81,6 +81,8 @@ private fun veins(x: Float, y: Float): Float {
 
 /** Pits between fine creases. */
 private fun skinPores(x: Float, y: Float): Float {
+    val fade = fading(x, y)
+    if (fade == 0f) return 0f
     val cells = 11f
     val atX = x * cells + bend(x * 5f, y * 5f, 5231)
     val atY = y * cells + bend(x * 5f, y * 5f, 5237)
@@ -101,7 +103,7 @@ private fun skinPores(x: Float, y: Float): Float {
     val second = sqrt(secondSq)
     val crease = ramp(from = 0.16f, to = 0.02f, second - nearest) * 0.45f
     val pore = ramp(from = 0.2f, to = 0.1f, nearest)
-    return max(crease, pore) * fading(x, y)
+    return max(crease, pore) * fade
 }
 
 private const val WRINKLE_COUNT = 9
@@ -119,6 +121,8 @@ private val WRINKLES = Array(WRINKLE_COUNT) { WrinkleSpec(it) }
 
 /** Creases side by side that run along y, fade out and meet now and then. */
 private fun wrinkles(x: Float, y: Float): Float {
+    val fade = fading(x, y)
+    if (fade == 0f) return 0f
     var strongest = 0f
     for (i in WRINKLES.indices) {
         val w = WRINKLES[i]
@@ -131,7 +135,7 @@ private fun wrinkles(x: Float, y: Float): Float {
             if (v > strongest) strongest = v
         }
     }
-    return strongest * fading(x, y)
+    return strongest * fade
 }
 
 private class LeakSpec(val number: Int) {
@@ -177,6 +181,8 @@ private val FIBERS = Array(FIBER_COUNT) { FiberSpec(it) }
 
 /** Loose thin hairs in every direction, bent a little. */
 private fun fibers(x: Float, y: Float): Float {
+    val fade = fading(x, y)
+    if (fade == 0f) return 0f
     var strongest = 0f
     for (i in FIBERS.indices) {
         val f = FIBERS[i]
@@ -190,11 +196,14 @@ private fun fibers(x: Float, y: Float): Float {
         val v = f.strength * hair * end
         if (v > strongest) strongest = v
     }
-    return strongest * fading(x, y)
+    return strongest * fade
 }
 
 /** Flat facets with sharp edges, each lit from its own side. */
 private fun crystals(x: Float, y: Float): Float {
+    val edge = 0.96f
+    val border = filled(max(abs(x), abs(y)) - edge)
+    if (border == 0f) return 0f
     val cells = 4f
     val middle = 0.5f
     val within = 9f
@@ -223,29 +232,40 @@ private fun crystals(x: Float, y: Float): Float {
     val side = random(bestCol, bestRow, 5311) * 2 * PI.toFloat()
     val slope = (bestAwayX * cos(side) + bestAwayY * sin(side)) * 0.45f
     val tone = 0.25f + 0.6f * random(bestCol, bestRow, 5323)
-    val edge = 0.96f
     val darkest = 0.05f
-    return (tone + slope).coerceIn(darkest, 1f) * filled(max(abs(x), abs(y)) - edge)
+    return (tone + slope).coerceIn(darkest, 1f) * border
 }
 
 /** A grid of dots that get smaller outwards. */
 private fun dots(x: Float, y: Float): Float {
+    val r2 = x * x + y * y
+    if (r2 >= 1f) return 0f
+    val radius = 0.4f * ramp(from = 1f, to = 0.35f, sqrt(r2))
+    val smallest = 0.03f
+    if (radius < smallest) return 0f
     val cells = 5.5f
     val atX = (x + y) * cells / 2
     val atY = (y - x) * cells / 2
-    val radius = 0.4f * ramp(from = 1f, to = 0.35f, sqrt(x * x + y * y))
     val dx = atX - floorOf(atX) - 0.5f
     val dy = atY - floorOf(atY) - 0.5f
     val away = sqrt(dx * dx + dy * dy)
-    val smallest = 0.03f
     val soft = 0.05f
-    return if (radius < smallest) 0f else ramp(from = radius + soft, to = radius - soft, away)
+    return ramp(from = radius + soft, to = radius - soft, away)
 }
 
 /** A solid stroke of ink with a slightly uneven edge. */
 private fun ink(x: Float, y: Float): Float {
+    val r2 = x * x + y * y
+    val innerSq = 0.632f * 0.632f
+    val outerSq = 0.928f * 0.928f
+    if (r2 <= innerSq) return 1f
+    if (r2 >= outerSq) return 0f
     val edge = 0.78f + bend(x * 3f, y * 3f, 5333) * 0.2f + (noise(x * 24f, y * 24f, 5347) - 0.5f) * 0.07f
-    return filled(sqrt(x * x + y * y) - edge)
+    return filled(sqrt(r2) - edge)
 }
 
-private fun fading(x: Float, y: Float) = smooth(from = 0.97f, to = 0.55f, sqrt(x * x + y * y))
+private fun fading(x: Float, y: Float): Float {
+    val r2 = x * x + y * y
+    val outer = 0.97f
+    return if (r2 >= outer * outer) 0f else smooth(from = outer, to = 0.55f, sqrt(r2))
+}

@@ -16,9 +16,13 @@ internal object SpongeTip {
     private const val FRINGE_RADIUS_SCALE = 6f
     private const val MIN_STRENGTH = 0.1f
     private const val MAX_STRENGTH = 0.95f
+    private const val EDGE_OUTER = -0.012f
+    private const val EDGE_INNER = 0.03f
+    private const val MAX_FRINGE = 0.301f
 
     private class Blot(val x: Float, val y: Float, val radius: Float, val squash: Float, val strength: Float) {
         val fringeScale = min(1f, radius * FRINGE_RADIUS_SCALE)
+        val maxReachSq = (radius + MAX_FRINGE * fringeScale - EDGE_OUTER).let { it * it }
     }
 
     private val large = listOf(
@@ -38,26 +42,43 @@ internal object SpongeTip {
     private val blots = (large + small).toTypedArray()
 
     fun draw(size: Int): FloatArray = tipPicture(size) { x, y ->
-        val fringe = bend(x * 6f, y * 6f, SEED + 50) * 0.3f + grain(x, y)
-        val mottle = 0.42f + bend(x * 30f, y * 30f, SEED + 70) * 1.05f
+        var fringeReady = false
+        var fringe = 0f
+        var mottleReady = false
+        var mottle = 0f
         var strongest = 0f
         for (i in blots.indices) {
             val blot = blots[i]
-            val hit = inside(blot, x, y, fringe)
+            val dx = x - blot.x
+            val dy = (y - blot.y) * blot.squash
+            val distSq = dx * dx + dy * dy
+            if (distSq >= blot.maxReachSq) continue
+            if (!fringeReady) {
+                fringe = fringeAt(x, y)
+                fringeReady = true
+            }
+            val hit = ramp(from = EDGE_OUTER, to = EDGE_INNER, blot.radius - sqrt(distSq) + fringe * blot.fringeScale)
             if (hit > 0f) {
+                if (!mottleReady) {
+                    mottle = mottleAt(x, y)
+                    mottleReady = true
+                }
                 val v = hit * (mottle * blot.strength).coerceIn(MIN_STRENGTH, MAX_STRENGTH)
                 if (v > strongest) strongest = v
             }
         }
-        strongest * smooth(from = 1f, to = 0.95f, max(abs(x), abs(y)))
+        if (strongest == 0f) 0f else strongest * smooth(from = 1f, to = 0.95f, max(abs(x), abs(y)))
     }
 
-    private fun inside(blot: Blot, x: Float, y: Float, fringe: Float): Float {
-        val frayed = fringe * blot.fringeScale
-        val dx = x - blot.x
-        val dy = (y - blot.y) * blot.squash
-        val away = sqrt(dx * dx + dy * dy)
-        return ramp(from = -0.012f, to = 0.03f, blot.radius - away + frayed)
+    private fun fringeAt(x: Float, y: Float): Float {
+        val wave = bend(x * 6f, y * 6f, SEED + 50) * 0.3f
+        return wave + grain(x, y)
+    }
+
+    private fun mottleAt(x: Float, y: Float): Float {
+        val base = 0.42f
+        val variation = bend(x * 30f, y * 30f, SEED + 70) * 1.05f
+        return base + variation
     }
 
     private fun grain(x: Float, y: Float): Float {

@@ -51,11 +51,12 @@ internal class PaintedTip(private val base64: String) {
     /** The picture at any [size]. */
     fun draw(size: Int): FloatArray {
         val srcEdge = edge
+        val src = pixels
+        if (size == srcEdge) return src.copyOf()
         val last = srcEdge - 1
         val lastF = last.toFloat()
         val scale = srcEdge.toFloat() / size
         val half = 0.5f
-        val src = pixels
         val out = FloatArray(size * size)
         val col0 = IntArray(size)
         val col1 = IntArray(size)

@@ -1,5 +1,7 @@
 package com.isycat.ditto3d.viewport
 
+import java.lang.foreign.Arena
+import java.lang.foreign.ValueLayout
 import kotlin.test.Test
 import kotlin.test.assertEquals
 
@@ -56,5 +58,37 @@ class TexturePreviewTest {
         assertEquals(256, chBmp.width)
         assertEquals(128, chBmp.height)
         assertEquals(256 * 128, reads)
+    }
+
+    @Test
+    fun nativePixelsPreviewAndChannelMatchExactArgb() {
+        val pixels = intArrayOf(
+            0xFF112233.toInt(),
+            0x80445566.toInt(),
+            0xFF778899.toInt(),
+            0x40AABBCC.toInt(),
+        )
+        Arena.ofConfined().use { arena ->
+            val seg = arena.allocateFrom(ValueLayout.JAVA_INT, *pixels)
+            val tex = nativeTexture2D(2, 2, seg)
+
+            val full = IntArray(4)
+            tex.previewBitmap(maxEdge = 2).readPixels(full)
+            // Skia BGRA_8888 PREMUL preserves opaque pixels identically.
+            assertEquals(pixels[0], full[0])
+            assertEquals(pixels[2], full[2])
+
+            val opaque = IntArray(4)
+            tex.previewBitmap(maxEdge = 2, opaque = true).readPixels(opaque)
+            assertEquals(0xFF445566.toInt(), opaque[1])
+            assertEquals(0xFFAABBCC.toInt(), opaque[3])
+
+            val green = IntArray(4)
+            tex.channelPreviewBitmap(maxEdge = 2) { (it ushr 8) and 0xFF }.readPixels(green)
+            assertEquals(0xFF222222.toInt(), green[0])
+            assertEquals(0xFF555555.toInt(), green[1])
+            assertEquals(0xFF888888.toInt(), green[2])
+            assertEquals(0xFFBBBBBB.toInt(), green[3])
+        }
     }
 }
