@@ -77,8 +77,13 @@ pub fn render(package: &Package, ask: &Render, pixels: &[u8], progress: &mut dyn
     let images = renderer
         .render(graph, &parameters, (!outputs.is_empty()).then_some(&outputs), progress)
         .map_err(|e| Failure::Render(e.to_string()))?;
-    let mut data = Vec::new();
-    let pictures = images.into_iter().map(|image| {
+    let total_bytes: usize = images
+        .iter()
+        .map(|image| if image.format == PixelFormat::F16 { image.as_f32().len() * 4 } else { image.data.len() })
+        .sum();
+    let mut data = Vec::with_capacity(total_bytes);
+    let mut out_pictures = Vec::with_capacity(images.len());
+    for image in images {
         let offset = data.len();
         let bits = match image.format {
             PixelFormat::U8 => 8,
@@ -86,22 +91,55 @@ pub fn render(package: &Package, ask: &Render, pixels: &[u8], progress: &mut dyn
             PixelFormat::F16 | PixelFormat::F32 => 32,
         };
         if image.format == PixelFormat::F16 {
-            data.extend(image.as_f32().iter().flat_map(|v| v.to_le_bytes()));
+            let floats = image.as_f32();
+            if cfg!(target_endian = "little") {
+                // SAFETY: on little-endian targets, `f32` slice bytes match `to_le_bytes()`.
+                let raw = unsafe { std::slice::from_raw_parts(floats.as_ptr().cast::<u8>(), floats.len() * 4) };
+                data.extend_from_slice(raw);
+            } else {
+                data.extend(floats.iter().flat_map(|v| v.to_le_bytes()));
+            }
         } else {
             data.extend_from_slice(&image.data);
         }
-        Picture { id: image.identifier, width: image.width, height: image.height, channels: image.channels, bits, offset }
-    });
-    Ok((Pictures { pictures: pictures.collect(), warnings: renderer.warnings }, data))
+        out_pictures.push(Picture { id: image.identifier, width: image.width, height: image.height, channels: image.channels, bits, offset });
+    }
+    Ok((Pictures { pictures: out_pictures, warnings: renderer.warnings }, data))
 }
 
 fn input(picture: &Picture, pixels: &[u8]) -> Option<InputImage> {
     let count = picture.width.checked_mul(picture.height)?.checked_mul(picture.channels)?;
     let bytes = pixels.get(picture.offset..)?.get(..count.checked_mul(picture.bits / 8)?)?;
     let (storage, data) = match picture.bits {
-        8 => (PixelFormat::U8, bytes.iter().map(|b| f32::from(*b) / 255.0).collect()),
-        16 => (PixelFormat::U16, bytes.as_chunks().0.iter().map(|b| f32::from(u16::from_le_bytes(*b)) / 65535.0).collect()),
-        32 => (PixelFormat::F32, bytes.as_chunks().0.iter().map(|b| f32::from_le_bytes(*b)).collect()),
+        8 => {
+            let mut out = Vec::with_capacity(count);
+            for &b in bytes {
+                out.push(f32::from(b) * (1.0 / 255.0));
+            }
+            (PixelFormat::U8, out)
+        }
+        16 => {
+            let mut out = Vec::with_capacity(count);
+            for b in bytes.as_chunks().0 {
+                out.push(f32::from(u16::from_le_bytes(*b)) * (1.0 / 65535.0));
+            }
+            (PixelFormat::U16, out)
+        }
+        32 => {
+            let mut out: Vec<f32> = Vec::with_capacity(count);
+            if cfg!(target_endian = "little") {
+                // SAFETY: `bytes.len() == count * 4`; on little-endian targets raw bytes match `f32::from_le_bytes`.
+                unsafe {
+                    std::ptr::copy_nonoverlapping(bytes.as_ptr(), out.as_mut_ptr().cast::<u8>(), count * 4);
+                    out.set_len(count);
+                }
+            } else {
+                for b in bytes.as_chunks().0 {
+                    out.push(f32::from_le_bytes(*b));
+                }
+            }
+            (PixelFormat::F32, out)
+        }
         _ => return None,
     };
     (matches!(picture.channels, 1 | 4) && count > 0)

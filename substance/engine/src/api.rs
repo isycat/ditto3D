@@ -212,16 +212,79 @@ pub struct OutputImage {
 
 impl OutputImage {
     fn new(identifier: String, uid: u32, img: &Image, format: PixelFormat) -> OutputImage {
+        use rayon::prelude::*;
         let channels = if img.color { 4 } else { 1 };
-        let values: Vec<f32> = if img.color { img.px.iter().flatten().copied().collect() } else { img.px.iter().map(|p| p[0]).collect() };
-        let mut data = Vec::with_capacity(values.len() * format.bytes());
-        for &v in &values {
-            match format {
-                // stored values are exact multiples of 1/255 and 1/65535
-                PixelFormat::U8 => data.push((v.clamp(0.0, 1.0) * 255.0).round() as u8),
-                PixelFormat::U16 => data.extend_from_slice(&((v.clamp(0.0, 1.0) * 65535.0).round() as u16).to_le_bytes()),
-                PixelFormat::F16 => data.extend_from_slice(&f32_to_f16(v).to_le_bytes()),
-                PixelFormat::F32 => data.extend_from_slice(&v.to_le_bytes()),
+        let values: Vec<f32> = if img.color {
+            let n = img.px.len() * 4;
+            let mut out = Vec::with_capacity(n);
+            // SAFETY: `[f32; 4]` has identical layout to 4 contiguous `f32`s; `copy_nonoverlapping` initializes all `n` floats.
+            unsafe {
+                std::ptr::copy_nonoverlapping(img.px.as_ptr().cast::<f32>(), out.as_mut_ptr(), n);
+                out.set_len(n);
+            }
+            out
+        } else if img.px.len() >= 16_384 {
+            img.px.par_iter().map(|p| p[0]).collect()
+        } else {
+            img.px.iter().map(|p| p[0]).collect()
+        };
+        let bpc = format.bytes();
+        let data_len = values.len() * bpc;
+        let mut data = Vec::with_capacity(data_len);
+        // SAFETY: `u8` is `Copy`; every byte in `0..data_len` is initialized in the match below.
+        unsafe { data.set_len(data_len) };
+        match format {
+            // stored values are exact multiples of 1/255 and 1/65535
+            PixelFormat::U8 => {
+                if values.len() >= 16_384 {
+                    data.par_chunks_mut(16_384).zip(values.par_chunks(16_384)).for_each(|(dst, src)| {
+                        for (d, &v) in dst.iter_mut().zip(src) {
+                            *d = (v.clamp(0.0, 1.0) * 255.0).round() as u8;
+                        }
+                    });
+                } else {
+                    for (d, &v) in data.iter_mut().zip(&values) {
+                        *d = (v.clamp(0.0, 1.0) * 255.0).round() as u8;
+                    }
+                }
+            }
+            PixelFormat::U16 => {
+                if values.len() >= 16_384 {
+                    data.par_chunks_mut(16_384 * 2).zip(values.par_chunks(16_384)).for_each(|(dst, src)| {
+                        for (d, &v) in dst.chunks_exact_mut(2).zip(src) {
+                            d.copy_from_slice(&((v.clamp(0.0, 1.0) * 65535.0).round() as u16).to_le_bytes());
+                        }
+                    });
+                } else {
+                    for (d, &v) in data.chunks_exact_mut(2).zip(&values) {
+                        d.copy_from_slice(&((v.clamp(0.0, 1.0) * 65535.0).round() as u16).to_le_bytes());
+                    }
+                }
+            }
+            PixelFormat::F16 => {
+                if values.len() >= 16_384 {
+                    data.par_chunks_mut(16_384 * 2).zip(values.par_chunks(16_384)).for_each(|(dst, src)| {
+                        for (d, &v) in dst.chunks_exact_mut(2).zip(src) {
+                            d.copy_from_slice(&f32_to_f16(v).to_le_bytes());
+                        }
+                    });
+                } else {
+                    for (d, &v) in data.chunks_exact_mut(2).zip(&values) {
+                        d.copy_from_slice(&f32_to_f16(v).to_le_bytes());
+                    }
+                }
+            }
+            PixelFormat::F32 => {
+                if cfg!(target_endian = "little") {
+                    // SAFETY: on little-endian targets, `f32` bytes match `to_le_bytes()`.
+                    unsafe {
+                        std::ptr::copy_nonoverlapping(values.as_ptr().cast::<u8>(), data.as_mut_ptr(), data_len);
+                    }
+                } else {
+                    for (d, &v) in data.chunks_exact_mut(4).zip(&values) {
+                        d.copy_from_slice(&v.to_le_bytes());
+                    }
+                }
             }
         }
         OutputImage { identifier, uid, width: img.w, height: img.h, channels, format, data, values }
@@ -232,15 +295,102 @@ impl OutputImage {
     }
     /// RGBA f32 (gray expanded, alpha 1).
     pub fn to_rgba_f32(&self) -> Vec<f32> {
-        if self.channels == 4 { self.values.clone() } else { self.values.iter().flat_map(|&g| [g, g, g, 1.0]).collect() }
+        use rayon::prelude::*;
+        if self.channels == 4 {
+            return self.values.clone();
+        }
+        let n = self.values.len();
+        let mut out = Vec::with_capacity(n * 4);
+        // SAFETY: `f32` is `Copy`; every slot `0..n * 4` is written below.
+        unsafe { out.set_len(n * 4) };
+        if n >= 16_384 {
+            out.par_chunks_mut(16_384 * 4).zip(self.values.par_chunks(16_384)).for_each(|(dst, src)| {
+                for (d, &g) in dst.chunks_exact_mut(4).zip(src) {
+                    d[0] = g; d[1] = g; d[2] = g; d[3] = 1.0;
+                }
+            });
+        } else {
+            for (d, &g) in out.chunks_exact_mut(4).zip(&self.values) {
+                d[0] = g; d[1] = g; d[2] = g; d[3] = 1.0;
+            }
+        }
+        out
     }
     /// RGBA 16-bit, converted as Substance's renderer writes 16-bit images.
     pub fn to_rgba16(&self) -> Vec<u16> {
-        self.to_rgba_f32().into_iter().map(|v| crate::image::unorm(v, 16) as u16).collect()
+        use rayon::prelude::*;
+        let n_px = self.width * self.height;
+        let out_len = n_px * 4;
+        let mut out = Vec::with_capacity(out_len);
+        // SAFETY: `u16` is `Copy`; every slot is written below.
+        unsafe { out.set_len(out_len) };
+        if self.channels == 4 {
+            if out_len >= 16_384 {
+                out.par_chunks_mut(16_384).zip(self.values.par_chunks(16_384)).for_each(|(dst, src)| {
+                    for (d, &v) in dst.iter_mut().zip(src) {
+                        *d = crate::image::unorm(v, 16) as u16;
+                    }
+                });
+            } else {
+                for (d, &v) in out.iter_mut().zip(&self.values) {
+                    *d = crate::image::unorm(v, 16) as u16;
+                }
+            }
+        } else {
+            let one = crate::image::unorm(1.0, 16) as u16;
+            if n_px >= 16_384 {
+                out.par_chunks_mut(16_384 * 4).zip(self.values.par_chunks(16_384)).for_each(|(dst, src)| {
+                    for (d, &g) in dst.chunks_exact_mut(4).zip(src) {
+                        let u = crate::image::unorm(g, 16) as u16;
+                        d[0] = u; d[1] = u; d[2] = u; d[3] = one;
+                    }
+                });
+            } else {
+                for (d, &g) in out.chunks_exact_mut(4).zip(&self.values) {
+                    let u = crate::image::unorm(g, 16) as u16;
+                    d[0] = u; d[1] = u; d[2] = u; d[3] = one;
+                }
+            }
+        }
+        out
     }
     /// RGBA 8-bit, converted as Substance stores 8-bit images.
     pub fn to_rgba8(&self) -> Vec<u8> {
-        self.to_rgba_f32().into_iter().map(|v| crate::image::unorm(v, 8) as u8).collect()
+        use rayon::prelude::*;
+        let n_px = self.width * self.height;
+        let out_len = n_px * 4;
+        let mut out = Vec::with_capacity(out_len);
+        // SAFETY: `u8` is `Copy`; every slot is written below.
+        unsafe { out.set_len(out_len) };
+        if self.channels == 4 {
+            if out_len >= 16_384 {
+                out.par_chunks_mut(16_384).zip(self.values.par_chunks(16_384)).for_each(|(dst, src)| {
+                    for (d, &v) in dst.iter_mut().zip(src) {
+                        *d = crate::image::unorm(v, 8) as u8;
+                    }
+                });
+            } else {
+                for (d, &v) in out.iter_mut().zip(&self.values) {
+                    *d = crate::image::unorm(v, 8) as u8;
+                }
+            }
+        } else {
+            let one = crate::image::unorm(1.0, 8) as u8;
+            if n_px >= 16_384 {
+                out.par_chunks_mut(16_384 * 4).zip(self.values.par_chunks(16_384)).for_each(|(dst, src)| {
+                    for (d, &g) in dst.chunks_exact_mut(4).zip(src) {
+                        let u = crate::image::unorm(g, 8) as u8;
+                        d[0] = u; d[1] = u; d[2] = u; d[3] = one;
+                    }
+                });
+            } else {
+                for (d, &g) in out.chunks_exact_mut(4).zip(&self.values) {
+                    let u = crate::image::unorm(g, 8) as u8;
+                    d[0] = u; d[1] = u; d[2] = u; d[3] = one;
+                }
+            }
+        }
+        out
     }
 }
 
@@ -338,9 +488,22 @@ impl Renderer {
                 warnings.push(format!("image input {id}: expected width * height * channels (1 or 4) values: ignored"));
                 continue;
             }
-            let mut img = crate::image::Image::new(im.width, im.height, ch == 4, [0.0; 4]);
-            for (k, q) in img.px.iter_mut().enumerate() {
-                *q = if ch == 4 { [im.data[k * 4], im.data[k * 4 + 1], im.data[k * 4 + 2], im.data[k * 4 + 3]] } else { crate::image::Image::gray(im.data[k]) };
+            // SAFETY: every pixel in `img.px` is written below before reading.
+            let mut img = unsafe { crate::image::Image::new_uninit(im.width, im.height, ch == 4) };
+            if ch == 4 {
+                // SAFETY: `im.data.len() == img.px.len() * 4` and `[f32; 4]` has identical layout to 4 contiguous `f32`s.
+                unsafe {
+                    std::ptr::copy_nonoverlapping(im.data.as_ptr(), img.px.as_mut_ptr().cast::<f32>(), im.data.len());
+                }
+            } else if img.px.len() >= 16_384 {
+                use rayon::prelude::*;
+                img.px.par_iter_mut().zip(&im.data).for_each(|(q, &g)| {
+                    *q = crate::image::Image::gray(g);
+                });
+            } else {
+                for (q, &g) in img.px.iter_mut().zip(&im.data) {
+                    *q = crate::image::Image::gray(g);
+                }
             }
             let fmt = match im.storage { PixelFormat::U8 => 0, PixelFormat::U16 => 1, PixelFormat::F16 | PixelFormat::F32 => 3 };
             rt.set_image(uid, img, fmt);

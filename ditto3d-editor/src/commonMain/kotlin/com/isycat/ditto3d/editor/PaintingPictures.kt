@@ -6,7 +6,6 @@ import com.isycat.ditto3d.core.painting.PaintingChannel
 import com.isycat.ditto3d.core.painting.PaintingChannel.Standard
 import com.isycat.ditto3d.core.painting.PaintingPixels
 import com.isycat.ditto3d.core.painting.PictureDepth
-import com.isycat.ditto3d.core.painting.bottomUp
 import com.isycat.ditto3d.core.painting.resizedTo
 import com.isycat.ditto3d.viewport.linearToSrgb
 import kotlinx.coroutines.Dispatchers
@@ -65,14 +64,13 @@ internal suspend fun fillMaps(content: LayerContent.Fill): FillMapPixels = withC
     val maps = FillMapPixels(width, height, baseArgb = alpha, aormArgb = IntArray(width * height), emissiveArgb = alpha.copyOf())
     for (channel in FILL_MAPS) {
         val source = content.maps[channel]?.load() ?: content.config.valueOf(channel) ?: PLAIN_WHITE
-        val pixels = source.resizedTo(width, height).bottomUp()
         when (channel) {
-            Standard.BaseColor -> pixels.into(maps.baseArgb, RED, GREEN, BLUE)
-            Standard.Emissive -> pixels.into(maps.emissiveArgb, RED, GREEN, BLUE)
-            Standard.Height -> pixels.into(maps.aormArgb, ALPHA)
-            Standard.Occlusion -> pixels.into(maps.aormArgb, RED)
-            Standard.Roughness -> pixels.into(maps.aormArgb, GREEN)
-            else -> pixels.into(maps.aormArgb, BLUE)
+            Standard.BaseColor -> source.packRgbBottomUp(width, height, maps.baseArgb)
+            Standard.Emissive -> source.packRgbBottomUp(width, height, maps.emissiveArgb)
+            Standard.Height -> source.packSingleBottomUp(width, height, maps.aormArgb, ALPHA)
+            Standard.Occlusion -> source.packSingleBottomUp(width, height, maps.aormArgb, RED)
+            Standard.Roughness -> source.packSingleBottomUp(width, height, maps.aormArgb, GREEN)
+            else -> source.packSingleBottomUp(width, height, maps.aormArgb, BLUE)
         }
     }
     maps
@@ -83,13 +81,127 @@ private const val RED = 16
 private const val GREEN = 8
 private const val BLUE = 0
 private const val BYTE_MAX = 255
+private const val BYTE_MASK = 0xFF
+private const val U16_BYTES = 2
+private const val F32_BYTES = 4
+private const val SHIFT_16 = 16
+private const val SHIFT_24 = 24
+private const val MAX_16 = 65535f
 
-/** Adds the components of each texel to [argb], each at one of [places]. */
-private fun PaintingPixels.into(argb: IntArray, vararg places: Int) {
-    for (at in argb.indices) {
-        places.forEachIndexed { component, place ->
-            val byte = (value(at % width, at / width, component).coerceIn(0f, 1f) * BYTE_MAX).roundToInt()
-            argb[at] = argb[at] or (byte shl place)
+private fun PaintingPixels.packRgbBottomUp(targetWidth: Int, targetHeight: Int, argb: IntArray) {
+    if (width == 1 && height == 1) {
+        val r = (value(0, 0, 0).coerceIn(0f, 1f) * BYTE_MAX).roundToInt()
+        val g = (value(0, 0, 1).coerceIn(0f, 1f) * BYTE_MAX).roundToInt()
+        val b = (value(0, 0, 2).coerceIn(0f, 1f) * BYTE_MAX).roundToInt()
+        val mask = (r shl RED) or (g shl GREEN) or (b shl BLUE)
+        if (mask != 0) {
+            for (at in argb.indices) argb[at] = argb[at] or mask
+        }
+        return
+    }
+    val pixels = resizedTo(targetWidth, targetHeight)
+    val src = pixels.bytes
+    val stride = pixels.components * pixels.depth.bytes
+    val rowBytes = targetWidth * stride
+    when (pixels.depth) {
+        PictureDepth.Bits8 -> for (y in 0 until targetHeight) {
+            var srcOff = (targetHeight - 1 - y) * rowBytes
+            var dst = y * targetWidth
+            val end = dst + targetWidth
+            while (dst < end) {
+                val r = src[srcOff].toInt() and BYTE_MASK
+                val g = src[srcOff + 1].toInt() and BYTE_MASK
+                val b = src[srcOff + 2].toInt() and BYTE_MASK
+                argb[dst] = argb[dst] or (r shl RED) or (g shl GREEN) or (b shl BLUE)
+                srcOff += stride
+                dst++
+            }
+        }
+        PictureDepth.Bits16 -> for (y in 0 until targetHeight) {
+            var srcOff = (targetHeight - 1 - y) * rowBytes
+            var dst = y * targetWidth
+            val end = dst + targetWidth
+            while (dst < end) {
+                val r = readU8FromU16(src, srcOff)
+                val g = readU8FromU16(src, srcOff + U16_BYTES)
+                val b = readU8FromU16(src, srcOff + U16_BYTES * 2)
+                argb[dst] = argb[dst] or (r shl RED) or (g shl GREEN) or (b shl BLUE)
+                srcOff += stride
+                dst++
+            }
+        }
+        PictureDepth.Float32 -> for (y in 0 until targetHeight) {
+            var srcOff = (targetHeight - 1 - y) * rowBytes
+            var dst = y * targetWidth
+            val end = dst + targetWidth
+            while (dst < end) {
+                val r = readU8FromF32(src, srcOff)
+                val g = readU8FromF32(src, srcOff + F32_BYTES)
+                val b = readU8FromF32(src, srcOff + F32_BYTES * 2)
+                argb[dst] = argb[dst] or (r shl RED) or (g shl GREEN) or (b shl BLUE)
+                srcOff += stride
+                dst++
+            }
         }
     }
+}
+
+private fun PaintingPixels.packSingleBottomUp(targetWidth: Int, targetHeight: Int, argb: IntArray, shift: Int) {
+    if (width == 1 && height == 1) {
+        val byte = (value(0, 0, 0).coerceIn(0f, 1f) * BYTE_MAX).roundToInt()
+        val mask = byte shl shift
+        if (mask != 0) {
+            for (at in argb.indices) argb[at] = argb[at] or mask
+        }
+        return
+    }
+    val pixels = resizedTo(targetWidth, targetHeight)
+    val src = pixels.bytes
+    val stride = pixels.components * pixels.depth.bytes
+    val rowBytes = targetWidth * stride
+    when (pixels.depth) {
+        PictureDepth.Bits8 -> for (y in 0 until targetHeight) {
+            var srcOff = (targetHeight - 1 - y) * rowBytes
+            var dst = y * targetWidth
+            val end = dst + targetWidth
+            while (dst < end) {
+                argb[dst] = argb[dst] or ((src[srcOff].toInt() and BYTE_MASK) shl shift)
+                srcOff += stride
+                dst++
+            }
+        }
+        PictureDepth.Bits16 -> for (y in 0 until targetHeight) {
+            var srcOff = (targetHeight - 1 - y) * rowBytes
+            var dst = y * targetWidth
+            val end = dst + targetWidth
+            while (dst < end) {
+                argb[dst] = argb[dst] or (readU8FromU16(src, srcOff) shl shift)
+                srcOff += stride
+                dst++
+            }
+        }
+        PictureDepth.Float32 -> for (y in 0 until targetHeight) {
+            var srcOff = (targetHeight - 1 - y) * rowBytes
+            var dst = y * targetWidth
+            val end = dst + targetWidth
+            while (dst < end) {
+                argb[dst] = argb[dst] or (readU8FromF32(src, srcOff) shl shift)
+                srcOff += stride
+                dst++
+            }
+        }
+    }
+}
+
+private fun readU8FromU16(src: ByteArray, at: Int): Int {
+    val u16 = (src[at].toInt() and BYTE_MASK) or ((src[at + 1].toInt() and BYTE_MASK) shl Byte.SIZE_BITS)
+    return (u16 / MAX_16 * BYTE_MAX).roundToInt()
+}
+
+private fun readU8FromF32(src: ByteArray, at: Int): Int {
+    val bits = (src[at].toInt() and BYTE_MASK) or
+        ((src[at + 1].toInt() and BYTE_MASK) shl Byte.SIZE_BITS) or
+        ((src[at + U16_BYTES].toInt() and BYTE_MASK) shl SHIFT_16) or
+        ((src[at + U16_BYTES + 1].toInt() and BYTE_MASK) shl SHIFT_24)
+    return (Float.fromBits(bits).coerceIn(0f, 1f) * BYTE_MAX).roundToInt()
 }

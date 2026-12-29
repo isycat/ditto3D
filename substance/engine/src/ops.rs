@@ -512,32 +512,40 @@ impl<'p> Runtime<'p> {
             0x04 => self.transformation(n, seed),
             0x00 => self.gradient_map(n, seed),
             0x06 if n.color => {
+                use rayon::prelude::*;
                 let (a, b) = (self.input_at(n.inputs[0], w, h), self.input_at(n.inputs[1], w, h));
                 let sel = n.flags.to_le_bytes();
-                let mut o = Image::new(w, h, true, [0.0; 4]);
-                for k in 0..w * h {
+                // SAFETY: every pixel is written in `par_iter_mut` below.
+                let mut o = unsafe { Image::new_uninit(w, h, true) };
+                o.px.par_iter_mut().enumerate().for_each(|(k, dst)| {
                     let (pa, pb) = (a.px[k], b.px[k]);
-                    for c in 0..4 {
-                        let s = sel[c] as usize;
-                        o.px[k][c] = if s < 4 { pa[s] } else { pb[(s - 4) & 3] };
+                    let mut c = [0.0; 4];
+                    for ch in 0..4 {
+                        let s = sel[ch] as usize;
+                        c[ch] = if s < 4 { pa[s] } else { pb[(s - 4) & 3] };
                     }
-                }
+                    *dst = c;
+                });
                 o
             }
             0x06 => {
+                use rayon::prelude::*;
                 let src = self.input_at(n.inputs[0], w, h);
                 let wts = self.param(n, "weights", seed).unwrap_or(vec![1.0 / 3.0, 1.0 / 3.0, 1.0 / 3.0, 0.0]);
-                let matte = self.param(n, "mattelevel", seed);
-                let mut o = Image::new(w, h, false, [0.0; 4]);
-                for k in 0..w * h {
+                let flatten_alpha = n.b3 & 0x10 != 0;
+                let matte_val = self.param(n, "mattelevel", seed).map_or(1.0, |m| m[0]);
+                let (w0, w1, w2, w3) = (wts[0], wts[1], wts[2], wts[3]);
+                // SAFETY: every pixel is written in `par_iter_mut` below.
+                let mut o = unsafe { Image::new_uninit(w, h, false) };
+                o.px.par_iter_mut().enumerate().for_each(|(k, dst)| {
                     let p = src.px[k];
-                    let mut g = p[0] * wts[0] + p[1] * wts[1] + p[2] * wts[2] + p[3] * wts[3];
-                    if n.b3 & 0x10 != 0 {
+                    let mut g = p[0] * w0 + p[1] * w1 + p[2] * w2 + p[3] * w3;
+                    if flatten_alpha {
                         // alpha flattened against the matte level, default 1 (lab/py/grayprobe.py)
-                        g = lerp(matte.as_ref().map_or(1.0, |m| m[0]), g, p[3]);
+                        g = lerp(matte_val, g, p[3]);
                     }
-                    o.px[k] = Image::gray(g);
-                }
+                    *dst = Image::gray(g);
+                });
                 o
             }
             0x20 => self.bitmap(n),
@@ -607,90 +615,132 @@ impl<'p> Runtime<'p> {
         let crop_q = crop.is_some();
         use rayon::prelude::*;
         let color = n.color;
-        let mut px: Vec<[f32; 4]> = (0..w * h)
-            .into_par_iter()
-            .map(|k| {
-            let (pb, pf) = (bg.px[k], fg.px[k]);
-            if let Some((x0, y0, x1, y1)) = crop {
-                let (x, y) = ((k % w) as i64, (k / w) as i64);
-                if x < x0 || x >= x1 || y < y0 || y >= y1 {
-                    return pb;
-                }
-            }
-            // A cropped opacity mask is rendered into a temporary mask buffer of the blend node's
-            // own format before multiplying by opacitymult (sovietfloortile 3096; probe_blend_crop.py).
-            let op_m = op_img.as_ref().map_or(1.0, |im| {
-                let m = im.px[k][0];
-                if crop_q {
-                    match fmt {
-                        0 => crate::image::unorm(m, 8) as f32 / 255.0,
-                        1 => crate::image::unorm(m, 16) as f32 / 65535.0,
-                        2 => crate::image::half_trunc(m),
-                        _ => m,
+        let is_half = fmt == 2;
+        let op_const_clamped = op_const.clamp(0.0, 1.0);
+        let op_slice = op_img.as_ref().map(|im| im.px.as_slice());
+        // SAFETY: every pixel is written in `par_chunks_mut` below.
+        let mut out_img = unsafe { Image::new_uninit(w, h, color) };
+        out_img.px.par_chunks_mut(w.max(1)).enumerate().for_each(|(y, row)| {
+            let row_base = y * w;
+            let bg_row = &bg.px[row_base..row_base + w];
+            let fg_row = &fg.px[row_base..row_base + w];
+            let (xs, xe) = if let Some((x0, y0, x1, y1)) = crop {
+                let yi = y as i64;
+                if yi < y0 || yi >= y1 {
+                    if is_half {
+                        for (dst, &pb) in row.iter_mut().zip(bg_row) {
+                            *dst = if color { pb.map(crate::image::half_trunc) } else { Image::gray(crate::image::half_trunc(pb[0])) };
+                        }
+                    } else {
+                        row.copy_from_slice(bg_row);
                     }
-                } else {
-                    m
+                    return;
                 }
-            });
-            // the opacity is clamped to [0, 1] (scratch/fb/blendop.py: 9, 3, 1.5 act as 1; −0.5 as 0)
-            let op = (op_const * op_m).clamp(0.0, 1.0);
-            if !color {
-                return Image::gray(lerp(pb[0], f(pb[0], pf[0]), op));
-            }
-            let (ba, fa) = (pb[3], pf[3]);
-            let mut c = [0.0; 4];
-            if mode == 7 {
-                // switch: every channel from background to foreground by the opacity
-                for ch in 0..4 {
-                    c[ch] = lerp(pb[ch], pf[ch], op);
+                let xs = x0.clamp(0, w as i64) as usize;
+                let xe = x1.clamp(0, w as i64) as usize;
+                if xs > 0 {
+                    if is_half {
+                        for x in 0..xs {
+                            let pb = bg_row[x];
+                            row[x] = if color { pb.map(crate::image::half_trunc) } else { Image::gray(crate::image::half_trunc(pb[0])) };
+                        }
+                    } else {
+                        row[..xs].copy_from_slice(&bg_row[..xs]);
+                    }
                 }
+                if xe < w {
+                    if is_half {
+                        for x in xe..w {
+                            let pb = bg_row[x];
+                            row[x] = if color { pb.map(crate::image::half_trunc) } else { Image::gray(crate::image::half_trunc(pb[0])) };
+                        }
+                    } else {
+                        row[xe..].copy_from_slice(&bg_row[xe..]);
+                    }
+                }
+                (xs, xe)
             } else {
-                match alpha_mode {
-                    1 => {
-                        // ignore alpha
-                        for ch in 0..3 {
-                            c[ch] = lerp(pb[ch], f(pb[ch], pf[ch]), op);
+                (0, w)
+            };
+            let op_row = op_slice.map(|s| &s[row_base..row_base + w]);
+            for x in xs..xe {
+                let (pb, pf) = (bg_row[x], fg_row[x]);
+                // A cropped opacity mask is rendered into a temporary mask buffer of the blend node's
+                // own format before multiplying by opacitymult (sovietfloortile 3096; probe_blend_crop.py).
+                // the opacity is clamped to [0, 1] (scratch/fb/blendop.py: 9, 3, 1.5 act as 1; −0.5 as 0)
+                let op = if let Some(orow) = op_row {
+                    let m = orow[x][0];
+                    let op_m = if crop_q {
+                        match fmt {
+                            0 => crate::image::unorm(m, 8) as f32 / 255.0,
+                            1 => crate::image::unorm(m, 16) as f32 / 65535.0,
+                            2 => crate::image::half_trunc(m),
+                            _ => m,
                         }
-                        c[3] = ba + op * fa * (1.0 - ba);
-                    }
-                    2 => {
-                        // straight: W3C compositing of the two layers, mixed by the opacity
-                        let a_full = fa + ba * (1.0 - fa);
-                        let a = ba * (1.0 - op) + a_full * op;
-                        for ch in 0..3 {
-                            let mixed = f(pb[ch], pf[ch]) * fa * ba + pf[ch] * fa * (1.0 - ba) + pb[ch] * ba * (1.0 - fa);
-                            let pre = pb[ch] * ba * (1.0 - op) + mixed * op;
-                            c[ch] = if a != 0.0 { pre / a } else { 0.0 };
+                    } else {
+                        m
+                    };
+                    (op_const * op_m).clamp(0.0, 1.0)
+                } else {
+                    op_const_clamped
+                };
+                let mut out = if !color {
+                    Image::gray(lerp(pb[0], f(pb[0], pf[0]), op))
+                } else {
+                    let (ba, fa) = (pb[3], pf[3]);
+                    let mut c = [0.0; 4];
+                    if mode == 7 {
+                        // switch: every channel from background to foreground by the opacity
+                        for ch in 0..4 {
+                            c[ch] = lerp(pb[ch], pf[ch], op);
                         }
-                        c[3] = a;
-                    }
-                    3 if mode == 0 => {
-                        // premultiplied copy
-                        for ch in 0..3 {
-                            c[ch] = pf[ch] * op + pb[ch] * (1.0 - fa * op);
+                    } else {
+                        match alpha_mode {
+                            1 => {
+                                // ignore alpha
+                                for ch in 0..3 {
+                                    c[ch] = lerp(pb[ch], f(pb[ch], pf[ch]), op);
+                                }
+                                c[3] = ba + op * fa * (1.0 - ba);
+                            }
+                            2 => {
+                                // straight: W3C compositing of the two layers, mixed by the opacity
+                                let a_full = fa + ba * (1.0 - fa);
+                                let a = ba * (1.0 - op) + a_full * op;
+                                for ch in 0..3 {
+                                    let mixed = f(pb[ch], pf[ch]) * fa * ba + pf[ch] * fa * (1.0 - ba) + pb[ch] * ba * (1.0 - fa);
+                                    let pre = pb[ch] * ba * (1.0 - op) + mixed * op;
+                                    c[ch] = if a != 0.0 { pre / a } else { 0.0 };
+                                }
+                                c[3] = a;
+                            }
+                            3 if mode == 0 => {
+                                // premultiplied copy
+                                for ch in 0..3 {
+                                    c[ch] = pf[ch] * op + pb[ch] * (1.0 - fa * op);
+                                }
+                                c[3] = fa * op + ba * (1.0 - fa * op);
+                            }
+                            _ => {
+                                // source alpha (premultiplied modes other than copy behave the same)
+                                for ch in 0..3 {
+                                    c[ch] = lerp(pb[ch], f(pb[ch], pf[ch]), fa * op);
+                                }
+                                c[3] = ba + op * fa * (1.0 - ba);
+                            }
                         }
-                        c[3] = fa * op + ba * (1.0 - fa * op);
                     }
-                    _ => {
-                        // source alpha (premultiplied modes other than copy behave the same)
-                        for ch in 0..3 {
-                            c[ch] = lerp(pb[ch], f(pb[ch], pf[ch]), fa * op);
-                        }
-                        c[3] = ba + op * fa * (1.0 - ba);
-                    }
+                    c
+                };
+                // Half-float blend and levels nodes truncate toward zero on storage (cream-leather-01 138;
+                // probe_half.py), just like 16F FX-Maps and gradient maps.
+                if is_half {
+                    out = if color { out.map(crate::image::half_trunc) } else { Image::gray(crate::image::half_trunc(out[0])) };
                 }
+                row[x] = out;
             }
-            c
-            })
-            .collect();
-        // Half-float blend and levels nodes truncate toward zero on storage (cream-leather-01 138;
-        // probe_half.py), just like 16F FX-Maps and gradient maps.
-        if fmt == 2 {
-            for p in &mut px {
-                *p = if color { p.map(crate::image::half_trunc) } else { Image::gray(crate::image::half_trunc(p[0])) };
-            }
-        }
-        Image { w, h, color, px }
+        });
+        out_img
     }
 
     fn levels(&mut self, n: &Node, seed: u32) -> Image {
@@ -704,38 +754,61 @@ impl<'p> Runtime<'p> {
         // from a function = 1.1 acts as 1; scratch/fb/lvclamp.py).
         let c01 = |v: Vec<f32>| -> Vec<f32> { v.into_iter().map(|x| x.clamp(0.0, 1.0)).collect() };
         let (il, ih, im, ol, oh) = (c01(il), c01(ih), c01(im), c01(ol), c01(oh));
-        let mut o = Image::new(w, h, n.color, [0.0; 4]);
+        // inlow == inhigh: the range becomes 1e-4 (a ramp 1e-4 wide; exactly at inlow 0 —
+        // ceiling_orna_002's levels on black areas). Only an exactly empty range: ±5e-5
+        // divide as they are (scratch/fb/lvrange.py; redbrickbuilding 1106: 0.5 + 0.5/65535
+        // → 5000/65535)
+        let mut denom = [1.0f32; 4];
+        let mut exp = [1.0f32; 4];
+        let mut out_span = [1.0f32; 4];
+        for c in 0..nc {
+            denom[c] = if ih[c] != il[c] { ih[c] - il[c] } else { 1e-4 };
+            let m = im[c];
+            exp[c] = if m >= 0.5 { 1.0 + 16.0 * (m - 0.5) } else { 1.0 / (1.0 + 16.0 * (0.5 - m)) };
+            out_span[c] = oh[c] - ol[c];
+        }
+        let is_half = n.format() == 2;
+        let color = n.color;
+        // SAFETY: every pixel is written in `par_iter_mut` below.
+        let mut o = unsafe { Image::new_uninit(w, h, color) };
         use rayon::prelude::*;
-        o.px.par_iter_mut().enumerate().for_each(|(k, out)| {
-            let p = src.px[k];
-            let mut q = p;
-            for c in 0..nc {
-                // inlow == inhigh: the range becomes 1e-4 (a ramp 1e-4 wide; exactly at inlow 0 —
-                // ceiling_orna_002's levels on black areas). Only an exactly empty range: ±5e-5
-                // divide as they are (scratch/fb/lvrange.py; redbrickbuilding 1106: 0.5 + 0.5/65535
-                // → 5000/65535)
-                let d = if ih[c] != il[c] { ih[c] - il[c] } else { 1e-4 };
-                let mut x = (p[c] - il[c]) / d;
+        if !color {
+            let (il0, d0, e0, ol0, os0) = (il[0], denom[0], exp[0], ol[0], out_span[0]);
+            let has_gamma = e0 != 1.0;
+            o.px.par_iter_mut().zip(src.px.par_iter()).for_each(|(out, p)| {
+                let mut x = (p[0] - il0) / d0;
                 if clamp {
                     x = x.clamp(0.0, 1.0);
                 }
-                let m = im[c];
-                let e = if m >= 0.5 { 1.0 + 16.0 * (m - 0.5) } else { 1.0 / (1.0 + 16.0 * (0.5 - m)) };
-                if e != 1.0 {
-                    x = x.max(0.0).powf(e);
+                if has_gamma {
+                    x = x.max(0.0).powf(e0);
                 }
-                let mut y = ol[c] + x * (oh[c] - ol[c]);
+                let mut y = ol0 + x * os0;
                 if clamp {
                     y = y.clamp(0.0, 1.0);
                 }
-                q[c] = y;
-            }
-            *out = if n.color { q } else { Image::gray(q[0]) };
-        });
-        if n.format() == 2 {
-            for p in &mut o.px {
-                *p = if n.color { p.map(crate::image::half_trunc) } else { Image::gray(crate::image::half_trunc(p[0])) };
-            }
+                *out = Image::gray(if is_half { crate::image::half_trunc(y) } else { y });
+            });
+        } else {
+            o.px.par_iter_mut().zip(src.px.par_iter()).for_each(|(out, &p)| {
+                let mut q = p;
+                for c in 0..4 {
+                    let mut x = (p[c] - il[c]) / denom[c];
+                    if clamp {
+                        x = x.clamp(0.0, 1.0);
+                    }
+                    let e = exp[c];
+                    if e != 1.0 {
+                        x = x.max(0.0).powf(e);
+                    }
+                    let mut y = ol[c] + x * out_span[c];
+                    if clamp {
+                        y = y.clamp(0.0, 1.0);
+                    }
+                    q[c] = y;
+                }
+                *out = if is_half { q.map(crate::image::half_trunc) } else { q };
+            });
         }
         o
     }
@@ -746,14 +819,18 @@ impl<'p> Runtime<'p> {
         let hue = self.param(n, "hue", seed).map_or(0.5, |v| v[0]);
         let sat = self.param(n, "saturation", seed).map_or(0.5, |v| v[0]);
         let lum = self.param(n, "luminosity", seed).map_or(0.5, |v| v[0]);
-        let mut o = Image::new(w, h, true, [0.0; 4]);
+        // SAFETY: every pixel is written in `par_iter_mut` below.
+        let mut o = unsafe { Image::new_uninit(w, h, true) };
         use rayon::prelude::*;
+        let dh = (hue - 0.5) * 2.0;
+        let ds = 2.0 * (sat - 0.5);
+        let dl = 2.0 * (lum - 0.5);
         o.px.par_iter_mut().enumerate().for_each(|(k, out)| {
             let p = src.px[k];
             let (mut hh, mut s, mut l) = rgb_to_hsl(p[0], p[1], p[2]);
-            hh = (hh + (hue - 0.5) * 2.0).rem_euclid(1.0);
-            s = (s + 2.0 * (sat - 0.5)).clamp(0.0, 1.0);
-            l = (l + 2.0 * (lum - 0.5)).clamp(0.0, 1.0);
+            hh = (hh + dh).rem_euclid(1.0);
+            s = (s + ds).clamp(0.0, 1.0);
+            l = (l + dl).clamp(0.0, 1.0);
             let (r, g, b) = hsl_to_rgb(hh, s, l);
             *out = [r, g, b, p[3]];
         });
@@ -823,13 +900,20 @@ impl<'p> Runtime<'p> {
                         let pp: Vec<(f64, f64)> = pts.iter().map(|&(x, y)| (x * w as f64, y * h as f64)).collect();
                         for sg in pp.windows(2) {
                             let (a, b) = (sg[0], sg[1]);
+                            let (dx, dy) = (b.0 - a.0, b.1 - a.1);
                             let min_l1 = |cx: f64, cy: f64| -> f64 {
-                                let (dx, dy) = (b.0 - a.0, b.1 - a.1);
-                                let mut ts = vec![0.0, 1.0];
-                                if dx != 0.0 { ts.push((cx - a.0) / dx); }
-                                if dy != 0.0 { ts.push((cy - a.1) / dy); }
-                                ts.into_iter().filter(|t| (0.0..=1.0).contains(t))
-                                    .map(|t| ((a.0 + t * dx) - cx).abs() + ((a.1 + t * dy) - cy).abs()).fold(f64::INFINITY, f64::min)
+                                let mut ts = [0.0, 1.0, 0.0, 0.0];
+                                let mut len = 2usize;
+                                if dx != 0.0 { ts[len] = (cx - a.0) / dx; len += 1; }
+                                if dy != 0.0 { ts[len] = (cy - a.1) / dy; len += 1; }
+                                let mut best = f64::INFINITY;
+                                for &t in &ts[..len] {
+                                    if (0.0..=1.0).contains(&t) {
+                                        let d = ((a.0 + t * dx) - cx).abs() + ((a.1 + t * dy) - cy).abs();
+                                        if d < best { best = d; }
+                                    }
+                                }
+                                best
                             };
                             let (x0, x1) = ((a.0.min(b.0) - 1.0).floor().max(0.0) as usize, ((a.0.max(b.0) + 1.0).ceil() as usize).min(w - 1));
                             let (y0, y1) = ((a.1.min(b.1) - 1.0).floor().max(0.0) as usize, ((a.1.max(b.1) + 1.0).ceil() as usize).min(h - 1));
@@ -865,12 +949,50 @@ impl<'p> Runtime<'p> {
                                 3 => dy < 0.0 || (dy == 0.0 && dx < 0.0), _ => dy > 0.0 || (dy == 0.0 && dx > 0.0) }
                         };
                         let (o1, o2, o3) = (owns(a, b), owns(b, cc), owns(cc, a));
-                        for py in py0..=py1 {
-                            for px in px0..=px1 {
-                                let (x, y) = ((px as f64 + 0.5) / w as f64, (py as f64 + 0.5) / h as f64);
-                                let (d1, d2, d3) = (e(a, b, x, y), e(b, cc, x, y), e(cc, a, x, y));
-                                let inside = |d: f64, own: bool| d > 0.0 || (d == 0.0 && own);
-                                if inside(d1, o1) && inside(d2, o2) && inside(d3, o3) { img.px[py * w + px] = c; }
+                        let (e1x, e1y) = (b.0 - a.0, b.1 - a.1);
+                        let (e2x, e2y) = (cc.0 - b.0, cc.1 - b.1);
+                        let (e3x, e3y) = (a.0 - cc.0, a.1 - cc.1);
+                        let wf = w as f64;
+                        let hf = h as f64;
+                        let rows = py1 - py0 + 1;
+                        let cols = px1 - px0 + 1;
+                        if rows * cols >= 4096 && rows >= 8 {
+                            use rayon::prelude::*;
+                            img.px[py0 * w..(py1 + 1) * w]
+                                .par_chunks_mut(w)
+                                .enumerate()
+                                .for_each(|(dy, row_slice)| {
+                                    let py = py0 + dy;
+                                    let y = (py as f64 + 0.5) / hf;
+                                    let r1 = e1x * (y - a.1);
+                                    let r2 = e2x * (y - b.1);
+                                    let r3 = e3x * (y - cc.1);
+                                    for px in px0..=px1 {
+                                        let x = (px as f64 + 0.5) / wf;
+                                        let d1 = r1 - e1y * (x - a.0);
+                                        if d1 < 0.0 || (d1 == 0.0 && !o1) { continue; }
+                                        let d2 = r2 - e2y * (x - b.0);
+                                        if d2 < 0.0 || (d2 == 0.0 && !o2) { continue; }
+                                        let d3 = r3 - e3y * (x - cc.0);
+                                        if d3 > 0.0 || (d3 == 0.0 && o3) { row_slice[px] = c; }
+                                    }
+                                });
+                        } else {
+                            for py in py0..=py1 {
+                                let y = (py as f64 + 0.5) / hf;
+                                let r1 = e1x * (y - a.1);
+                                let r2 = e2x * (y - b.1);
+                                let r3 = e3x * (y - cc.1);
+                                let row = py * w;
+                                for px in px0..=px1 {
+                                    let x = (px as f64 + 0.5) / wf;
+                                    let d1 = r1 - e1y * (x - a.0);
+                                    if d1 < 0.0 || (d1 == 0.0 && !o1) { continue; }
+                                    let d2 = r2 - e2y * (x - b.0);
+                                    if d2 < 0.0 || (d2 == 0.0 && !o2) { continue; }
+                                    let d3 = r3 - e3y * (x - cc.0);
+                                    if d3 > 0.0 || (d3 == 0.0 && o3) { img.px[row + px] = c; }
+                                }
                             }
                         }
                     }
@@ -944,6 +1066,14 @@ impl<'p> Runtime<'p> {
         // the next line is not ('D\nP').
         // one polygon set per glyph: each glyph is rasterized on its own and laid "over" the others
         let mut glyph_polys: Vec<Vec<Vec<(f64, f64)>>> = vec![];
+        // flattened in font units (stb_truetype: flatness 0.35 px over min(scale_x, scale_y)),
+        // where the pixel-space row norms of the inverse matrix give the effective x/y scales
+        // (foliage 1174/1963 matrix [2.103,0,0,3.998], swater-gen 164 [0.99,0,0,0.78], tp_mat2
+        // shears/rotations/magnifications all exact).
+        let mat_px = (w as f64 * inv[0].hypot(inv[2])).min(h as f64 * inv[1].hypot(inv[3])).max(1e-12);
+        let px_per_unit = sc * mat_px;
+        let flat = 0.35 / px_per_unit;
+        let mut flat_cache: HashMap<usize, Vec<Vec<(f64, f64)>>> = HashMap::new();
         let nlines = cps.split(|&c| c == 10).count();
         let (mut lo_all, mut hi_all) = (f64::INFINITY, f64::NEG_INFINITY);
         let (mut wide, mut wide_adv_box) = (f64::NEG_INFINITY, (0.0f64, 0.0f64));
@@ -985,27 +1115,18 @@ impl<'p> Runtime<'p> {
                 let gx = ax + pen * sc;
                 let place = |x: f64, y: f64| -> (f64, f64) {
                     let (u, v) = to_out(gx + x * sc, ay - y * sc);
-                    let (u, v) = (u * w as f64, v * h as f64);
-                    (u, v)
+                    (u * w as f64, v * h as f64)
                 };
-                let outline = font.outline(g, 0);
-                let mut polys = vec![];
-                {
-                    // flattened in font units (stb_truetype: flatness 0.35 px over min(scale_x, scale_y)),
-                    // where the pixel-space row norms of the inverse matrix give the effective x/y scales
-                    // (foliage 1174/1963 matrix [2.103,0,0,3.998], swater-gen 164 [0.99,0,0,0.78], tp_mat2
-                    // shears/rotations/magnifications all exact).
-                    let mat_px = {
-                        (w as f64 * inv[0].hypot(inv[2])).min(h as f64 * inv[1].hypot(inv[3])).max(1e-12)
-                    };
-                    let px_per_unit = sc * mat_px
-                        * 1.0;
-                    let flat = 0.35 / px_per_unit;
+                let flattened = flat_cache.entry(g).or_insert_with(|| {
                     // CFF fonts: Type 2 charstrings, stb's cubic flattening
-                    let flattened = font.flatten_cff(g, flat).unwrap_or_else(|| crate::text::flatten_stb(&outline, flat));
-                    for pl in flattened {
-                        polys.push(pl.into_iter().map(|(x, y)| place(x, y)).collect());
-                    }
+                    font.flatten_cff(g, flat).unwrap_or_else(|| {
+                        let outline = font.outline(g, 0);
+                        crate::text::flatten_stb(&outline, flat)
+                    })
+                });
+                let mut polys = Vec::with_capacity(flattened.len());
+                for pl in flattened.iter() {
+                    polys.push(pl.iter().map(|&(x, y)| place(x, y)).collect());
                 }
                 glyph_polys.push(polys);
                 pen += font.advance(g);
@@ -1036,14 +1157,14 @@ impl<'p> Runtime<'p> {
             let (c0, c1) = ((bx0 * w as f64).floor() as i64, (bx1 * w as f64).ceil() as i64 - 1);
             (c0, c1, r0, r1, by0, by1)
         });
-        let mut cov = vec![0f32; w * h];
+        let mut jobs: Vec<(usize, usize, usize, usize, Vec<Vec<(f64, f64)>>)> = Vec::with_capacity(glyph_polys.len());
         for gp in glyph_polys {
-            // tiling (byte 3 bit 0 x, bit 1 y) wraps glyphs across the edges, the box with them
-            // (textprobe: 'Wide line' off the left edge reappears at the right with bit 0 only)
-            let mut copies: Vec<((i64, i64), Vec<Vec<(f64, f64)>>)> = vec![((0, 0), gp.clone())];
+            if gp.is_empty() { continue; }
+            let mut copies: Vec<((i64, i64), Vec<Vec<(f64, f64)>>)> = Vec::new();
             if tx || ty {
                 let (x0, x1, y0, y1) = gp.iter().flatten().fold((f64::INFINITY, f64::NEG_INFINITY, f64::INFINITY, f64::NEG_INFINITY),
                     |a, p| (a.0.min(p.0), a.1.max(p.0), a.2.min(p.1), a.3.max(p.1)));
+                copies.push(((0, 0), gp.clone()));
                 for dy in [-1i32, 0, 1] {
                     for dx in [-1i32, 0, 1] {
                         if (dx == 0 && dy == 0) || (dx != 0 && !tx) || (dy != 0 && !ty) { continue; }
@@ -1053,6 +1174,8 @@ impl<'p> Runtime<'p> {
                         copies.push(((oxi, oyi), gp.iter().map(|pl| pl.iter().map(|p| (p.0 + ox, p.1 + oy)).collect()).collect()));
                     }
                 }
+            } else {
+                copies.push(((0, 0), gp));
             }
             for ((oxi, oyi), c) in copies {
                 let (x0, x1, y0, y1) = c.iter().flatten().fold((f64::INFINITY, f64::NEG_INFINITY, f64::INFINITY, f64::NEG_INFINITY),
@@ -1067,24 +1190,74 @@ impl<'p> Runtime<'p> {
                 if bx1 <= bx0 || by1 <= by0 { continue; }
                 let (bw, bh) = ((bx1 - bx0) as usize, (by1 - by0) as usize);
                 let local: Vec<Vec<(f64, f64)>> = c.iter().map(|pl| pl.iter().map(|p| (p.0 - bx0 as f64, p.1 - by0 as f64)).collect()).collect();
-                let gc = crate::text::rasterize(&local, bw, bh);
-                for yy in 0..bh {
-                    for xx in 0..bw {
-                        let a = gc[yy * bw + xx];
-                        if a <= 0.0 { continue; }
-                        let a = ((a * 255.0 + 0.5).floor().min(255.0)) / 255.0;   // stb: (int)(|k|·255 + ½)
-                        let o = &mut cov[(by0 as usize + yy) * w + bx0 as usize + xx];
-                        *o = *o + a * (1.0 - *o);
-                    }
+                jobs.push((bx0 as usize, by0 as usize, bw, bh, local));
+            }
+        }
+        let mut cov = vec![0f32; w * h];
+        let rastered: Vec<(usize, usize, usize, usize, Vec<f32>)> = if jobs.len() >= 4 {
+            use rayon::prelude::*;
+            jobs.into_par_iter()
+                .map(|(bx0, by0, bw, bh, local)| {
+                    let gc = crate::text::rasterize(&local, bw, bh);
+                    (bx0, by0, bw, bh, gc)
+                })
+                .collect()
+        } else {
+            jobs.into_iter()
+                .map(|(bx0, by0, bw, bh, local)| {
+                    let gc = crate::text::rasterize(&local, bw, bh);
+                    (bx0, by0, bw, bh, gc)
+                })
+                .collect()
+        };
+        for (bx0, by0, bw, bh, gc) in rastered {
+            for yy in 0..bh {
+                let row = (by0 + yy) * w + bx0;
+                let g_row = yy * bw;
+                for xx in 0..bw {
+                    let a = gc[g_row + xx];
+                    if a <= 0.0 { continue; }
+                    let a = ((a * 255.0 + 0.5).floor().min(255.0)) / 255.0;   // stb: (int)(|k|·255 + ½)
+                    let o = &mut cov[row + xx];
+                    *o = *o + a * (1.0 - *o);
                 }
             }
         }
-        for (k, &a) in cov.iter().enumerate() {
-            if a <= 0.0 { continue; }
-            let d = img.px[k];
-            img.px[k] = if n.color {
-                std::array::from_fn(|c| d[c] + (color[c.min(color.len() - 1)] - d[c]) * a)
-            } else { Image::gray(d[0] + (color[0] - d[0]) * a) };
+        let col4: [f32; 4] = std::array::from_fn(|c| color[c.min(color.len() - 1)]);
+        let is_color = n.color;
+        if img.px.len() >= 16_384 {
+            use rayon::prelude::*;
+            img.px.par_chunks_mut(16_384).zip(cov.par_chunks(16_384)).for_each(|(dst_chunk, cov_chunk)| {
+                for (dst, &a) in dst_chunk.iter_mut().zip(cov_chunk) {
+                    if a <= 0.0 { continue; }
+                    let d = *dst;
+                    *dst = if is_color {
+                        [
+                            d[0] + (col4[0] - d[0]) * a,
+                            d[1] + (col4[1] - d[1]) * a,
+                            d[2] + (col4[2] - d[2]) * a,
+                            d[3] + (col4[3] - d[3]) * a,
+                        ]
+                    } else {
+                        Image::gray(d[0] + (col4[0] - d[0]) * a)
+                    };
+                }
+            });
+        } else {
+            for (dst, &a) in img.px.iter_mut().zip(&cov) {
+                if a <= 0.0 { continue; }
+                let d = *dst;
+                *dst = if is_color {
+                    [
+                        d[0] + (col4[0] - d[0]) * a,
+                        d[1] + (col4[1] - d[1]) * a,
+                        d[2] + (col4[2] - d[2]) * a,
+                        d[3] + (col4[3] - d[3]) * a,
+                    ]
+                } else {
+                    Image::gray(d[0] + (col4[0] - d[0]) * a)
+                };
+            }
         }
         img
     }
@@ -1144,17 +1317,28 @@ impl<'p> Runtime<'p> {
                     cur.color = n.color;
                     return cur;
                 }
-                let mut out = Image::new(w, h, n.color, [0.0; 4]);
-                for y in 0..h {
-                    for x in 0..w {
-                        let (sx, sy) = if m[0] != 0.0 {
-                            (if m[0] > 0.0 { x } else { w - 1 - x }, if m[3] > 0.0 { y } else { h - 1 - y })
+                use rayon::prelude::*;
+                // SAFETY: every pixel is written in `par_chunks_mut` below.
+                let mut out = unsafe { Image::new_uninit(w, h, n.color) };
+                let (m0, m1, m2, m3) = (m[0], m[1], m[2], m[3]);
+                out.px.par_chunks_mut(w.max(1)).enumerate().for_each(|(y, row)| {
+                    if m0 != 0.0 {
+                        let sy = if m3 > 0.0 { y } else { h - 1 - y };
+                        if m0 > 0.0 {
+                            row.copy_from_slice(&cur.px[sy * cur.w..sy * cur.w + w]);
                         } else {
-                            (if m[2] > 0.0 { y } else { h - 1 - y }, if m[1] > 0.0 { x } else { w - 1 - x })
-                        };
-                        out.px[y * w + x] = cur.at(sx, sy);
+                            for (x, dst) in row.iter_mut().enumerate() {
+                                *dst = cur.at(w - 1 - x, sy);
+                            }
+                        }
+                    } else {
+                        let sx = if m2 > 0.0 { y } else { h - 1 - y };
+                        for (x, dst) in row.iter_mut().enumerate() {
+                            let sy = if m1 > 0.0 { x } else { w - 1 - x };
+                            *dst = cur.at(sx, sy);
+                        }
                     }
-                }
+                });
                 return out;
             }
         }
@@ -1189,55 +1373,61 @@ impl<'p> Runtime<'p> {
         // the format the sampled texels are stored in (an embedded bitmap's mip levels are float)
         let src_fmt = if level > 0 { xf_mip_fmt } else { self.p.nodes[k].format() };
         let border_mode: u32 = 0;
-        let rows: Vec<Vec<[f32; 4]>> = (0..h)
-            .into_par_iter()
-            .map(|y| {
-                (0..w)
-                    .map(|x| {
-                        let dx = (x as f32 + 0.5) / w as f32 - 0.5;
-                        let dy = (y as f32 + 0.5) / h as f32 - 0.5;
-                        let u = m[0] * dx + m[2] * dy + 0.5 + off[0];
-                        let v = m[1] * dx + m[3] * dy + 0.5 + off[1];
-                        let outside = (!wrap.0 && !(0.0..=1.0).contains(&u)) || (!wrap.1 && !(0.0..=1.0).contains(&v));
-                        // an identity matrix with a manual level clamps to the edge texel
-                        // (xfborder.py "identity manual1"; miptest.py levels 2, 3, 5)
-                        let border = match border_mode {
-                            _ if identity => None,
-                            1 => Some([0.0; 4]),
-                            _ => Some(if color { [matte[0], matte[1], matte[2], matte[3]] } else { Image::gray(matte[0]) }),
-                        };
-                        // bilinear samples past a non-tiled edge keep blending with the border
-                        // (xfmag.py o1: u = 1.011 still weighs the last texel 0.32)
-                        // tiled axes too: the coupled 1/256 cross weight (xfcross.py, random source)
-                        if bilinear && border_mode != 2 {
-                            // 14.1 blends the edge-clamped texture with the matte using float
-                            // coverage, separately from the texture unit's 1/256 weights.
-                            // Measured by strict_xf/probe/edges.sbsar (all tilings, mip 0/2,
-                            // UNORM/float, nonzero matte). The interior sampler is unchanged.
-                            if let Some(matte) = border {
-                                let (tx, ty) = (u * img.w as f32 - 0.5, v * img.h as f32 - 0.5);
-                                let cx = if wrap.0 { 1.0 } else { (tx + 1.0).min(img.w as f32 - tx).clamp(0.0, 1.0) };
-                                let cy = if wrap.1 { 1.0 } else { (ty + 1.0).min(img.h as f32 - ty).clamp(0.0, 1.0) };
-                                let coverage = cx * cy;
-                                if coverage == 0.0 { return matte; }
-                                if coverage < 1.0 {
-                                    let p = img.bilinear_or(u, v, wrap, None, src_fmt);
-                                    return std::array::from_fn(|c| p[c] * coverage + matte[c] * (1.0 - coverage));
-                                }
-                            }
-                            img.bilinear_or(u, v, wrap, border, src_fmt)
-                        } else if outside {
-                            if color { [matte[0], matte[1], matte[2], matte[3]] } else { Image::gray(matte[0]) }
-                        } else if bilinear {
-                            img.bilinear(u, v, wrap)
+        let matte_px = if color { [matte[0], matte[1], matte[2], matte[3]] } else { Image::gray(matte[0]) };
+        // an identity matrix with a manual level clamps to the edge texel
+        // (xfborder.py "identity manual1"; miptest.py levels 2, 3, 5)
+        let border = match border_mode {
+            _ if identity => None,
+            1 => Some([0.0; 4]),
+            _ => Some(matte_px),
+        };
+        let (m0, m1, m2, m3) = (m[0], m[1], m[2], m[3]);
+        let (off0, off1) = (off[0], off[1]);
+        // SAFETY: every pixel is written in `par_chunks_mut` below.
+        let mut out = unsafe { Image::new_uninit(w, h, color) };
+        out.px.par_chunks_mut(w.max(1)).enumerate().for_each(|(y, row)| {
+            let dy = (y as f32 + 0.5) / h as f32 - 0.5;
+            for (x, dst) in row.iter_mut().enumerate() {
+                let dx = (x as f32 + 0.5) / w as f32 - 0.5;
+                let u = m0 * dx + m2 * dy + 0.5 + off0;
+                let v = m1 * dx + m3 * dy + 0.5 + off1;
+                // bilinear samples past a non-tiled edge keep blending with the border
+                // (xfmag.py o1: u = 1.011 still weighs the last texel 0.32)
+                // tiled axes too: the coupled 1/256 cross weight (xfcross.py, random source)
+                *dst = if bilinear && border_mode != 2 {
+                    // 14.1 blends the edge-clamped texture with the matte using float
+                    // coverage, separately from the texture unit's 1/256 weights.
+                    // Measured by strict_xf/probe/edges.sbsar (all tilings, mip 0/2,
+                    // UNORM/float, nonzero matte). The interior sampler is unchanged.
+                    if let Some(matte) = border {
+                        let (tx, ty) = (u * img.w as f32 - 0.5, v * img.h as f32 - 0.5);
+                        let cx = if wrap.0 { 1.0 } else { (tx + 1.0).min(img.w as f32 - tx).clamp(0.0, 1.0) };
+                        let cy = if wrap.1 { 1.0 } else { (ty + 1.0).min(img.h as f32 - ty).clamp(0.0, 1.0) };
+                        let coverage = cx * cy;
+                        if coverage == 0.0 {
+                            matte
+                        } else if coverage < 1.0 {
+                            let p = img.bilinear_or(u, v, wrap, None, src_fmt);
+                            std::array::from_fn(|c| p[c] * coverage + matte[c] * (1.0 - coverage))
                         } else {
-                            img.nearest(u, v, wrap)
+                            img.bilinear_or(u, v, wrap, border, src_fmt)
                         }
-                    })
-                    .collect()
-            })
-            .collect();
-        Image { w, h, color, px: rows.into_iter().flatten().collect() }
+                    } else {
+                        img.bilinear_or(u, v, wrap, border, src_fmt)
+                    }
+                } else {
+                    let outside = (!wrap.0 && !(0.0..=1.0).contains(&u)) || (!wrap.1 && !(0.0..=1.0).contains(&v));
+                    if outside {
+                        matte_px
+                    } else if bilinear {
+                        img.bilinear(u, v, wrap)
+                    } else {
+                        img.nearest(u, v, wrap)
+                    }
+                };
+            }
+        });
+        out
     }
 
     /// Normal from a height map. Measured with an impulse (lab/py/normalimpulse.py): backward
@@ -1272,23 +1462,29 @@ impl<'p> Runtime<'p> {
         let (sw, sh) = (src.w, src.h);
         let same = sw == w && sh == h;
         let (kx, ky) = (intensity * sw as f32 / 256.0 * ps.0, intensity * sh as f32 / 256.0 * ps.1);
-        let mut o = Image::new(w, h, true, [0.0; 4]);
-        for y in 0..h as i64 {
-            for x in 0..w as i64 {
+        use rayon::prelude::*;
+        let ky_signed = ky * if inv { -1.0 } else { 1.0 };
+        // SAFETY: every pixel is written in `par_chunks_mut` below.
+        let mut o = unsafe { Image::new_uninit(w, h, true) };
+        o.px.par_chunks_mut(w.max(1)).enumerate().for_each(|(y_u, row)| {
+            let y = y_u as i64;
+            let v = (y as f32 + 0.5) / h as f32;
+            for (x_u, dst) in row.iter_mut().enumerate() {
+                let x = x_u as i64;
                 let (c, dx, dy) = if same {
                     let c = src.fetch(x, y, wrap)[0];
                     (c, c - src.fetch(x - 1, y, wrap)[0], c - src.fetch(x, y - 1, wrap)[0])
                 } else {
-                    let (u, v) = ((x as f32 + 0.5) / w as f32, (y as f32 + 0.5) / h as f32);
+                    let u = (x as f32 + 0.5) / w as f32;
                     let s = |u: f32, v: f32| src.bilinear_or(u, v, wrap, None, sfmt)[0];
                     let c = s(u, v);
                     (c, c - s(u - 1.0 / sw as f32, v), c - s(u, v - 1.0 / sh as f32))
                 };
-                let (vx, vy) = (-dx * kx, -dy * ky * if inv { -1.0 } else { 1.0 });
+                let (vx, vy) = (-dx * kx, -dy * ky_signed);
                 let l = (vx * vx + vy * vy + 1.0).sqrt();
-                o.px[y as usize * w + x as usize] = [vx / l * 0.5 + 0.5, vy / l * 0.5 + 0.5, 1.0 / l * 0.5 + 0.5, if height_alpha { c } else { 1.0 }];
+                *dst = [vx / l * 0.5 + 0.5, vy / l * 0.5 + 0.5, 1.0 / l * 0.5 + 0.5, if height_alpha { c } else { 1.0 }];
             }
-        }
+        });
         o
     }
 
@@ -1311,19 +1507,22 @@ impl<'p> Runtime<'p> {
             let fmt = self.tex_format(n.inputs[0]);
             let (r1, along_x) = (rx, true);
             let (fe, fo) = (blur_fetches(r1, 0), blur_fetches(r1, 1));
-            let mut tmp = Image::new(w, h, nat.color, [0.0; 4]);
-            for y in 0..h {
-                for x in 0..w {
-                    let (u, v) = ((x as f32 + 0.5) / w as f32, (y as f32 + 0.5) / h as f32);
+            use rayon::prelude::*;
+            // SAFETY: every pixel is written in `par_chunks_mut` below.
+            let mut tmp = unsafe { Image::new_uninit(w, h, nat.color) };
+            tmp.px.par_chunks_mut(w.max(1)).enumerate().for_each(|(y, row)| {
+                let v = (y as f32 + 0.5) / h as f32;
+                for (x, dst) in row.iter_mut().enumerate() {
+                    let u = (x as f32 + 0.5) / w as f32;
                     let mut acc = [0.0f32; 4];
                     let par = if along_x { x } else { y };
                     for &(off, wt) in if par % 2 == 0 { &fe } else { &fo } {
                         let p = if along_x { nat.bilinear_or(u + off / w as f32, v, wrap, None, fmt) } else { nat.bilinear_or(u, v + off / h as f32, wrap, None, fmt) };
                         for c in 0..4 { acc[c] += p[c] * wt; }
                     }
-                    tmp.px[y * w + x] = acc;
+                    *dst = acc;
                 }
-            }
+            });
             return {
                 box_pass_parity(&tmp, &blur_taps(ry, 0), &blur_taps(ry, 1), (0, 1), wrap)
             };
@@ -1363,10 +1562,15 @@ impl<'p> Runtime<'p> {
         let (kx, ky) = (inten * gw as f32 / 256.0 * ps.0, inten * gh as f32 / 256.0 * ps.1);
         let gv = |p: [f32; 4]| -> f32 { if grad.color { p[3] } else { p[0] } };
         let same = gw == w && gh == h;
-        let mut o = Image::new(w, h, n.color, [0.0; 4]);
-        for y in 0..h as i64 {
-            for x in 0..w as i64 {
-                let (u0, v0) = ((x as f32 + 0.5) / w as f32, (y as f32 + 0.5) / h as f32);
+        use rayon::prelude::*;
+        // SAFETY: every pixel is written in `par_chunks_mut` below.
+        let mut o = unsafe { Image::new_uninit(w, h, n.color) };
+        o.px.par_chunks_mut(w.max(1)).enumerate().for_each(|(y_u, row)| {
+            let y = y_u as i64;
+            let v0 = (y as f32 + 0.5) / h as f32;
+            for (x_u, dst) in row.iter_mut().enumerate() {
+                let x = x_u as i64;
+                let u0 = (x as f32 + 0.5) / w as f32;
                 let (du, dv) = if same {
                     let c = gv(grad.fetch(x, y, wrap));
                     (kx * (c - gv(grad.fetch(x - 1, y, wrap))), ky * (c - gv(grad.fetch(x, y - 1, wrap))))
@@ -1375,9 +1579,9 @@ impl<'p> Runtime<'p> {
                     let c = gs(u0, v0);
                     (kx * (c - gs(u0 - 1.0 / gw as f32, v0)), ky * (c - gs(u0, v0 - 1.0 / gh as f32)))
                 };
-                o.px[y as usize * w + x as usize] = src.bilinear_or(u0 + du, v0 + dv, wrap, None, fmt);
+                *dst = src.bilinear_or(u0 + du, v0 + dv, wrap, None, fmt);
             }
-        }
+        });
         o
     }
 
@@ -1411,14 +1615,16 @@ impl<'p> Runtime<'p> {
         };
         let (dx, dy) = (ang.cos() * inten / 256.0 * ps.0, ang.sin() * inten / 256.0 * ps.1);
         let fmt = self.tex_format(n.inputs[0]);
-        let mut o = Image::new(w, h, n.color, [0.0; 4]);
+        // SAFETY: every pixel is written in `par_chunks_mut` below.
+        let mut o = unsafe { Image::new_uninit(w, h, n.color) };
         use rayon::prelude::*;
         o.px.par_chunks_mut(w).enumerate().for_each(|(y, row)| {
+            let v0 = (y as f32 + 0.5) / h as f32;
+            let row_base = y * w;
             for x in 0..w {
                 let u0 = (x as f32 + 0.5) / w as f32;
-                let v0 = (y as f32 + 0.5) / h as f32;
                 let a = if same {
-                    amount.px[y * w + x]
+                    amount.px[row_base + x]
                 } else {
                     amount.bilinear_or(u0, v0, wrap, None, afmt)
                 };
@@ -1438,7 +1644,8 @@ impl<'p> Runtime<'p> {
         let (w, h) = n.size();
         let src = self.input_at(n.inputs[0], w, h);
         let curves = self.curve_points(n);
-        let mut out = Image::new(w, h, n.color, [0.0; 4]);
+        // SAFETY: every pixel is written in `par_iter_mut` below.
+        let mut out = unsafe { Image::new_uninit(w, h, n.color) };
         use rayon::prelude::*;
         let color = n.color;
         // byte3 bit 1 (seen in v8 files): the curve is evaluated along x — (x + ½)/w — and the input
@@ -1451,8 +1658,9 @@ impl<'p> Runtime<'p> {
         // unrounded fractions
         const LUT: usize = 1024;
         let luts: Vec<Vec<f32>> = curves.iter().map(|c| (0..=LUT).map(|i| bezier_curve(c, i as f32 / LUT as f32)).collect()).collect();
+        let non_empty: Vec<bool> = curves.iter().map(|c| !c.is_empty()).collect();
         let eval = |ci: usize, x: f32| -> f32 {
-            if curves[ci].is_empty() {
+            if !non_empty[ci] {
                 return x;
             }
             let t = x.clamp(0.0, 1.0) * LUT as f32;
@@ -1460,13 +1668,32 @@ impl<'p> Runtime<'p> {
             let f = ((t - i as f32) * 256.0).round() / 256.0;
             luts[ci][i] + (luts[ci][i + 1] - luts[ci][i]) * f
         };
-        out.px.par_iter_mut().enumerate().for_each(|(k, px)| {
-            let s = if along_x {
-                let x = (k % w) as f32;
-                let t = (x + 0.5) / w as f32;
-                [t, t, t, t]
-            } else { src.px[k] };
-            *px = if color {
+        if along_x {
+            // Every row has identical X coordinates, so evaluate the curve once across 0..w and replicate rows.
+            let first_row: Vec<[f32; 4]> = (0..w)
+                .map(|x| {
+                    let t = (x as f32 + 0.5) / w as f32;
+                    if color {
+                        let mut c = [t; 4];
+                        for ch in 0..3 {
+                            c[ch] = eval(0, c[ch]);
+                        }
+                        for ch in 0..4 {
+                            c[ch] = eval(ch + 1, c[ch]);
+                        }
+                        c
+                    } else {
+                        Image::gray(eval(0, t))
+                    }
+                })
+                .collect();
+            out.px.par_chunks_mut(w.max(1)).for_each(|row| row.copy_from_slice(&first_row));
+        } else if !color {
+            out.px.par_iter_mut().zip(src.px.par_iter()).for_each(|(px, s)| {
+                *px = Image::gray(eval(0, s[0]));
+            });
+        } else {
+            out.px.par_iter_mut().zip(src.px.par_iter()).for_each(|(px, &s)| {
                 let mut c = s;
                 for ch in 0..3 {
                     c[ch] = eval(0, c[ch]);
@@ -1474,11 +1701,9 @@ impl<'p> Runtime<'p> {
                 for ch in 0..4 {
                     c[ch] = eval(ch + 1, c[ch]);
                 }
-                c
-            } else {
-                Image::gray(eval(0, s[0]))
-            };
-        });
+                *px = c;
+            });
+        }
         out
     }
 
@@ -1520,82 +1745,140 @@ impl<'p> Runtime<'p> {
         let code = |v: usize, n: usize| -> f32 { ((v as f64 + 0.5) / n as f64 * 65535.0).round() as f32 };
         let dmax = self.param(n, "distance", seed).map_or(10.0, |v| v[0]) / 256.0;
         let inv = 1.0f32 / dmax;
-        let delta14 = |p: usize, s: usize, n: usize, wrap: bool| -> f32 {
-            let mut d = (p as f32 + 0.5) / n as f32 - code(s, n) / 65535.0;
-            if wrap && d.abs() > 0.5 { d -= d.signum(); }
-            d
-        };
-        let qdelta = |k: usize, s: usize| -> (f32, f32) {
-            (delta14(k % w, s % w, w, wrap_x) * (1.0 / ps.0), delta14(k / w, s / w, h, wrap_y) * (1.0 / ps.1))
+        use rayon::prelude::*;
+        let pos_x: Vec<f32> = (0..w).map(|p| (p as f32 + 0.5) / w as f32).collect();
+        let pos_y: Vec<f32> = (0..h).map(|p| (p as f32 + 0.5) / h as f32).collect();
+        let code_x: Vec<f32> = (0..w).map(|s| code(s, w) / 65535.0).collect();
+        let code_y: Vec<f32> = (0..h).map(|s| code(s, h) / 65535.0).collect();
+        let inv_ps0 = 1.0 / ps.0;
+        let inv_ps1 = 1.0 / ps.1;
+        // Pack seed coordinates `(sx, sy)` into a single `u32` (sentinel `u32::MAX`) to halve JFA
+        // memory bandwidth and eliminate 64-bit `s % w` / `s / w` divisions inside the 9-tap loop.
+        const EMPTY: u32 = u32::MAX;
+        assert!(w <= u16::MAX as usize && h <= u16::MAX as usize && (w < u16::MAX as usize || h < u16::MAX as usize));
+        #[inline(always)]
+        fn pack_xy(x: usize, y: usize) -> u32 {
+            (x as u32) | ((y as u32) << 16)
+        }
+        let qdelta_val = |px_val: f32, py_val: f32, packed: u32| -> (f32, f32) {
+            let sx = (packed & 0xFFFF) as usize;
+            let sy = (packed >> 16) as usize;
+            let mut dx = px_val - code_x[sx];
+            if wrap_x && dx.abs() > 0.5 { dx -= dx.signum(); }
+            let mut dy = py_val - code_y[sy];
+            if wrap_y && dy.abs() > 0.5 { dy -= dy.signum(); }
+            (dx * inv_ps0, dy * inv_ps1)
         };
         // Selection contracts the Y square and addition; final falloff keeps the
         // existing unfused dot product (disttie: 12/12 bit-exact).
-        let qd2 = |k: usize, s: usize| -> f32 {
-            let (du, dv) = qdelta(k, s);
+        let qd2_val = |px_val: f32, py_val: f32, packed: u32| -> f32 {
+            let (du, dv) = qdelta_val(px_val, py_val, packed);
             match mode14 { 0 => du.mul_add(du, dv * dv), 1 => du.abs() + dv.abs(), _ => du.abs().max(dv.abs()) }
         };
-        let qd = |k: usize, s: usize| -> f32 {
-            let (du, dv) = qdelta(k, s);
+        let qd_val = |px_val: f32, py_val: f32, packed: u32| -> f32 {
+            let (du, dv) = qdelta_val(px_val, py_val, packed);
             match mode14 { 0 => du.mul_add(du, dv * dv).sqrt(), 1 => du.abs() + dv.abs(), _ => du.abs().max(dv.abs()) }
         };
         // Jump flooding. Strict improvement retains the first candidate at a tie.
         // Neighbour reads repeat on tiled axes and clamp on untiled axes.
-        let mut near: Vec<usize> = inside.iter().enumerate().map(|(k, &s)| if s { k } else { usize::MAX }).collect();
+        let mut near: Vec<u32> = Vec::with_capacity(w * h);
+        // SAFETY: every element is initialized below before being read.
+        unsafe { near.set_len(w * h); }
+        near.par_chunks_mut(w.max(1)).enumerate().for_each(|(y, row)| {
+            let base = y * w;
+            let y_bits = (y as u32) << 16;
+            for (x, dst) in row.iter_mut().enumerate() {
+                *dst = if inside[base + x] { (x as u32) | y_bits } else { EMPTY };
+            }
+        });
+        let mut next: Vec<u32> = Vec::with_capacity(w * h);
+        // SAFETY: every element is written in `par_chunks_mut` on each pass before swap.
+        unsafe { next.set_len(w * h); }
         let dirs = [(1, 0), (-1, 0), (0, 1), (0, -1), (1, 1), (-1, -1), (1, -1), (-1, 1)];
+        let max_dim = w.max(h) as f32;
         let mut step = w.max(h) / 2;
         while step > 0 {
-            let mut next = near.clone();
-            for y in 0..h {
+            let step_f = step as f32 / max_dim;
+            let at = |origin: f32, d: i32, n: usize, wrap: bool| -> usize {
+                // Jumps are in normalized coordinates, from the quantized current
+                // position. Half-texel jumps on the shorter axis choose opposite
+                // sides in the two image halves (varied probes).
+                let uv = origin + d as f32 * step_f;
+                let v = (uv * n as f32).floor() as i64;
+                if wrap { v.rem_euclid(n as i64) as usize } else { v.clamp(0, n as i64 - 1) as usize }
+            };
+            let jump_x: Vec<[usize; 3]> = (0..w)
+                .map(|x| [at(pos_x[x], -1, w, wrap_x), at(pos_x[x], 0, w, wrap_x), at(pos_x[x], 1, w, wrap_x)])
+                .collect();
+            let near_ref = &near;
+            next.par_chunks_mut(w.max(1)).enumerate().for_each(|(y, next_row)| {
+                let py_val = pos_y[y];
+                let py_off = [
+                    at(py_val, -1, h, wrap_y) * w,
+                    at(py_val, 0, h, wrap_y) * w,
+                    at(py_val, 1, h, wrap_y) * w,
+                ];
+                let row_base = y * w;
                 for x in 0..w {
-                    let k = y * w + x;
-                    let mut best = if near[k] == usize::MAX { f32::INFINITY } else { qd2(k, near[k]) };
+                    let px_val = pos_x[x];
+                    let k = row_base + x;
+                    let mut best_idx = near_ref[k];
+                    let mut best = if best_idx == EMPTY { f32::INFINITY } else { qd2_val(px_val, py_val, best_idx) };
+                    let jx = jump_x[x];
                     for &(dx, dy) in &dirs {
-                        let at = |p: usize, d: i32, n: usize, wrap: bool| -> usize {
-                            // Jumps are in normalized coordinates, from the quantized current
-                            // position. Half-texel jumps on the shorter axis choose opposite
-                            // sides in the two image halves (varied probes).
-                            let origin = (p as f32 + 0.5) / n as f32;
-                            let uv = origin + d as f32 * step as f32 / w.max(h) as f32;
-                            let v = (uv * n as f32).floor() as i64;
-                            if wrap { v.rem_euclid(n as i64) as usize } else { v.clamp(0, n as i64 - 1) as usize }
-                        };
-                        let q = near[at(y, dy, h, wrap_y) * w + at(x, dx, w, wrap_x)];
-                        if q == usize::MAX { continue; }
-                        let d = qd2(k, q);
-                        if d < best { best = d; next[k] = q; }
+                        let q = near_ref[py_off[(dy + 1) as usize] + jx[(dx + 1) as usize]];
+                        if q == EMPTY || q == best_idx { continue; }
+                        let d = qd2_val(px_val, py_val, q);
+                        if d < best { best = d; best_idx = q; }
                     }
+                    next_row[x] = best_idx;
                 }
-            }
-            near = next;
+            });
+            std::mem::swap(&mut near, &mut next);
             step /= 2;
         }
-        let mut o = Image::new(w, h, n.color, [0.0; 4]);
-        for k in 0..w * h {
-            let (within, v) = if near[k] == usize::MAX {
-                (false, 0.0)
-            } else {
-                let d = if inside[k] { 0.0 } else { qd(k, near[k]) };
-                (d < dmax, (-d).mul_add(inv, 1.0).max(0.0))
-            };
-            o.px[k] = match &src {
-                // with a source (measured, lab/py/distsrc.py): combine → source at the nearest mask
-                // pixel × (1 − d/D); otherwise that source within D, the source here beyond
-                Some(s) => {
-                    let c = if n.flags & 2 != 0 {
-                        let p = if near[k] == usize::MAX { s.px[k] } else { s.px[near[k]] };
-                        // color: the falloff goes to alpha only; rgb as without combine
-                        let q = if within { p } else { s.px[k] };
-                        if n.color { [q[0], q[1], q[2], p[3] * v] } else { p.map(|x| x * v) }
-                    } else if within {
-                        s.px[near[k]]
-                    } else {
-                        s.px[k]
-                    };
-                    if n.color { c } else { Image::gray(c[0]) }
-                }
-                _ => if n.color { [v, v, v, 1.0] } else { Image::gray(v) },
-            };
-        }
+        let _ = pack_xy;
+        let color = n.color;
+        let combine = n.flags & 2 != 0;
+        // SAFETY: every pixel is written in `par_chunks_mut` below.
+        let mut o = unsafe { Image::new_uninit(w, h, color) };
+        o.px.par_chunks_mut(w.max(1)).enumerate().for_each(|(y, row)| {
+            let py_val = pos_y[y];
+            let row_base = y * w;
+            for (x, dst) in row.iter_mut().enumerate() {
+                let k = row_base + x;
+                let nk_packed = near[k];
+                let (within, v) = if nk_packed == EMPTY {
+                    (false, 0.0)
+                } else {
+                    let d = if inside[k] { 0.0 } else { qd_val(pos_x[x], py_val, nk_packed) };
+                    (d < dmax, (-d).mul_add(inv, 1.0).max(0.0))
+                };
+                *dst = match &src {
+                    // with a source (measured, lab/py/distsrc.py): combine → source at the nearest mask
+                    // pixel × (1 − d/D); otherwise that source within D, the source here beyond
+                    Some(s) => {
+                        let nk = if nk_packed == EMPTY {
+                            usize::MAX
+                        } else {
+                            ((nk_packed >> 16) as usize) * w + ((nk_packed & 0xFFFF) as usize)
+                        };
+                        let c = if combine {
+                            let p = if nk == usize::MAX { s.px[k] } else { s.px[nk] };
+                            // color: the falloff goes to alpha only; rgb as without combine
+                            let q = if within { p } else { s.px[k] };
+                            if color { [q[0], q[1], q[2], p[3] * v] } else { p.map(|x| x * v) }
+                        } else if within {
+                            s.px[nk]
+                        } else {
+                            s.px[k]
+                        };
+                        if color { c } else { Image::gray(c[0]) }
+                    }
+                    _ => if color { [v, v, v, 1.0] } else { Image::gray(v) },
+                };
+            }
+        });
         o
     }
 
@@ -1621,28 +1904,40 @@ impl<'p> Runtime<'p> {
         let (ca, sa) = (ang.cos(), ang.sin());
         let hv = |p: [f32; 4]| -> f32 { if hgt.color { p[3] } else { p[0] } };
         let g = |x: i64, y: i64| -> f32 { hv(hgt.fetch(x, y, wrap)) };
-        let mut o = Image::new(w, h, n.color, [0.0; 4]);
-        for y in 0..h as i64 {
-            for x in 0..w as i64 {
+        use rayon::prelude::*;
+        let color = n.color;
+        // SAFETY: every pixel is written in `par_chunks_mut` below.
+        let mut o = unsafe { Image::new_uninit(w, h, color) };
+        o.px.par_chunks_mut(w.max(1)).enumerate().for_each(|(y_u, row)| {
+            let y = y_u as i64;
+            let v = (y as f32 + 0.5) / h as f32;
+            let row_base = y_u * w;
+            for (x_u, dst) in row.iter_mut().enumerate() {
+                let x = x_u as i64;
                 let (gx, gy) = if same {
                     let c = g(x, y);
                     (c - g(x - 1, y), c - g(x, y - 1))
                 } else {
-                    let (u, v) = ((x as f32 + 0.5) / w as f32, (y as f32 + 0.5) / h as f32);
+                    let u = (x as f32 + 0.5) / w as f32;
                     let b = |u: f32, v: f32| hv(hgt.bilinear_or(u, v, wrap, None, hfmt));
                     let c = b(u, v);
                     (c - b(u - 1.0 / hw as f32, v), c - b(u, v - 1.0 / hh as f32))
                 };
                 let s = kx * gx * ca + ky * gy * sa;
-                let p = src.px[y as usize * w + x as usize];
-                let mut q = p;
-                for ch in 0..3 {
-                    let col = if n.color { if s > 0.0 { hl[ch] } else { 1.0 - sh[ch] } } else if s > 0.0 { hl[0] } else { 1.0 - sh[0] };
-                    q[ch] = p[ch] + s * col;
-                }
-                o.px[y as usize * w + x as usize] = if n.color { q } else { Image::gray(q[0]) };
+                let p = src.px[row_base + x_u];
+                *dst = if color {
+                    let mut q = p;
+                    for ch in 0..3 {
+                        let col = if s > 0.0 { hl[ch] } else { 1.0 - sh[ch] };
+                        q[ch] = p[ch] + s * col;
+                    }
+                    q
+                } else {
+                    let col = if s > 0.0 { hl[0] } else { 1.0 - sh[0] };
+                    Image::gray(p[0] + s * col)
+                };
             }
-        }
+        });
         o
     }
 
@@ -1657,25 +1952,35 @@ impl<'p> Runtime<'p> {
         let inten = self.param(n, "intensity", seed).map_or(1.0, |v| v[0]);
         let wrap = (n.b3 & 1 != 0, n.b3 & 2 != 0);
         let ps = self.pixelsize(n, seed);
-        let mut o = Image::new(w, h, n.color, [0.0; 4]);
-        for y in 0..h as i64 {
-            for x in 0..w as i64 {
+        use rayon::prelude::*;
+        let color = n.color;
+        // SAFETY: every pixel is written in `par_chunks_mut` below.
+        let mut o = unsafe { Image::new_uninit(w, h, color) };
+        o.px.par_chunks_mut(w.max(1)).enumerate().for_each(|(y_u, row)| {
+            let y = y_u as i64;
+            let vv = (y as f32 + 0.5) / h as f32;
+            let (ox, oy) = (1.0 / nat.w as f32, 1.0 / nat.h as f32);
+            for (x_u, dst) in row.iter_mut().enumerate() {
+                let x = x_u as i64;
                 let (c, l, r, u, d) = if larger {
-                    let (uu, vv) = ((x as f32 + 0.5) / w as f32, (y as f32 + 0.5) / h as f32);
-                    let (ox, oy) = (1.0 / nat.w as f32, 1.0 / nat.h as f32);
+                    let uu = (x as f32 + 0.5) / w as f32;
                     let b = |u: f32, v: f32| nat.bilinear_or(u, v, wrap, None, sfmt);
                     (b(uu, vv), b(uu - ox, vv), b(uu + ox, vv), b(uu, vv - oy), b(uu, vv + oy))
                 } else {
                     (src.fetch(x, y, wrap), src.fetch(x - 1, y, wrap), src.fetch(x + 1, y, wrap), src.fetch(x, y - 1, wrap), src.fetch(x, y + 1, wrap))
                 };
-                let mut q = [0.0; 4];
-                for ch in 0..4 {
-                    // pixelsize weighs each axis' second difference (lab/py/pixsizeprobe3.py)
-                    q[ch] = c[ch] + inten * ((2.0 * c[ch] - l[ch] - r[ch]) * ps.0 + (2.0 * c[ch] - u[ch] - d[ch]) * ps.1);
-                }
-                o.px[y as usize * w + x as usize] = if n.color { q } else { Image::gray(q[0]) };
+                *dst = if color {
+                    let mut q = [0.0; 4];
+                    for ch in 0..4 {
+                        // pixelsize weighs each axis' second difference (lab/py/pixsizeprobe3.py)
+                        q[ch] = c[ch] + inten * ((2.0 * c[ch] - l[ch] - r[ch]) * ps.0 + (2.0 * c[ch] - u[ch] - d[ch]) * ps.1);
+                    }
+                    q
+                } else {
+                    Image::gray(c[0] + inten * ((2.0 * c[0] - l[0] - r[0]) * ps.0 + (2.0 * c[0] - u[0] - d[0]) * ps.1))
+                };
             }
-        }
+        });
         o
     }
 
@@ -1685,13 +1990,16 @@ impl<'p> Runtime<'p> {
     fn dyn_gradient(&mut self, n: &Node, seed: u32) -> Image {
         let (w, h) = n.size();
         let src = self.input_at(n.inputs[0], w, h);
-        let grad = self.img(n.inputs[1]).clone();
+        use rayon::prelude::*;
+        let grad = self.images[n.inputs[1]].clone().expect("input computed");
         let gfmt = self.tex_format(n.inputs[1]);
         let coord = self.param(n, "coordinate", seed).map_or(0.0, |v| v[0]);
         let vertical = n.b3 & 8 != 0;
         let repeat = n.b3 & 1 != 0;
-        let mut o = Image::new(w, h, n.color, [0.0; 4]);
-        for k in 0..w * h {
+        let color = n.color;
+        // SAFETY: every pixel is written in `par_iter_mut` below.
+        let mut o = unsafe { Image::new_uninit(w, h, color) };
+        o.px.par_iter_mut().enumerate().for_each(|(k, dst)| {
             let p = src.px[k];
             let t = if src.color { p[3] } else { p[0] };
             let t = if repeat { t.rem_euclid(1.0) } else { t.clamp(0.0, 1.0) };
@@ -1699,8 +2007,8 @@ impl<'p> Runtime<'p> {
             let u = (a * (grad.w as f32 - 1.0) + 0.5) / grad.w as f32;
             let v = (b * (grad.h as f32 - 1.0) + 0.5) / grad.h as f32;
             let c = grad.bilinear_or(u, v, (repeat, repeat), None, gfmt);
-            o.px[k] = if n.color { c } else { Image::gray(c[0]) };
-        }
+            *dst = if color { c } else { Image::gray(c[0]) };
+        });
         o
     }
 
@@ -1733,12 +2041,14 @@ impl<'p> Runtime<'p> {
         let gv = |p: [f32; 4]| -> f32 { if grad.color { p[3] } else { p[0] } };
         let (cs, ss) = (shift.cos(), shift.sin());
         let scale = inten * fac / 128.0;
-        let mut o = Image::new(w, h, n.color, [0.0; 4]);
+        // SAFETY: every pixel is written in `par_chunks_mut` below.
+        let mut o = unsafe { Image::new_uninit(w, h, n.color) };
         use rayon::prelude::*;
         o.px.par_chunks_mut(w).enumerate().for_each(|(y, row)| {
             let y = y as i64;
+            let cv = (y as f32 + 0.5) / h as f32;
             for x in 0..w as i64 {
-                let (cu, cv) = ((x as f32 + 0.5) / w as f32, (y as f32 + 0.5) / h as f32);
+                let cu = (x as f32 + 0.5) / w as f32;
                 let (dx, dy) = if same {
                     let c = gv(grad.fetch(x, y, wrap));
                     (c - gv(grad.fetch(x - 1, y, wrap)), c - gv(grad.fetch(x, y - 1, wrap)))
@@ -1749,14 +2059,22 @@ impl<'p> Runtime<'p> {
                 };
                 let (gx, gy) = (dx * gw as f32 * ps.0, dy * gh as f32 * ps.1);
                 let (ux, uy) = ((gx * cs - gy * ss) * scale, (gx * ss + gy * cs) * scale);
-                let mut acc = [0.0f32; 4];
-                for i in 0..6 {
-                    let t = (i as f32 + 0.5) / 6.0 - 0.5;
-                    let p = src.bilinear_or(cu + t * ux, cv + t * uy, wrap, None, sfmt);
-                    for c in 0..4 { acc[c] += p[c]; }
+                if n.color {
+                    let mut acc = [0.0f32; 4];
+                    for i in 0..6 {
+                        let t = (i as f32 + 0.5) / 6.0 - 0.5;
+                        let p = src.bilinear_or(cu + t * ux, cv + t * uy, wrap, None, sfmt);
+                        for c in 0..4 { acc[c] += p[c]; }
+                    }
+                    row[x as usize] = acc.map(|v| v / 6.0);
+                } else {
+                    let mut acc = 0.0f32;
+                    for i in 0..6 {
+                        let t = (i as f32 + 0.5) / 6.0 - 0.5;
+                        acc += src.bilinear_or(cu + t * ux, cv + t * uy, wrap, None, sfmt)[0];
+                    }
+                    row[x as usize] = Image::gray(acc / 6.0);
                 }
-                let q = acc.map(|v| v / 6.0);
-                row[x as usize] = if n.color { q } else { Image::gray(q[0]) };
             }
         });
         o
@@ -1792,46 +2110,48 @@ impl<'p> Runtime<'p> {
         // kernels.  It samples each major-axis tap directly instead.  This
         // also preserves the established axis-aligned path.
         if taps.len() <= 3 || axis_aligned {
-            let mut o = Image::new(w, h, n.color, [0.0; 4]);
+            let color = n.color;
+            // SAFETY: every pixel is written in `par_chunks_mut` below.
+            let mut o = unsafe { Image::new_uninit(w, h, color) };
             use rayon::prelude::*;
             o.px.par_chunks_mut(w).enumerate().for_each(|(y, row)| {
                 for x in 0..w {
-                    let mut acc = [0.0f32; 4];
-                    for &(t, wt) in &taps {
-                        let t = t as f32;
-                        let (ox, oy) = (t * dx / major, t * dy / major);
-                        let u = (x as f32 + 0.5 + ox) / w as f32;
-                        let v = (y as f32 + 0.5 + oy) / h as f32;
-                        // Exact axes retain the historical point path.  The
-                        // small off-axis kernel still goes through the GPU
-                        // texture unit, whose bilinear fractions are 1/256.
-                        let p = if axis_aligned { src.bilinear(u, v, wrap) }
-                                else { src.bilinear_256(u, v, wrap) };
-                        for c in 0..4 { acc[c] += p[c] * wt; }
+                    if color {
+                        let mut acc = [0.0f32; 4];
+                        for &(t, wt) in &taps {
+                            let t = t as f32;
+                            let (ox, oy) = (t * dx / major, t * dy / major);
+                            let u = (x as f32 + 0.5 + ox) / w as f32;
+                            let v = (y as f32 + 0.5 + oy) / h as f32;
+                            // Exact axes retain the historical point path.  The
+                            // small off-axis kernel still goes through the GPU
+                            // texture unit, whose bilinear fractions are 1/256.
+                            let p = if axis_aligned { src.bilinear(u, v, wrap) }
+                                    else { src.bilinear_256(u, v, wrap) };
+                            for c in 0..4 { acc[c] += p[c] * wt; }
+                        }
+                        row[x] = acc;
+                    } else {
+                        let mut acc = 0.0f32;
+                        for &(t, wt) in &taps {
+                            let t = t as f32;
+                            let (ox, oy) = (t * dx / major, t * dy / major);
+                            let u = (x as f32 + 0.5 + ox) / w as f32;
+                            let v = (y as f32 + 0.5 + oy) / h as f32;
+                            let p = if axis_aligned { src.bilinear(u, v, wrap) }
+                                    else { src.bilinear_256(u, v, wrap) };
+                            acc += p[0] * wt;
+                        }
+                        row[x] = Image::gray(acc);
                     }
-                    row[x] = acc;
                 }
             });
             return o;
         }
-        let mut sheared = Image::new(w, h, n.color, [0.0; 4]);
-        let mut o = Image::new(w, h, n.color, [0.0; 4]);
         use rayon::prelude::*;
-        sheared.px.par_chunks_mut(w).enumerate().for_each(|(y, row)| {
-            for x in 0..w {
-                let s = if y_major {
-                    (y as f32 + 0.5 - h as f32 * 0.5) * dx / dy
-                } else {
-                    (x as f32 + 0.5 - w as f32 * 0.5) * dy / dx
-                };
-                let (u, v) = if y_major {
-                    ((x as f32 + 0.5 + s) / w as f32, (y as f32 + 0.5) / h as f32)
-                } else {
-                    ((x as f32 + 0.5) / w as f32, (y as f32 + 0.5 + s) / h as f32)
-                };
-                row[x] = tex(&src, u, v);
-            }
-        });
+        let color = n.color;
+        // SAFETY: every pixel is written in `par_chunks_mut` below.
+        let mut o = unsafe { Image::new_uninit(w, h, color) };
         // the sheared image continues past the seam (quilt node 200, tiled, 157.5°: the wrapped
         // sheared image put a 0.15 error on the seam columns; continued: 0.0014).
         // on an untiled minor axis the sheared image is wider than the node by the largest shear
@@ -1843,25 +2163,87 @@ impl<'p> Runtime<'p> {
             smax.ceil() as usize + 2
         } else { 0 };
         let (bw, bh) = if y_major { (w + 2 * ep, h) } else { (w, h + 2 * ep) };
+        let t_min = taps.iter().map(|&(t, _)| t).min().unwrap_or(0);
+        let t_max = taps.iter().map(|&(t, _)| t).max().unwrap_or(0);
+        let tap_span = (t_max - t_min) as usize;
         let blurred = {
-            // the sheared image continued past the seam: each box tap samples the source at its own
-            // unwrapped sheared position
-            let mut b = Image::new(bw, bh, n.color, [0.0; 4]);
-            b.px.par_chunks_mut(bw).enumerate().for_each(|(by, row)| {
-                for bx in 0..bw {
-                    // (x, y) in node pixels: the padding sits before the first column (row)
-                    let (x, y) = if y_major { (bx as f32 - ep as f32, by as f32) } else { (bx as f32, by as f32 - ep as f32) };
-                    let mut acc = [0.0f32; 4];
-                    for &(t, wt) in &taps {
-                        let (xx, yy) = if y_major { (x, y + t as f32) } else { (x + t as f32, y) };
-                        let sh = if y_major { (yy + 0.5 - h as f32 * 0.5) * dx / dy } else { (xx + 0.5 - w as f32 * 0.5) * dy / dx };
-                        let (u, v) = if y_major { ((xx + 0.5 + sh) / w as f32, (yy + 0.5) / h as f32) } else { ((xx + 0.5) / w as f32, (yy + 0.5 + sh) / h as f32) };
-                        let p = tex(&src, u, v);
-                        for c in 0..4 { acc[c] += p[c] * wt; }
-                    }
-                    row[bx] = acc;
-                }
-            });
+            // Sample each sheared major-axis line once per thread instead of resampling per tap.
+            // SAFETY: every pixel is written across disjoint rows/columns below.
+            let mut b = unsafe { Image::new_uninit(bw, bh, color) };
+            if y_major {
+                struct SyncPx(*mut [f32; 4]);
+                unsafe impl Sync for SyncPx {}
+                let dst = SyncPx(b.px.as_mut_ptr());
+                let dst_ref = &dst;
+                let line_len = bh + tap_span;
+                (0..bw).into_par_iter().for_each_init(
+                    || vec![[0.0f32; 4]; line_len],
+                    |line, bx| {
+                        let x = bx as f32 - ep as f32;
+                        for (i, slot) in line.iter_mut().enumerate() {
+                            let yy = (i as i64 + t_min) as f32;
+                            let sh = (yy + 0.5 - h as f32 * 0.5) * dx / dy;
+                            let u = (x + 0.5 + sh) / w as f32;
+                            let v = (yy + 0.5) / h as f32;
+                            *slot = tex(&src, u, v);
+                        }
+                        let base = dst_ref.0;
+                        if color {
+                            for by in 0..bh {
+                                let mut acc = [0.0f32; 4];
+                                for &(t, wt) in &taps {
+                                    let p = line[(by as i64 + t - t_min) as usize];
+                                    for c in 0..4 { acc[c] += p[c] * wt; }
+                                }
+                                // SAFETY: `bx` is unique per parallel iteration, so `by * bw + bx` is disjoint.
+                                unsafe { *base.add(by * bw + bx) = acc; }
+                            }
+                        } else {
+                            for by in 0..bh {
+                                let mut acc = 0.0f32;
+                                for &(t, wt) in &taps {
+                                    acc += line[(by as i64 + t - t_min) as usize][0] * wt;
+                                }
+                                // SAFETY: `bx` is unique per parallel iteration, so `by * bw + bx` is disjoint.
+                                unsafe { *base.add(by * bw + bx) = Image::gray(acc); }
+                            }
+                        }
+                    },
+                );
+            } else {
+                let line_len = bw + tap_span;
+                b.px.par_chunks_mut(bw.max(1)).enumerate().for_each_init(
+                    || vec![[0.0f32; 4]; line_len],
+                    |line, (by, row)| {
+                        let y = by as f32 - ep as f32;
+                        for (i, slot) in line.iter_mut().enumerate() {
+                            let xx = (i as i64 + t_min) as f32;
+                            let sh = (xx + 0.5 - w as f32 * 0.5) * dy / dx;
+                            let u = (xx + 0.5) / w as f32;
+                            let v = (y + 0.5 + sh) / h as f32;
+                            *slot = tex(&src, u, v);
+                        }
+                        if color {
+                            for bx in 0..bw {
+                                let mut acc = [0.0f32; 4];
+                                for &(t, wt) in &taps {
+                                    let p = line[(bx as i64 + t - t_min) as usize];
+                                    for c in 0..4 { acc[c] += p[c] * wt; }
+                                }
+                                row[bx] = acc;
+                            }
+                        } else {
+                            for bx in 0..bw {
+                                let mut acc = 0.0f32;
+                                for &(t, wt) in &taps {
+                                    acc += line[(bx as i64 + t - t_min) as usize][0] * wt;
+                                }
+                                row[bx] = Image::gray(acc);
+                            }
+                        }
+                    },
+                );
+            }
             b
         };
         o.px.par_chunks_mut(w).enumerate().for_each(|(y, row)| {
@@ -1911,25 +2293,30 @@ impl<'p> Runtime<'p> {
         // - 16F/32F without v8word (fmt >= 2): unclamped 1024-texel f32 LUT (16F outputs truncate
         //   toward zero on the render target).
         // - UNORM8/16 without v8word (fmt <= 1): 256-texel UNORM16 LUT interpolated in 16-bit ints.
+        use rayon::prelude::*;
+        let color = n.color;
         if has_v8w || n.format() >= 2 {
             let lut_f32 = gradient_lut_f32(&keys, has_v8w, v8w, smooth);
             let is_f16 = n.format() == 2;
-            let mut out = Image::new(w, h, n.color, [0.0; 4]);
-            for (dst, s) in out.px.iter_mut().zip(&src.px) {
+            // SAFETY: every pixel is written in `par_iter_mut` below.
+            let mut out = unsafe { Image::new_uninit(w, h, color) };
+            out.px.par_iter_mut().enumerate().for_each(|(k, dst)| {
+                let s = src.px[k];
                 let x = if src.color { s[3] } else { s[0] };
                 let mut c = sample_f32_lut(&lut_f32, x, repeat);
                 if is_f16 {
                     c = c.map(crate::image::half_trunc);
                 }
-                *dst = if n.color { c } else { Image::gray(c[0]) };
-            }
+                *dst = if color { c } else { Image::gray(c[0]) };
+            });
             return out;
         }
         let t = gradient_lut16(&keys, v8w, smooth, 256);
         let nl = t.len();
         let nf = nl as f32;
-        let mut out = Image::new(w, h, n.color, [0.0; 4]);
-        for k in 0..w * h {
+        // SAFETY: every pixel is written in `par_iter_mut` below.
+        let mut out = unsafe { Image::new_uninit(w, h, color) };
+        out.px.par_iter_mut().enumerate().for_each(|(k, dst)| {
             let s = src.px[k];
             // measured: a color input is mapped by its alpha
             let x_raw = if src.color { s[3] } else { s[0] };
@@ -1952,9 +2339,13 @@ impl<'p> Runtime<'p> {
                 (i, i + 1, u - i as f32)
             };
             let wt = ((f * 256.0) as f64 + 0.5).floor().clamp(0.0, 256.0) as u32;
-            let c: [f32; 4] = std::array::from_fn(|ch| ((t[i0][ch] * (256 - wt) + t[i1][ch] * wt + 128) >> 8) as f32 / 65535.0);
-            out.px[k] = if n.color { c } else { Image::gray(c[0]) };
-        }
+            let inv_wt = 256 - wt;
+            *dst = if color {
+                std::array::from_fn(|ch| ((t[i0][ch] * inv_wt + t[i1][ch] * wt + 128) >> 8) as f32 / 65535.0)
+            } else {
+                Image::gray(((t[i0][0] * inv_wt + t[i1][0] * wt + 128) >> 8) as f32 / 65535.0)
+            };
+        });
         out
     }
 
@@ -2041,14 +2432,17 @@ impl<'p> Runtime<'p> {
         };
         let bpc = if b3 & 0x20 != 0 { 4 } else if b3 & 0x14 != 0 { 2 } else { 1 };
         let raw = p.bytes(n.data, w * h * ch * bpc);
-        let mut img = Image::new(w, h, n.color, [0.0; 4]);
-        for k in 0..w * h {
+        // SAFETY: every pixel is written in `par_iter_mut` below.
+        let mut img = unsafe { Image::new_uninit(w, h, n.color) };
+        let is_f16 = b3 & 0x10 != 0;
+        use rayon::prelude::*;
+        img.px.par_iter_mut().enumerate().for_each(|(k, dst)| {
             let mut c = [0.0, 0.0, 0.0, 1.0];
             for j in 0..ch {
                 let o = (k * ch + j) * bpc;
                 c[j] = match bpc {
                     4 => f32::from_le_bytes(raw[o..o + 4].try_into().unwrap()),
-                    2 if b3 & 0x10 != 0 => f16_to_f32(u16::from_le_bytes([raw[o], raw[o + 1]])),
+                    2 if is_f16 => f16_to_f32(u16::from_le_bytes([raw[o], raw[o + 1]])),
                     2 => u16::from_le_bytes([raw[o], raw[o + 1]]) as f32 / 65535.0,
                     _ => raw[o] as f32 / 255.0,
                 };
@@ -2056,8 +2450,8 @@ impl<'p> Runtime<'p> {
             if ch == 1 {
                 c = Image::gray(c[0]);
             }
-            img.px[k] = c;
-        }
+            *dst = c;
+        });
         img
     }
 
@@ -2094,25 +2488,30 @@ impl<'p> Runtime<'p> {
             Eval::run_capture(&f, &mut env, &mut node_vars.clone(), &inv).1
         };
         use rayon::prelude::*;
-        let rows: Vec<Vec<[f32; 4]>> = (0..h)
-            .into_par_iter()
-            .map(|y| {
-                (0..w)
-                    .map(|x| {
-                        let pos = [(x as f32 + 0.5) / w as f32, (y as f32 + 0.5) / h as f32];
-                        let mut env = PixEnv { rt, size: [w as f32, h as f32], srcs: &refs, fmts: &fmts, wrap, pos, state: pixel_seed(seed, pos), written: None, filter: 0 };
-                        let v = Eval::run_prefilled(&f, &mut env, &mut node_vars.clone(), &prefill);
-                        let c = v.fv();
-                        if n.color {
-                            if v.n() >= 4 { c } else if v.n() == 3 { [c[0], c[1], c[2], 1.0] } else { [c[0], c[0], c[0], 1.0] }
-                        } else {
-                            Image::gray(c[0])
-                        }
-                    })
-                    .collect()
-            })
-            .collect();
-        Image { w, h, color: n.color, px: rows.into_iter().flatten().collect() }
+        let color = n.color;
+        let size = [w as f32, h as f32];
+        // SAFETY: every pixel is written in `par_chunks_mut` below.
+        let mut out = unsafe { Image::new_uninit(w, h, color) };
+        out.px.par_chunks_mut(w.max(1)).enumerate().for_each_init(
+            || (Vec::with_capacity(node_vars.len()), crate::vm::EvalBufs::new_prefilled(&f, &prefill)),
+            |(vars, bufs), (y, row)| {
+                let py = (y as f32 + 0.5) / h as f32;
+                for (x, dst) in row.iter_mut().enumerate() {
+                    vars.clear();
+                    vars.extend_from_slice(&node_vars);
+                    let pos = [(x as f32 + 0.5) / w as f32, py];
+                    let mut env = PixEnv { rt, size, srcs: &refs, fmts: &fmts, wrap, pos, state: pixel_seed(seed, pos), written: None, filter: 0 };
+                    let v = Eval::run_prefilled_in(&f, &mut env, vars, &prefill, bufs);
+                    let c = v.fv();
+                    *dst = if color {
+                        if v.n() >= 4 { c } else if v.n() == 3 { [c[0], c[1], c[2], 1.0] } else { [c[0], c[0], c[0], 1.0] }
+                    } else {
+                        Image::gray(c[0])
+                    };
+                }
+            },
+        );
+        out
     }
 }
 
@@ -2258,20 +2657,98 @@ fn blur_fetches(r: f32, parity: i64) -> Vec<(f32, f32)> {
 
 /// A separable pass whose taps depend on the parity of the output coordinate along `dir`.
 fn box_pass_parity(src: &Image, even: &[(i64, f32)], odd: &[(i64, f32)], dir: (i64, i64), wrap: (bool, bool)) -> Image {
-    let mut o = Image::new(src.w, src.h, src.color, [0.0; 4]);
-    for y in 0..src.h as i64 {
-        for x in 0..src.w as i64 {
-            let taps = if (x * dir.0 + y * dir.1) % 2 == 0 { even } else { odd };
-            let mut acc = [0.0f32; 4];
-            for &(t, wt) in taps {
-                let p = src.fetch(x + t * dir.0, y + t * dir.1, wrap);
-                for c in 0..4 {
-                    acc[c] += p[c] * wt;
+    use rayon::prelude::*;
+    let (w, h) = (src.w, src.h);
+    let color = src.color;
+    // SAFETY: every pixel is written in `par_chunks_mut` below.
+    let mut o = unsafe { Image::new_uninit(w, h, color) };
+    o.px.par_chunks_mut(w.max(1)).enumerate().for_each(|(y_u, row)| {
+        let y = y_u as i64;
+        if dir == (1, 0) {
+            let src_row = &src.px[y_u * w..(y_u + 1) * w];
+            let pow2 = w.is_power_of_two();
+            let mask = w.wrapping_sub(1);
+            let wi = w as i64;
+            for (x_u, dst) in row.iter_mut().enumerate() {
+                let x = x_u as i64;
+                let taps = if x_u & 1 == 0 { even } else { odd };
+                if color {
+                    let mut acc = [0.0f32; 4];
+                    for &(t, wt) in taps {
+                        let xi = x + t;
+                        let sx = if wrap.0 {
+                            if pow2 { (xi as usize) & mask } else { xi.rem_euclid(wi) as usize }
+                        } else {
+                            xi.clamp(0, wi - 1) as usize
+                        };
+                        let p = src_row[sx];
+                        for c in 0..4 { acc[c] += p[c] * wt; }
+                    }
+                    *dst = acc;
+                } else {
+                    let mut acc = 0.0f32;
+                    for &(t, wt) in taps {
+                        let xi = x + t;
+                        let sx = if wrap.0 {
+                            if pow2 { (xi as usize) & mask } else { xi.rem_euclid(wi) as usize }
+                        } else {
+                            xi.clamp(0, wi - 1) as usize
+                        };
+                        acc += src_row[sx][0] * wt;
+                    }
+                    *dst = Image::gray(acc);
                 }
             }
-            o.px[y as usize * src.w + x as usize] = acc;
+        } else if dir == (0, 1) {
+            let taps = if y_u & 1 == 0 { even } else { odd };
+            let pow2 = h.is_power_of_two();
+            let mask = h.wrapping_sub(1);
+            let hi = h as i64;
+            let row_offs: Vec<(usize, f32)> = taps
+                .iter()
+                .map(|&(t, wt)| {
+                    let yi = y + t;
+                    let sy = if wrap.1 {
+                        if pow2 { (yi as usize) & mask } else { yi.rem_euclid(hi) as usize }
+                    } else {
+                        yi.clamp(0, hi - 1) as usize
+                    };
+                    (sy * w, wt)
+                })
+                .collect();
+            if color {
+                for (x_u, dst) in row.iter_mut().enumerate() {
+                    let mut acc = [0.0f32; 4];
+                    for &(base, wt) in &row_offs {
+                        let p = src.px[base + x_u];
+                        for c in 0..4 { acc[c] += p[c] * wt; }
+                    }
+                    *dst = acc;
+                }
+            } else {
+                for (x_u, dst) in row.iter_mut().enumerate() {
+                    let mut acc = 0.0f32;
+                    for &(base, wt) in &row_offs {
+                        acc += src.px[base + x_u][0] * wt;
+                    }
+                    *dst = Image::gray(acc);
+                }
+            }
+        } else {
+            for (x_u, dst) in row.iter_mut().enumerate() {
+                let x = x_u as i64;
+                let taps = if (x * dir.0 + y * dir.1) % 2 == 0 { even } else { odd };
+                let mut acc = [0.0f32; 4];
+                for &(t, wt) in taps {
+                    let p = src.fetch(x + t * dir.0, y + t * dir.1, wrap);
+                    for c in 0..4 {
+                        acc[c] += p[c] * wt;
+                    }
+                }
+                *dst = acc;
+            }
         }
-    }
+    });
     o
 }
 
@@ -2568,12 +3045,14 @@ fn hsl_to_rgb(h: f32, s: f32, l: f32) -> (f32, f32, f32) {
 /// a gray node reads a color file as the mean of R, G, B (a one-channel file as it is), the alpha
 /// is the file's (1 without one); a half-float node stores the values rounded toward zero.
 fn input_image(src: &Image, sfmt: u32, color: bool, fmt: u32, w: usize, h: usize) -> Image {
+    use rayon::prelude::*;
     let third = 1.0f32 / 3.0;
     // a gray node of a colour file resizes the colour image first and takes the mean after
     let late_gray = !color && src.color;
-    let mut img = Image::new(src.w, src.h, color || late_gray, [0.0; 4]);
-    for (q, p) in img.px.iter_mut().zip(&src.px) {
-        *q = if color || late_gray {
+    // SAFETY: every pixel is written in `par_iter_mut` below.
+    let mut img = unsafe { Image::new_uninit(src.w, src.h, color || late_gray) };
+    img.px.par_iter_mut().zip(&src.px).for_each(|(q, p)| {
+        let mut v = if color || late_gray {
             *p
         } else if !src.color {
             Image::gray(p[0])
@@ -2582,23 +3061,27 @@ fn input_image(src: &Image, sfmt: u32, color: bool, fmt: u32, w: usize, h: usize
             Image::gray(p[2].mul_add(third, p[0].mul_add(third, p[1] * third)))
         };
         if fmt == 2 && !late_gray {
-            *q = q.map(crate::image::half_trunc);
+            v = v.map(crate::image::half_trunc);
         }
-    }
+        *q = v;
+    });
     let mut out = input_resize(img, sfmt, fmt, w, h);
     if late_gray {
-        let mut g = Image::new(out.w, out.h, false, [0.0; 4]);
-        for (q, p) in g.px.iter_mut().zip(&out.px) {
+        // SAFETY: every pixel is written in `par_iter_mut` below.
+        let mut g = unsafe { Image::new_uninit(out.w, out.h, false) };
+        g.px.par_iter_mut().zip(&out.px).for_each(|(q, p)| {
             let v = p[2].mul_add(third, p[0].mul_add(third, p[1] * third));
-            *q = Image::gray(v);
-            if fmt == 2 { *q = q.map(crate::image::half_trunc); }
-        }
+            let mut px = Image::gray(v);
+            if fmt == 2 { px = px.map(crate::image::half_trunc); }
+            *q = px;
+        });
         out = g;
     }
     out
 }
 
 fn input_resize(img: Image, sfmt: u32, fmt: u32, w: usize, h: usize) -> Image {
+    use rayon::prelude::*;
     if (img.w, img.h) == (w, h) {
         return img;
     }
@@ -2622,18 +3105,18 @@ fn input_resize(img: Image, sfmt: u32, fmt: u32, w: usize, h: usize) -> Image {
     } else {
         let (pw, ph) = (img.w.next_power_of_two(), img.h.next_power_of_two());
         let mut pad = Image::new(pw, ph, img.color, [0.0; 4]);
-        for y in 0..img.h {
-            for x in 0..img.w {
-                pad.px[y * pw + x] = img.px[y * img.w + x];
-            }
-        }
+        pad.px.par_chunks_mut(pw).take(img.h).enumerate().for_each(|(y, row)| {
+            row[..img.w].copy_from_slice(&img.px[y * img.w..(y + 1) * img.w]);
+        });
         let (fx, fy) = (img.w as f32 / s1x as f32, img.h as f32 / s1y as f32);
-        let mut o = Image::new(s1x, s1y, img.color, [0.0; 4]);
-        for y in 0..s1y {
-            for x in 0..s1x {
-                o.px[y * s1x + x] = pad.bilinear_or((x as f32 + 0.5) * fx / pw as f32, (y as f32 + 0.5) * fy / ph as f32, (false, false), None, sfmt);
+        // SAFETY: every pixel is written in `par_chunks_mut` below.
+        let mut o = unsafe { Image::new_uninit(s1x, s1y, img.color) };
+        o.px.par_chunks_mut(s1x).enumerate().for_each(|(y, row)| {
+            let v = (y as f32 + 0.5) * fy / ph as f32;
+            for (x, px) in row.iter_mut().enumerate() {
+                *px = pad.bilinear_or((x as f32 + 0.5) * fx / pw as f32, v, (false, false), None, sfmt);
             }
-        }
+        });
         o.quantize(fmt);
         o
     };
@@ -2653,18 +3136,20 @@ fn input_resize(img: Image, sfmt: u32, fmt: u32, w: usize, h: usize) -> Image {
             // UNORM file, float node: the first halving averages the 16-bit codes (ties up)
             let (ax, ay) = (cur.w > w, cur.h > h);
             let (nx, ny) = (1 + ax as usize, 1 + ay as usize);
-            let mut o = Image::new(cur.w / nx, cur.h / ny, cur.color, [0.0; 4]);
+            let (ow, oh) = (cur.w / nx, cur.h / ny);
+            // SAFETY: every pixel is written in `par_chunks_mut` below.
+            let mut o = unsafe { Image::new_uninit(ow, oh, cur.color) };
             let n = (nx * ny) as u32;
-            for y in 0..o.h {
-                for x in 0..o.w {
+            o.px.par_chunks_mut(ow).enumerate().for_each(|(y, row)| {
+                for (x, dst) in row.iter_mut().enumerate() {
                     let mut sum = [0u32; 4];
                     for dy in 0..ny { for dx in 0..nx {
                         let p = cur.at(x * nx + dx, y * ny + dy);
                         for c in 0..4 { sum[c] += (p[c].clamp(0.0, 1.0) * 65535.0).round() as u32; }
                     } }
-                    o.px[y * o.w + x] = sum.map(|t| ((t + n / 2) / n) as f32 / 65535.0);
+                    *dst = sum.map(|t| ((t + n / 2) / n) as f32 / 65535.0);
                 }
-            }
+            });
             o.quantize(fmt);
             cur = o;
         } else {
@@ -2685,16 +3170,18 @@ fn input_resize(img: Image, sfmt: u32, fmt: u32, w: usize, h: usize) -> Image {
 }
 
 fn from_jpeg(d: &crate::jpeg::Decoded, color: bool) -> Image {
-    let mut img = Image::new(d.w, d.h, color, [0.0; 4]);
+    use rayon::prelude::*;
+    // SAFETY: every pixel is written in `par_iter_mut` below.
+    let mut img = unsafe { Image::new_uninit(d.w, d.h, color) };
     let unit = |v: u8| f32::from(v) / 255.0;
-    for (to, p) in img.px.iter_mut().zip(d.px.chunks_exact(d.ch)) {
+    img.px.par_iter_mut().zip(d.px.par_chunks_exact(d.ch)).for_each(|(to, p)| {
         *to = if !color || d.ch == 1 {
             let g = unit(p[0]);
             if color { [g, g, g, 1.0] } else { Image::gray(g) }
         } else {
             [unit(p[0]), unit(p[1]), unit(p[2]), 1.0]
         };
-    }
+    });
     img
 }
 

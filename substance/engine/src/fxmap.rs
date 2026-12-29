@@ -229,31 +229,16 @@ impl Cover {
     }
 }
 
-fn outside64(c: &Cover, dx: f64, dy: f64) -> bool {
-    let lx = (c.ca * dx - c.sa * dy) / c.hx;
-    let ly = (c.sa * dx + c.ca * dy) / c.hy;
-    // The stamp is drawn as its screen-space bounding box: a pixel centre on the box's left or top
-    // edge is outside, on its right or bottom edge inside; within the box the pattern's own edges
-    // are inclusive. Ties (centres on an edge) are taken within 1e-6 of the extent: f32 inputs
-    // (terrazzosubstance001 node 921: size 0.70710677 = √2/2 − 2e-8 relative) and f64 rounding
-    // (scratch/fb/tieprobe.py: axis-aligned squares and rectangles at any quarter turn, 45°
-    // diamonds with all four edges through centres).
-    const T: f64 = 1e-6;
-    let (bx, by) = (dx / c.ex, dy / c.ey);
-    !(bx > -1.0 + T && bx <= 1.0 + T && by > -1.0 + T && by <= 1.0 + T && lx.abs() <= 1.0 + T && ly.abs() <= 1.0 + T)
-}
-
-fn pattern(kind: u32, u: f32, v: f32, suppl: f32) -> f32 {
+fn pattern(kind: u32, u: f32, v: f32, suppl: f32, gauss_edge: f32) -> f32 {
     let r2 = u * u + v * v;
-    let r = r2.sqrt();
     match kind {
         0 => 1.0,                                    // square
-        1 => (r <= 1.0) as i32 as f32,               // disc
+        1 => (r2 <= 1.0) as i32 as f32,              // disc
         2 => (1.0 - r2).max(0.0),                    // paraboloid
         3 => (1.0 - r2).max(0.0).powi(4),            // bell
         // gaussian: e^(−11.1 r²) shifted to reach 0 at r = 1 (cx/patterns/out/fresh base32, max 3.4e-7)
-        4 => (crate::expf::expf(-11.1 * r2) - crate::expf::expf(-11.1)).max(0.0),
-        5 => (1.0 - r).max(0.0).powi(4),             // thorn
+        4 => (crate::expf::expf(-11.1 * r2) - gauss_edge).max(0.0),
+        5 => (1.0 - r2.sqrt()).max(0.0).powi(4),     // thorn
         6 => 1.0 - u.abs().max(v.abs()),             // pyramid
         7 => {
             // brick: patternsuppl = bevel width; smoothstep of the distance to each edge, both axes
@@ -330,7 +315,7 @@ fn pattern(kind: u32, u: f32, v: f32, suppl: f32) -> f32 {
             let a = (u.abs() - 0.77 * suppl.max(0.0)).max(0.0);
             (1.0 - 20.0 * (a * a + v * v)).max(0.0)
         }
-        14 => (1.0 - r).max(0.0),                    // cone
+        14 => (1.0 - r2.sqrt()).max(0.0),            // cone
         15 => (u + 1.0) * 0.5 + suppl,               // gradation offset (unclamped)
         _ => (1.0 - r2).max(0.0).powi(4),
     }
@@ -829,13 +814,21 @@ impl<'a> Ctx<'a> {
         // coverage is decided in double precision: a 45° square whose edges pass through pixel centres
         // in f32 matches sbsrender only so (scratch/rast/emu.py: f64 geometry, 0 of 25 cases differ)
         let cov = Cover::new(rot, sz);
-        let ext = (sz[0].abs().max(sz[1].abs())) * 0.7072;
+        if cov.ex == 0.0 || cov.ey == 0.0 {
+            return;
+        }
+        let ex = cov.ex as f32;
+        let ey = cov.ey as f32;
         // an image index past the last pattern input takes the last one (negative: the first;
         // scratch/fb/idxprobe.py: indices 2..5 of two inputs draw input 1); none connected: nothing
         if src == 2 && self.inputs.is_empty() {
             return;
         }
         let index = if src == 2 { index.min(self.inputs.len() as u32 - 1) } else { index };
+        let op_a = op.get(3).copied().unwrap_or(1.0);
+        if self.color && (op_a.is_nan() || op[..3.min(op.len())].iter().any(|x| x.is_nan())) {
+            return;
+        }
         // image patterns: filtering from the image flags (bits 2-3: 0 bilinear + mips, 1 bilinear,
         // 2 nearest); the mip level is the nearest to the LOD, log2 of the longer texel derivative
         // per pixel step, its length as the reference GPU computes it (`hw_len`; rotated stamps
@@ -861,159 +854,288 @@ impl<'a> Ctx<'a> {
         } else {
             0
         };
-        let sample = Sample { src, index, filter, level, suppl, blend_max, weight };
+        let (img_ref, in_fmt, gray_from_color) = if src == 2 {
+            let chain = self.inputs[index as usize].host();
+            let im = chain[level.min(chain.len() - 1)].as_ref();
+            (Some(im), self.input_formats[index as usize], self.inputs[index as usize].color())
+        } else {
+            (None, 0, false)
+        };
+        let gauss_edge = if src == 1 && index == 4 { crate::expf::expf(-11.1) } else { 0.0 };
+        let sample = Sample {
+            src,
+            index,
+            filter,
+            suppl,
+            gauss_edge,
+            blend_max,
+            weight,
+            op_a,
+            color: self.color,
+            quantized_color: self.quantized_color,
+            quantized_gray: self.quantized_gray,
+            in_fmt,
+            gray_from_color,
+            img: img_ref,
+        };
+        let half_sz0 = sz[0] / 2.0;
+        let half_sz1 = sz[1] / 2.0;
+        let w_pow2 = w.is_power_of_two();
+        let h_pow2 = h.is_power_of_two();
+        let w_mask = w.wrapping_sub(1);
+        let h_mask = h.wrapping_sub(1);
+        const T: f64 = 1e-6;
+
+        struct SyncPx(*mut [f32; 4]);
+        // SAFETY: row-parallel stamp passes assign each `py` to a distinct `row_y` (`rows <= h`),
+        // so threads write strictly disjoint rows of `out.px`.
+        unsafe impl Sync for SyncPx {}
+
         if let Some((r, t)) = self.roi {
             // FX-Map space → image: the render ROI (x0, x1, y0, y1) fills the image; patterns wrap
             // inside the tiling ROI only (copies a tiling period apart), nothing is drawn outside
             // it on a tiled axis (lab/py/roiprobe.py)
             let (rw, rh) = (r[1] - r[0], r[3] - r[2]);
             let (tw, th) = (t[1] - t[0], t[3] - t[2]);
-            let copies = |cc: f32, lo: f32, period: f32, wrap: bool| -> Vec<f32> {
+            let copies = |cc: f32, lo: f32, period: f32, wrap: bool, e_axis: f32| -> Vec<f32> {
                 if !wrap || period <= 0.0 {
                     return vec![0.0];
                 }
-                let k0 = ((lo - (cc + ext)) / period).floor() as i64;
-                let k1 = ((lo + period - (cc - ext)) / period).ceil() as i64;
+                let k0 = ((lo - (cc + e_axis)) / period).floor() as i64;
+                let k1 = ((lo + period - (cc - e_axis)) / period).ceil() as i64;
                 (k0..=k1).map(|k| k as f32 * period).collect()
             };
-            for oy in copies(c[1], t[2], th, self.wrap.1) {
-                for ox in copies(c[0], t[0], tw, self.wrap.0) {
+            let wrap = self.wrap;
+            for oy in copies(c[1], t[2], th, wrap.1, ey) {
+                for ox in copies(c[0], t[0], tw, wrap.0, ex) {
                     let (cx, cy) = (c[0] + ox, c[1] + oy);
-                    let px0 = ((((cx - ext) - r[0]) / rw * w as f32).floor() as i64 - 1).max(0);
-                    let px1 = ((((cx + ext) - r[0]) / rw * w as f32).ceil() as i64 + 1).min(w as i64 - 1);
-                    let py0 = ((((cy - ext) - r[2]) / rh * h as f32).floor() as i64 - 1).max(0);
-                    let py1 = ((((cy + ext) - r[2]) / rh * h as f32).ceil() as i64 + 1).min(h as i64 - 1);
-                    for py in py0..=py1 {
+                    let px0 = ((((cx - ex) - r[0]) / rw * w as f32).floor() as i64 - 1).max(0);
+                    let px1 = ((((cx + ex) - r[0]) / rw * w as f32).ceil() as i64 + 1).min(w as i64 - 1);
+                    let py0 = ((((cy - ey) - r[2]) / rh * h as f32).floor() as i64 - 1).max(0);
+                    let py1 = ((((cy + ey) - r[2]) / rh * h as f32).ceil() as i64 + 1).min(h as i64 - 1);
+                    if px0 > px1 || py0 > py1 {
+                        continue;
+                    }
+                    let rows = (py1 - py0 + 1) as usize;
+                    let cols = (px1 - px0 + 1) as usize;
+                    let run_row = |dst_row: &mut [[f32; 4]], py: i64| {
                         let fy = r[2] + (py as f32 + 0.5) / h as f32 * rh;
-                        if self.wrap.1 && (fy < t[2] || fy >= t[3]) {
-                            continue;
+                        if wrap.1 && (fy < t[2] || fy >= t[3]) {
+                            return;
                         }
+                        let fy64 = r[2] as f64 + (py as f64 + 0.5) / h as f64 * rh as f64;
+                        let dy64 = fy64 - cy as f64;
+                        let by = dy64 / cov.ey;
+                        if !(by > -1.0 + T && by <= 1.0 + T) {
+                            return;
+                        }
+                        let sa_dy64 = cov.sa * dy64;
+                        let ca_dy64 = cov.ca * dy64;
+                        let dy = fy - cy;
+                        let sa_dy = sa * dy;
+                        let ca_dy = ca * dy;
                         for px in px0..=px1 {
                             let fx = r[0] + (px as f32 + 0.5) / w as f32 * rw;
-                            if self.wrap.0 && (fx < t[0] || fx >= t[1]) {
+                            if wrap.0 && (fx < t[0] || fx >= t[1]) {
                                 continue;
                             }
-                            let (dx, dy) = (fx - cx, fy - cy);
-                            let lx = (ca * dx - sa * dy) / (sz[0] / 2.0);
-                            let ly = (sa * dx + ca * dy) / (sz[1] / 2.0);
                             let fx64 = r[0] as f64 + (px as f64 + 0.5) / w as f64 * rw as f64;
-                            let fy64 = r[2] as f64 + (py as f64 + 0.5) / h as f64 * rh as f64;
-                            if outside64(&cov, fx64 - cx as f64, fy64 - cy as f64) {
+                            let dx64 = fx64 - cx as f64;
+                            if outside64_row(&cov, dx64, sa_dy64, ca_dy64) {
                                 continue;
                             }
-                            self.splat(py as usize * w + px as usize, lx, ly, &sample, op);
+                            let dx = fx - cx;
+                            let lx = (ca * dx - sa_dy) / half_sz0;
+                            let ly = (sa * dx + ca_dy) / half_sz1;
+                            splat_pixel(&mut dst_row[px as usize], lx, ly, &sample, op);
+                        }
+                    };
+                    if rows >= 16 && rows.saturating_mul(cols) >= 65_536 {
+                        use rayon::prelude::*;
+                        let dst = SyncPx(self.out.px.as_mut_ptr());
+                        let dst_ref = &dst;
+                        (py0..=py1).into_par_iter().for_each(|py| {
+                            // SAFETY: `0 <= py0 <= py <= py1 < h`, so each `py` accesses a distinct row.
+                            let row = unsafe { std::slice::from_raw_parts_mut(dst_ref.0.add(py as usize * w), w) };
+                            run_row(row, py);
+                        });
+                    } else {
+                        for py in py0..=py1 {
+                            let row_base = py as usize * w;
+                            run_row(&mut self.out.px[row_base..row_base + w], py);
                         }
                     }
                 }
             }
             return;
         }
-        let (x0, x1) = (((c[0] - ext) * w as f32 - 1.0).floor() as i64, ((c[0] + ext) * w as f32 + 1.0).ceil() as i64);
-        let (y0, y1) = (((c[1] - ext) * h as f32 - 1.0).floor() as i64, ((c[1] + ext) * h as f32 + 1.0).ceil() as i64);
-        for py in y0..=y1 {
-            if !self.wrap.1 && (py < 0 || py >= h as i64) {
-                continue;
+        let mut x0 = ((c[0] - ex) * w as f32 - 1.0).floor() as i64;
+        let mut x1 = ((c[0] + ex) * w as f32 + 1.0).ceil() as i64;
+        let mut y0 = ((c[1] - ey) * h as f32 - 1.0).floor() as i64;
+        let mut y1 = ((c[1] + ey) * h as f32 + 1.0).ceil() as i64;
+        if !self.wrap.0 {
+            x0 = x0.max(0);
+            x1 = x1.min(w as i64 - 1);
+        }
+        if !self.wrap.1 {
+            y0 = y0.max(0);
+            y1 = y1.min(h as i64 - 1);
+        }
+        if x0 > x1 || y0 > y1 {
+            return;
+        }
+        let rows = (y1 - y0 + 1) as usize;
+        let cols = (x1 - x0 + 1) as usize;
+        let run_row = |dst_row: &mut [[f32; 4]], py: i64| {
+            let dy64 = (py as f64 + 0.5) / h as f64 - c[1] as f64;
+            let by = dy64 / cov.ey;
+            if !(by > -1.0 + T && by <= 1.0 + T) {
+                return;
             }
+            let sa_dy64 = cov.sa * dy64;
+            let ca_dy64 = cov.ca * dy64;
+            let dy = (py as f32 + 0.5) / h as f32 - c[1];
+            let sa_dy = sa * dy;
+            let ca_dy = ca * dy;
             for px in x0..=x1 {
-                if !self.wrap.0 && (px < 0 || px >= w as i64) {
+                let dx64 = (px as f64 + 0.5) / w as f64 - c[0] as f64;
+                if outside64_row(&cov, dx64, sa_dy64, ca_dy64) {
                     continue;
                 }
                 let dx = (px as f32 + 0.5) / w as f32 - c[0];
-                let dy = (py as f32 + 0.5) / h as f32 - c[1];
-                let lx = (ca * dx - sa * dy) / (sz[0] / 2.0);
-                let ly = (sa * dx + ca * dy) / (sz[1] / 2.0);
-                let (dx64, dy64) = ((px as f64 + 0.5) / w as f64 - c[0] as f64, (py as f64 + 0.5) / h as f64 - c[1] as f64);
-                if outside64(&cov, dx64, dy64) {
-                    continue;
-                }
-                let k = py.rem_euclid(h as i64) as usize * w + px.rem_euclid(w as i64) as usize;
-                self.splat(k, lx, ly, &sample, op);
+                let lx = (ca * dx - sa_dy) / half_sz0;
+                let ly = (sa * dx + ca_dy) / half_sz1;
+                let col_x = if w_pow2 { (px as usize) & w_mask } else { px.rem_euclid(w as i64) as usize };
+                splat_pixel(&mut dst_row[col_x], lx, ly, &sample, op);
             }
-        }
-    }
-
-    /// One pattern sample (local coordinates lx, ly in [-1, 1]) blended into output pixel k.
-    fn splat(&mut self, k: usize, lx: f32, ly: f32, sm: &Sample, op: &[f32]) {
-        let Sample { src, index, filter, level, suppl, blend_max, weight } = *sm;
-        // pattern sample s: generated patterns are (1, 1, 1, p) in color, p in gray;
-        // images give RGBA. Measured (fxcolorfit.py).
-        let s = if src == 1 {
-            let p = pattern(index, lx, ly, suppl);
-            [1.0, 1.0, 1.0, p]
-        } else {
-            let chain = self.inputs[index as usize].host();
-            let img = &chain[level.min(chain.len() - 1)];
-            let (u, v) = ((lx + 1.0) / 2.0, (ly + 1.0) / 2.0);
-            if filter == 2 { img.nearest_border(u, v) } else { img.bilinear_border(u, v, self.input_formats[index as usize]) }
         };
-        let gray_from_color = src != 1 && self.inputs[index as usize].color();
-        let dst = &mut self.out.px[k];
-        if self.color {
-            let a = op.get(3).copied().unwrap_or(1.0) * s[3] * weight;
-            if a.is_nan() || op[..3.min(op.len())].iter().any(|x| x.is_nan()) || s.iter().any(|x| x.is_nan()) {
-                return;
-            }
-            if self.quantized_color {
-                // Quantize the premultiplied fragment first, then the blended destination. The
-                // latter uses ordinary nearest rounding, not image::unorm's fixed-point rule.
-                let src = [op[0] * s[0] * a, op[1] * s[1] * a, op[2] * s[2] * a, a]
-                    .map(|v| crate::image::unorm(v, 8) as f32 / 255.0);
-                for ch in 0..4 {
-                    let d = if blend_max || ch == 3 { dst[ch] * (1.0 - src[3]) } else { dst[ch] };
-                    dst[ch] = ((src[ch] + d).clamp(0.0, 1.0) * 255.0).round() / 255.0;
-                }
-                return;
-            }
-            if src == 1 && index == 15 && !blend_max {
-                // gradation offset: the supplement is added after the opacity, to colour and alpha
-                // (one additive layer over 0: rgb = op·op_a·(u+1)/2 + s, a = op_a·(u+1)/2 + s;
-                // scratch/fb/gofsprobe.py); max blend / 8-bit colour: unmeasured
-                let core = op.get(3).copied().unwrap_or(1.0) * (s[3] - suppl) * weight;
-                for ch in 0..3 {
-                    dst[ch] += op[ch] * core + suppl;
-                }
-                dst[3] += (core + suppl) * (1.0 - dst[3]);
-                return;
-            }
-            for ch in 0..3 {
-                let c = op[ch] * s[ch];
-                dst[ch] = if blend_max { dst[ch] + (c - dst[ch]) * a } else { dst[ch] + c * a };
-            }
-            dst[3] += a * (1.0 - dst[3]);
+        if rows >= 16 && rows <= h && rows.saturating_mul(cols) >= 65_536 {
+            use rayon::prelude::*;
+            let dst = SyncPx(self.out.px.as_mut_ptr());
+            let dst_ref = &dst;
+            (y0..=y1).into_par_iter().for_each(|py| {
+                let row_y = if h_pow2 { (py as usize) & h_mask } else { py.rem_euclid(h as i64) as usize };
+                // SAFETY: `rows <= h`, so every `py in y0..=y1` maps to a unique `row_y < h`.
+                let row = unsafe { std::slice::from_raw_parts_mut(dst_ref.0.add(row_y * w), w) };
+                run_row(row, py);
+            });
         } else {
-            // a gray FX-Map draws nothing from a color image (measured, lab/py/fxgrayimg.py)
-            // Image-pattern gray values pass through a transparency complement before opacity.
-            // Preserve the two f32 subtractions: replacing them with s[0] changes low bits.
-            // Generated patterns/CPU function results do not take this path.
-            let p = if src == 1 { s[3] } else if gray_from_color { 0.0 } else { 1.0 - (1.0 - s[0]) };
-            // gradation offset: the supplement is added after the opacity, op·(u+1)/2 + s
-            // (feather_generator node 64: per-strip slope = opacity, offset = supplement)
-            let val = if src == 1 && index == 15 { op[0] * (p - suppl) * weight + suppl } else { op[0] * p * weight };
-            if val.is_nan() {
-                return;
+            for py in y0..=y1 {
+                let row_y = if h_pow2 { (py as usize) & h_mask } else { py.rem_euclid(h as i64) as usize };
+                let row_base = row_y * w;
+                run_row(&mut self.out.px[row_base..row_base + w], py);
             }
-            if self.quantized_gray {
-                let source = crate::image::unorm(val, 8);
-                let destination = (dst[0] * 255.0).round() as u32;
-                let g = if blend_max { destination.max(source) } else { (destination + source).min(255) };
-                *dst = Image::gray(g as f32 / 255.0);
-                return;
-            }
-            let g = if blend_max { dst[0].max(val) } else { dst[0] + val };
-            *dst = Image::gray(g);
         }
     }
 }
 
+#[inline]
+fn outside64_row(c: &Cover, dx: f64, sa_dy: f64, ca_dy: f64) -> bool {
+    const T: f64 = 1e-6;
+    let bx = dx / c.ex;
+    if !(bx > -1.0 + T && bx <= 1.0 + T) {
+        return true;
+    }
+    let lx = (c.ca * dx - sa_dy) / c.hx;
+    let ly = (c.sa * dx + ca_dy) / c.hy;
+    !(lx.abs() <= 1.0 + T && ly.abs() <= 1.0 + T)
+}
+
+/// One pattern sample (local coordinates lx, ly in [-1, 1]) blended into output pixel `dst`.
+#[inline]
+fn splat_pixel(dst: &mut [f32; 4], lx: f32, ly: f32, sm: &Sample<'_>, op: &[f32]) {
+    let Sample { src, index, filter, suppl, gauss_edge, blend_max, weight, op_a, color, quantized_color, quantized_gray, in_fmt, gray_from_color, img } = *sm;
+    // pattern sample s: generated patterns are (1, 1, 1, p) in color, p in gray;
+    // images give RGBA. Measured (fxcolorfit.py).
+    if color {
+        let s = if src == 1 {
+            let p = pattern(index, lx, ly, suppl, gauss_edge);
+            [1.0, 1.0, 1.0, p]
+        } else {
+            let im = img.unwrap();
+            let (u, v) = ((lx + 1.0) / 2.0, (ly + 1.0) / 2.0);
+            if filter == 2 { im.nearest_border(u, v) } else { im.bilinear_border(u, v, in_fmt) }
+        };
+        let a = op_a * s[3] * weight;
+        if a.is_nan() || s.iter().any(|x| x.is_nan()) {
+            return;
+        }
+        if quantized_color {
+            // Quantize the premultiplied fragment first, then the blended destination. The
+            // latter uses ordinary nearest rounding, not image::unorm's fixed-point rule.
+            let src = [op[0] * s[0] * a, op[1] * s[1] * a, op[2] * s[2] * a, a]
+                .map(|v| crate::image::unorm(v, 8) as f32 / 255.0);
+            for ch in 0..4 {
+                let d = if blend_max || ch == 3 { dst[ch] * (1.0 - src[3]) } else { dst[ch] };
+                dst[ch] = ((src[ch] + d).clamp(0.0, 1.0) * 255.0).round() / 255.0;
+            }
+            return;
+        }
+        if src == 1 && index == 15 && !blend_max {
+            // gradation offset: the supplement is added after the opacity, to colour and alpha
+            // (one additive layer over 0: rgb = op·op_a·(u+1)/2 + s, a = op_a·(u+1)/2 + s;
+            // scratch/fb/gofsprobe.py); max blend / 8-bit colour: unmeasured
+            let core = op_a * (s[3] - suppl) * weight;
+            for ch in 0..3 {
+                dst[ch] += op[ch] * core + suppl;
+            }
+            dst[3] += (core + suppl) * (1.0 - dst[3]);
+            return;
+        }
+        for ch in 0..3 {
+            let c = op[ch] * s[ch];
+            dst[ch] = if blend_max { dst[ch] + (c - dst[ch]) * a } else { dst[ch] + c * a };
+        }
+        dst[3] += a * (1.0 - dst[3]);
+    } else {
+        // a gray FX-Map draws nothing from a color image (measured, lab/py/fxgrayimg.py)
+        // Image-pattern gray values pass through a transparency complement before opacity.
+        // Preserve the two f32 subtractions: replacing them with s[0] changes low bits.
+        // Generated patterns/CPU function results do not take this path.
+        let p = if src == 1 {
+            pattern(index, lx, ly, suppl, gauss_edge)
+        } else if gray_from_color {
+            0.0
+        } else {
+            let im = img.unwrap();
+            let (u, v) = ((lx + 1.0) / 2.0, (ly + 1.0) / 2.0);
+            let s = if filter == 2 { im.nearest_border(u, v) } else { im.bilinear_border(u, v, in_fmt) };
+            1.0 - (1.0 - s[0])
+        };
+        // gradation offset: the supplement is added after the opacity, op·(u+1)/2 + s
+        // (feather_generator node 64: per-strip slope = opacity, offset = supplement)
+        let val = if src == 1 && index == 15 { op[0] * (p - suppl) * weight + suppl } else { op[0] * p * weight };
+        if val.is_nan() {
+            return;
+        }
+        if quantized_gray {
+            let source = crate::image::unorm(val, 8);
+            let destination = (dst[0] * 255.0).round() as u32;
+            let g = if blend_max { destination.max(source) } else { (destination + source).min(255) };
+            *dst = Image::gray(g as f32 / 255.0);
+            return;
+        }
+        let g = if blend_max { dst[0].max(val) } else { dst[0] + val };
+        *dst = Image::gray(g);
+    }
+}
+
 #[derive(Clone, Copy)]
-struct Sample {
+struct Sample<'a> {
     src: u32,
     index: u32,
     filter: u32,
-    level: usize,
     suppl: f32,
+    gauss_edge: f32,
     blend_max: bool,
     weight: f32,
+    op_a: f32,
+    color: bool,
+    quantized_color: bool,
+    quantized_gray: bool,
+    in_fmt: u32,
+    gray_from_color: bool,
+    img: Option<&'a Image>,
 }
 
 fn max_depth(p: &Program, off: usize, d: u32, seen: &mut Vec<usize>) -> u32 {
@@ -1291,10 +1413,11 @@ fn render_inner(rt: &mut Runtime, n: &Node, seed: u32) -> Image {
     let quantized_color = n.color && n.format() == 0;
     let quantized_gray = !n.color && n.format() == 0;
     let out = {
-        let mut out = Image::new(w, h, n.color, fill);
-        if let crate::program::Slot::Input(k) = n.param("background") {
-            out = rt.images[*k].as_ref().map_or(out.clone(), |im| im.resized(w, h));
-        }
+        let mut out = if let crate::program::Slot::Input(k) = n.param("background") {
+            rt.images[*k].as_ref().map_or_else(|| Image::new(w, h, n.color, fill), |im| im.resized(w, h))
+        } else {
+            Image::new(w, h, n.color, fill)
+        };
         if quantized_color || quantized_gray { out.quantize(0); }
         out
     };
@@ -1328,13 +1451,19 @@ fn render_inner(rt: &mut Runtime, n: &Node, seed: u32) -> Image {
     }
     let Ctx { mut out, unsupported, .. } = ctx;
     if !n.color && n.format() == 2 {
+        use rayon::prelude::*;
         // Gray half targets accumulate in f32, then truncate to half. Prequantizing the
         // background or rounding the final half to nearest both fail the random-layer probe.
-        for p in &mut out.px { *p = Image::gray(crate::image::half_trunc(p[0])); }
+        out.px.par_chunks_mut(16_384).for_each(|chunk| {
+            for p in chunk { *p = Image::gray(crate::image::half_trunc(p[0])); }
+        });
     } else if n.color && n.format() == 2 {
+        use rayon::prelude::*;
         // color half targets too (feather_generator 48, max-blended points, frozen inputs:
         // one half ulp on a quarter of the pixels with nearest-even)
-        for p in &mut out.px { *p = p.map(crate::image::half_trunc); }
+        out.px.par_chunks_mut(16_384).for_each(|chunk| {
+            for p in chunk { *p = p.map(crate::image::half_trunc); }
+        });
     }
     for u in unsupported {
         rt.unsupported.push((n.index, u));

@@ -585,12 +585,16 @@ pub fn rasterize(polys: &[Vec<(f64, f64)>], w: usize, h: usize) -> Vec<f32> {
             line(poly[i], poly[(i + 1) % poly.len()]);
         }
     }
-    let mut out = vec![0.0f32; w * h];
+    let len = w * h;
+    let mut out: Vec<f32> = Vec::with_capacity(len);
+    // SAFETY: `f32` is `Copy`; the loop below writes every index `0..w * h`.
+    unsafe { out.set_len(len) };
     for y in 0..h {
         let mut s = 0.0;
+        let row = y * w;
         for x in 0..w {
-            s += acc[y * w + x];
-            out[y * w + x] = s.abs().min(1.0) as f32;
+            s += acc[row + x];
+            out[row + x] = s.abs().min(1.0) as f32;
         }
     }
     out

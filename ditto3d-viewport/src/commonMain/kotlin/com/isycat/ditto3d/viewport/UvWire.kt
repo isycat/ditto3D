@@ -24,10 +24,12 @@ class UvWire private constructor(
     private val coords: FloatArray,
     private val starts: IntArray,
     private val bounds: FloatArray,
+    private val rowBounds: FloatArray,
     private val kinds: Int,
     private val meanLength: Float,
 ) {
-    private val cells = (starts.size - 1) / kinds
+    private val side = rowBounds.size / (kinds * EDGE_FLOATS)
+    private val cells = side * side
 
     /** The pixels of the lines in [view], as premultiplied BGRA. Kinds with a higher number lie on top. */
     suspend fun draw(view: UvWireView, styles: List<UvLineStyle>): ByteArray {
@@ -50,6 +52,11 @@ class UvWire private constructor(
         private val walk = Walk()
         private var dirtyMin = Int.MAX_VALUE
         private var dirtyMax = -1
+        private var minU = 0f
+        private var maxU = 0f
+        private var minV = 0f
+        private var maxV = 0f
+        private var checkBounds = false
 
         fun draw(styles: List<UvLineStyle>, pixels: ByteArray) {
             var wroteAny = false
@@ -64,28 +71,40 @@ class UvWire private constructor(
             }
         }
 
+        private fun boxVisible(boxes: FloatArray, at: Int): Boolean {
+            if (!checkBounds) return true
+            return boxes[at] < maxU && boxes[at + X1] > minU && boxes[at + Y0] < maxV && boxes[at + Y1] > minV
+        }
+
+        private fun coverRow(rowCellBase: Int, half: Float, reach: Float): Boolean {
+            var any = false
+            for (col in 0 until side) {
+                val cell = rowCellBase + col
+                val startEdge = starts[cell]
+                val endEdge = starts[cell + 1]
+                if (startEdge == endEdge || !boxVisible(bounds, cell * EDGE_FLOATS)) continue
+                for (edge in startEdge until endEdge) {
+                    if (cover(edge * EDGE_FLOATS, half, reach)) any = true
+                }
+            }
+            return any
+        }
+
         private fun coverWith(kind: Int, half: Float): Boolean {
             var any = false
             val reach = half + 1f
             val scale = view.scale
-            val invScale = if (scale > 0f) 1f / scale else 0f
-            val minU = (-reach - view.originX) * invScale
-            val maxU = (width + reach - view.originX) * invScale
-            val minV = (top - reach - view.originY) * invScale
-            val maxV = (bottom + reach - view.originY) * invScale
-            for (cell in kind * cells until (kind + 1) * cells) {
-                val startEdge = starts[cell]
-                val endEdge = starts[cell + 1]
-                if (startEdge == endEdge) continue
-                val at = cell * EDGE_FLOATS
-                val inView = scale <= 0f || (
-                    bounds[at] < maxU && bounds[at + X1] > minU &&
-                        bounds[at + Y0] < maxV && bounds[at + Y1] > minV
-                    )
-                if (!inView) continue
-                for (edge in startEdge until endEdge) {
-                    if (cover(edge * EDGE_FLOATS, half, reach)) any = true
-                }
+            checkBounds = scale > 0f
+            val invScale = if (checkBounds) 1f / scale else 0f
+            minU = (-reach - view.originX) * invScale
+            maxU = (width + reach - view.originX) * invScale
+            minV = (top - reach - view.originY) * invScale
+            maxV = (bottom + reach - view.originY) * invScale
+            val kindCellBase = kind * cells
+            val kindRowBase = kind * side
+            for (row in 0 until side) {
+                if (!boxVisible(rowBounds, (kindRowBase + row) * EDGE_FLOATS)) continue
+                if (coverRow(kindCellBase + row * side, half, reach)) any = true
             }
             return any
         }
@@ -260,54 +279,81 @@ class UvWire private constructor(
         /** Sorts the lines of [snapshot] into [kinds] kinds by [kindOf]. [dotKind] holds a dot at each selected vertex whose edges are not. */
         fun of(snapshot: UvOverlaySnapshot, kinds: Int, dotKind: Int? = null, kindOf: (edge: Int) -> Int): UvWire {
             val edges = snapshot.edges
+            val pairs = snapshot.edgePairs
             val dots = if (dotKind == null) FloatArray(0) else snapshot.loneVertices()
-            val count = edges + dots.size / POINT_FLOATS
-            val unsorted = FloatArray(count * EDGE_FLOATS)
-            for (at in 0 until edges * EDGE_FLOATS step POINT_FLOATS) {
-                unsorted[at] = snapshot.edgePairs[at]
-                unsorted[at + 1] = 1f - snapshot.edgePairs[at + 1]
+            val dotCount = dots.size / POINT_FLOATS
+            val count = edges + dotCount
+            val grid = Grid.around(pairs, edges, dots, count)
+            val keys = IntArray(count)
+            for (edge in 0 until edges) {
+                val from = edge * EDGE_FLOATS
+                val cell = grid.cellOfPoint(
+                    (pairs[from] + pairs[from + X1]) * HALF,
+                    1f - (pairs[from + Y0] + pairs[from + Y1]) * HALF,
+                )
+                keys[edge] = kindOf(edge) * grid.cells + cell
             }
-            for (at in dots.indices step POINT_FLOATS) {
-                val to = edges * EDGE_FLOATS + at * 2
-                dots.copyInto(unsorted, to, at, at + POINT_FLOATS)
-                dots.copyInto(unsorted, to + POINT_FLOATS, at, at + POINT_FLOATS)
+            if (dotKind != null) {
+                val dotBase = dotKind * grid.cells
+                for (dot in 0 until dotCount) {
+                    val from = dot * POINT_FLOATS
+                    keys[edges + dot] = dotBase + grid.cellOfPoint(dots[from], dots[from + 1])
+                }
             }
-            val grid = Grid.around(unsorted, count)
-            val keys = IntArray(count) { edge ->
-                val kind = if (edge < edges) kindOf(edge) else checkNotNull(dotKind)
-                kind * grid.cells + grid.cellOf(unsorted, edge * EDGE_FLOATS)
-            }
-            return sorted(unsorted, keys, kinds, grid.cells, meanUvEdgeLength(snapshot))
+            return Builder(keys, kinds, grid.side).build(pairs, edges, dots, meanUvEdgeLength(snapshot))
         }
+    }
 
-        private fun sorted(unsorted: FloatArray, keys: IntArray, kinds: Int, cells: Int, meanLength: Float): UvWire {
-            val starts = IntArray(kinds * cells + 1)
-            for (key in keys) starts[key + 1]++
-            for (key in 0 until starts.size - 1) starts[key + 1] += starts[key]
-            val next = starts.copyOf()
-            val coords = FloatArray(unsorted.size)
-            val bounds = FloatArray(kinds * cells * EDGE_FLOATS) { side ->
-                if (side % EDGE_FLOATS < POINT_FLOATS) Float.MAX_VALUE else -Float.MAX_VALUE
-            }
-            for (edge in keys.indices) {
+    private class Builder(private val keys: IntArray, private val kinds: Int, private val side: Int) {
+        private val cells = side * side
+        private val starts = IntArray(kinds * cells + 1).also { s ->
+            for (key in keys) s[key + 1]++
+            for (key in 0 until s.size - 1) s[key + 1] += s[key]
+        }
+        private val next = starts.copyOf()
+        private val coords = FloatArray(keys.size * EDGE_FLOATS)
+        private val bounds = emptyBounds(kinds * cells)
+        private val rowBounds = emptyBounds(kinds * side)
+
+        fun build(pairs: FloatArray, edges: Int, dots: FloatArray, meanLength: Float): UvWire {
+            for (edge in 0 until edges) {
                 val from = edge * EDGE_FLOATS
                 val key = keys[edge]
-                val dst = next[key]++ * EDGE_FLOATS
-                val x0 = unsorted[from]
-                val y0 = unsorted[from + Y0]
-                val x1 = unsorted[from + X1]
-                val y1 = unsorted[from + Y1]
-                coords[dst] = x0
-                coords[dst + Y0] = y0
-                coords[dst + X1] = x1
-                coords[dst + Y1] = y1
-                val box = key * EDGE_FLOATS
-                bounds[box] = min(bounds[box], min(x0, x1))
-                bounds[box + Y0] = min(bounds[box + Y0], min(y0, y1))
-                bounds[box + X1] = max(bounds[box + X1], max(x0, x1))
-                bounds[box + Y1] = max(bounds[box + Y1], max(y0, y1))
+                storeSegment(key, pairs[from], 1f - pairs[from + Y0], pairs[from + X1], 1f - pairs[from + Y1])
             }
-            return UvWire(coords, starts, bounds, kinds, meanLength)
+            val dotCount = dots.size / POINT_FLOATS
+            for (dot in 0 until dotCount) {
+                val from = dot * POINT_FLOATS
+                val x = dots[from]
+                val y = dots[from + 1]
+                storeSegment(keys[edges + dot], x, y, x, y)
+            }
+            return UvWire(coords, starts, bounds, rowBounds, kinds, meanLength)
+        }
+
+        private fun storeSegment(key: Int, x0: Float, y0: Float, x1: Float, y1: Float) {
+            val dst = next[key]++ * EDGE_FLOATS
+            coords[dst] = x0
+            coords[dst + Y0] = y0
+            coords[dst + X1] = x1
+            coords[dst + Y1] = y1
+            expandBox(bounds, key * EDGE_FLOATS, dst)
+            expandBox(rowBounds, (key / side) * EDGE_FLOATS, dst)
+        }
+
+        private fun expandBox(boxes: FloatArray, at: Int, seg: Int) {
+            val loX = min(coords[seg], coords[seg + X1])
+            val hiX = max(coords[seg], coords[seg + X1])
+            val loY = min(coords[seg + Y0], coords[seg + Y1])
+            val hiY = max(coords[seg + Y0], coords[seg + Y1])
+            if (loX < boxes[at]) boxes[at] = loX
+            if (loY < boxes[at + Y0]) boxes[at + Y0] = loY
+            if (hiX > boxes[at + X1]) boxes[at + X1] = hiX
+            if (hiY > boxes[at + Y1]) boxes[at + Y1] = hiY
+        }
+
+        private fun emptyBounds(count: Int): FloatArray = FloatArray(count * EDGE_FLOATS) { idx ->
+            if (idx % EDGE_FLOATS < POINT_FLOATS) Float.MAX_VALUE else -Float.MAX_VALUE
         }
     }
 
@@ -315,23 +361,34 @@ class UvWire private constructor(
     private class Grid(val minX: Float, val minY: Float, val perUnit: Float, val side: Int) {
         val cells get() = side * side
 
-        fun cellOf(coords: FloatArray, at: Int): Int {
-            val x = ((coords[at] + coords[at + X1]) * HALF - minX) * perUnit
-            val y = ((coords[at + Y0] + coords[at + Y1]) * HALF - minY) * perUnit
+        fun cellOfPoint(midX: Float, midY: Float): Int {
+            val x = (midX - minX) * perUnit
+            val y = (midY - minY) * perUnit
             return y.toInt().coerceIn(0, side - 1) * side + x.toInt().coerceIn(0, side - 1)
         }
 
         companion object {
-            fun around(coords: FloatArray, count: Int): Grid {
+            fun around(pairs: FloatArray, edges: Int, dots: FloatArray, count: Int): Grid {
                 var minX = Float.MAX_VALUE
                 var minY = Float.MAX_VALUE
                 var maxX = -Float.MAX_VALUE
                 var maxY = -Float.MAX_VALUE
-                for (at in coords.indices step POINT_FLOATS) {
-                    minX = min(minX, coords[at])
-                    maxX = max(maxX, coords[at])
-                    minY = min(minY, coords[at + 1])
-                    maxY = max(maxY, coords[at + 1])
+                val edgeFloats = edges * EDGE_FLOATS
+                for (at in 0 until edgeFloats step POINT_FLOATS) {
+                    val x = pairs[at]
+                    val y = 1f - pairs[at + 1]
+                    minX = min(minX, x)
+                    maxX = max(maxX, x)
+                    minY = min(minY, y)
+                    maxY = max(maxY, y)
+                }
+                for (at in dots.indices step POINT_FLOATS) {
+                    val x = dots[at]
+                    val y = dots[at + 1]
+                    minX = min(minX, x)
+                    maxX = max(maxX, x)
+                    minY = min(minY, y)
+                    maxY = max(maxY, y)
                 }
                 val side = sqrt(count / EDGES_PER_CELL).toInt().coerceIn(1, MAX_GRID_SIDE)
                 val span = max(maxX - minX, maxY - minY)

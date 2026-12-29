@@ -93,14 +93,24 @@ private fun grunge(x: Float, y: Float): Float {
     return smooth(from = 0.44f, to = 0.6f, patches) * grain * ragged(x, y, seed = 41, rough = 0.3f, soft = 0.35f)
 }
 
+private class GrainSpec(val seed: Int, val share: Float, val minRadius: Float, val maxRadius: Float)
+
+private val DIRT_COARSE = GrainSpec(seed = 61, share = 0.45f, minRadius = 0.14f, maxRadius = 0.5f)
+private val DIRT_MID = GrainSpec(seed = 67, share = 0.55f, minRadius = 0.14f, maxRadius = 0.55f)
+private val DIRT_FINE = GrainSpec(seed = 73, share = 0.5f, minRadius = 0.15f, maxRadius = 0.5f)
+private val SPECKS_COARSE = GrainSpec(seed = 101, share = 0.4f, minRadius = 0.1f, maxRadius = 0.42f)
+private val SPECKS_FINE = GrainSpec(seed = 107, share = 0.35f, minRadius = 0.16f, maxRadius = 0.48f)
+private val SPLATTER_COARSE = GrainSpec(seed = 137, share = 0.4f, minRadius = 0.08f, maxRadius = 0.4f)
+private val SPLATTER_FINE = GrainSpec(seed = 139, share = 0.3f, minRadius = 0.12f, maxRadius = 0.4f)
+
 /** Crumbs of three sizes on a thin film. */
 private fun dirt(x: Float, y: Float): Float {
     val wx = x + bend(x * 9f, y * 9f, 51) * 0.13f
     val wy = y + bend(x * 9f, y * 9f, 57) * 0.13f
     val crumbs = maxOf(
-        grains(wx * 3.6f, wy * 3.6f, 61, share = 0.45f, radii = 0.14f..0.5f),
-        grains(wx * 8f + 0.4f, wy * 8f, 67, share = 0.55f, radii = 0.14f..0.55f) * 0.92f,
-        grains(wx * 18f, wy * 18f + 0.7f, 73, share = 0.5f, radii = 0.15f..0.5f) * 0.8f,
+        grains(wx * 3.6f, wy * 3.6f, DIRT_COARSE),
+        grains(wx * 8f + 0.4f, wy * 8f, DIRT_MID) * 0.92f,
+        grains(wx * 18f, wy * 18f + 0.7f, DIRT_FINE) * 0.8f,
     )
     val film = smooth(0.45f, 0.7f, layered(x * 4f, y * 4f, 79, 4)) * 0.35f
     return max(crumbs, film) * thinning(x, y, seed = 83, from = 0.55f)
@@ -111,8 +121,8 @@ private fun specks(x: Float, y: Float): Float {
     val wx = x + bend(x * 24f, y * 24f, 91) * 0.05f
     val wy = y + bend(x * 24f, y * 24f, 97) * 0.05f
     val specks = max(
-        grains(wx * 11f, wy * 11f, 101, share = 0.4f, radii = 0.1f..0.42f),
-        grains(wx * 24f, wy * 24f, 107, share = 0.35f, radii = 0.16f..0.48f) * 0.85f,
+        grains(wx * 11f, wy * 11f, SPECKS_COARSE),
+        grains(wx * 24f, wy * 24f, SPECKS_FINE) * 0.85f,
     )
     return specks * thinning(x, y, seed = 113, from = 0.5f)
 }
@@ -127,8 +137,8 @@ private fun splatter(x: Float, y: Float): Float {
     val reach = noise(dirX * 4.5f + 9f, dirY * 4.5f + 9f, 131).pow(2.2f)
     val core = smooth(0f, 0.05f, 0.2f + 0.42f * reach - wr)
     val drops = max(
-        grains(wx * 4.5f, wy * 4.5f, 137, share = 0.4f, radii = 0.08f..0.4f),
-        grains(wx * 10f, wy * 10f, 139, share = 0.3f, radii = 0.12f..0.4f),
+        grains(wx * 4.5f, wy * 4.5f, SPLATTER_COARSE),
+        grains(wx * 10f, wy * 10f, SPLATTER_FINE),
     )
     return max(core, smooth(from = 0.05f, to = 0.35f, drops) * smooth(from = 0.99f, to = 0.9f, length2(x, y)))
 }
@@ -145,43 +155,45 @@ private fun smears(x: Float, y: Float): Float {
 
 /** Upright plates of bark with fibers in them. */
 private fun bark(x: Float, y: Float): Float {
-    val furrows = Furrows(x, y)
-    val plates = smooth(0.03f, 0.3f, furrows.edge) * (0.68f + 0.32f * furrows.tone)
-    val fibers = 0.45f + 0.55f * smooth(0.25f, 0.65f, layered(furrows.x * 22f, y * 2.6f, 211, 4))
-    return plates * fibers * ragged(x, y, seed = 223, rough = 0.4f, soft = 0.3f)
+    var result = 0f
+    withFurrows(x, y) { warpedX, edge, tone ->
+        val plates = smooth(0.03f, 0.3f, edge) * (0.68f + 0.32f * tone)
+        val fibers = 0.45f + 0.55f * smooth(0.25f, 0.65f, layered(warpedX * 22f, y * 2.6f, 211, 4))
+        result = plates * fibers * ragged(x, y, seed = 223, rough = 0.4f, soft = 0.3f)
+    }
+    return result
 }
 
 /** The furrows between the plates of [bark]. */
-private fun barkCracks(x: Float, y: Float) =
-    smooth(from = 0.13f, to = 0.02f, Furrows(x, y).edge) * ragged(x, y, seed = 229, rough = 0.35f, soft = 0.35f)
-
-/** The plate of bark at a place: how far its edge is, and a shade of its own. */
-private class Furrows(atX: Float, atY: Float) {
-    val x = atX + bend(atX * 2f, atY * 2.2f, 191) * 0.28f + bend(atX * 9f, atY * 7f, 193) * 0.07f
-    val edge: Float
-    val tone: Float
-
-    init {
-        val across = x * 4.6f
-        val along = (atY + bend(atX * 3f, atY * 3f, 197) * 0.3f) * 1.35f + 0.37f
-        var nearestSq = Float.MAX_VALUE
-        var secondSq = Float.MAX_VALUE
-        var shade = 0f
-        aroundCell(across, along) { column, row ->
-            val dx = across - column - placeInCell(column, row, seed = 199, margin = 0.1f)
-            val dy = along - row - placeInCell(column, row, seed = 200, margin = 0.1f)
-            val d2 = dx * dx + dy * dy
-            if (d2 < nearestSq) {
-                secondSq = nearestSq
-                nearestSq = d2
-                shade = random(column, row, seed = 201)
-            } else if (d2 < secondSq) {
-                secondSq = d2
-            }
-        }
-        edge = sqrt(secondSq) - sqrt(nearestSq)
-        tone = shade
+private fun barkCracks(x: Float, y: Float): Float {
+    var result = 0f
+    withFurrows(x, y) { _, edge, _ ->
+        result = smooth(from = 0.13f, to = 0.02f, edge) * ragged(x, y, seed = 229, rough = 0.35f, soft = 0.35f)
     }
+    return result
+}
+
+/** Computes the plate of bark at a place: warped x, distance to edge, and its shade without per-pixel allocation. */
+private inline fun withFurrows(atX: Float, atY: Float, block: (warpedX: Float, edge: Float, tone: Float) -> Unit) {
+    val warpedX = atX + bend(atX * 2f, atY * 2.2f, 191) * 0.28f + bend(atX * 9f, atY * 7f, 193) * 0.07f
+    val across = warpedX * 4.6f
+    val along = (atY + bend(atX * 3f, atY * 3f, 197) * 0.3f) * 1.35f + 0.37f
+    var nearestSq = Float.MAX_VALUE
+    var secondSq = Float.MAX_VALUE
+    var shade = 0f
+    aroundCell(across, along) { column, row ->
+        val dx = across - column - placeInCell(column, row, seed = 199, margin = 0.1f)
+        val dy = along - row - placeInCell(column, row, seed = 200, margin = 0.1f)
+        val d2 = dx * dx + dy * dy
+        if (d2 < nearestSq) {
+            secondSq = nearestSq
+            nearestSq = d2
+            shade = random(column, row, seed = 201)
+        } else if (d2 < secondSq) {
+            secondSq = d2
+        }
+    }
+    block(warpedX, sqrt(secondSq) - sqrt(nearestSq), shade)
 }
 
 /** Full in the middle of the dab, with an uneven edge that is [soft] wide and [rough] deep. */
@@ -197,13 +209,14 @@ private fun thinning(x: Float, y: Float, seed: Int, from: Float): Float {
     return smooth(from = 1f, to = from, uneven) * smooth(from = 1f, to = 0.85f, r)
 }
 
-/** Round grains in a [share] of the cells of a grid, each with its own place, strength and one of the [radii]. */
-private fun grains(x: Float, y: Float, seed: Int, share: Float, radii: ClosedFloatingPointRange<Float>): Float {
+/** Round grains in a share of the cells of a grid, each with its own place, strength and radius from [spec]. */
+private fun grains(x: Float, y: Float, spec: GrainSpec): Float {
+    val seed = spec.seed
     var strongest = 0f
     aroundCell(x, y) { column, row ->
-        if (random(column, row, seed) < share) {
+        if (random(column, row, seed) < spec.share) {
             val rRand = random(column, row, seed + 1)
-            val radius = mix(radii.start, radii.endInclusive, rRand * rRand)
+            val radius = mix(spec.minRadius, spec.maxRadius, rRand * rRand)
             val dx = x - column - placeInCell(column, row, seed = seed + 2, margin = 0.2f)
             val dy = y - row - placeInCell(column, row, seed = seed + 3, margin = 0.2f)
             val d2 = dx * dx + dy * dy

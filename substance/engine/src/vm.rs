@@ -119,18 +119,15 @@ pub struct Func {
     /// the instructions; `reads()` lists the graph inputs among them
     pub ins: Vec<Ins>,
     side: Vec<bool>,
-    /// Per register component: live with two or more consumers. Such a component is also
-    /// materialized when encountered in an untaken branch, in expression traversal order
-    /// (lab/py/ifelse_order.py). Single-use expressions stay lazy. A shared setvar/write/loop
-    /// itself is excluded from this extra evaluation. Liveness and consumers are counted per
-    /// scalar component, from the components each instruction demands of its operands: with
-    /// ifelse(c, v, swizzle(v, 1)), v.y is shared when both result components are demanded, and
-    /// single-use (stays lazy) when only one is (scratch/fb/partprobe.py, boilingground node 17).
-    hoist: Vec<[bool; 4]>,
     /// Literal words of constants (op 0) and inputs (op 2), decoded once.
     lits: Vec<[u32; 4]>,
     /// per loop condition / body register: the registers each iteration recomputes
     loop_inv: Vec<(usize, Vec<usize>)>,
+    /// Precomputed untaken-branch hoist lists for every `ifelse` (op 9) instruction.
+    /// `ifelse_idx[k]` indexes `ifelse_spans`; entry `usize::from(cond) * 4 + c` gives `(start, end)` in `ifelse_items`.
+    ifelse_idx: Vec<u32>,
+    ifelse_spans: Vec<[(u32, u32); 8]>,
+    ifelse_items: Vec<(u32, u8)>,
     pub off: usize,
 }
 
@@ -233,7 +230,7 @@ impl Func {
         let mut o = p.base + off;
         let rd = |o: usize| if o + 1 < b.len() { u16::from_le_bytes([b[o], b[o + 1]]) } else { 0 };
         if o + 2 > b.len() {
-            return Func { ins: vec![], side: vec![], hoist: vec![], lits: vec![], loop_inv: vec![], off };
+            return Func { ins: vec![], side: vec![], lits: vec![], loop_inv: vec![], ifelse_idx: vec![], ifelse_spans: vec![], ifelse_items: vec![], off };
         }
         let n = (rd(o) as usize).min(65536);
         o += 2;
@@ -288,7 +285,7 @@ impl Func {
                 }
             }
         }
-        let hoist = (0..n).map(|k| std::array::from_fn(|c| need[k] & (1 << c) != 0 && users[k][c] >= 2)).collect();
+        let hoist: Vec<[bool; 4]> = (0..n).map(|k| std::array::from_fn(|c| need[k] & (1 << c) != 0 && users[k][c] >= 2)).collect();
         let lits = ins
             .iter()
             .map(|i| {
@@ -333,7 +330,70 @@ impl Func {
                 loop_inv.push((k, list));
             }
         }
-        Func { ins, side, hoist, lits, loop_inv, off }
+        let mut ifelse_idx = vec![u32::MAX; n];
+        let mut ifelse_spans: Vec<[(u32, u32); 8]> = Vec::new();
+        let mut ifelse_items: Vec<(u32, u8)> = Vec::new();
+        if ins.iter().any(|i| i.op == 9) {
+            let mut seen_stamp = vec![[0u32; 4]; n];
+            let mut stamp = 0u32;
+            let mut stack: Vec<(usize, usize)> = Vec::new();
+            let mut reads: Vec<(usize, usize)> = Vec::new();
+            for (k, i) in ins.iter().enumerate() {
+                if i.op != 9 {
+                    continue;
+                }
+                let idx = ifelse_spans.len() as u32;
+                ifelse_idx[k] = idx;
+                let mut spans = [(0u32, 0u32); 8];
+                let op1 = i.ops.get(1).copied().unwrap_or(0xFFFF) as usize;
+                let op2 = i.ops.get(2).copied().unwrap_or(0xFFFF) as usize;
+                let nc = comps(i.ty).min(4);
+                for cond_u in 0..2usize {
+                    let u = if cond_u == 1 { op2 } else { op1 };
+                    for c in 0..nc {
+                        let start = ifelse_items.len() as u32;
+                        if u < n {
+                            stamp = stamp.wrapping_add(1);
+                            if stamp == 0 {
+                                for s in &mut seen_stamp { *s = [0; 4]; }
+                                stamp = 1;
+                            }
+                            stack.clear();
+                            stack.push((u, clamp_comp(&ins, u, c)));
+                            while let Some((r, rc)) = stack.pop() {
+                                if seen_stamp[r][rc] == stamp {
+                                    continue;
+                                }
+                                seen_stamp[r][rc] = stamp;
+                                if hoist[r][rc] {
+                                    // a shared setvar / write / loop there does not run (wood_base node 106)
+                                    if !matches!(ins[r].op, 6 | 7 | 11) {
+                                        ifelse_items.push((r as u32, rc as u8));
+                                    }
+                                    continue;
+                                }
+                                reads.clear();
+                                scalar_reads(&ins, &side, r, rc, &mut reads);
+                                stack.extend(reads.iter().rev());
+                            }
+                        }
+                        spans[cond_u * 4 + c] = (start, ifelse_items.len() as u32);
+                    }
+                }
+                ifelse_spans.push(spans);
+            }
+        }
+        Func { ins, side, lits, loop_inv, ifelse_idx, ifelse_spans, ifelse_items, off }
+    }
+
+    #[inline(always)]
+    fn ifelse_hoist(&self, k: usize, cond: bool, c: usize) -> &[(u32, u8)] {
+        let idx = self.ifelse_idx[k];
+        if idx == u32::MAX {
+            return &[];
+        }
+        let (s, e) = self.ifelse_spans[idx as usize][usize::from(cond) * 4 + c];
+        &self.ifelse_items[s as usize..e as usize]
     }
 
 
@@ -514,9 +574,44 @@ fn typed(ty: u8, x: S) -> S {
 #[derive(Clone, Default)]
 pub struct Prefill(Vec<(usize, [Option<S>; 4])>);
 
-/// Memo buffers an evaluator can reuse between evaluations (one per FX-Map render).
+/// Memo and variable-table buffers an evaluator can reuse between evaluations (one per FX-Map render or pixel-processor thread).
 #[derive(Default)]
-pub struct EvalBufs(Vec<[Option<S>; 4]>, Vec<Option<Value>>, Vec<[bool; 4]>, Vec<bool>);
+pub struct EvalBufs {
+    memo: Vec<[Option<S>; 4]>,
+    whole: Vec<Option<Value>>,
+    in_comp: Vec<[bool; 4]>,
+    in_whole: Vec<bool>,
+    touched_memo: Vec<u32>,
+    touched_whole: Vec<u32>,
+    vtab_slots: Vec<Option<Value>>,
+    vtab_order: Vec<u16>,
+    prefill_loaded: bool,
+}
+
+impl EvalBufs {
+    /// Prepare reusable buffers for a `Func` with a fixed `Prefill` (e.g. a pixel processor),
+    /// populating invariant register values once so each pixel only clears its dynamic registers.
+    pub fn new_prefilled(f: &Func, pre: &Prefill) -> Self {
+        let n = f.ins.len();
+        let mut memo = vec![[None; 4]; n];
+        for &(k, m) in &pre.0 {
+            if k < n {
+                memo[k] = m;
+            }
+        }
+        Self {
+            memo,
+            whole: vec![None; n],
+            in_comp: vec![[false; 4]; n],
+            in_whole: vec![false; n],
+            touched_memo: Vec::new(),
+            touched_whole: Vec::new(),
+            vtab_slots: Vec::new(),
+            vtab_order: Vec::new(),
+            prefill_loaded: true,
+        }
+    }
+}
 
 pub struct Eval<'a, E: Env> {
     f: &'a Func,
@@ -526,13 +621,16 @@ pub struct Eval<'a, E: Env> {
     whole: Vec<Option<Value>>,
     in_comp: Vec<[bool; 4]>,
     in_whole: Vec<bool>,
+    touched_memo: Vec<u32>,
+    touched_whole: Vec<u32>,
+    had_invalidate: bool,
     call_depth: usize,
     /// Variables: (index, value), few per function.
     pub vars: Vec<(u16, Value)>,
-    /// The variables as a slot-indexed table, built at the first access (big pixel processors read
-    /// and write thousands of slots per pixel; a scan of `vars` per access was the hot spot), and
-    /// the slots in `vars` order (first writes appended) to rebuild `vars` at the end.
+    /// Variable-table backing storage reused across evaluations.
     vtab: Option<(Vec<Option<Value>>, Vec<u16>)>,
+    /// Recycled capacity for `vtab` when not yet activated on this evaluation.
+    vtab_spare: (Vec<Option<Value>>, Vec<u16>),
     /// variable accesses so far (the table is built from the 16th on: small functions keep the
     /// scan of `vars`), and whether the table was written (else `vars` stands)
     vacc: u32,
@@ -542,17 +640,20 @@ pub struct Eval<'a, E: Env> {
     hoist_on: bool,
 }
 
+type ScratchEntry = (Vec<[Option<S>; 4]>, Vec<Option<Value>>, Vec<[bool; 4]>, Vec<bool>, Vec<u32>, Vec<u32>);
+
 thread_local! {
     /// Memo buffers reused between evaluations (one function per pixel adds up).
-    static SCRATCH: std::cell::RefCell<Vec<(Vec<[Option<S>; 4]>, Vec<Option<Value>>, Vec<[bool; 4]>, Vec<bool>)>> = const { std::cell::RefCell::new(Vec::new()) };
+    static SCRATCH: std::cell::RefCell<Vec<ScratchEntry>> = const { std::cell::RefCell::new(Vec::new()) };
 }
 
 impl<'a, E: Env> Eval<'a, E> {
     pub fn new(f: &'a Func, env: &'a mut E) -> Self {
-        let (memo, whole, in_comp, in_whole) = SCRATCH.with(|s| s.borrow_mut().pop()).unwrap_or_default();
-        Self::with_bufs(f, env, memo, whole, in_comp, in_whole)
+        let (memo, whole, in_comp, in_whole, touched_memo, touched_whole) = SCRATCH.with(|s| s.borrow_mut().pop()).unwrap_or_default();
+        Self::with_bufs(f, env, memo, whole, in_comp, in_whole, touched_memo, touched_whole, Vec::new(), Vec::new())
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn with_bufs(
         f: &'a Func,
         env: &'a mut E,
@@ -560,17 +661,59 @@ impl<'a, E: Env> Eval<'a, E> {
         mut whole: Vec<Option<Value>>,
         mut in_comp: Vec<[bool; 4]>,
         mut in_whole: Vec<bool>,
+        mut touched_memo: Vec<u32>,
+        mut touched_whole: Vec<u32>,
+        vtab_slots: Vec<Option<Value>>,
+        vtab_order: Vec<u16>,
     ) -> Self {
-        memo.clear();
-        memo.resize(f.ins.len(), [None; 4]);
-        whole.clear();
-        whole.resize(f.ins.len(), None);
-        in_comp.clear();
-        in_comp.resize(f.ins.len(), [false; 4]);
-        in_whole.clear();
-        in_whole.resize(f.ins.len(), false);
+        let n = f.ins.len();
+        if memo.len() < n {
+            memo.resize(n, [None; 4]);
+            whole.resize(n, None);
+            in_comp.resize(n, [false; 4]);
+            in_whole.resize(n, false);
+        }
+        touched_memo.clear();
+        touched_whole.clear();
         // the untaken-branch rule holds for pixel processors too (scratch/pp2/sharedpp.py)
-        Eval { f, memo, whole, in_comp, in_whole, call_depth: 0, vars: Vec::new(), vtab: None, vacc: 0, vdirty: false, env, hoist_on: true }
+        Eval {
+            f,
+            memo,
+            whole,
+            in_comp,
+            in_whole,
+            touched_memo,
+            touched_whole,
+            had_invalidate: false,
+            call_depth: 0,
+            vars: Vec::new(),
+            vtab: None,
+            vtab_spare: (vtab_slots, vtab_order),
+            vacc: 0,
+            vdirty: false,
+            env,
+            hoist_on: true,
+        }
+    }
+
+    #[inline(always)]
+    fn set_whole(&mut self, k: usize, v: Value) {
+        if self.whole[k].is_none() {
+            self.touched_whole.push(k as u32);
+        }
+        self.whole[k] = Some(v);
+    }
+
+    /// Clear all register slots written during this evaluation, restoring `memo` and `whole` to
+    /// their pre-evaluation state without O(ins.len()) memsets.
+    #[inline]
+    fn clear_touched(&mut self) {
+        for idx in self.touched_memo.drain(..) {
+            self.memo[(idx >> 2) as usize][(idx & 3) as usize] = None;
+        }
+        for k in self.touched_whole.drain(..) {
+            self.whole[k as usize] = None;
+        }
     }
 
     /// As `run`, with variables that live on between evaluations: in an FX-Map, a function can
@@ -595,7 +738,24 @@ impl<'a, E: Env> Eval<'a, E> {
         }
         let mut bufs = bufs;
         let mut e = match bufs.as_deref_mut() {
-            Some(b) => Eval::with_bufs(f, env, std::mem::take(&mut b.0), std::mem::take(&mut b.1), std::mem::take(&mut b.2), std::mem::take(&mut b.3)),
+            Some(b) => {
+                if b.prefill_loaded {
+                    b.memo.fill([None; 4]);
+                    b.prefill_loaded = false;
+                }
+                Eval::with_bufs(
+                    f,
+                    env,
+                    std::mem::take(&mut b.memo),
+                    std::mem::take(&mut b.whole),
+                    std::mem::take(&mut b.in_comp),
+                    std::mem::take(&mut b.in_whole),
+                    std::mem::take(&mut b.touched_memo),
+                    std::mem::take(&mut b.touched_whole),
+                    std::mem::take(&mut b.vtab_slots),
+                    std::mem::take(&mut b.vtab_order),
+                )
+            }
             None => Eval::new(f, env),
         };
         e.vars = std::mem::take(vars);
@@ -610,20 +770,28 @@ impl<'a, E: Env> Eval<'a, E> {
                 }
             }
         }
+        e.clear_touched();
         e.vtab_flush();
         *vars = std::mem::take(&mut e.vars);
         let memo = std::mem::take(&mut e.memo);
         let whole = std::mem::take(&mut e.whole);
         let in_comp = std::mem::take(&mut e.in_comp);
         let in_whole = std::mem::take(&mut e.in_whole);
+        let touched_memo = std::mem::take(&mut e.touched_memo);
+        let touched_whole = std::mem::take(&mut e.touched_whole);
+        let (vtab_slots, vtab_order) = std::mem::take(&mut e.vtab_spare);
         match bufs {
             Some(b) => {
-                b.0 = memo;
-                b.1 = whole;
-                b.2 = in_comp;
-                b.3 = in_whole;
+                b.memo = memo;
+                b.whole = whole;
+                b.in_comp = in_comp;
+                b.in_whole = in_whole;
+                b.touched_memo = touched_memo;
+                b.touched_whole = touched_whole;
+                b.vtab_slots = vtab_slots;
+                b.vtab_order = vtab_order;
             }
-            None => SCRATCH.with(|s| s.borrow_mut().push((memo, whole, in_comp, in_whole))),
+            None => SCRATCH.with(|s| s.borrow_mut().push((memo, whole, in_comp, in_whole, touched_memo, touched_whole))),
         }
         v
     }
@@ -631,15 +799,28 @@ impl<'a, E: Env> Eval<'a, E> {
     /// As `run_with_vars`, and returns the components of the registers marked in `keep` that this
     /// evaluation computed (for `run_prefilled`).
     pub fn run_capture(f: &Func, env: &mut E, vars: &mut Vec<(u16, Value)>, keep: &[bool]) -> (Value, Prefill) {
-        Self::run_inner(f, env, vars, None, Some(keep))
+        Self::run_inner(f, env, vars, None, Some(keep), None)
     }
 
     /// As `run_with_vars`, with some registers' components known in advance.
+    #[allow(dead_code)]
     pub fn run_prefilled(f: &Func, env: &mut E, vars: &mut Vec<(u16, Value)>, pre: &Prefill) -> Value {
-        Self::run_inner(f, env, vars, Some(pre), None).0
+        Self::run_inner(f, env, vars, Some(pre), None, None).0
     }
 
-    fn run_inner(f: &Func, env: &mut E, vars: &mut Vec<(u16, Value)>, pre: Option<&Prefill>, keep: Option<&[bool]>) -> (Value, Prefill) {
+    /// As `run_prefilled`, reusing the caller's memo and variable-table buffers with zero per-pixel heap allocations.
+    pub fn run_prefilled_in(f: &Func, env: &mut E, vars: &mut Vec<(u16, Value)>, pre: &Prefill, bufs: &mut EvalBufs) -> Value {
+        Self::run_inner(f, env, vars, Some(pre), None, Some(bufs)).0
+    }
+
+    fn run_inner(
+        f: &Func,
+        env: &mut E,
+        vars: &mut Vec<(u16, Value)>,
+        pre: Option<&Prefill>,
+        keep: Option<&[bool]>,
+        mut bufs: Option<&mut EvalBufs>,
+    ) -> (Value, Prefill) {
         if f.ins.is_empty() {
             return (Value::Void, Prefill::default());
         }
@@ -648,10 +829,33 @@ impl<'a, E: Env> Eval<'a, E> {
         if li.op == 2 && li.ty == 0 {
             return (Value::S(Func::literal(li, 0)), Prefill::default());
         }
-        let mut e = Eval::new(f, env);
-        if let Some(p) = pre {
-            for &(k, m) in &p.0 {
-                e.memo[k] = m;
+        let keep_prefill = pre.is_some() && bufs.as_deref().is_some_and(|b| b.prefill_loaded);
+        let mut e = match bufs.as_deref_mut() {
+            Some(b) => {
+                if pre.is_none() && b.prefill_loaded {
+                    b.memo.fill([None; 4]);
+                    b.prefill_loaded = false;
+                }
+                Eval::with_bufs(
+                    f,
+                    env,
+                    std::mem::take(&mut b.memo),
+                    std::mem::take(&mut b.whole),
+                    std::mem::take(&mut b.in_comp),
+                    std::mem::take(&mut b.in_whole),
+                    std::mem::take(&mut b.touched_memo),
+                    std::mem::take(&mut b.touched_whole),
+                    std::mem::take(&mut b.vtab_slots),
+                    std::mem::take(&mut b.vtab_order),
+                )
+            }
+            None => Eval::new(f, env),
+        };
+        if !keep_prefill {
+            if let Some(p) = pre {
+                for &(k, m) in &p.0 {
+                    e.memo[k] = m;
+                }
             }
         }
         e.vars = std::mem::take(vars);
@@ -662,11 +866,40 @@ impl<'a, E: Env> Eval<'a, E> {
             Some(keep) => Prefill((0..f.ins.len()).filter(|&k| keep[k] && e.memo[k].iter().any(|x| x.is_some())).map(|k| (k, e.memo[k])).collect()),
             None => Prefill::default(),
         };
+        e.clear_touched();
+        if let Some(p) = pre {
+            if keep_prefill {
+                if e.had_invalidate {
+                    for &(k, m) in &p.0 {
+                        e.memo[k] = m;
+                    }
+                }
+            } else {
+                for &(k, _) in &p.0 {
+                    e.memo[k] = [None; 4];
+                }
+            }
+        }
         let memo = std::mem::take(&mut e.memo);
         let whole = std::mem::take(&mut e.whole);
         let in_comp = std::mem::take(&mut e.in_comp);
         let in_whole = std::mem::take(&mut e.in_whole);
-        SCRATCH.with(|s| s.borrow_mut().push((memo, whole, in_comp, in_whole)));
+        let touched_memo = std::mem::take(&mut e.touched_memo);
+        let touched_whole = std::mem::take(&mut e.touched_whole);
+        let (vtab_slots, vtab_order) = std::mem::take(&mut e.vtab_spare);
+        match bufs {
+            Some(b) => {
+                b.memo = memo;
+                b.whole = whole;
+                b.in_comp = in_comp;
+                b.in_whole = in_whole;
+                b.touched_memo = touched_memo;
+                b.touched_whole = touched_whole;
+                b.vtab_slots = vtab_slots;
+                b.vtab_order = vtab_order;
+            }
+            None => SCRATCH.with(|s| s.borrow_mut().push((memo, whole, in_comp, in_whole, touched_memo, touched_whole))),
+        }
         (v, captured)
     }
 
@@ -675,8 +908,8 @@ impl<'a, E: Env> Eval<'a, E> {
     /// var 34 as a float2 after var 33 was set as a float3 and var 34 as a float).
     fn vtab(&mut self) -> &mut (Vec<Option<Value>>, Vec<u16>) {
         if self.vtab.is_none() {
-            let mut t: Vec<Option<Value>> = Vec::new();
-            let mut order = Vec::with_capacity(self.vars.len());
+            let (mut t, mut order) = std::mem::take(&mut self.vtab_spare);
+            order.clear();
             for &(j, v) in &self.vars {
                 if t.len() <= j as usize {
                     t.resize(j as usize + 1, None);
@@ -691,13 +924,19 @@ impl<'a, E: Env> Eval<'a, E> {
         self.vtab.as_mut().unwrap()
     }
 
-    /// `vars` again from the table (after an evaluation that touched variables).
+    /// `vars` again from the table (after an evaluation that touched variables), cleaning only the
+    /// touched slots so the table backing allocation can be reused without O(max_slot) clears.
     fn vtab_flush(&mut self) {
-        if let Some((t, order)) = self.vtab.take() {
+        if let Some((mut t, mut order)) = self.vtab.take() {
             if self.vdirty {
                 self.vars.clear();
                 self.vars.extend(order.iter().map(|&j| (j, t[j as usize].unwrap())));
             }
+            for &j in &order {
+                t[j as usize] = None;
+            }
+            order.clear();
+            self.vtab_spare = (t, order);
         }
     }
 
@@ -813,11 +1052,12 @@ impl<'a, E: Env> Eval<'a, E> {
         }
         self.in_comp[k][c] = true;
         self.call_depth += 1;
-        if self.call_depth > 48 {
-        }
         let v = self.compute(k, c);
         self.call_depth -= 1;
         self.in_comp[k][c] = false;
+        if self.memo[k][c].is_none() {
+            self.touched_memo.push(((k as u32) << 2) | (c as u32));
+        }
         self.memo[k][c] = Some(v);
         v
     }
@@ -841,7 +1081,7 @@ impl<'a, E: Env> Eval<'a, E> {
         let v = self.value(k);
         self.call_depth -= 1;
         self.in_whole[k] = false;
-        self.whole[k] = Some(v);
+        self.set_whole(k, v);
         v
     }
 
@@ -850,6 +1090,7 @@ impl<'a, E: Env> Eval<'a, E> {
     /// see `Func::decode`; the others would be recomputed to the same values without side effects; lists built at
     /// decode, `Func::loop_inv`).
     fn invalidate(&mut self, k: usize) {
+        self.had_invalidate = true;
         let f = self.f;
         if let Some((_, list)) = f.loop_inv.iter().find(|e| e.0 == k) {
             for &r in list {
@@ -886,7 +1127,7 @@ impl<'a, E: Env> Eval<'a, E> {
                 if self.whole[k].is_none() {
                     let v0 = i.ops.first().copied().unwrap_or(0);
                     let v = self.var_read(v0, ty).unwrap_or(Value::F(4, [0.0; 4]));
-                    self.whole[k] = Some(v);
+                    self.set_whole(k, v);
                 }
                 typed(ty, comp_of(&self.whole[k].unwrap(), c))
             }
@@ -894,7 +1135,7 @@ impl<'a, E: Env> Eval<'a, E> {
                 let v = self.whole_of(op(0));
                 if self.whole[k].is_none() {
                     self.env.write(i.ops.get(1).copied().unwrap_or(0), v);
-                    self.whole[k] = Some(v);
+                    self.set_whole(k, v);
                 }
                 comp_of(&v, c)
             }
@@ -912,31 +1153,10 @@ impl<'a, E: Env> Eval<'a, E> {
                 // (multiwood FX-Map 64, size.y). scratch/2026-10-29/branch_order.py.
                 let taken = if cond { Some(self.comp(op(1), c)) } else { None };
                 if self.hoist_on {
-                    // the untaken branch's component c, scalar by scalar: its shared components
-                    let ins = &self.f.ins;
-                    let u = if cond { op(2) } else { op(1) };
-                    let mut stack = if u < ins.len() { vec![(u, clamp_comp(ins, u, c))] } else { vec![] };
-                    let mut found = vec![];
-                    let mut reads = Vec::new();
-                    let mut seen = vec![[false; 4]; ins.len()];
-                    while let Some((r, rc)) = stack.pop() {
-                        if seen[r][rc] {
-                            continue;
-                        }
-                        seen[r][rc] = true;
-                        if self.f.hoist[r][rc] {
-                            // a shared setvar / write / loop there does not run (wood_base node 106)
-                            if !matches!(ins[r].op, 6 | 7 | 11) {
-                                found.push((r, rc));
-                            }
-                            continue;
-                        }
-                        reads.clear();
-                        scalar_reads(ins, &self.f.side, r, rc, &mut reads);
-                        stack.extend(reads.iter().rev());
-                    }
-                    for (r, rc) in found {
-                        self.comp(r, rc);
+                    // the untaken branch's component c, scalar by scalar: its precomputed shared components
+                    let list = self.f.ifelse_hoist(k, cond, c);
+                    for &(r, rc) in list {
+                        self.comp(r as usize, rc as usize);
                     }
                 }
                 taken.unwrap_or_else(|| self.comp(op(2), c))
@@ -971,7 +1191,7 @@ impl<'a, E: Env> Eval<'a, E> {
                             break;
                         }
                     }
-                    self.whole[k] = Some(last);
+                    self.set_whole(k, last);
                 }
                 let v = self.whole[k].unwrap();
                 comp_of(&v, c)
@@ -1132,7 +1352,7 @@ impl<'a, E: Env> Eval<'a, E> {
                     let nearest = fop & 1 == 0;
                     self.env.sample_filter(fop);
                     let s = self.env.sample(input, [px, py], i.op == 52, nearest);
-                    self.whole[k] = Some(if i.op == 51 { Value::f1(s[0]) } else { Value::F(4, s) });
+                    self.set_whole(k, if i.op == 51 { Value::f1(s[0]) } else { Value::F(4, s) });
                 }
                 let v = self.whole[k].unwrap();
                 comp_of(&v, c)
@@ -1229,4 +1449,91 @@ fn binary(op: u8, ty: u8, a: Value, b: Value) -> Value {
         };
     }
     Value::F(n as u8, v)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    struct TestEnv {
+        x: f32,
+        y: f32,
+    }
+
+    impl Env for TestEnv {
+        fn input(&self, _uid: u32) -> Value {
+            Value::f1(3.0)
+        }
+        fn sysvar(&self, index: u16) -> Value {
+            if index == 8 {
+                Value::F(2, [self.x, self.y, 0.0, 0.0])
+            } else {
+                Value::f1(1.0)
+            }
+        }
+        fn sample(&mut self, _input: usize, _pos: [f32; 2], _color: bool, _nearest: bool) -> [f32; 4] {
+            [0.0; 4]
+        }
+        fn vp_value(&self, _node: usize) -> Value {
+            Value::f1(0.0)
+        }
+        fn rand(&mut self) -> f32 {
+            0.5
+        }
+    }
+
+    fn make_func(ins: Vec<Ins>, lits: Vec<[u32; 4]>) -> Func {
+        let n = ins.len();
+        let side = vec![false; n];
+        Func {
+            ins,
+            side,
+            lits,
+            loop_inv: vec![],
+            ifelse_idx: vec![u32::MAX; n],
+            ifelse_spans: vec![],
+            ifelse_items: vec![],
+            off: 0,
+        }
+    }
+
+    #[test]
+    fn sparse_eval_bufs_prefilled_and_reused_match_fresh_eval() {
+        // r0 = const 2.5 (float), r1 = const 4.0 (float), r2 = r0 + r1 (pixel-invariant = 6.5),
+        // r3 = $pos (float2), r4 = r3 + r2 (float2: x + 6.5, y + 0.0 since scalar zero-extends in op 18).
+        let f = make_func(
+            vec![
+                Ins { op: 0, ty: 4, ops: Ops::from(&[][..]) },
+                Ins { op: 0, ty: 4, ops: Ops::from(&[][..]) },
+                Ins { op: 18, ty: 4, ops: Ops::from(&[0, 1][..]) },
+                Ins { op: 1, ty: 5, ops: Ops::from(&[8][..]) },
+                Ins { op: 18, ty: 5, ops: Ops::from(&[3, 2][..]) },
+            ],
+            vec![
+                [2.5f32.to_bits(), 0, 0, 0],
+                [4.0f32.to_bits(), 0, 0, 0],
+                [0; 4],
+                [0; 4],
+                [0; 4],
+            ],
+        );
+        let inv = f.pixel_invariant();
+        let mut vars = Vec::new();
+        let (_, prefill) = Eval::run_capture(&f, &mut TestEnv { x: 0.1, y: 0.2 }, &mut vars, &inv);
+        let mut bufs = EvalBufs::new_prefilled(&f, &prefill);
+        for step in 0..8 {
+            let x = step as f32 * 0.125;
+            let y = 1.0 - x;
+            let got = Eval::run_prefilled_in(&f, &mut TestEnv { x, y }, &mut vars, &prefill, &mut bufs);
+            let want = Eval::run_with_vars(&f, &mut TestEnv { x, y }, &mut Vec::new());
+            assert_eq!(got, want, "mismatch at step {step}");
+        }
+        // Reusing the same `EvalBufs` for `run_with_vars_in` with a smaller function must clear prefilled slots.
+        let small = make_func(
+            vec![Ins { op: 1, ty: 5, ops: Ops::from(&[8][..]) }],
+            vec![[0; 4]],
+        );
+        let got_small = Eval::run_with_vars_in(&small, &mut TestEnv { x: 0.75, y: 0.25 }, &mut vars, &mut bufs);
+        assert_eq!(got_small, Value::F(2, [0.75, 0.25, 0.0, 0.0]));
+    }
 }

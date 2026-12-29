@@ -50,11 +50,10 @@ class PaintingPixels(
         }
     }
 
-    private fun word(at: Int): Int {
-        var word = 0
-        repeat(Int.SIZE_BYTES) { word = word or (byte(at + it) shl (it * Byte.SIZE_BITS)) }
-        return word
-    }
+    private fun word(at: Int): Int = byte(at) or
+        (byte(at + 1) shl Byte.SIZE_BITS) or
+        (byte(at + OFFSET_2) shl SHIFT_16) or
+        (byte(at + OFFSET_3) shl SHIFT_24)
 
     private fun byte(at: Int): Int = bytes[at].toInt() and BYTE_MASK
 
@@ -79,45 +78,168 @@ fun PaintingPixels.bottomUp(): PaintingPixels {
 fun PaintingPixels.resizedTo(newWidth: Int, newHeight: Int): PaintingPixels {
     if (width == newWidth && height == newHeight) return this
     val texel = components * depth.bytes
-    val resized = ByteArray(newWidth * newHeight * texel)
+    val totalBytes = newWidth * newHeight * texel
+    val resized = ByteArray(totalBytes)
     if (width == 1 && height == 1) {
-        for (at in resized.indices) resized[at] = bytes[at % texel]
+        bytes.copyInto(resized, 0, 0, texel)
+        var filled = texel
+        while (filled < totalBytes) {
+            val step = filled.coerceAtMost(totalBytes - filled)
+            resized.copyInto(resized, filled, 0, step)
+            filled += step
+        }
         return PaintingPixels(newWidth, newHeight, components, depth, resized)
     }
-    val across = BlendedPlaces(width, newWidth)
-    val down = BlendedPlaces(height, newHeight)
-    var at = 0
-    for (y in 0 until newHeight) {
-        for (x in 0 until newWidth) {
-            for (component in 0 until components) {
-                fun inRow(row: Int) = mix(value(across.low[x], row, component), value(across.high[x], row, component), across.part[x])
-                depth.write(mix(inRow(down.low[y]), inRow(down.high[y]), down.part[y]), resized, at)
-                at += depth.bytes
-            }
-        }
+    val across = BlendedPlaces(width, newWidth, texel)
+    val down = BlendedPlaces(height, newHeight, width * texel)
+    when (depth) {
+        PictureDepth.Bits8 -> resizeBits8(bytes, resized, components, across, down)
+        PictureDepth.Bits16 -> resizeBits16(bytes, resized, components, across, down)
+        PictureDepth.Float32 -> resizeFloat32(bytes, resized, components, across, down)
     }
     return PaintingPixels(newWidth, newHeight, components, depth, resized)
 }
 
-/** For each texel of a side with [size] texels, the two of [from] that it lies between and how near it is to the second. */
-private class BlendedPlaces(from: Int, size: Int) {
-    private val places = FloatArray(size) { ((it + HALF) * from / size - HALF).coerceIn(0f, from - 1f) }
-    val low = IntArray(size) { places[it].toInt() }
-    val high = IntArray(size) { (low[it] + 1).coerceAtMost(from - 1) }
-    val part = FloatArray(size) { places[it] - low[it] }
+private const val BYTE_MASK_RESIZE = 0xFF
+private const val U16_BYTES = 2
+private const val OFFSET_2 = 2
+private const val OFFSET_3 = 3
+private const val SHIFT_16 = 16
+private const val SHIFT_24 = 24
+
+private fun resizeBits8(src: ByteArray, dst: ByteArray, components: Int, across: BlendedPlaces, down: BlendedPlaces) {
+    val lowX = across.lowOffset
+    val highX = across.highOffset
+    val partX = across.part
+    val newWidth = partX.size
+    val newHeight = down.part.size
+    var at = 0
+    for (y in 0 until newHeight) {
+        val row0 = down.lowOffset[y]
+        val row1 = down.highOffset[y]
+        val fy = down.part[y]
+        for (x in 0 until newWidth) {
+            val fx = partX[x]
+            val o00 = row0 + lowX[x]
+            val o10 = row0 + highX[x]
+            val o01 = row1 + lowX[x]
+            val o11 = row1 + highX[x]
+            for (c in 0 until components) {
+                val v00 = (src[o00 + c].toInt() and BYTE_MASK_RESIZE).toFloat()
+                val v10 = (src[o10 + c].toInt() and BYTE_MASK_RESIZE).toFloat()
+                val v01 = (src[o01 + c].toInt() and BYTE_MASK_RESIZE).toFloat()
+                val v11 = (src[o11 + c].toInt() and BYTE_MASK_RESIZE).toFloat()
+                val top = v00 + (v10 - v00) * fx
+                val bot = v01 + (v11 - v01) * fx
+                dst[at++] = (top + (bot - top) * fy).roundToInt().toByte()
+            }
+        }
+    }
+}
+
+private fun resizeBits16(src: ByteArray, dst: ByteArray, components: Int, across: BlendedPlaces, down: BlendedPlaces) {
+    val lowX = across.lowOffset
+    val highX = across.highOffset
+    val partX = across.part
+    val newWidth = partX.size
+    val newHeight = down.part.size
+    var at = 0
+    for (y in 0 until newHeight) {
+        val row0 = down.lowOffset[y]
+        val row1 = down.highOffset[y]
+        val fy = down.part[y]
+        for (x in 0 until newWidth) {
+            val fx = partX[x]
+            val o00 = row0 + lowX[x]
+            val o10 = row0 + highX[x]
+            val o01 = row1 + lowX[x]
+            val o11 = row1 + highX[x]
+            var cOff = 0
+            for (c in 0 until components) {
+                val v00 = readU16Le(src, o00 + cOff).toFloat()
+                val v10 = readU16Le(src, o10 + cOff).toFloat()
+                val v01 = readU16Le(src, o01 + cOff).toFloat()
+                val v11 = readU16Le(src, o11 + cOff).toFloat()
+                val top = v00 + (v10 - v00) * fx
+                val bot = v01 + (v11 - v01) * fx
+                val bits = (top + (bot - top) * fy).roundToInt()
+                dst[at] = bits.toByte()
+                dst[at + 1] = (bits ushr Byte.SIZE_BITS).toByte()
+                at += U16_BYTES
+                cOff += U16_BYTES
+            }
+        }
+    }
+}
+
+private fun resizeFloat32(src: ByteArray, dst: ByteArray, components: Int, across: BlendedPlaces, down: BlendedPlaces) {
+    val lowX = across.lowOffset
+    val highX = across.highOffset
+    val partX = across.part
+    val newWidth = partX.size
+    val newHeight = down.part.size
+    var at = 0
+    for (y in 0 until newHeight) {
+        val row0 = down.lowOffset[y]
+        val row1 = down.highOffset[y]
+        val fy = down.part[y]
+        for (x in 0 until newWidth) {
+            val fx = partX[x]
+            val o00 = row0 + lowX[x]
+            val o10 = row0 + highX[x]
+            val o01 = row1 + lowX[x]
+            val o11 = row1 + highX[x]
+            var cOff = 0
+            for (c in 0 until components) {
+                val v00 = readF32Le(src, o00 + cOff)
+                val v10 = readF32Le(src, o10 + cOff)
+                val v01 = readF32Le(src, o01 + cOff)
+                val v11 = readF32Le(src, o11 + cOff)
+                val top = v00 + (v10 - v00) * fx
+                val bot = v01 + (v11 - v01) * fx
+                val bits = (top + (bot - top) * fy).toRawBits()
+                dst[at] = bits.toByte()
+                dst[at + 1] = (bits ushr Byte.SIZE_BITS).toByte()
+                dst[at + OFFSET_2] = (bits ushr SHIFT_16).toByte()
+                dst[at + OFFSET_3] = (bits ushr SHIFT_24).toByte()
+                at += Float.SIZE_BYTES
+                cOff += Float.SIZE_BYTES
+            }
+        }
+    }
+}
+
+private fun readU16Le(bytes: ByteArray, at: Int): Int =
+    (bytes[at].toInt() and BYTE_MASK_RESIZE) or ((bytes[at + 1].toInt() and BYTE_MASK_RESIZE) shl Byte.SIZE_BITS)
+
+private fun readF32Le(bytes: ByteArray, at: Int): Float = Float.fromBits(
+    (bytes[at].toInt() and BYTE_MASK_RESIZE) or
+        ((bytes[at + 1].toInt() and BYTE_MASK_RESIZE) shl Byte.SIZE_BITS) or
+        ((bytes[at + OFFSET_2].toInt() and BYTE_MASK_RESIZE) shl SHIFT_16) or
+        ((bytes[at + OFFSET_3].toInt() and BYTE_MASK_RESIZE) shl SHIFT_24),
+)
+
+/** For each texel of a side with [size] texels, the pre-scaled byte offsets of the two of [from] that it lies between and its blend factor. */
+private class BlendedPlaces(from: Int, size: Int, stride: Int) {
+    val lowOffset = IntArray(size)
+    val highOffset = IntArray(size)
+    val part = FloatArray(size)
+
+    init {
+        val last = from - 1
+        val maxPlace = last.toFloat()
+        val scale = from.toFloat() / size
+        for (i in 0 until size) {
+            val place = ((i + HALF) * scale - HALF).coerceIn(0f, maxPlace)
+            val lo = place.toInt()
+            val hi = if (lo < last) lo + 1 else last
+            lowOffset[i] = lo * stride
+            highOffset[i] = hi * stride
+            part[i] = place - lo
+        }
+    }
 
     private companion object {
         const val HALF = 0.5f
     }
-}
-
-private fun mix(from: Float, to: Float, part: Float) = from + (to - from) * part
-
-private fun PictureDepth.write(value: Float, into: ByteArray, at: Int) {
-    val bits = when (this) {
-        PictureDepth.Bits8 -> (value * UByte.MAX_VALUE.toFloat()).roundToInt()
-        PictureDepth.Bits16 -> (value * UShort.MAX_VALUE.toFloat()).roundToInt()
-        PictureDepth.Float32 -> value.toRawBits()
-    }
-    repeat(bytes) { into[at + it] = (bits ushr (it * Byte.SIZE_BITS)).toByte() }
 }

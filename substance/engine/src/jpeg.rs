@@ -39,10 +39,12 @@ const W5: i32 = 1609;
 const W6: i32 = 1108;
 const W7: i32 = 565;
 
+#[inline(always)]
 fn clip(x: i32) -> u8 {
     x.clamp(0, 255) as u8
 }
 
+#[inline]
 fn row_idct(b: &mut [i32]) {
     let (mut x1, mut x2, mut x3, mut x4, mut x5, mut x6, mut x7) = (b[4] << 11, b[6], b[2], b[1], b[7], b[5], b[3]);
     if x1 | x2 | x3 | x4 | x5 | x6 | x7 == 0 {
@@ -83,6 +85,7 @@ fn row_idct(b: &mut [i32]) {
 }
 
 /// Column c of the row-transformed block into out[0], out[stride], … (8 rows).
+#[inline]
 fn col_idct(b: &[i32], c: usize, out: &mut [u8], stride: usize) {
     let g = |k: usize| b[8 * k + c];
     let (mut x1, mut x2, mut x3, mut x4, mut x5, mut x6, mut x7) = (g(4) << 8, g(6), g(2), g(1), g(7), g(5), g(3));
@@ -132,6 +135,7 @@ struct Bits<'a> {
 }
 
 impl Bits<'_> {
+    #[inline(always)]
     fn show(&mut self, k: u32) -> u32 {
         while self.n < k {
             let mut byte = 0xFFu32;
@@ -156,25 +160,24 @@ impl Bits<'_> {
         }
         (self.buf >> (self.n - k)) & ((1 << k) - 1)
     }
-    fn skip(&mut self, k: u32) {
-        self.show(k);
-        self.n -= k;
-    }
+    #[inline(always)]
     fn get(&mut self, k: u32) -> u32 {
         let r = self.show(k);
         self.n -= k;
         r
     }
+    #[inline(always)]
     fn align(&mut self) {
         self.n &= !7;
     }
+    #[inline(always)]
     fn vlc(&mut self, t: &Vlc, code: &mut u8) -> Result<i32, String> {
         let v = self.show(16) as usize;
         let (len, c) = t[v];
         if len == 0 {
             return Err("bad huffman code".into());
         }
-        self.skip(len as u32);
+        self.n -= len as u32;
         *code = c;
         let k = (c & 15) as u32;
         if k == 0 {
@@ -373,31 +376,57 @@ pub fn decode(d: &[u8]) -> Result<Decoded, String> {
         o += 2 + len;
     }
     let ch = comps.len();
-    let mut px = vec![0u8; width * height * ch];
+    let total = width * height * ch;
+    let mut px: Vec<u8> = Vec::with_capacity(total);
+    // SAFETY: `u8` is Copy; every byte `0..total` is written in the branches below.
+    unsafe { px.set_len(total) };
     if ch == 3 {
+        use rayon::prelude::*;
+        let (y_comp, cb_comp, cr_comp) = (&comps[0], &comps[1], &comps[2]);
+        let (cb_fx, cb_fy) = (ssxmax / cb_comp.ssx, ssymax / cb_comp.ssy);
+        let (cr_fx, cr_fy) = (ssxmax / cr_comp.ssx, ssymax / cr_comp.ssy);
         // chroma: replicated, except that at odd luma columns of a 2× horizontally subsampled
         // plane a value below 128 is one less (measured: brick_bonus_castle_wall and burning
         // coals, 4:2:0, every pixel of three 64² regions)
-        let chroma = |c: &Comp, x: usize, y: usize| {
-            let (fx, fy) = (ssxmax / c.ssx, ssymax / c.ssy);
-            let v = c.px[(y / fy) * c.stride + x / fx] as i32;
-            if fx > 1 && x % fx != 0 && v < 128 { v - 1 } else { v }
-        };
-        for y in 0..height {
-            for x in 0..width {
-                let yy = (comps[0].px[y * comps[0].stride + x] as i32) << 8;
-                let cb = chroma(&comps[1], x, y) - 128;
-                let cr = chroma(&comps[2], x, y) - 128;
-                let k = (y * width + x) * 3;
-                px[k] = clip((yy + 359 * cr + 128) >> 8);
-                px[k + 1] = clip((yy - 88 * cb - 183 * cr + 128) >> 8);
-                px[k + 2] = clip((yy + 454 * cb + 128) >> 8);
-            }
+        let row_bytes = width * 3;
+        if row_bytes > 0 {
+            px.par_chunks_mut(row_bytes).enumerate().for_each(|(y, out_row)| {
+                let y_row = &y_comp.px[y * y_comp.stride..];
+                let cb_row = &cb_comp.px[(y / cb_fy) * cb_comp.stride..];
+                let cr_row = &cr_comp.px[(y / cr_fy) * cr_comp.stride..];
+                if cb_fx == 1 && cr_fx == 1 {
+                    for x in 0..width {
+                        let yy = (y_row[x] as i32) << 8;
+                        let cb = cb_row[x] as i32 - 128;
+                        let cr = cr_row[x] as i32 - 128;
+                        let k = x * 3;
+                        out_row[k] = clip((yy + 359 * cr + 128) >> 8);
+                        out_row[k + 1] = clip((yy - 88 * cb - 183 * cr + 128) >> 8);
+                        out_row[k + 2] = clip((yy + 454 * cb + 128) >> 8);
+                    }
+                } else {
+                    for x in 0..width {
+                        let yy = (y_row[x] as i32) << 8;
+                        let mut cb_v = cb_row[x / cb_fx] as i32;
+                        if cb_fx > 1 && x % cb_fx != 0 && cb_v < 128 { cb_v -= 1; }
+                        let mut cr_v = cr_row[x / cr_fx] as i32;
+                        if cr_fx > 1 && x % cr_fx != 0 && cr_v < 128 { cr_v -= 1; }
+                        let cb = cb_v - 128;
+                        let cr = cr_v - 128;
+                        let k = x * 3;
+                        out_row[k] = clip((yy + 359 * cr + 128) >> 8);
+                        out_row[k + 1] = clip((yy - 88 * cb - 183 * cr + 128) >> 8);
+                        out_row[k + 2] = clip((yy + 454 * cb + 128) >> 8);
+                    }
+                }
+            });
         }
-    } else {
-        for y in 0..height {
-            px[y * width..(y + 1) * width].copy_from_slice(&comps[0].px[y * comps[0].stride..y * comps[0].stride + width]);
-        }
+    } else if width > 0 {
+        use rayon::prelude::*;
+        let y_comp = &comps[0];
+        px.par_chunks_mut(width).enumerate().for_each(|(y, out_row)| {
+            out_row.copy_from_slice(&y_comp.px[y * y_comp.stride..y * y_comp.stride + width]);
+        });
     }
     Ok(Decoded { w: width, h: height, ch, px })
 }

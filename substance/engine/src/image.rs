@@ -149,36 +149,119 @@ impl Compact {
     }
 }
 
+#[inline(always)]
+fn wrap_coord(v: i64, n: usize, wrap: bool) -> usize {
+    if wrap {
+        if n.is_power_of_two() {
+            (v as usize) & (n - 1)
+        } else {
+            v.rem_euclid(n as i64) as usize
+        }
+    } else {
+        v.clamp(0, n as i64 - 1) as usize
+    }
+}
+
+#[inline(always)]
+fn next_coord(cur: usize, raw: i64, n: usize, wrap: bool) -> usize {
+    if wrap {
+        let next = cur + 1;
+        if next < n { next } else { 0 }
+    } else {
+        (raw + 1).clamp(0, n as i64 - 1) as usize
+    }
+}
+
+#[inline(always)]
+fn quantize_pixel(p: [f32; 4], color: bool, format: u32) -> [f32; 4] {
+    match format {
+        0 => {
+            if color {
+                p.map(|v| unorm(v, 8) as f32 / 255.0)
+            } else {
+                let g = unorm(p[0], 8) as f32 / 255.0;
+                [g, g, g, 1.0]
+            }
+        }
+        1 => {
+            if color {
+                p.map(|v| unorm(v, 16) as f32 / 65535.0)
+            } else {
+                let g = unorm(p[0], 16) as f32 / 65535.0;
+                [g, g, g, 1.0]
+            }
+        }
+        2 => {
+            if color {
+                p.map(half)
+            } else {
+                let g = half(p[0]);
+                [g, g, g, 1.0]
+            }
+        }
+        _ => {
+            if color {
+                p
+            } else {
+                let g = p[0];
+                [g, g, g, 1.0]
+            }
+        }
+    }
+}
+
 impl Image {
     pub fn new(w: usize, h: usize, color: bool, fill: [f32; 4]) -> Image {
         Image { w, h, color, px: vec![fill; w * h] }
     }
 
+    /// Allocates pixel storage without zero-filling; caller must initialize every element before reading.
+    pub(crate) unsafe fn new_uninit(w: usize, h: usize, color: bool) -> Image {
+        let len = w * h;
+        let mut px = Vec::with_capacity(len);
+        // SAFETY: `[f32; 4]` is `Copy`; caller guarantees full initialization before any read.
+        unsafe { px.set_len(len) };
+        Image { w, h, color, px }
+    }
+
     /// The image as a `Uniform` when every pixel has exactly the bits of the first one.
     pub fn as_uniform(&self) -> Option<Uniform> {
         let first = self.px.first()?.map(f32::to_bits);
-        if self.px.len() != self.w * self.h || !self.px.iter().all(|p| p.map(f32::to_bits) == first) {
+        if self.px.len() != self.w * self.h {
+            return None;
+        }
+        let same = if self.px.len() >= 16_384 {
+            use rayon::prelude::*;
+            self.px.par_iter().all(|p| p.map(f32::to_bits) == first)
+        } else {
+            self.px.iter().all(|p| p.map(f32::to_bits) == first)
+        };
+        if !same {
             return None;
         }
         Some(Uniform { w: self.w, h: self.h, color: self.color, px: self.px[0] })
     }
 
+    #[inline(always)]
     pub fn gray(v: f32) -> [f32; 4] {
         [v, v, v, 1.0]
     }
 
+    #[inline(always)]
     pub fn at(&self, x: usize, y: usize) -> [f32; 4] {
         self.px[y * self.w + x]
     }
 
     /// Pixel (x, y) with wrapping (tile) or clamping per axis.
+    #[inline(always)]
     pub fn fetch(&self, x: i64, y: i64, wrap: (bool, bool)) -> [f32; 4] {
-        let fx = if wrap.0 { x.rem_euclid(self.w as i64) } else { x.clamp(0, self.w as i64 - 1) };
-        let fy = if wrap.1 { y.rem_euclid(self.h as i64) } else { y.clamp(0, self.h as i64 - 1) };
-        self.px[fy as usize * self.w + fx as usize]
+        let fx = wrap_coord(x, self.w, wrap.0);
+        let fy = wrap_coord(y, self.h, wrap.1);
+        self.px[fy * self.w + fx]
     }
 
     /// Bilinear sample at uv in [0, 1]² (pixel centres at (x + 0.5) / w).
+    #[inline(always)]
     pub fn bilinear(&self, u: f32, v: f32, wrap: (bool, bool)) -> [f32; 4] {
         // the GPU's texture unit rounds bilinear weights to 1/256 (directional motion blur, FX-Map
         // image patterns, normals, warps: NOTES "sdrt semantics")
@@ -186,16 +269,33 @@ impl Image {
     }
 
     /// Bilinear sample with exact (float) weights.
+    #[inline]
     pub fn bilinear_exact(&self, u: f32, v: f32, wrap: (bool, bool)) -> [f32; 4] {
         let x = u * self.w as f32 - 0.5;
         let y = v * self.h as f32 - 0.5;
         let (x0, y0) = (x.floor(), y.floor());
         let (fx, fy) = (x - x0, y - y0);
         let (x0, y0) = (x0 as i64, y0 as i64);
-        let a = self.fetch(x0, y0, wrap);
-        let b = self.fetch(x0 + 1, y0, wrap);
-        let c = self.fetch(x0, y0 + 1, wrap);
-        let d = self.fetch(x0 + 1, y0 + 1, wrap);
+        let fx0 = wrap_coord(x0, self.w, wrap.0);
+        let fx1 = next_coord(fx0, x0, self.w, wrap.0);
+        let fy0 = wrap_coord(y0, self.h, wrap.1);
+        let fy1 = next_coord(fy0, y0, self.h, wrap.1);
+        let r0 = fy0 * self.w;
+        let r1 = fy1 * self.w;
+        if !self.color {
+            let a = self.px[r0 + fx0][0];
+            let b = self.px[r0 + fx1][0];
+            let c = self.px[r1 + fx0][0];
+            let d = self.px[r1 + fx1][0];
+            let top = a + (b - a) * fx;
+            let bot = c + (d - c) * fx;
+            let g = top + (bot - top) * fy;
+            return [g, g, g, 1.0];
+        }
+        let a = self.px[r0 + fx0];
+        let b = self.px[r0 + fx1];
+        let c = self.px[r1 + fx0];
+        let d = self.px[r1 + fx1];
         let mut o = [0.0; 4];
         for k in 0..4 {
             let top = a[k] + (b[k] - a[k]) * fx;
@@ -208,6 +308,7 @@ impl Image {
     /// Bilinear sample whose interpolation fractions use the GPU texture
     /// unit's measured 8-bit fixed-point precision.  Coordinates themselves
     /// remain floating point; only fx/fy are rounded to nearest 1/256.
+    #[inline]
     pub fn bilinear_256(&self, u: f32, v: f32, wrap: (bool, bool)) -> [f32; 4] {
         let x = u * self.w as f32 - 0.5;
         let y = v * self.h as f32 - 0.5;
@@ -215,10 +316,26 @@ impl Image {
         let fx = ((x - x0) * 256.0).round() / 256.0;
         let fy = ((y - y0) * 256.0).round() / 256.0;
         let (x0, y0) = (x0 as i64, y0 as i64);
-        let a = self.fetch(x0, y0, wrap);
-        let b = self.fetch(x0 + 1, y0, wrap);
-        let c = self.fetch(x0, y0 + 1, wrap);
-        let d = self.fetch(x0 + 1, y0 + 1, wrap);
+        let fx0 = wrap_coord(x0, self.w, wrap.0);
+        let fx1 = next_coord(fx0, x0, self.w, wrap.0);
+        let fy0 = wrap_coord(y0, self.h, wrap.1);
+        let fy1 = next_coord(fy0, y0, self.h, wrap.1);
+        let r0 = fy0 * self.w;
+        let r1 = fy1 * self.w;
+        if !self.color {
+            let a = self.px[r0 + fx0][0];
+            let b = self.px[r0 + fx1][0];
+            let c = self.px[r1 + fx0][0];
+            let d = self.px[r1 + fx1][0];
+            let top = a + (b - a) * fx;
+            let bot = c + (d - c) * fx;
+            let g = top + (bot - top) * fy;
+            return [g, g, g, 1.0];
+        }
+        let a = self.px[r0 + fx0];
+        let b = self.px[r0 + fx1];
+        let c = self.px[r1 + fx0];
+        let d = self.px[r1 + fx1];
         let mut o = [0.0; 4];
         for k in 0..4 {
             let top = a[k] + (b[k] - a[k]) * fx;
@@ -230,18 +347,22 @@ impl Image {
 
     /// Texel (x, y): wrapped on tiled axes, `border` past the edge of the others.
     /// `border` None clamps to the edge texel.
+    #[inline(always)]
     fn fetch_or(&self, x: i64, y: i64, wrap: (bool, bool), border: Option<[f32; 4]>) -> [f32; 4] {
         let (w, h) = (self.w as i64, self.h as i64);
         if (!wrap.0 && (x < 0 || x >= w)) || (!wrap.1 && (y < 0 || y >= h)) {
             if let Some(b) = border { return b; }
             return self.fetch(x, y, wrap);
         }
-        self.px[y.rem_euclid(h) as usize * self.w + x.rem_euclid(w) as usize]
+        let fx = wrap_coord(x, self.w, true);
+        let fy = wrap_coord(y, self.h, true);
+        self.px[fy * self.w + fx]
     }
 
     /// Bilinear (1/256 weights, as bilinear_256) whose texels past a non-tiled edge are `border`
     /// (a GPU border colour): the transformation node at mip level ≥ 1 blends its edge texels with
     /// the matte (redbrickbuilding node 5: weights 0.25 / 0.125 exactly as the border texel's).
+    #[inline]
     pub fn bilinear_or(&self, u: f32, v: f32, wrap: (bool, bool), border: Option<[f32; 4]>, format: u32) -> [f32; 4] {
         let x = u * self.w as f32 - 0.5;
         let y = v * self.h as f32 - 0.5;
@@ -249,30 +370,84 @@ impl Image {
         let fx = ((x - x0) * 256.0).round() / 256.0;
         let fy = ((y - y0) * 256.0).round() / 256.0;
         let (x0, y0) = (x0 as i64, y0 as i64);
-        let a = self.fetch_or(x0, y0, wrap, border);
-        let b = self.fetch_or(x0 + 1, y0, wrap, border);
-        let c = self.fetch_or(x0, y0 + 1, wrap, border);
-        let d = self.fetch_or(x0 + 1, y0 + 1, wrap, border);
+        let (a, b, c, d) = if border.is_none() {
+            let fx0 = wrap_coord(x0, self.w, wrap.0);
+            let fx1 = next_coord(fx0, x0, self.w, wrap.0);
+            let fy0 = wrap_coord(y0, self.h, wrap.1);
+            let fy1 = next_coord(fy0, y0, self.h, wrap.1);
+            let r0 = fy0 * self.w;
+            let r1 = fy1 * self.w;
+            (self.px[r0 + fx0], self.px[r0 + fx1], self.px[r1 + fx0], self.px[r1 + fx1])
+        } else {
+            (
+                self.fetch_or(x0, y0, wrap, border),
+                self.fetch_or(x0 + 1, y0, wrap, border),
+                self.fetch_or(x0, y0 + 1, wrap, border),
+                self.fetch_or(x0 + 1, y0 + 1, wrap, border),
+            )
+        };
         // the cross weight rounds to 1/256 too, the others follow from it (as bilinear_border;
         // xfmag.py: the corner alpha 0.926² → 0.855)
         let cross = (fx * fy * 256.0).round() / 256.0;
         let wt = [1.0 - fx - fy + cross, fx - cross, fy - cross, cross];
-        let mut o = [0.0; 4];
-        for k in 0..4 {
+        if !self.color {
             if format <= 1 {
-                // UNORM sources interpolate in 16-bit integers, ties up (as bilinear_border;
-                // xfcross.py: 8- and 16-bit sources were one code low with float weights)
-                let sum: u32 = [a[k], b[k], c[k], d[k]].iter().zip(wt)
-                    .map(|(v, w)| (v * 65535.0).round() as u32 * (w * 256.0) as u32).sum();
-                o[k] = ((sum + 128) >> 8) as f32 / 65535.0;
+                let w0 = (wt[0] * 256.0) as u32;
+                let w1 = (wt[1] * 256.0) as u32;
+                let w2 = (wt[2] * 256.0) as u32;
+                let w3 = (wt[3] * 256.0) as u32;
+                let g_sum = (a[0] * 65535.0).round() as u32 * w0
+                    + (b[0] * 65535.0).round() as u32 * w1
+                    + (c[0] * 65535.0).round() as u32 * w2
+                    + (d[0] * 65535.0).round() as u32 * w3;
+                let g = ((g_sum + 128) >> 8) as f32 / 65535.0;
+                let al = if border.is_none() {
+                    1.0
+                } else {
+                    let a_sum = (a[3] * 65535.0).round() as u32 * w0
+                        + (b[3] * 65535.0).round() as u32 * w1
+                        + (c[3] * 65535.0).round() as u32 * w2
+                        + (d[3] * 65535.0).round() as u32 * w3;
+                    ((a_sum + 128) >> 8) as f32 / 65535.0
+                };
+                return [g, g, g, al];
             } else {
-                o[k] = a[k] * wt[0] + b[k] * wt[1] + c[k] * wt[2] + d[k] * wt[3];
+                let g = a[0] * wt[0] + b[0] * wt[1] + c[0] * wt[2] + d[0] * wt[3];
+                let al = if border.is_none() {
+                    1.0
+                } else {
+                    a[3] * wt[0] + b[3] * wt[1] + c[3] * wt[2] + d[3] * wt[3]
+                };
+                return [g, g, g, al];
             }
         }
-        o
+        if format <= 1 {
+            // UNORM sources interpolate in 16-bit integers, ties up (as bilinear_border;
+            // xfcross.py: 8- and 16-bit sources were one code low with float weights)
+            let w0 = (wt[0] * 256.0) as u32;
+            let w1 = (wt[1] * 256.0) as u32;
+            let w2 = (wt[2] * 256.0) as u32;
+            let w3 = (wt[3] * 256.0) as u32;
+            let mut o = [0.0; 4];
+            for k in 0..4 {
+                let sum = (a[k] * 65535.0).round() as u32 * w0
+                    + (b[k] * 65535.0).round() as u32 * w1
+                    + (c[k] * 65535.0).round() as u32 * w2
+                    + (d[k] * 65535.0).round() as u32 * w3;
+                o[k] = ((sum + 128) >> 8) as f32 / 65535.0;
+            }
+            o
+        } else {
+            let mut o = [0.0; 4];
+            for k in 0..4 {
+                o[k] = a[k] * wt[0] + b[k] * wt[1] + c[k] * wt[2] + d[k] * wt[3];
+            }
+            o
+        }
     }
 
     /// Texel (x, y), transparent black outside the image (a texture with a zero border colour).
+    #[inline(always)]
     fn fetch_border(&self, x: i64, y: i64) -> [f32; 4] {
         if x < 0 || y < 0 || x >= self.w as i64 || y >= self.h as i64 {
             return [0.0; 4];
@@ -285,6 +460,7 @@ impl Image {
     /// cross term use 8 fractional bits; derive the other three weights from the cross term so
     /// their sum and both marginals stay exact. Independently rounding all four weights is wrong
     /// at ties. Measured with parity-basis images in scratch/fx_polish/weight_probe.py.
+    #[inline]
     pub fn bilinear_border(&self, u: f32, v: f32, format: u32) -> [f32; 4] {
         let x = u * self.w as f32 - 0.5;
         let y = v * self.h as f32 - 0.5;
@@ -292,40 +468,96 @@ impl Image {
         let fx = ((x - x0) * 256.0).round() / 256.0;
         let fy = ((y - y0) * 256.0).round() / 256.0;
         let (x0, y0) = (x0 as i64, y0 as i64);
-        let (a, b) = (self.fetch_border(x0, y0), self.fetch_border(x0 + 1, y0));
-        let (c, d) = (self.fetch_border(x0, y0 + 1), self.fetch_border(x0 + 1, y0 + 1));
-        let mut o = [0.0; 4];
-        static COUPLED_WEIGHTS: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-        if *COUPLED_WEIGHTS.get_or_init(|| true) {
-            let cross = (fx * fy * 256.0).round() / 256.0;
-            let weights = [1.0 - fx - fy + cross, fx - cross, fy - cross, cross];
-            for k in 0..4 {
-                if format <= 1 {
-                    // UNORM inputs interpolate in 16-bit integer space, with ties up. Integer
-                    // arithmetic also prevents f32 accumulation from changing those ties.
-                    let sum: u32 = [a[k], b[k], c[k], d[k]].iter().zip(weights)
-                        .map(|(v, w)| (v * 65535.0).round() as u32 * (w * 256.0) as u32).sum();
-                    let q = (sum + 128) >> 8;
-                    o[k] = q as f32 / 65535.0;
+        let inside = x0 >= 0 && y0 >= 0 && x0 + 1 < self.w as i64 && y0 + 1 < self.h as i64;
+        let cross = (fx * fy * 256.0).round() / 256.0;
+        let weights = [1.0 - fx - fy + cross, fx - cross, fy - cross, cross];
+        if !self.color {
+            let (a0, b0, c0, d0, aa, ba, ca, da) = if inside {
+                let r0 = y0 as usize * self.w + x0 as usize;
+                let r1 = r0 + self.w;
+                (self.px[r0][0], self.px[r0 + 1][0], self.px[r1][0], self.px[r1 + 1][0], 1.0, 1.0, 1.0, 1.0)
+            } else {
+                let a = self.fetch_border(x0, y0);
+                let b = self.fetch_border(x0 + 1, y0);
+                let c = self.fetch_border(x0, y0 + 1);
+                let d = self.fetch_border(x0 + 1, y0 + 1);
+                (a[0], b[0], c[0], d[0], a[3], b[3], c[3], d[3])
+            };
+            if format <= 1 {
+                let w0 = (weights[0] * 256.0) as u32;
+                let w1 = (weights[1] * 256.0) as u32;
+                let w2 = (weights[2] * 256.0) as u32;
+                let w3 = (weights[3] * 256.0) as u32;
+                let g_sum = (a0 * 65535.0).round() as u32 * w0
+                    + (b0 * 65535.0).round() as u32 * w1
+                    + (c0 * 65535.0).round() as u32 * w2
+                    + (d0 * 65535.0).round() as u32 * w3;
+                let g = ((g_sum + 128) >> 8) as f32 / 65535.0;
+                let al = if inside {
+                    1.0
                 } else {
-                    o[k] = a[k] * weights[0] + b[k] * weights[1] + c[k] * weights[2] + d[k] * weights[3];
-                    if format == 2 { o[k] = half_sample(o[k]); }
+                    let a_sum = (aa * 65535.0).round() as u32 * w0
+                        + (ba * 65535.0).round() as u32 * w1
+                        + (ca * 65535.0).round() as u32 * w2
+                        + (da * 65535.0).round() as u32 * w3;
+                    ((a_sum + 128) >> 8) as f32 / 65535.0
+                };
+                return [g, g, g, al];
+            } else {
+                let mut g = a0 * weights[0] + b0 * weights[1] + c0 * weights[2] + d0 * weights[3];
+                let mut al = if inside { 1.0 } else { aa * weights[0] + ba * weights[1] + ca * weights[2] + da * weights[3] };
+                if format == 2 {
+                    g = half_sample(g);
+                    if !inside { al = half_sample(al); }
                 }
+                return [g, g, g, al];
             }
-            return o;
         }
-        for k in 0..4 {
-            let top = a[k] + (b[k] - a[k]) * fx;
-            let bot = c[k] + (d[k] - c[k]) * fx;
-            o[k] = top + (bot - top) * fy;
+        let (a, b, c, d) = if inside {
+            let r0 = y0 as usize * self.w + x0 as usize;
+            let r1 = r0 + self.w;
+            (self.px[r0], self.px[r0 + 1], self.px[r1], self.px[r1 + 1])
+        } else {
+            (
+                self.fetch_border(x0, y0),
+                self.fetch_border(x0 + 1, y0),
+                self.fetch_border(x0, y0 + 1),
+                self.fetch_border(x0 + 1, y0 + 1),
+            )
+        };
+        let mut o = [0.0; 4];
+        if format <= 1 {
+            // UNORM inputs interpolate in 16-bit integer space, with ties up. Integer
+            // arithmetic also prevents f32 accumulation from changing those ties.
+            let w0 = (weights[0] * 256.0) as u32;
+            let w1 = (weights[1] * 256.0) as u32;
+            let w2 = (weights[2] * 256.0) as u32;
+            let w3 = (weights[3] * 256.0) as u32;
+            for k in 0..4 {
+                let sum = (a[k] * 65535.0).round() as u32 * w0
+                    + (b[k] * 65535.0).round() as u32 * w1
+                    + (c[k] * 65535.0).round() as u32 * w2
+                    + (d[k] * 65535.0).round() as u32 * w3;
+                o[k] = ((sum + 128) >> 8) as f32 / 65535.0;
+            }
+        } else if format == 2 {
+            for k in 0..4 {
+                o[k] = half_sample(a[k] * weights[0] + b[k] * weights[1] + c[k] * weights[2] + d[k] * weights[3]);
+            }
+        } else {
+            for k in 0..4 {
+                o[k] = a[k] * weights[0] + b[k] * weights[1] + c[k] * weights[2] + d[k] * weights[3];
+            }
         }
         o
     }
 
+    #[inline(always)]
     pub fn nearest_border(&self, u: f32, v: f32) -> [f32; 4] {
         self.fetch_border((u * self.w as f32).floor() as i64, (v * self.h as f32).floor() as i64)
     }
 
+    #[inline(always)]
     pub fn nearest(&self, u: f32, v: f32, wrap: (bool, bool)) -> [f32; 4] {
         self.fetch((u * self.w as f32).floor() as i64, (v * self.h as f32).floor() as i64, wrap)
     }
@@ -336,35 +568,73 @@ impl Image {
         use rayon::prelude::*;
         let (nx, ny) = (1 + along_x as usize, 1 + along_y as usize);
         let (w, h) = (self.w / nx, self.h / ny);
-        let mut o = Image::new(w, h, self.color, [0.0; 4]);
+        // SAFETY: every pixel in `o.px` is written in `par_chunks_mut` below.
+        let mut o = unsafe { Image::new_uninit(w, h, self.color) };
         // 16-bit halvings: the integer average of the stored codes, ties up, as the GPU's mip
         // generator (rock-basket-wave-pavement 701: 1,0,1,0 → 32768, the fixed-point rule gave 32767
         // and a `> 0.5` in PP 702 flipped 576 pixels). 8-bit keeps the fixed-point rule (abs034).
         let ds_int = format == 1;
         let tex16 = format == 0 && source_format <= 1;
+        let color = self.color;
+        let count_f = (nx * ny) as f32;
+        let count_u = (nx * ny) as u32;
         o.px.par_chunks_mut(w.max(1)).enumerate().for_each(|(y, row)| {
-            for x in 0..w {
-                let mut acc = [0.0f32; 4];
-                for dy in 0..ny {
-                    for dx in 0..nx {
-                        let p = self.at(x * nx + dx, y * ny + dy);
-                        for c in 0..4 { acc[c] += p[c]; }
+            let sy0 = y * ny;
+            if ds_int || tex16 {
+                // integer average of the stored codes, ties up (a GPU mip generator)
+                let m = if format == 0 && !tex16 { 255.0 } else { 65535.0 };
+                let half_n = count_u / 2;
+                for (x, dst) in row.iter_mut().enumerate() {
+                    let sx0 = x * nx;
+                    if color {
+                        let mut sum = [0u32; 4];
+                        for dy in 0..ny {
+                            let r = (sy0 + dy) * self.w + sx0;
+                            for dx in 0..nx {
+                                let p = self.px[r + dx];
+                                for c in 0..4 { sum[c] += (p[c].clamp(0.0, 1.0) * m).round() as u32; }
+                            }
+                        }
+                        *dst = quantize_pixel(sum.map(|t| ((t + half_n) / count_u) as f32 / m), true, format);
+                    } else {
+                        let mut sum = 0u32;
+                        for dy in 0..ny {
+                            let r = (sy0 + dy) * self.w + sx0;
+                            for dx in 0..nx {
+                                sum += (self.px[r + dx][0].clamp(0.0, 1.0) * m).round() as u32;
+                            }
+                        }
+                        let g = ((sum + half_n) / count_u) as f32 / m;
+                        *dst = quantize_pixel([g, g, g, 1.0], false, format);
                     }
                 }
-                row[x] = acc.map(|a| a / (nx * ny) as f32);
-                if ds_int || tex16 {
-                    // integer average of the stored codes, ties up (a GPU mip generator)
-                    let (m, n) = (if format == 0 && !tex16 { 255.0 } else { 65535.0 }, (nx * ny) as u32);
-                    let mut sum = [0u32; 4];
-                    for dy in 0..ny { for dx in 0..nx {
-                        let p = self.at(x * nx + dx, y * ny + dy);
-                        for c in 0..4 { sum[c] += (p[c].clamp(0.0, 1.0) * m).round() as u32; }
-                    } }
-                    row[x] = sum.map(|t| ((t + n / 2) / n) as f32 / m);
+            } else {
+                for (x, dst) in row.iter_mut().enumerate() {
+                    let sx0 = x * nx;
+                    if color {
+                        let mut acc = [0.0f32; 4];
+                        for dy in 0..ny {
+                            let r = (sy0 + dy) * self.w + sx0;
+                            for dx in 0..nx {
+                                let p = self.px[r + dx];
+                                for c in 0..4 { acc[c] += p[c]; }
+                            }
+                        }
+                        *dst = quantize_pixel(acc.map(|a| a / count_f), true, format);
+                    } else {
+                        let mut acc = 0.0f32;
+                        for dy in 0..ny {
+                            let r = (sy0 + dy) * self.w + sx0;
+                            for dx in 0..nx {
+                                acc += self.px[r + dx][0];
+                            }
+                        }
+                        let g = acc / count_f;
+                        *dst = quantize_pixel([g, g, g, 1.0], false, format);
+                    }
                 }
             }
         });
-        o.quantize(format);
         o
     }
 
@@ -373,10 +643,12 @@ impl Image {
     pub fn upsample_axes_fmt(&self, along_x: bool, along_y: bool, wrap: (bool, bool), format: u32) -> Image {
         use rayon::prelude::*;
         let (w, h) = (self.w << along_x as usize, self.h << along_y as usize);
-        let mut o = Image::new(w, h, self.color, [0.0; 4]);
-        o.px.par_chunks_mut(w).enumerate().for_each(|(y, row)| {
+        // SAFETY: every pixel in `o.px` is written in `par_chunks_mut` below.
+        let mut o = unsafe { Image::new_uninit(w, h, self.color) };
+        o.px.par_chunks_mut(w.max(1)).enumerate().for_each(|(y, row)| {
+            let v = (y as f32 + 0.5) / h as f32;
             for (x, q) in row.iter_mut().enumerate() {
-                *q = self.bilinear_or((x as f32 + 0.5) / w as f32, (y as f32 + 0.5) / h as f32, wrap, None, format);
+                *q = self.bilinear_or((x as f32 + 0.5) / w as f32, v, wrap, None, format);
             }
         });
         o
@@ -390,39 +662,84 @@ impl Image {
     /// Resample to another size in the source's texture format (UNORM formats ≤ 1 interpolate in
     /// 16-bit integers with coupled 1/256 weights, as the GPU texture unit).
     pub fn resized_fmt(&self, w: usize, h: usize, format: u32) -> Image {
+        use rayon::prelude::*;
         if (w, h) == (self.w, self.h) {
             return self.clone();
         }
-        let mut o = Image::new(w, h, self.color, [0.0; 4]);
+        // SAFETY: every pixel in `o.px` is written in `par_chunks_mut` below.
+        let mut o = unsafe { Image::new_uninit(w, h, self.color) };
         // an input of another size is resampled with its edges clamped (waterdamagedconcrete blends
         // 101/166/231/294 and feathergen 395: edge pixels 0.013–0.03 off with wrap, exact with clamp).
-        let wrap = false;
+        let wrap = (false, false);
         let use_tex = format <= 1;
-        for y in 0..h {
-            for x in 0..w {
-                let (u, v) = ((x as f32 + 0.5) / w as f32, (y as f32 + 0.5) / h as f32);
-                o.px[y * w + x] = if use_tex { self.bilinear_or(u, v, (wrap, wrap), None, 1) } else { self.bilinear(u, v, (wrap, wrap)) };
+        o.px.par_chunks_mut(w.max(1)).enumerate().for_each(|(y, row)| {
+            let v = (y as f32 + 0.5) / h as f32;
+            if use_tex {
+                for (x, dst) in row.iter_mut().enumerate() {
+                    *dst = self.bilinear_or((x as f32 + 0.5) / w as f32, v, wrap, None, 1);
+                }
+            } else {
+                for (x, dst) in row.iter_mut().enumerate() {
+                    *dst = self.bilinear((x as f32 + 0.5) / w as f32, v, wrap);
+                }
             }
-        }
+        });
         o
     }
 
     /// Store as the node's format would: 8-bit, 16-bit, half or float. Grayscale keeps one value.
     pub fn quantize(&mut self, format: u32) {
-        let q: fn(f32) -> f32 = match format {
-            0 => |v| unorm(v, 8) as f32 / 255.0,
-            1 => |v| unorm(v, 16) as f32 / 65535.0,
-            2 => half,
-            _ => |v| v,
-        };
         let color = self.color;
-        for p in &mut self.px {
-            if color {
-                *p = p.map(q);
-            } else {
-                let g = q(p[0]);
-                *p = [g, g, g, 1.0];
+        if format >= 3 && color {
+            return;
+        }
+        let apply_slice = |slice: &mut [[f32; 4]]| match (format, color) {
+            (0, true) => {
+                for p in slice {
+                    *p = p.map(|v| unorm(v, 8) as f32 / 255.0);
+                }
             }
+            (0, false) => {
+                for p in slice {
+                    let g = unorm(p[0], 8) as f32 / 255.0;
+                    *p = [g, g, g, 1.0];
+                }
+            }
+            (1, true) => {
+                for p in slice {
+                    *p = p.map(|v| unorm(v, 16) as f32 / 65535.0);
+                }
+            }
+            (1, false) => {
+                for p in slice {
+                    let g = unorm(p[0], 16) as f32 / 65535.0;
+                    *p = [g, g, g, 1.0];
+                }
+            }
+            (2, true) => {
+                for p in slice {
+                    *p = p.map(half);
+                }
+            }
+            (2, false) => {
+                for p in slice {
+                    let g = half(p[0]);
+                    *p = [g, g, g, 1.0];
+                }
+            }
+            (_, false) => {
+                for p in slice {
+                    let g = p[0];
+                    *p = [g, g, g, 1.0];
+                }
+            }
+            (_, true) => {}
+        };
+        if self.px.len() >= 16_384 {
+            use rayon::prelude::*;
+            self.px.par_chunks_mut(16_384).for_each(apply_slice);
+        } else {
+            apply_slice(&mut self.px);
         }
     }
 }
@@ -469,35 +786,69 @@ fn mip_level(s: &Image, format: u32) -> Image {
     let int_mips = format == 1;
     let (w, h) = ((s.w / 2).max(1), (s.h / 2).max(1));
     let (nx, ny) = (s.w / w, s.h / h);
-    let mut o = Image::new(w, h, s.color, [0.0; 4]);
+    // SAFETY: every pixel in `o.px` is written in `par_chunks_mut` below.
+    let mut o = unsafe { Image::new_uninit(w, h, s.color) };
+    let color = s.color;
+    let count_f = (nx * ny) as f32;
+    let count_u = (nx * ny) as u32;
     use rayon::prelude::*;
-    o.px.par_chunks_mut(w).enumerate().for_each(|(y, row)| {
-        for (x, q) in row.iter_mut().enumerate() {
-            let mut acc = [0.0f32; 4];
-            for dy in 0..ny {
-                for dx in 0..nx {
-                    let p = s.at(x * nx + dx, y * ny + dy);
-                    for c in 0..4 {
-                        acc[c] += p[c];
+    o.px.par_chunks_mut(w.max(1)).enumerate().for_each(|(y, row)| {
+        let sy0 = y * ny;
+        if format <= 1 && int_mips {
+            // UNORM levels: the texture unit's average of the integer texels, ties up
+            let m = if format == 0 { 255.0 } else { 65535.0 };
+            let half_n = count_u / 2;
+            for (x, q) in row.iter_mut().enumerate() {
+                let sx0 = x * nx;
+                if color {
+                    let mut sum = [0u32; 4];
+                    for dy in 0..ny {
+                        let r = (sy0 + dy) * s.w + sx0;
+                        for dx in 0..nx {
+                            let p = s.px[r + dx];
+                            for c in 0..4 { sum[c] += (p[c].clamp(0.0, 1.0) * m).round() as u32; }
+                        }
                     }
+                    *q = quantize_pixel(sum.map(|t| ((t + half_n) / count_u) as f32 / m), true, format);
+                } else {
+                    let mut sum = 0u32;
+                    for dy in 0..ny {
+                        let r = (sy0 + dy) * s.w + sx0;
+                        for dx in 0..nx {
+                            sum += (s.px[r + dx][0].clamp(0.0, 1.0) * m).round() as u32;
+                        }
+                    }
+                    let g = ((sum + half_n) / count_u) as f32 / m;
+                    *q = quantize_pixel([g, g, g, 1.0], false, format);
                 }
             }
-            *q = acc.map(|a| a / (nx * ny) as f32);
-            if format <= 1 && int_mips {
-                // UNORM levels: the texture unit's average of the integer texels, ties up
-                let (m, n) = (if format == 0 { 255.0 } else { 65535.0 }, (nx * ny) as u32);
-                let mut sum = [0u32; 4];
-                for dy in 0..ny {
-                    for dx in 0..nx {
-                        let p = s.at(x * nx + dx, y * ny + dy);
-                        for c in 0..4 { sum[c] += (p[c].clamp(0.0, 1.0) * m).round() as u32; }
+        } else {
+            for (x, q) in row.iter_mut().enumerate() {
+                let sx0 = x * nx;
+                if color {
+                    let mut acc = [0.0f32; 4];
+                    for dy in 0..ny {
+                        let r = (sy0 + dy) * s.w + sx0;
+                        for dx in 0..nx {
+                            let p = s.px[r + dx];
+                            for c in 0..4 { acc[c] += p[c]; }
+                        }
                     }
+                    *q = quantize_pixel(acc.map(|a| a / count_f), true, format);
+                } else {
+                    let mut acc = 0.0f32;
+                    for dy in 0..ny {
+                        let r = (sy0 + dy) * s.w + sx0;
+                        for dx in 0..nx {
+                            acc += s.px[r + dx][0];
+                        }
+                    }
+                    let g = acc / count_f;
+                    *q = quantize_pixel([g, g, g, 1.0], false, format);
                 }
-                *q = sum.map(|t| ((t + n / 2) / n) as f32 / m);
             }
         }
     });
-    o.quantize(format);
     o
 }
 
