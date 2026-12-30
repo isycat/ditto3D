@@ -1,0 +1,289 @@
+name: Release
+
+# A release is a tag release-<version> (release-1.2.0) on a commit of main. Pushing the tag tests that commit, builds
+# ditto3D for Windows, macOS and Linux, starts what was packed, and puts the three files on the GitHub release of that
+# tag. The browser app goes live from the same commit. A step that fails can be run again alone.
+#
+# Google is signed in to with the run's own token, so no key is stored, and only a release-* tag can do it
+# ("Releases" in README.md).
+
+on:
+  push:
+    tags:
+      - 'release-[0-9]+.[0-9]+.[0-9]+'
+
+permissions: {}
+
+# A release is never cut short.
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  commit:
+    name: The commits it is made of
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      kernel: ${{ steps.kernel.outputs.commit }}
+      version: ${{ steps.kernel.outputs.version }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: The commit is on main
+        run: |
+          git merge-base --is-ancestor "$GITHUB_SHA" origin/main || { echo "::error::$GITHUB_REF_NAME is not on main"; exit 1; }
+      - name: One commit of the mesh kernel's main for every system
+        id: kernel
+        run: |
+          commit=$(git ls-remote https://github.com/isycat/dittoMESH-kernel refs/heads/main | cut -f1)
+          [[ "$commit" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::The mesh kernel has no main"; exit 1; }
+          echo "commit=$commit" >> "$GITHUB_OUTPUT"
+          echo "version=${GITHUB_REF_NAME#release-}" >> "$GITHUB_OUTPUT"
+
+  test:
+    needs: commit
+    permissions:
+      contents: read
+    uses: ./.github/workflows/ci.yml
+
+  # The last link takes 9 GB. GitHub's machines have 8 for a private repository, so Linux and Windows are both built on
+  # the gcp-spot machines, and 16 for a public one, which the gcp-spot machines refuse. A Mac has 7 and swaps.
+  program:
+    name: ${{ matrix.system }}
+    needs: commit
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - system: linux
+            task: packLinux
+            file: ditto3D-linux-x64.tar.gz
+          - system: windows
+            task: packWindows -PwindowsFromLinux=true
+            file: ditto3D-windows-x64.zip
+          - system: macos
+            task: packMacos -Pkotlin.native.disableCompilerDaemon=true
+            file: ditto3D-macos-arm64.zip
+    runs-on: ${{ matrix.system == 'macos' && 'macos-latest' || github.event.repository.private && fromJSON('["self-hosted", "linux", "x64", "gcp-spot"]') || 'ubuntu-latest' }}
+    timeout-minutes: 180
+    permissions:
+      contents: read
+    defaults:
+      run:
+        shell: bash
+    env:
+      ORG_GRADLE_PROJECT_dittomeshDir: ${{ github.workspace }}/dittoMESH-kernel
+      ORG_GRADLE_PROJECT_releaseVersion: ${{ needs.commit.outputs.version }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          repository: isycat/dittoMESH-kernel
+          ref: ${{ needs.commit.outputs.kernel }}
+          path: dittoMESH-kernel
+          persist-credentials: false
+      - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4.9.1
+        with:
+          java-version: '21'
+          distribution: 'temurin'
+      - uses: gradle/actions/setup-gradle@748248ddd2a24f49513d8f472f81c3a07d4d50e1 # v4.4.4
+        with:
+          cache-read-only: true
+      - uses: mlugg/setup-zig@d1434d08867e3ee9daa34448df10607b98908d29 # v2.2.1
+        with:
+          version: 0.16.0
+      - uses: actions-rust-lang/setup-rust-toolchain@166cdcfd11aee3cb47222f9ddb555ce30ddb9659 # v1.17.0
+        with:
+          rustflags: ''
+      - name: Compilers and libraries
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends build-essential libgl1 libegl1 libfontconfig1
+          if [ "${{ matrix.system }}" = windows ]; then
+            sudo apt-get install -y --no-install-recommends gcc-mingw-w64-x86-64 g++-mingw-w64-x86-64
+            # The kernel pins a toolchain of its own.
+            (cd dittoMESH-kernel && rustup target add x86_64-pc-windows-gnu)
+            (cd substance && rustup target add x86_64-pc-windows-gnu)
+          fi
+      - name: Build and pack
+        run: sh ./gradlew --console=plain --max-workers=2 :ditto3d-program:${{ matrix.task }}
+      - name: Start the packed program
+        if: matrix.system != 'windows'
+        env:
+          FILE: ditto3d-program/build/release/${{ matrix.file }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/app"
+          if [ "$RUNNER_OS" = macOS ]; then
+            ditto -x -k "$FILE" "$RUNNER_TEMP/app"
+            codesign --verify --deep --strict "$RUNNER_TEMP/app/ditto3D.app"
+            program="$RUNNER_TEMP/app/ditto3D.app/Contents/MacOS/ditto3D"
+          else
+            tar -xzf "$FILE" -C "$RUNNER_TEMP/app"
+            program="$RUNNER_TEMP/app/ditto3D/ditto3D"
+          fi
+          printf 'v 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\n' > "$RUNNER_TEMP/triangle.obj"
+          "$program" --convert "$RUNNER_TEMP/triangle.obj" "$RUNNER_TEMP/triangle.glb"
+          [ "$(head -c 4 "$RUNNER_TEMP/triangle.glb")" = glTF ]
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: program-${{ matrix.system }}
+          path: ditto3d-program/build/release/${{ matrix.file }}
+          if-no-files-found: error
+          retention-days: 7
+          compression-level: 0
+
+  start-windows:
+    name: windows starts
+    needs: program
+    runs-on: windows-latest
+    timeout-minutes: 15
+    permissions: {}
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: program-windows
+      - name: Start the packed program
+        shell: pwsh
+        run: |
+          Expand-Archive ditto3D-windows-x64.zip app
+          "v 0 0 0`nv 1 0 0`nv 0 1 0`nf 1 2 3`n" | Set-Content -NoNewline triangle.obj
+          $run = Start-Process app/ditto3D/ditto3D.exe -ArgumentList '--convert', 'triangle.obj', 'triangle.glb' -Wait -PassThru
+          if ($run.ExitCode -ne 0) { throw "ditto3D ended with $($run.ExitCode)" }
+          if ((Get-Content triangle.glb -AsByteStream -TotalCount 4 | ForEach-Object { [char]$_ }) -join '' -ne 'glTF') { throw 'No GLB was written' }
+
+  # The three files are on the release itself, or there is no release.
+  release:
+    needs: [test, program, start-windows]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write # publishes the GitHub release
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          pattern: program-*
+          merge-multiple: true
+          path: release
+      - name: Publish the GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          files=(release/ditto3D-windows-x64.zip release/ditto3D-macos-arm64.zip release/ditto3D-linux-x64.tar.gz)
+          for file in "${files[@]}"; do [ -s "$file" ] || { echo "::error::$file is missing"; exit 1; }; done
+          {
+            git log -1 --format=%s
+            echo
+            echo "| System | Download |"
+            echo "|---|---|"
+            echo "| Windows, x64 | ditto3D-windows-x64.zip |"
+            echo "| macOS, Apple silicon | ditto3D-macos-arm64.zip |"
+            echo "| Linux, x64 | ditto3D-linux-x64.tar.gz |"
+            echo
+            echo "Windows and macOS may warn you, because the files have no code signing certificate. SHA-256:"
+            echo '```'
+            (cd release && sha256sum ditto3D-*)
+            echo '```'
+          } > notes.md
+          if gh release view "$GITHUB_REF_NAME" > /dev/null 2>&1; then
+            gh release upload "$GITHUB_REF_NAME" "${files[@]}" --clobber
+          else
+            gh release create "$GITHUB_REF_NAME" "${files[@]}" --verify-tag --title "ditto3D ${GITHUB_REF_NAME#release-}" --notes-file notes.md
+          fi
+
+  web:
+    needs: commit
+    runs-on: ${{ github.event.repository.private && fromJSON('["self-hosted", "linux", "x64", "gcp-spot"]') || 'ubuntu-latest' }}
+    timeout-minutes: 90
+    permissions:
+      contents: read
+    env:
+      ORG_GRADLE_PROJECT_dittomeshDir: ${{ github.workspace }}/dittoMESH-kernel
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          repository: isycat/dittoMESH-kernel
+          ref: ${{ needs.commit.outputs.kernel }}
+          path: dittoMESH-kernel
+          persist-credentials: false
+      - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4.9.1
+        with:
+          java-version: '21'
+          distribution: 'temurin'
+      - uses: gradle/actions/setup-gradle@748248ddd2a24f49513d8f472f81c3a07d4d50e1 # v4.4.4
+        with:
+          cache-read-only: true
+      - uses: mlugg/setup-zig@d1434d08867e3ee9daa34448df10607b98908d29 # v2.2.1
+        with:
+          version: 0.16.0
+      - uses: actions-rust-lang/setup-rust-toolchain@166cdcfd11aee3cb47222f9ddb555ce30ddb9659 # v1.17.0
+        with:
+          rustflags: ''
+      - name: The site as it is hosted
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends build-essential
+          (cd dittoMESH-kernel && rustup target add wasm32-unknown-unknown)
+          (cd substance && rustup target add wasm32-unknown-unknown)
+          sh ./gradlew --console=plain --max-workers=2 hostedSite
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: web
+          path: build/hosted
+          if-no-files-found: error
+          retention-days: 7
+
+  # The only job that can sign in to Google. On a machine of GitHub's: the gcp-spot ones are signed in to Google as another account.
+  deploy:
+    needs: [test, web]
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    concurrency:
+      group: deploy-web
+      cancel-in-progress: false
+    permissions:
+      contents: read
+      id-token: write # signs in to Google for an hour, without a stored key
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4.9.1
+        with:
+          java-version: '21'
+          distribution: 'temurin'
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: web
+          path: build/hosted
+      - uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093 # v3.0.0
+        with:
+          workload_identity_provider: ${{ secrets.GCP_WORKLOAD_IDENTITY_PROVIDER }}
+          service_account: ${{ secrets.GCP_SERVICE_ACCOUNT }}
+      - uses: google-github-actions/setup-gcloud@aa5489c8933f4cc7a4f7d45035b3b1440c9c10db # v3.0.1
+      - name: Deploy, and check that the site serves what was built
+        env:
+          ORG_GRADLE_PROJECT_googleProject: ${{ secrets.HOSTING_PROJECT }}
+          ORG_GRADLE_PROJECT_hostingSite: ${{ secrets.HOSTING_SITE }}
+        run: |
+          sh ./gradlew --console=plain :deployApp -x :hostedSite
+          # Hosting can serve the page before for some seconds yet.
+          for wait in 0 5 10 20 40; do
+            sleep $wait
+            if curl -fsS --retry 5 --retry-all-errors "https://$ORG_GRADLE_PROJECT_hostingSite.web.app/ditto3d.mjs" | cmp - build/hosted/ditto3d.mjs; then exit 0; fi
+          done
+          exit 1

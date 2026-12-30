@@ -73,6 +73,9 @@ val compileWindowsIcon by tasks.registering {
     }
 }
 
+/** The number of a release, from `-PreleaseVersion=1.2.0`. Only release.yml says one. */
+val releaseVersion: Provider<String> = providers.gradleProperty("releaseVersion")
+
 fun commitOf(directory: File): Provider<String> {
     fun git(vararg words: String) = providers.exec {
         commandLine("git", "-C", directory.path, *words)
@@ -98,7 +101,9 @@ val writeBuildFacts by tasks.registering {
         "unknown"
     }
     val host = libs.versions.isycat.host
-    val facts = commitOf(rootProject.projectDir).zip(commitOf(kernel)) { program, mesh -> "ditto3D $program, kernel $mesh" }
+    val named = releaseVersion.map { "ditto3D $it" }.orElse("ditto3D")
+    val facts = commitOf(rootProject.projectDir).zip(commitOf(kernel)) { program, mesh -> "$program, kernel $mesh" }
+        .zip(named) { said, name -> "$name $said" }
         .zip(renderer) { said, drawing -> "$said, renderer $drawing" }
         .zip(host) { said, version -> "$said, host $version" }
     val output = layout.buildDirectory.dir("generated/facts")
@@ -378,5 +383,120 @@ abstract class DeployProgram : DefaultTask() {
             }
             target.setExecutable(source.canExecute(), false)
         }
+    }
+}
+
+val releaseFiles = layout.buildDirectory.dir("release")
+
+fun builtProgram(target: String) = layout.buildDirectory.dir("bin/$target/releaseExecutable")
+
+/** The Windows download: a folder with the program and what lies beside it. */
+val packWindows by tasks.registering(Zip::class) {
+    group = "distribution"
+    dependsOn("linkReleaseExecutableMingwX64")
+    from(builtProgram("mingwX64")) { exclude("*.old") }
+    into("ditto3D")
+    archiveFileName = "ditto3D-windows-x64.zip"
+    destinationDirectory = releaseFiles
+}
+
+/** The Linux download. A tar.gz, because it keeps the right to be executed. */
+val packLinux by tasks.registering(Tar::class) {
+    group = "distribution"
+    dependsOn("linkReleaseExecutableLinuxX64")
+    from(builtProgram("linuxX64")) {
+        rename { it.removeSuffix(".kexe") }
+        eachFile { permissions { unix(if (file.canExecute()) "755" else "644") } }
+    }
+    into("ditto3D")
+    compression = Compression.GZIP
+    archiveFileName = "ditto3D-linux-x64.tar.gz"
+    destinationDirectory = releaseFiles
+}
+
+/** The macOS download: ditto3D.app in a zip. Only on a Mac. */
+val packMacos by tasks.registering(MacApp::class) {
+    group = "distribution"
+    dependsOn("linkReleaseExecutableMacosArm64")
+    built = builtProgram("macosArm64")
+    icon = icons.file("source/ditto3d.png")
+    version = releaseVersion.orElse("0.0.0")
+    work = layout.buildDirectory.dir("macosApp")
+    zip = releaseFiles.map { it.file("ditto3D-macos-arm64.zip") }
+}
+
+/** Makes `ditto3D.app`. Its signature has no certificate behind it, but Apple silicon starts nothing without one. */
+abstract class MacApp : DefaultTask() {
+    @get:InputDirectory
+    abstract val built: DirectoryProperty
+
+    @get:InputFile
+    abstract val icon: RegularFileProperty
+
+    @get:Input
+    abstract val version: Property<String>
+
+    @get:Internal
+    abstract val work: DirectoryProperty
+
+    @get:OutputFile
+    abstract val zip: RegularFileProperty
+
+    @get:javax.inject.Inject
+    abstract val processes: ExecOperations
+
+    private fun run(vararg command: String) {
+        processes.exec { commandLine(*command) }
+    }
+
+    @TaskAction
+    fun pack() {
+        val directory = work.get().asFile
+        directory.deleteRecursively()
+        val app = directory.resolve("ditto3D.app")
+        val programs = app.resolve("Contents/MacOS").apply { mkdirs() }
+        val resources = app.resolve("Contents/Resources").apply { mkdirs() }
+        // Signing takes only programs in MacOS. ditto3D looks for the rest beside itself, so links stand there.
+        built.get().asFile.listFiles().orEmpty().filterNot { it.name.endsWith(".dSYM") }.forEach { source ->
+            if (source.isFile && source.canExecute()) {
+                val program = programs.resolve(source.name.removeSuffix(".kexe"))
+                source.copyTo(program)
+                program.setExecutable(true, false)
+                run("codesign", "--force", "--sign", "-", program.path)
+            } else {
+                source.copyRecursively(resources.resolve(source.name))
+                run("ln", "-s", "../Resources/${source.name}", programs.resolve(source.name).path)
+            }
+        }
+        val iconSet = directory.resolve("ditto3D.iconset").apply { mkdirs() }
+        for (size in listOf(16, 32, 128, 256, 512)) {
+            for ((name, pixels) in listOf("${size}x$size" to size, "${size}x$size@2x" to size * 2)) {
+                run("sips", "-z", "$pixels", "$pixels", icon.get().asFile.path, "--out", iconSet.resolve("icon_$name.png").path)
+            }
+        }
+        run("iconutil", "-c", "icns", iconSet.path, "-o", resources.resolve("ditto3D.icns").path)
+        app.resolve("Contents/Info.plist").writeText(
+            """
+            |<?xml version="1.0" encoding="UTF-8"?>
+            |<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+            |<plist version="1.0"><dict>
+            |  <key>CFBundleIdentifier</key><string>com.isycat.ditto3d</string>
+            |  <key>CFBundleName</key><string>ditto3D</string>
+            |  <key>CFBundleExecutable</key><string>ditto3D</string>
+            |  <key>CFBundleIconFile</key><string>ditto3D</string>
+            |  <key>CFBundlePackageType</key><string>APPL</string>
+            |  <key>CFBundleShortVersionString</key><string>${version.get()}</string>
+            |  <key>CFBundleVersion</key><string>${version.get()}</string>
+            |  <key>LSMinimumSystemVersion</key><string>12.0</string>
+            |  <key>NSHighResolutionCapable</key><true/>
+            |</dict></plist>
+            |
+            """.trimMargin(),
+        )
+        run("codesign", "--force", "--sign", "-", app.path)
+        val target = zip.get().asFile
+        target.parentFile.mkdirs()
+        target.delete()
+        run("ditto", "-c", "-k", "--keepParent", app.path, target.path)
     }
 }

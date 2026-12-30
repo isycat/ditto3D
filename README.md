@@ -52,6 +52,20 @@ rustup target add x86_64-pc-windows-gnu   # in ../dittoMESH-kernel and in substa
 
 A new checkout takes the compiled kernel and the `.sbsar` reader from Gradle's build cache if their sources haven't changed, so keep `~/.gradle` and `~/.konan`. An existing checkout also keeps its compiled Kotlin modules. The final link runs every time and takes the longest, because the whole program is optimized as one piece.
 
+### Releases
+
+A release is a tag `release-<version>`, such as `release-1.2.0`, on a commit of `main`:
+
+```sh
+git tag release-1.2.0 origin/main && git push origin release-1.2.0
+```
+
+`.github/workflows/release.yml` tests that commit, builds and starts the packed program for each system, and puts three files on the GitHub release: `ditto3D-windows-x64.zip`, `ditto3D-macos-arm64.zip` and `ditto3D-linux-x64.tar.gz`. If one of the three fails, there is no release. The browser app is built from the same commit and goes live once the tests pass. Everything is built with the newest commit of the kernel's `main`, so update that first.
+
+`:ditto3d-program:packWindows`, `packLinux` and `packMacos` make the same files in `ditto3d-program/build/release`.
+
+The deploy signs in to Google with Workload Identity Federation, so no key is stored. The repository's Actions secrets say where to: `GCP_WORKLOAD_IDENTITY_PROVIDER`, `GCP_SERVICE_ACCOUNT`, `HOSTING_PROJECT` and `HOSTING_SITE`.
+
 ### Without a window
 
 `--convert` opens a file and writes it as another one. A model becomes a project with the textures that lie beside it, and a project becomes a GLB, FBX, STL, USDA or 3MF. `--render` draws a file with its paint as a PNG of up to 4096 pixels.
