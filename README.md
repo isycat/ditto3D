@@ -64,8 +64,6 @@ git tag release-1.2.0 origin/main && git push origin release-1.2.0
 
 `:ditto3d-program:packWindows`, `packLinux` and `packMacos` make the same files in `ditto3d-program/build/release`.
 
-The deploy signs in to Google with Workload Identity Federation, so no key is stored. The repository's Actions secrets say where to: `GCP_WORKLOAD_IDENTITY_PROVIDER`, `GCP_SERVICE_ACCOUNT`, `HOSTING_PROJECT` and `HOSTING_SITE`.
-
 ### Without a window
 
 `--convert` opens a file and writes it as another one. A model becomes a project with the textures that lie beside it, and a project becomes a GLB, FBX, STL, USDA or 3MF. `--render` draws a file with its paint as a PNG of up to 4096 pixels.

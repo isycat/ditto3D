@@ -3,9 +3,6 @@ name: Release
 # A release is a tag release-<version> (release-1.2.0) on a commit of main. Pushing the tag tests that commit, builds
 # ditto3D for Windows, macOS and Linux, starts what was packed, and puts the three files on the GitHub release of that
 # tag. The browser app goes live from the same commit. A step that fails can be run again alone.
-#
-# Google is signed in to with the run's own token, so no key is stored, and only a release-* tag can do it
-# ("Releases" in README.md).
 
 on:
   push:
@@ -247,7 +244,6 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
-  # The only job that can sign in to Google. On a machine of GitHub's: the gcp-spot ones are signed in to Google as another account.
   deploy:
     needs: [test, web]
     runs-on: ubuntu-latest
@@ -257,7 +253,7 @@ jobs:
       cancel-in-progress: false
     permissions:
       contents: read
-      id-token: write # signs in to Google for an hour, without a stored key
+      id-token: write
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:

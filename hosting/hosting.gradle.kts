@@ -9,11 +9,7 @@ import java.security.MessageDigest
 import java.util.Properties
 import java.util.zip.GZIPOutputStream
 
-// Hosting the browser app on Firebase Hosting, in your Google Cloud project, through Hosting's own API: nothing
-// is downloaded or installed (no Firebase CLI, no Node). The one tool is the gcloud already on the machine, signed in
-// to your account, which only hands these tasks an access token; its settings are never changed. The site is unlisted:
-// where it's deployed (the project and the Hosting site) is kept out of git, in hosting.local.properties
-// (googleProject=, hostingSite=).
+// Hosting the browser app. Where it goes is kept out of git, in hosting.local.properties.
 //   gradlew hostingSetup   adds Firebase and the Hosting site to the project (once; again is harmless)
 //   gradlew deployApp      builds the site for hosting and deploys it
 
