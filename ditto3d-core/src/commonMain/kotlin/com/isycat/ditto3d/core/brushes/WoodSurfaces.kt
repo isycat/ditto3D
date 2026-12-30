@@ -328,7 +328,7 @@ internal object PaintedPlanks {
                 idx++
             }
         }
-        return StockSurface(size, color, FloatArray(total) { MIDDLE }, ROUGHNESS, roughness)
+        return StockSurface(size, color, FloatArray(total).apply { fill(MIDDLE) }, ROUGHNESS, roughness)
     }
 
     /** From -1 in dark strips and flecks to 1 in light strips. */

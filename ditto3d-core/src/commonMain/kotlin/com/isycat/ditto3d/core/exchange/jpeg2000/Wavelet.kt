@@ -1,5 +1,10 @@
 package com.isycat.ditto3d.core.exchange.jpeg2000
 
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
+
 /** Part of the grid that a picture lies on, without the last column and row. */
 internal class Area(val left: Int, val top: Int, val right: Int, val bottom: Int) {
     val width: Int get() = maxOf(0, right - left)
@@ -35,30 +40,89 @@ internal class Wavelet(private val data: IntArray, private val stride: Int) {
         val w = area.width
         val h = area.height
         if (rowScratch.size < w) rowScratch = IntArray(w)
-        val row = rowScratch
+        joinRowRange(area, 0, h, rowScratch)
+        joinColumns(area)
+    }
+
+    /** Joins rows and columns across cores when the resolution level is large enough to amortize dispatch. */
+    suspend fun joinParallel(area: Area) {
+        if (area.isEmpty) return
+        val w = area.width
+        val h = area.height
+        if (w.toLong() * h < PARALLEL_AREA || (w < PARALLEL_MIN_SIDE && h < PARALLEL_MIN_SIDE)) {
+            join(area)
+            return
+        }
+        joinRowsParallel(area)
+        joinColumnsParallel(area)
+    }
+
+    private suspend fun joinRowsParallel(area: Area) {
+        val h = area.height
+        val w = area.width
+        val parts = minOf(PARALLEL_PARTS, (h + MIN_ROWS_PER_PART - 1) / MIN_ROWS_PER_PART)
+        if (parts <= 1) {
+            if (rowScratch.size < w) rowScratch = IntArray(w)
+            joinRowRange(area, 0, h, rowScratch)
+            return
+        }
+        coroutineScope {
+            (0 until parts).map { part ->
+                val fromRow = part * h / parts
+                val toRow = (part + 1) * h / parts
+                async(Dispatchers.Default) { joinRowRange(area, fromRow, toRow, IntArray(w)) }
+            }.awaitAll()
+        }
+    }
+
+    private fun joinRowRange(area: Area, fromRow: Int, toRow: Int, row: IntArray) {
+        val w = area.width
         val firstOdd = area.left and 1
-        var start = 0
-        repeat(h) {
+        var start = fromRow * stride
+        for (y in fromRow until toRow) {
             data.copyInto(row, 0, start, start + w)
             joinLine(row, w, firstOdd) { at, value -> data[start + at] = value }
             start += stride
         }
-        joinColumns(area)
+    }
+
+    private suspend fun joinColumnsParallel(area: Area) {
+        val w = area.width
+        val h = area.height
+        val strips = (w + COLUMNS_AT_ONCE - 1) / COLUMNS_AT_ONCE
+        val parts = minOf(PARALLEL_PARTS, strips)
+        if (parts <= 1) {
+            joinColumns(area)
+            return
+        }
+        coroutineScope {
+            (0 until parts).map { part ->
+                val fromX = (part * strips / parts) * COLUMNS_AT_ONCE
+                val toX = minOf(w, ((part + 1) * strips / parts) * COLUMNS_AT_ONCE)
+                async(Dispatchers.Default) {
+                    val columns = Array(COLUMNS_AT_ONCE) { IntArray(h) }
+                    val joined = Array(COLUMNS_AT_ONCE) { IntArray(h) }
+                    joinColumnRange(area, fromX, toX, columns, joined)
+                }
+            }.awaitAll()
+        }
     }
 
     /** Several columns at a time, because going down one by one is hard on the memory. */
     private fun joinColumns(area: Area) {
-        val w = area.width
         val h = area.height
-        val firstOdd = area.top and 1
         if (colScratch[0].size < h) {
             colScratch = Array(COLUMNS_AT_ONCE) { IntArray(h) }
             joinedScratch = Array(COLUMNS_AT_ONCE) { IntArray(h) }
         }
-        val columns = colScratch
-        val joined = joinedScratch
-        for (x in 0 until w step COLUMNS_AT_ONCE) {
-            val count = minOf(COLUMNS_AT_ONCE, w - x)
+        joinColumnRange(area, 0, area.width, colScratch, joinedScratch)
+    }
+
+    private fun joinColumnRange(area: Area, fromX: Int, toX: Int, columns: Array<IntArray>, joined: Array<IntArray>) {
+        val h = area.height
+        val firstOdd = area.top and 1
+        for (x in fromX until toX step COLUMNS_AT_ONCE) {
+            val count = minOf(COLUMNS_AT_ONCE, toX - x)
             var base = x
             for (y in 0 until h) {
                 for (i in 0 until count) columns[i][y] = data[base + i]
@@ -120,5 +184,9 @@ internal class Wavelet(private val data: IntArray, private val stride: Int) {
 
     private companion object {
         const val COLUMNS_AT_ONCE = 16
+        const val PARALLEL_AREA = 65_536L
+        const val PARALLEL_MIN_SIDE = 64
+        const val PARALLEL_PARTS = 8
+        const val MIN_ROWS_PER_PART = 32
     }
 }

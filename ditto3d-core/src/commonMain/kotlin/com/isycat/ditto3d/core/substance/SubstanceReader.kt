@@ -108,32 +108,91 @@ class SubstanceResult internal constructor(info: PictureInfo, private val bytes:
     /** Reads one full row as 0..255 gray values into [dst], avoiding float conversion for 8-bit single-channel maps. */
     fun readRowGrayBytes(y: Int, dst: IntArray, invert: Boolean = false) {
         val stride = channels * depth
-        var base = offset + y * width * stride
+        val base = offset + y * width * stride
         if (channels <= 1) {
             readRowGraySingleChannel(base, stride, dst, invert)
             return
         }
-        val d2 = depth * 2
-        if (depth == 1) {
-            if (invert) {
-                for (x in 0 until width) {
-                    val r = (bytes[base].toInt() and BYTE_MASK) * invScale
-                    val g = (bytes[base + 1].toInt() and BYTE_MASK) * invScale
-                    val b = (bytes[base + 2].toInt() and BYTE_MASK) * invScale
-                    dst[x] = toByte(1f - (LUMA_R * r + LUMA_G * g + LUMA_B * b))
-                    base += stride
-                }
-            } else {
-                for (x in 0 until width) {
-                    val r = (bytes[base].toInt() and BYTE_MASK) * invScale
-                    val g = (bytes[base + 1].toInt() and BYTE_MASK) * invScale
-                    val b = (bytes[base + 2].toInt() and BYTE_MASK) * invScale
-                    dst[x] = toByte(LUMA_R * r + LUMA_G * g + LUMA_B * b)
-                    base += stride
-                }
-            }
-            return
+        when (depth) {
+            1 -> readRowGrayRgb8(base, stride, dst, invert)
+            Short.SIZE_BYTES -> readRowGrayRgb16(base, stride, dst, invert)
+            Float.SIZE_BYTES -> readRowGrayRgb32(base, stride, dst, invert)
+            else -> readRowGrayRgbGeneric(base, stride, dst, invert)
         }
+    }
+
+    private fun readRowGrayRgb8(rowBase: Int, stride: Int, dst: IntArray, invert: Boolean) {
+        var base = rowBase
+        val scale = invScale
+        if (invert) {
+            for (x in 0 until width) {
+                val r = (bytes[base].toInt() and BYTE_MASK) * scale
+                val g = (bytes[base + 1].toInt() and BYTE_MASK) * scale
+                val b = (bytes[base + 2].toInt() and BYTE_MASK) * scale
+                dst[x] = toByte(1f - (LUMA_R * r + LUMA_G * g + LUMA_B * b))
+                base += stride
+            }
+        } else {
+            for (x in 0 until width) {
+                val r = (bytes[base].toInt() and BYTE_MASK) * scale
+                val g = (bytes[base + 1].toInt() and BYTE_MASK) * scale
+                val b = (bytes[base + 2].toInt() and BYTE_MASK) * scale
+                dst[x] = toByte(LUMA_R * r + LUMA_G * g + LUMA_B * b)
+                base += stride
+            }
+        }
+    }
+
+    private fun readRowGrayRgb16(rowBase: Int, stride: Int, dst: IntArray, invert: Boolean) {
+        var base = rowBase
+        val scale = invScale
+        val offG = Short.SIZE_BYTES
+        val offB = Short.SIZE_BYTES * 2
+        if (invert) {
+            for (x in 0 until width) {
+                val r = readU16(base) * scale
+                val g = readU16(base + offG) * scale
+                val b = readU16(base + offB) * scale
+                dst[x] = toByte(1f - (LUMA_R * r + LUMA_G * g + LUMA_B * b))
+                base += stride
+            }
+        } else {
+            for (x in 0 until width) {
+                val r = readU16(base) * scale
+                val g = readU16(base + offG) * scale
+                val b = readU16(base + offB) * scale
+                dst[x] = toByte(LUMA_R * r + LUMA_G * g + LUMA_B * b)
+                base += stride
+            }
+        }
+    }
+
+    private fun readRowGrayRgb32(rowBase: Int, stride: Int, dst: IntArray, invert: Boolean) {
+        var base = rowBase
+        val offG = Float.SIZE_BYTES
+        val offB = Float.SIZE_BYTES * 2
+        if (invert) {
+            for (x in 0 until width) {
+                val r = Float.fromBits(bytes.littleEndianInt(base))
+                val g = Float.fromBits(bytes.littleEndianInt(base + offG))
+                val b = Float.fromBits(bytes.littleEndianInt(base + offB))
+                dst[x] = toByte(1f - (LUMA_R * r + LUMA_G * g + LUMA_B * b))
+                base += stride
+            }
+        } else {
+            for (x in 0 until width) {
+                val r = Float.fromBits(bytes.littleEndianInt(base))
+                val g = Float.fromBits(bytes.littleEndianInt(base + offG))
+                val b = Float.fromBits(bytes.littleEndianInt(base + offB))
+                dst[x] = toByte(LUMA_R * r + LUMA_G * g + LUMA_B * b)
+                base += stride
+            }
+        }
+    }
+
+    private fun readRowGrayRgbGeneric(rowBase: Int, stride: Int, dst: IntArray, invert: Boolean) {
+        var base = rowBase
+        val d2 = depth * 2
         for (x in 0 until width) {
             val luma = LUMA_R * readAt(base) + LUMA_G * readAt(base + depth) + LUMA_B * readAt(base + d2)
             dst[x] = toByte(if (invert) 1f - luma else luma)
@@ -142,29 +201,58 @@ class SubstanceResult internal constructor(info: PictureInfo, private val bytes:
     }
 
     private fun readRowGraySingleChannel(rowBase: Int, stride: Int, dst: IntArray, invert: Boolean) {
-        var base = rowBase
         when (depth) {
-            1 -> if (invert) {
-                for (x in 0 until width) dst[x] = BYTE_MASK - (bytes[base + x].toInt() and BYTE_MASK)
-            } else {
-                for (x in 0 until width) dst[x] = bytes[base + x].toInt() and BYTE_MASK
-            }
-            Short.SIZE_BYTES -> if (invert) {
-                for (x in 0 until width) {
-                    dst[x] = toByte(1f - readU16(base) * invScale)
-                    base += stride
-                }
-            } else {
-                for (x in 0 until width) {
-                    dst[x] = toByte(readU16(base) * invScale)
-                    base += stride
-                }
-            }
-            else -> for (x in 0 until width) {
-                val v = readAt(base)
-                dst[x] = toByte(if (invert) 1f - v else v)
+            1 -> readRowGraySingle8(rowBase, dst, invert)
+            Short.SIZE_BYTES -> readRowGraySingle16(rowBase, stride, dst, invert)
+            Float.SIZE_BYTES -> readRowGraySingle32(rowBase, stride, dst, invert)
+            else -> readRowGraySingleGeneric(rowBase, stride, dst, invert)
+        }
+    }
+
+    private fun readRowGraySingle8(rowBase: Int, dst: IntArray, invert: Boolean) {
+        if (invert) {
+            for (x in 0 until width) dst[x] = BYTE_MASK - (bytes[rowBase + x].toInt() and BYTE_MASK)
+        } else {
+            for (x in 0 until width) dst[x] = bytes[rowBase + x].toInt() and BYTE_MASK
+        }
+    }
+
+    private fun readRowGraySingle16(rowBase: Int, stride: Int, dst: IntArray, invert: Boolean) {
+        var base = rowBase
+        if (invert) {
+            for (x in 0 until width) {
+                dst[x] = BYTE_MASK - u16ToByte(readU16(base))
                 base += stride
             }
+        } else {
+            for (x in 0 until width) {
+                dst[x] = u16ToByte(readU16(base))
+                base += stride
+            }
+        }
+    }
+
+    private fun readRowGraySingle32(rowBase: Int, stride: Int, dst: IntArray, invert: Boolean) {
+        var base = rowBase
+        if (invert) {
+            for (x in 0 until width) {
+                dst[x] = toByte(1f - Float.fromBits(bytes.littleEndianInt(base)))
+                base += stride
+            }
+        } else {
+            for (x in 0 until width) {
+                dst[x] = toByte(Float.fromBits(bytes.littleEndianInt(base)))
+                base += stride
+            }
+        }
+    }
+
+    private fun readRowGraySingleGeneric(rowBase: Int, stride: Int, dst: IntArray, invert: Boolean) {
+        var base = rowBase
+        for (x in 0 until width) {
+            val v = readAt(base)
+            dst[x] = toByte(if (invert) 1f - v else v)
+            base += stride
         }
     }
 
@@ -219,10 +307,14 @@ class SubstanceResult internal constructor(info: PictureInfo, private val bytes:
     }
 
     private fun readRowArgbHighDepth(rowBase: Int, stride: Int, dst: IntArray, dstOffset: Int, alphaBytes: IntArray?) {
-        if (depth == Short.SIZE_BYTES) {
-            readRowArgb16(rowBase, stride, dst, dstOffset, alphaBytes)
-            return
+        when (depth) {
+            Short.SIZE_BYTES -> readRowArgb16(rowBase, stride, dst, dstOffset, alphaBytes)
+            Float.SIZE_BYTES -> readRowArgb32(rowBase, stride, dst, dstOffset, alphaBytes)
+            else -> readRowArgbGeneric(rowBase, stride, dst, dstOffset, alphaBytes)
         }
+    }
+
+    private fun readRowArgbGeneric(rowBase: Int, stride: Int, dst: IntArray, dstOffset: Int, alphaBytes: IntArray?) {
         var base = rowBase
         val alphaOff = BYTE_3_OFFSET * depth
         val hasAlphaChannel = channels >= ALPHA_CHANNEL_COUNT
@@ -248,27 +340,85 @@ class SubstanceResult internal constructor(info: PictureInfo, private val bytes:
 
     private fun readRowArgb16(rowBase: Int, stride: Int, dst: IntArray, dstOffset: Int, alphaBytes: IntArray?) {
         var base = rowBase
-        val scale = invScale
-        if (channels <= 1) {
-            for (x in 0 until width) {
-                val a = alphaBytes?.get(x) ?: BYTE_MASK
-                val g = toByte(readU16(base) * scale)
-                dst[dstOffset + x] = (a shl BYTE_3_SHIFT) or (g shl BYTE_2_SHIFT) or (g shl Byte.SIZE_BITS) or g
-                base += stride
-            }
-            return
-        }
-        val hasAlphaChannel = channels >= ALPHA_CHANNEL_COUNT
+        val opaque = BYTE_MASK shl BYTE_3_SHIFT
         val offG = Short.SIZE_BYTES
         val offB = Short.SIZE_BYTES * 2
         val offA = Short.SIZE_BYTES * BYTE_3_OFFSET
-        for (x in 0 until width) {
-            val a = alphaBytes?.get(x) ?: if (hasAlphaChannel) toByte(readU16(base + offA) * scale) else BYTE_MASK
-            val r = toByte(readU16(base) * scale)
-            val g = toByte(readU16(base + offG) * scale)
-            val b = toByte(readU16(base + offB) * scale)
-            dst[dstOffset + x] = (a shl BYTE_3_SHIFT) or (r shl BYTE_2_SHIFT) or (g shl Byte.SIZE_BITS) or b
-            base += stride
+        when {
+            channels <= 1 && alphaBytes == null -> for (x in 0 until width) {
+                val g = u16ToByte(readU16(base))
+                dst[dstOffset + x] = opaque or (g shl BYTE_2_SHIFT) or (g shl Byte.SIZE_BITS) or g
+                base += stride
+            }
+            channels <= 1 && alphaBytes != null -> for (x in 0 until width) {
+                val g = u16ToByte(readU16(base))
+                dst[dstOffset + x] = (alphaBytes[x] shl BYTE_3_SHIFT) or (g shl BYTE_2_SHIFT) or (g shl Byte.SIZE_BITS) or g
+                base += stride
+            }
+            channels >= ALPHA_CHANNEL_COUNT && alphaBytes == null -> for (x in 0 until width) {
+                val r = u16ToByte(readU16(base))
+                val g = u16ToByte(readU16(base + offG))
+                val b = u16ToByte(readU16(base + offB))
+                val a = u16ToByte(readU16(base + offA))
+                dst[dstOffset + x] = (a shl BYTE_3_SHIFT) or (r shl BYTE_2_SHIFT) or (g shl Byte.SIZE_BITS) or b
+                base += stride
+            }
+            alphaBytes == null -> for (x in 0 until width) {
+                val r = u16ToByte(readU16(base))
+                val g = u16ToByte(readU16(base + offG))
+                val b = u16ToByte(readU16(base + offB))
+                dst[dstOffset + x] = opaque or (r shl BYTE_2_SHIFT) or (g shl Byte.SIZE_BITS) or b
+                base += stride
+            }
+            else -> for (x in 0 until width) {
+                val r = u16ToByte(readU16(base))
+                val g = u16ToByte(readU16(base + offG))
+                val b = u16ToByte(readU16(base + offB))
+                dst[dstOffset + x] = (alphaBytes[x] shl BYTE_3_SHIFT) or (r shl BYTE_2_SHIFT) or (g shl Byte.SIZE_BITS) or b
+                base += stride
+            }
+        }
+    }
+
+    private fun readRowArgb32(rowBase: Int, stride: Int, dst: IntArray, dstOffset: Int, alphaBytes: IntArray?) {
+        var base = rowBase
+        val opaque = BYTE_MASK shl BYTE_3_SHIFT
+        val offG = Float.SIZE_BYTES
+        val offB = Float.SIZE_BYTES * 2
+        val offA = Float.SIZE_BYTES * BYTE_3_OFFSET
+        when {
+            channels <= 1 && alphaBytes == null -> for (x in 0 until width) {
+                val g = toByte(Float.fromBits(bytes.littleEndianInt(base)))
+                dst[dstOffset + x] = opaque or (g shl BYTE_2_SHIFT) or (g shl Byte.SIZE_BITS) or g
+                base += stride
+            }
+            channels <= 1 && alphaBytes != null -> for (x in 0 until width) {
+                val g = toByte(Float.fromBits(bytes.littleEndianInt(base)))
+                dst[dstOffset + x] = (alphaBytes[x] shl BYTE_3_SHIFT) or (g shl BYTE_2_SHIFT) or (g shl Byte.SIZE_BITS) or g
+                base += stride
+            }
+            channels >= ALPHA_CHANNEL_COUNT && alphaBytes == null -> for (x in 0 until width) {
+                val r = toByte(Float.fromBits(bytes.littleEndianInt(base)))
+                val g = toByte(Float.fromBits(bytes.littleEndianInt(base + offG)))
+                val b = toByte(Float.fromBits(bytes.littleEndianInt(base + offB)))
+                val a = toByte(Float.fromBits(bytes.littleEndianInt(base + offA)))
+                dst[dstOffset + x] = (a shl BYTE_3_SHIFT) or (r shl BYTE_2_SHIFT) or (g shl Byte.SIZE_BITS) or b
+                base += stride
+            }
+            alphaBytes == null -> for (x in 0 until width) {
+                val r = toByte(Float.fromBits(bytes.littleEndianInt(base)))
+                val g = toByte(Float.fromBits(bytes.littleEndianInt(base + offG)))
+                val b = toByte(Float.fromBits(bytes.littleEndianInt(base + offB)))
+                dst[dstOffset + x] = opaque or (r shl BYTE_2_SHIFT) or (g shl Byte.SIZE_BITS) or b
+                base += stride
+            }
+            else -> for (x in 0 until width) {
+                val r = toByte(Float.fromBits(bytes.littleEndianInt(base)))
+                val g = toByte(Float.fromBits(bytes.littleEndianInt(base + offG)))
+                val b = toByte(Float.fromBits(bytes.littleEndianInt(base + offB)))
+                dst[dstOffset + x] = (alphaBytes[x] shl BYTE_3_SHIFT) or (r shl BYTE_2_SHIFT) or (g shl Byte.SIZE_BITS) or b
+                base += stride
+            }
         }
     }
 
@@ -301,6 +451,9 @@ class SubstanceResult internal constructor(info: PictureInfo, private val bytes:
     }
 
     private fun readU16(at: Int): Int = (bytes[at].toInt() and BYTE_MASK) or ((bytes[at + 1].toInt() and BYTE_MASK) shl Byte.SIZE_BITS)
+
+    // Exact for every u16 in 0..65535: (u * 255 + 32895) >>> 16 == round(u * 255 / 65535).
+    private fun u16ToByte(value: Int): Int = (value * BYTE_MASK + U16_ROUND_BIAS) ushr BYTE_2_SHIFT
 
     private fun toByte(value: Float): Int = when {
         value <= 0f -> 0
@@ -414,6 +567,7 @@ fun ByteArray.lengthAtStart(at: Int = 0): Int {
 }
 
 private const val BYTE_MASK = 0xFF
+private const val U16_ROUND_BIAS = 32895
 private const val BYTE_2_SHIFT = 16
 private const val BYTE_3_SHIFT = 24
 private const val BYTE_3_OFFSET = 3

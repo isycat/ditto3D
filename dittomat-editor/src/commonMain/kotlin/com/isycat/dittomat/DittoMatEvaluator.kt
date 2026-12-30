@@ -135,6 +135,8 @@ object DittoMatEvaluator {
         val height: FloatArray? = if (layer.enableHeight) ch.height else null
         val aoScale: Float = if (layer.enableHeight) abs(layer.height) * AO_HEIGHT_STRENGTH else 0f
         val ao: FloatArray? = if (aoScale > 0f) ch.ao else null
+        val hasCorePbr: Boolean = r != null && rough != null && metal != null
+        val hasAny: Boolean = r != null || rough != null || metal != null || em != null || height != null || ao != null
     }
 
     internal fun applyPatternLayer(ch: DittoMatChannelState, layer: MatLayer, pattern: FloatArray, opacity: Float) {
@@ -164,6 +166,73 @@ object DittoMatEvaluator {
     }
 
     private fun applyPatternNormalFused(targets: NormalTargets, layer: MatLayer, pattern: FloatArray, opacity: Float) {
+        if (!targets.hasAny) return
+        if (targets.hasCorePbr && targets.em == null) {
+            if (targets.height == null && targets.ao == null) {
+                applyPatternNormalPbrNoHeight(targets, layer, pattern, opacity)
+                return
+            }
+            if (targets.height != null && targets.ao != null) {
+                applyPatternNormalPbrWithHeight(targets, layer, pattern, opacity)
+                return
+            }
+        }
+        applyPatternNormalGeneric(targets, layer, pattern, opacity)
+    }
+
+    private fun applyPatternNormalPbrNoHeight(targets: NormalTargets, layer: MatLayer, pattern: FloatArray, opacity: Float) {
+        val dstR = checkNotNull(targets.r)
+        val dstG = targets.g
+        val dstB = targets.b
+        val dstRough = checkNotNull(targets.rough)
+        val dstMetal = checkNotNull(targets.metal)
+        val srcR = layer.baseR
+        val srcG = layer.baseG
+        val srcB = layer.baseB
+        val srcRough = layer.roughness
+        val srcMetal = layer.metallic
+        for (i in pattern.indices) {
+            val mask = (pattern[i] * opacity).coerceIn(0f, 1f)
+            if (mask <= 0f) continue
+            val inv = 1f - mask
+            dstR[i] = (dstR[i] * inv + srcR * mask).coerceIn(0f, 2f)
+            dstG[i] = (dstG[i] * inv + srcG * mask).coerceIn(0f, 2f)
+            dstB[i] = (dstB[i] * inv + srcB * mask).coerceIn(0f, 2f)
+            dstRough[i] = (dstRough[i] * inv + srcRough * mask).coerceIn(0f, 2f)
+            dstMetal[i] = (dstMetal[i] * inv + srcMetal * mask).coerceIn(0f, 2f)
+        }
+    }
+
+    private fun applyPatternNormalPbrWithHeight(targets: NormalTargets, layer: MatLayer, pattern: FloatArray, opacity: Float) {
+        val dstR = checkNotNull(targets.r)
+        val dstG = targets.g
+        val dstB = targets.b
+        val dstRough = checkNotNull(targets.rough)
+        val dstMetal = checkNotNull(targets.metal)
+        val dstH = checkNotNull(targets.height)
+        val dstAo = checkNotNull(targets.ao)
+        val aoScale = targets.aoScale
+        val srcR = layer.baseR
+        val srcG = layer.baseG
+        val srcB = layer.baseB
+        val srcRough = layer.roughness
+        val srcMetal = layer.metallic
+        val srcH = layer.height
+        for (i in pattern.indices) {
+            val mask = (pattern[i] * opacity).coerceIn(0f, 1f)
+            if (mask <= 0f) continue
+            val inv = 1f - mask
+            dstR[i] = (dstR[i] * inv + srcR * mask).coerceIn(0f, 2f)
+            dstG[i] = (dstG[i] * inv + srcG * mask).coerceIn(0f, 2f)
+            dstB[i] = (dstB[i] * inv + srcB * mask).coerceIn(0f, 2f)
+            dstRough[i] = (dstRough[i] * inv + srcRough * mask).coerceIn(0f, 2f)
+            dstMetal[i] = (dstMetal[i] * inv + srcMetal * mask).coerceIn(0f, 2f)
+            dstH[i] = (dstH[i] * inv + srcH * mask).coerceIn(0f, 2f)
+            dstAo[i] = (dstAo[i] - aoScale * mask).coerceIn(MIN_AO, 1f)
+        }
+    }
+
+    private fun applyPatternNormalGeneric(targets: NormalTargets, layer: MatLayer, pattern: FloatArray, opacity: Float) {
         val dstR = targets.r
         val dstG = targets.g
         val dstB = targets.b
@@ -207,10 +276,22 @@ object DittoMatEvaluator {
     internal fun applyUniformLayer(ch: DittoMatChannelState, layer: MatLayer, mask: Float) {
         val customTargets = resolveCustomTargets(ch, layer)
         val mode = layer.blendMode
-        if (mode == MatBlendMode.Normal && mask >= 1f) {
-            fillUniformNormal(ch, layer, mask, customTargets)
-            return
+        if (mode == MatBlendMode.Normal) {
+            if (mask >= 1f) {
+                fillUniformNormal(ch, layer, mask, customTargets)
+                return
+            }
+            applyUniformNormalFused(NormalTargets(ch, layer), layer, mask)
+        } else {
+            applyUniformNonNormal(ch, layer, mode, mask)
         }
+        for (c in customTargets.indices) {
+            val (buf, targetVal) = customTargets[c]
+            blendChannelUniform(buf, targetVal, mode, mask)
+        }
+    }
+
+    private fun applyUniformNonNormal(ch: DittoMatChannelState, layer: MatLayer, mode: MatBlendMode, mask: Float) {
         if (layer.enableBaseColor) {
             blendChannelUniform(ch.r, layer.baseR, mode, mask)
             blendChannelUniform(ch.g, layer.baseG, mode, mask)
@@ -219,17 +300,107 @@ object DittoMatEvaluator {
         if (layer.enableRoughness) blendChannelUniform(ch.rough, layer.roughness, mode, mask)
         if (layer.enableMetallic) blendChannelUniform(ch.metal, layer.metallic, mode, mask)
         if (layer.enableEmissive) blendChannelUniform(ch.em, layer.emissive, mode, mask)
-        if (layer.enableHeight) {
-            blendChannelUniform(ch.height, layer.height, mode, mask)
-            val aoDelta = abs(layer.height) * mask * AO_HEIGHT_STRENGTH
-            if (aoDelta > 0f) {
-                val ao = ch.ao
-                for (i in ao.indices) ao[i] = (ao[i] - aoDelta).coerceIn(MIN_AO, 1f)
+        if (!layer.enableHeight) return
+        blendChannelUniform(ch.height, layer.height, mode, mask)
+        val aoDelta = abs(layer.height) * mask * AO_HEIGHT_STRENGTH
+        if (aoDelta > 0f) {
+            val ao = ch.ao
+            for (i in ao.indices) ao[i] = (ao[i] - aoDelta).coerceIn(MIN_AO, 1f)
+        }
+    }
+
+    private fun applyUniformNormalFused(targets: NormalTargets, layer: MatLayer, mask: Float) {
+        if (!targets.hasAny) return
+        if (targets.hasCorePbr && targets.em == null) {
+            if (targets.height == null && targets.ao == null) {
+                applyUniformNormalPbrNoHeight(targets, layer, mask)
+                return
+            }
+            if (targets.height != null && targets.ao != null) {
+                applyUniformNormalPbrWithHeight(targets, layer, mask)
+                return
             }
         }
-        for (c in customTargets.indices) {
-            val (buf, targetVal) = customTargets[c]
-            blendChannelUniform(buf, targetVal, mode, mask)
+        applyUniformNormalGeneric(targets, layer, mask)
+    }
+
+    private fun applyUniformNormalPbrNoHeight(targets: NormalTargets, layer: MatLayer, mask: Float) {
+        val dstR = checkNotNull(targets.r)
+        val dstG = targets.g
+        val dstB = targets.b
+        val dstRough = checkNotNull(targets.rough)
+        val dstMetal = checkNotNull(targets.metal)
+        val inv = 1f - mask
+        val sR = layer.baseR * mask
+        val sG = layer.baseG * mask
+        val sB = layer.baseB * mask
+        val sRough = layer.roughness * mask
+        val sMetal = layer.metallic * mask
+        for (i in dstR.indices) {
+            dstR[i] = (dstR[i] * inv + sR).coerceIn(0f, 2f)
+            dstG[i] = (dstG[i] * inv + sG).coerceIn(0f, 2f)
+            dstB[i] = (dstB[i] * inv + sB).coerceIn(0f, 2f)
+            dstRough[i] = (dstRough[i] * inv + sRough).coerceIn(0f, 2f)
+            dstMetal[i] = (dstMetal[i] * inv + sMetal).coerceIn(0f, 2f)
+        }
+    }
+
+    private fun applyUniformNormalPbrWithHeight(targets: NormalTargets, layer: MatLayer, mask: Float) {
+        val dstR = checkNotNull(targets.r)
+        val dstG = targets.g
+        val dstB = targets.b
+        val dstRough = checkNotNull(targets.rough)
+        val dstMetal = checkNotNull(targets.metal)
+        val dstH = checkNotNull(targets.height)
+        val dstAo = checkNotNull(targets.ao)
+        val inv = 1f - mask
+        val sR = layer.baseR * mask
+        val sG = layer.baseG * mask
+        val sB = layer.baseB * mask
+        val sRough = layer.roughness * mask
+        val sMetal = layer.metallic * mask
+        val sH = layer.height * mask
+        val aoDelta = targets.aoScale * mask
+        for (i in dstR.indices) {
+            dstR[i] = (dstR[i] * inv + sR).coerceIn(0f, 2f)
+            dstG[i] = (dstG[i] * inv + sG).coerceIn(0f, 2f)
+            dstB[i] = (dstB[i] * inv + sB).coerceIn(0f, 2f)
+            dstRough[i] = (dstRough[i] * inv + sRough).coerceIn(0f, 2f)
+            dstMetal[i] = (dstMetal[i] * inv + sMetal).coerceIn(0f, 2f)
+            dstH[i] = (dstH[i] * inv + sH).coerceIn(0f, 2f)
+            dstAo[i] = (dstAo[i] - aoDelta).coerceIn(MIN_AO, 1f)
+        }
+    }
+
+    private fun applyUniformNormalGeneric(targets: NormalTargets, layer: MatLayer, mask: Float) {
+        val dstR = targets.r
+        val dstG = targets.g
+        val dstB = targets.b
+        val dstRough = targets.rough
+        val dstMetal = targets.metal
+        val dstEm = targets.em
+        val dstH = targets.height
+        val dstAo = targets.ao
+        val inv = 1f - mask
+        val sR = layer.baseR * mask
+        val sG = layer.baseG * mask
+        val sB = layer.baseB * mask
+        val sRough = layer.roughness * mask
+        val sMetal = layer.metallic * mask
+        val sEm = layer.emissive * mask
+        val sH = layer.height * mask
+        val aoDelta = targets.aoScale * mask
+        for (i in dstG.indices) {
+            if (dstR != null) {
+                dstR[i] = (dstR[i] * inv + sR).coerceIn(0f, 2f)
+                dstG[i] = (dstG[i] * inv + sG).coerceIn(0f, 2f)
+                dstB[i] = (dstB[i] * inv + sB).coerceIn(0f, 2f)
+            }
+            if (dstRough != null) dstRough[i] = (dstRough[i] * inv + sRough).coerceIn(0f, 2f)
+            if (dstMetal != null) dstMetal[i] = (dstMetal[i] * inv + sMetal).coerceIn(0f, 2f)
+            if (dstEm != null) dstEm[i] = (dstEm[i] * inv + sEm).coerceIn(0f, 2f)
+            if (dstH != null) dstH[i] = (dstH[i] * inv + sH).coerceIn(0f, 2f)
+            if (dstAo != null) dstAo[i] = (dstAo[i] - aoDelta).coerceIn(MIN_AO, 1f)
         }
     }
 
@@ -329,7 +500,7 @@ object DittoMatEvaluator {
 
     private fun packTextures(ch: DittoMatChannelState, size: Int): PbrTextureSet {
         val count = size * size
-        val basePixels = packBasePixels(ch, count, findCustom(ch, "opacity"))
+        val (basePixels, emPixels) = packBaseAndEmissive(ch, count, findCustom(ch, "opacity"))
         val aormPixels = IntArray(count)
         val aoBuf = ch.ao
         val roughBuf = ch.rough
@@ -343,7 +514,6 @@ object DittoMatEvaluator {
             if (h > maxH) maxH = h
             aormPixels[i] = packRgba(aoBuf[i], roughBuf[i], metalBuf[i], h)
         }
-        val emPixels = packEmissivePixels(ch, count)
         val normalPixels = if (maxH - minH < NORMAL_EPS) null else buildSobelNormals(heightBuf, size)
         return PbrTextureSet(
             baseColor = Texture2D(size, size, basePixels),
@@ -354,33 +524,53 @@ object DittoMatEvaluator {
         )
     }
 
-    private fun packBasePixels(ch: DittoMatChannelState, count: Int, opacityBuf: FloatArray?): IntArray {
+    private fun packBaseAndEmissive(ch: DittoMatChannelState, count: Int, opacityBuf: FloatArray?): Pair<IntArray, IntArray?> =
+        if (opacityBuf == null) {
+            packBaseAndEmissiveOpaque(ch, count)
+        } else {
+            packBaseAndEmissiveAlpha(ch, count, opacityBuf)
+        }
+
+    private fun packBaseAndEmissiveOpaque(ch: DittoMatChannelState, count: Int): Pair<IntArray, IntArray?> {
         val basePixels = IntArray(count)
         val rBuf = ch.r
         val gBuf = ch.g
         val bBuf = ch.b
-        if (opacityBuf == null) {
-            for (i in 0 until count) basePixels[i] = packRgb(rBuf[i], gBuf[i], bBuf[i])
-        } else {
-            for (i in 0 until count) basePixels[i] = packRgba(rBuf[i], gBuf[i], bBuf[i], opacityBuf[i])
-        }
-        return basePixels
-    }
-
-    private fun packEmissivePixels(ch: DittoMatChannelState, count: Int): IntArray? {
         val emBuf = ch.em
-        val rBuf = ch.r
-        val gBuf = ch.g
-        val bBuf = ch.b
         var emPixels: IntArray? = null
         for (i in 0 until count) {
+            val r = rBuf[i]
+            val g = gBuf[i]
+            val b = bBuf[i]
+            basePixels[i] = packRgb(r, g, b)
             val e = emBuf[i]
             if (e > EMISSIVE_EPSILON) {
                 val dst = emPixels ?: IntArray(count).apply { fill(ALPHA_OPAQUE) }.also { emPixels = it }
-                dst[i] = packRgb(rBuf[i] * e, gBuf[i] * e, bBuf[i] * e)
+                dst[i] = packRgb(r * e, g * e, b * e)
             }
         }
-        return emPixels
+        return basePixels to emPixels
+    }
+
+    private fun packBaseAndEmissiveAlpha(ch: DittoMatChannelState, count: Int, opacityBuf: FloatArray): Pair<IntArray, IntArray?> {
+        val basePixels = IntArray(count)
+        val rBuf = ch.r
+        val gBuf = ch.g
+        val bBuf = ch.b
+        val emBuf = ch.em
+        var emPixels: IntArray? = null
+        for (i in 0 until count) {
+            val r = rBuf[i]
+            val g = gBuf[i]
+            val b = bBuf[i]
+            basePixels[i] = packRgba(r, g, b, opacityBuf[i])
+            val e = emBuf[i]
+            if (e > EMISSIVE_EPSILON) {
+                val dst = emPixels ?: IntArray(count).apply { fill(ALPHA_OPAQUE) }.also { emPixels = it }
+                dst[i] = packRgb(r * e, g * e, b * e)
+            }
+        }
+        return basePixels to emPixels
     }
 
     private fun packOpenPbrTexture(ch: DittoMatChannelState, size: Int): Texture2D? {
@@ -611,8 +801,11 @@ internal object DittoMatNoise {
                 lastIx = Int.MIN_VALUE
             }
 
-            fun at(x: Float): Float {
-                val ix = floorInt(x)
+            fun at(x: Float): Float = atCell(x, floorInt(x))
+
+            fun atNonNeg(x: Float): Float = atCell(x, x.toInt())
+
+            private fun atCell(x: Float, ix: Int): Float {
                 if (ix != lastIx) {
                     lastIx = ix
                     val x0 = if (mask >= 0) ix and mask else wrapFast(ix, period)
@@ -814,7 +1007,7 @@ internal object DittoMatNoise {
                 val step = inv * sc
                 var dst = rowOffset
                 for (x in 0 until size) {
-                    val o0 = c0.at((x + MASK_BIAS) * step)
+                    val o0 = c0.atNonNeg((x + MASK_BIAS) * step)
                     out[dst++] = o0 * applyMaskCurve(o0)
                 }
                 true
@@ -871,7 +1064,7 @@ internal object DittoMatNoise {
             var dst = rowOffset
             for (x in 0 until size) {
                 val pVal = out[dst]
-                if (pVal != 0f) out[dst] = pVal * applyMaskCurve(c0.at((x + MASK_BIAS) * step))
+                if (pVal != 0f) out[dst] = pVal * applyMaskCurve(c0.atNonNeg((x + MASK_BIAS) * step))
                 dst++
             }
         }
@@ -899,7 +1092,7 @@ internal object DittoMatNoise {
             val step = inv * sc
             var dst = rowOffset
             for (x in 0 until size) {
-                out[dst++] = c0.at((x + MASK_BIAS) * step)
+                out[dst++] = c0.atNonNeg((x + MASK_BIAS) * step)
             }
         }
 
@@ -907,7 +1100,7 @@ internal object DittoMatNoise {
             val step = inv * sc
             var dst = rowOffset
             for (x in 0 until size) {
-                out[dst++] = applyMaskCurve(c0.at((x + MASK_BIAS) * step))
+                out[dst++] = applyMaskCurve(c0.atNonNeg((x + MASK_BIAS) * step))
             }
         }
 
@@ -917,7 +1110,7 @@ internal object DittoMatNoise {
             var dst = rowOffset
             for (x in 0 until size) {
                 val xm = x + MASK_BIAS
-                val warp = wCursor.at(xm * wStep) * STRIPE_WARP_AMP
+                val warp = wCursor.atNonNeg(xm * wStep) * STRIPE_WARP_AMP
                 out[dst++] = MASK_BIAS + MASK_BIAS * sin((xm * step + warp) * TWO_PI)
             }
         }
@@ -929,7 +1122,7 @@ internal object DittoMatNoise {
             var dst = rowOffset
             for (x in 0 until size) {
                 val ux = (x + MASK_BIAS) * step
-                out[dst++] = compute(c0.at(ux), c1.at(ux * FREQ_OCT_1))
+                out[dst++] = compute(c0.atNonNeg(ux), c1.atNonNeg(ux * FREQ_OCT_1))
             }
             return true
         }
@@ -949,13 +1142,13 @@ internal object DittoMatNoise {
             var dst = rowOffset
             for (x in 0 until size) {
                 val ux = (x + MASK_BIAS) * step
-                val o0 = c0.at(ux)
-                val o1 = c1.at(ux * FREQ_OCT_1)
+                val o0 = c0.atNonNeg(ux)
+                val o1 = c1.atNonNeg(ux * FREQ_OCT_1)
                 val fbm = (
                     o0 * MASK_BIAS +
                         o1 * FBM_AMP_1 +
-                        c2.at(ux * FREQ_OCT_2) * FBM_AMP_2 +
-                        c3.at(ux * FREQ_OCT_3) * FBM_AMP_3
+                        c2.atNonNeg(ux * FREQ_OCT_2) * FBM_AMP_2 +
+                        c3.atNonNeg(ux * FREQ_OCT_3) * FBM_AMP_3
                     ).coerceIn(0f, 1f)
                 out[dst++] = compute(o0, o1, fbm)
             }
@@ -973,12 +1166,12 @@ internal object DittoMatNoise {
                 val pVal = out[dst]
                 if (pVal != 0f) {
                     val ux = (x + MASK_BIAS) * step
-                    val o1 = c1.at(ux * FREQ_OCT_1)
+                    val o1 = c1.atNonNeg(ux * FREQ_OCT_1)
                     val fbm = (
-                        c0.at(ux) * MASK_BIAS +
+                        c0.atNonNeg(ux) * MASK_BIAS +
                             o1 * FBM_AMP_1 +
-                            c2.at(ux * FREQ_OCT_2) * FBM_AMP_2 +
-                            c3.at(ux * FREQ_OCT_3) * FBM_AMP_3
+                            c2.atNonNeg(ux * FREQ_OCT_2) * FBM_AMP_2 +
+                            c3.atNonNeg(ux * FREQ_OCT_3) * FBM_AMP_3
                         ).coerceIn(0f, 1f)
                     out[dst] = pVal * maskOf(o1, fbm)
                 }
@@ -1000,7 +1193,7 @@ internal object DittoMatNoise {
             val iy = rowIy
             var dst = rowOffset
             for (x in 0 until size) {
-                out[dst++] = if ((floorInt((x + MASK_BIAS) * step) + iy) and 1 == 0) 1f else 0f
+                out[dst++] = if ((((x + MASK_BIAS) * step).toInt() + iy) and 1 == 0) 1f else 0f
             }
         }
 
@@ -1010,7 +1203,7 @@ internal object DittoMatNoise {
             var dst = rowOffset
             for (x in 0 until size) {
                 val bx = (x + MASK_BIAS) * step + shift
-                val fx = bx - floorInt(bx).toFloat()
+                val fx = bx - bx.toInt().toFloat()
                 out[dst++] = if (fx in BRICK_MIN_X..BRICK_MAX_X) 1f else 0f
             }
         }

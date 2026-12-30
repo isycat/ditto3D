@@ -41,17 +41,61 @@ internal object SpongeTip {
     }
     private val blots = (large + small).toTypedArray()
 
-    fun draw(size: Int): FloatArray = tipPicture(size) { x, y ->
+    private class SpongeRowState {
+        val active = arrayOfNulls<Blot>(blots.size)
+        val dySq = FloatArray(blots.size)
+        var count = 0
+
+        fun prepare(y: Float) {
+            var n = 0
+            for (i in blots.indices) {
+                val blot = blots[i]
+                val dy = (y - blot.y) * blot.squash
+                val d2 = dy * dy
+                if (d2 < blot.maxReachSq) {
+                    active[n] = blot
+                    dySq[n] = d2
+                    n++
+                }
+            }
+            count = n
+        }
+    }
+
+    fun draw(size: Int): FloatArray {
+        val out = FloatArray(size * size)
+        val invSize = 1f / size
+        val step = 2f * invSize
+        val xStart = invSize - 1f
+        val rowState = SpongeRowState()
+        var idx = 0
+        for (row in 0 until size) {
+            val y = 1f - (row * 2 + 1f) * invSize
+            rowState.prepare(y)
+            if (rowState.count == 0) {
+                idx += size
+                continue
+            }
+            val absY = abs(y)
+            var x = xStart
+            repeat(size) {
+                out[idx++] = pixelAt(x, y, absY, rowState)
+                x += step
+            }
+        }
+        return out
+    }
+
+    private fun pixelAt(x: Float, y: Float, absY: Float, state: SpongeRowState): Float {
         var fringeReady = false
         var fringe = 0f
         var mottleReady = false
         var mottle = 0f
         var strongest = 0f
-        for (i in blots.indices) {
-            val blot = blots[i]
+        for (i in 0 until state.count) {
+            val blot = state.active[i]!!
             val dx = x - blot.x
-            val dy = (y - blot.y) * blot.squash
-            val distSq = dx * dx + dy * dy
+            val distSq = dx * dx + state.dySq[i]
             if (distSq >= blot.maxReachSq) continue
             if (!fringeReady) {
                 fringe = fringeAt(x, y)
@@ -67,7 +111,7 @@ internal object SpongeTip {
                 if (v > strongest) strongest = v
             }
         }
-        if (strongest == 0f) 0f else strongest * smooth(from = 1f, to = 0.95f, max(abs(x), abs(y)))
+        return if (strongest == 0f) 0f else strongest * smooth(from = 1f, to = 0.95f, max(abs(x), absY))
     }
 
     private fun fringeAt(x: Float, y: Float): Float {
@@ -113,30 +157,76 @@ internal object DropsTip {
         )
     }
 
+    private class DropRowState {
+        val active = arrayOfNulls<Drop>(DROPS)
+        val dy = FloatArray(DROPS)
+        val dySq = FloatArray(DROPS)
+        val reach = FloatArray(DROPS)
+        var count = 0
+
+        fun prepare(y: Float, maxReaches: FloatArray) {
+            var n = 0
+            for (i in drops.indices) {
+                val drop = drops[i]
+                val deltaY = y - drop.y
+                val maxReach = maxReaches[i]
+                if (abs(deltaY) <= maxReach) {
+                    active[n] = drop
+                    dy[n] = deltaY
+                    dySq[n] = deltaY * deltaY
+                    reach[n] = maxReach
+                    n++
+                }
+            }
+            count = n
+        }
+    }
+
     fun draw(size: Int): FloatArray {
         val soft = 1f / size
         val halfSoft = soft * DENT_HALF
-        return tipPicture(size) { x, y ->
-            var strongest = 0f
-            for (i in drops.indices) {
-                val drop = drops[i]
-                val dx = x - drop.x
-                val dy = y - drop.y
-                val maxReach = drop.radius * MAX_DENT_RADIUS + soft
-                if (abs(dx) > maxReach || abs(dy) > maxReach) continue
-                val away = sqrt(dx * dx + dy * dy)
-                if (away >= maxReach) continue
-                val invNearest = DENT_SCALE / max(away, halfSoft)
-                val dent = noise(dx * invNearest + drop.dents, dy * invNearest, SEED + 9)
-                val hit = ramp(from = -soft, to = soft, drop.radius * (DENT_BASE + dent * DENT_HALF) - away)
-                if (hit > strongest) strongest = hit
+        val out = FloatArray(size * size)
+        val invSize = 1f / size
+        val step = 2f * invSize
+        val xStart = invSize - 1f
+        val maxReaches = FloatArray(drops.size) { drops[it].radius * MAX_DENT_RADIUS + soft }
+        val rowState = DropRowState()
+        var idx = 0
+        for (row in 0 until size) {
+            val y = 1f - (row * 2 + 1f) * invSize
+            rowState.prepare(y, maxReaches)
+            if (rowState.count == 0) {
+                idx += size
+                continue
             }
-            if (strongest == 0f) {
-                0f
-            } else {
-                val grain = 0.8f + 0.2f * noise(x * 60f, y * 60f, SEED + 20)
-                strongest * grain
+            var x = xStart
+            repeat(size) {
+                out[idx++] = dropPixelAt(x, y, soft, halfSoft, rowState)
+                x += step
             }
+        }
+        return out
+    }
+
+    private fun dropPixelAt(x: Float, y: Float, soft: Float, halfSoft: Float, state: DropRowState): Float {
+        var strongest = 0f
+        for (i in 0 until state.count) {
+            val drop = state.active[i]!!
+            val dx = x - drop.x
+            val maxReach = state.reach[i]
+            if (abs(dx) > maxReach) continue
+            val away = sqrt(dx * dx + state.dySq[i])
+            if (away >= maxReach) continue
+            val invNearest = DENT_SCALE / max(away, halfSoft)
+            val dent = noise(dx * invNearest + drop.dents, state.dy[i] * invNearest, SEED + 9)
+            val hit = ramp(from = -soft, to = soft, drop.radius * (DENT_BASE + dent * DENT_HALF) - away)
+            if (hit > strongest) strongest = hit
+        }
+        return if (strongest == 0f) {
+            0f
+        } else {
+            val grain = 0.8f + 0.2f * noise(x * 60f, y * 60f, SEED + 20)
+            strongest * grain
         }
     }
 }

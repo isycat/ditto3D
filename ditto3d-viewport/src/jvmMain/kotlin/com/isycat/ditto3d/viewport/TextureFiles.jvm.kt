@@ -10,11 +10,14 @@ import java.nio.file.Path
 internal actual inline fun <T> withTextureLock(texture: Texture2D, block: () -> T): T = synchronized(texture, block)
 
 private const val BGRA_PIXEL_BYTES = 4
+private const val BGRA_ALPHA_OFF = 3
 private const val WORD_SHIFT = 2
 private const val BYTE_SHIFT_BITS = 3
 private const val BYTE_ALIGN_MASK = 7
 private const val MAX_BYTE_SHIFT = 24
 private const val BYTE_MASK = 0xFF
+private const val OPAQUE_ALPHA_MASK = 0xFF shl 24
+private const val OPAQUE_ALPHA_BYTE: Byte = -1
 private val IS_LITTLE_ENDIAN = ByteOrder.nativeOrder() == ByteOrder.LITTLE_ENDIAN
 
 private fun isByteAlignedShift(bitShift: Int): Boolean = (bitShift and BYTE_ALIGN_MASK) == 0 && bitShift in 0..MAX_BYTE_SHIFT
@@ -44,21 +47,50 @@ private class NativePixels(val segment: MemorySegment) : TexturePixelSource {
         }
     }
 
+    private fun copyExactPreviewBgraTo(count: Int, opaqueAlpha: Int, dstBgra: ByteArray) {
+        val byteCount = count * BGRA_PIXEL_BYTES
+        if (IS_LITTLE_ENDIAN && (opaqueAlpha == 0 || opaqueAlpha == OPAQUE_ALPHA_MASK)) {
+            MemorySegment.copy(segment, ValueLayout.JAVA_BYTE, 0L, dstBgra, 0, byteCount)
+            if (opaqueAlpha == OPAQUE_ALPHA_MASK) fillOpaqueAlpha(dstBgra, byteCount)
+            return
+        }
+        var dst = 0
+        for (i in 0 until count) {
+            writeBgraPixel(dstBgra, dst, segment.getAtIndex(ValueLayout.JAVA_INT, i.toLong()) or opaqueAlpha)
+            dst += BGRA_PIXEL_BYTES
+        }
+    }
+
+    private fun fillOpaqueAlpha(dstBgra: ByteArray, byteCount: Int) {
+        var alphaOff = BGRA_ALPHA_OFF
+        while (alphaOff < byteCount) {
+            dstBgra[alphaOff] = OPAQUE_ALPHA_BYTE
+            alphaOff += BGRA_PIXEL_BYTES
+        }
+    }
+
     override fun copyPreviewBgraTo(grid: PreviewGrid, opaqueAlpha: Int, dstBgra: ByteArray) {
         val w = grid.dstWidth
         val h = grid.dstHeight
         val srcW = grid.srcWidth
         val srcH = grid.srcHeight
         if (w == srcW && h == srcH) {
-            val count = w * h
-            if (opaqueAlpha == 0 && IS_LITTLE_ENDIAN) {
-                MemorySegment.copy(segment, ValueLayout.JAVA_BYTE, 0L, dstBgra, 0, count * BGRA_PIXEL_BYTES)
-                return
-            }
+            copyExactPreviewBgraTo(w * h, opaqueAlpha, dstBgra)
+            return
+        }
+        if (grid.hasExactStep) {
+            val stepX = (srcW / w).toLong()
+            val stepY = srcH / h
+            val halfX = stepX ushr 1
+            val halfY = stepY ushr 1
             var dst = 0
-            for (i in 0 until count) {
-                writeBgraPixel(dstBgra, dst, segment.getAtIndex(ValueLayout.JAVA_INT, i.toLong()) or opaqueAlpha)
-                dst += BGRA_PIXEL_BYTES
+            for (y in 0 until h) {
+                var sx = (y * stepY + halfY).toLong() * srcW + halfX
+                for (x in 0 until w) {
+                    writeBgraPixel(dstBgra, dst, segment.getAtIndex(ValueLayout.JAVA_INT, sx) or opaqueAlpha)
+                    sx += stepX
+                    dst += BGRA_PIXEL_BYTES
+                }
             }
             return
         }
@@ -92,6 +124,23 @@ private class NativePixels(val segment: MemorySegment) : TexturePixelSource {
             }
             return
         }
+        if (grid.hasExactStep) {
+            val stepX = (srcW / w).toLong()
+            val stepY = srcH / h
+            val halfX = stepX ushr 1
+            val halfY = stepY ushr 1
+            val stepXBytes = stepX shl WORD_SHIFT
+            var dst = 0
+            for (y in 0 until h) {
+                var byteOff = (((y * stepY + halfY).toLong() * srcW + halfX) shl WORD_SHIFT) + byteLane
+                for (x in 0 until w) {
+                    writeBgraGray(dstBgra, dst, segment.get(ValueLayout.JAVA_BYTE, byteOff).toInt())
+                    byteOff += stepXBytes
+                    dst += BGRA_PIXEL_BYTES
+                }
+            }
+            return
+        }
         val srcX = IntArray(w) { ((it * 2 + 1) * srcW) / (2 * w) }
         var dst = 0
         for (y in 0 until h) {
@@ -115,6 +164,22 @@ private class NativePixels(val segment: MemorySegment) : TexturePixelSource {
             for (i in 0 until count) {
                 writeBgraGray(dstBgra, dst, extractByte.of(segment.getAtIndex(ValueLayout.JAVA_INT, i.toLong())))
                 dst += BGRA_PIXEL_BYTES
+            }
+            return
+        }
+        if (grid.hasExactStep) {
+            val stepX = (srcW / w).toLong()
+            val stepY = srcH / h
+            val halfX = stepX ushr 1
+            val halfY = stepY ushr 1
+            var dst = 0
+            for (y in 0 until h) {
+                var sx = (y * stepY + halfY).toLong() * srcW + halfX
+                for (x in 0 until w) {
+                    writeBgraGray(dstBgra, dst, extractByte.of(segment.getAtIndex(ValueLayout.JAVA_INT, sx)))
+                    sx += stepX
+                    dst += BGRA_PIXEL_BYTES
+                }
             }
             return
         }

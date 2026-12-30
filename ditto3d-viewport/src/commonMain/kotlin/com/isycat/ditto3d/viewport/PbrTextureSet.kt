@@ -5,7 +5,12 @@ import kotlin.math.floor
 import kotlin.math.roundToInt
 
 /** Source and target dimensions for sampling a preview bitmap directly from a [TexturePixelSource]. */
-class PreviewGrid(val srcWidth: Int, val srcHeight: Int, val dstWidth: Int, val dstHeight: Int)
+class PreviewGrid(val srcWidth: Int, val srcHeight: Int, val dstWidth: Int, val dstHeight: Int) {
+    private val hasPositiveTarget: Boolean get() = dstWidth > 0 && dstHeight > 0
+
+    internal val hasExactStep: Boolean
+        get() = hasPositiveTarget && srcWidth % dstWidth == 0 && srcHeight % dstHeight == 0
+}
 
 /** Extracts a single 0..255 channel byte from a packed ARGB pixel without boxing. */
 fun interface ChannelByte {
@@ -38,6 +43,22 @@ fun interface TexturePixelSource {
         val h = grid.dstHeight
         val srcW = grid.srcWidth
         val srcH = grid.srcHeight
+        if (grid.hasExactStep) {
+            val stepX = srcW / w
+            val stepY = srcH / h
+            val halfX = stepX ushr 1
+            val halfY = stepY ushr 1
+            var dst = 0
+            for (y in 0 until h) {
+                var sx = (y * stepY + halfY) * srcW + halfX
+                for (x in 0 until w) {
+                    writeBgraPixel(dstBgra, dst, argbAt(sx) or opaqueAlpha)
+                    sx += stepX
+                    dst += BGRA_PIXEL_BYTES
+                }
+            }
+            return
+        }
         val srcX = IntArray(w) { ((it * 2 + 1) * srcW) / (2 * w) }
         var dst = 0
         for (y in 0 until h) {
@@ -54,6 +75,22 @@ fun interface TexturePixelSource {
         val h = grid.dstHeight
         val srcW = grid.srcWidth
         val srcH = grid.srcHeight
+        if (grid.hasExactStep) {
+            val stepX = srcW / w
+            val stepY = srcH / h
+            val halfX = stepX ushr 1
+            val halfY = stepY ushr 1
+            var dst = 0
+            for (y in 0 until h) {
+                var sx = (y * stepY + halfY) * srcW + halfX
+                for (x in 0 until w) {
+                    writeBgraGray(dstBgra, dst, argbAt(sx) ushr bitShift)
+                    sx += stepX
+                    dst += BGRA_PIXEL_BYTES
+                }
+            }
+            return
+        }
         val srcX = IntArray(w) { ((it * 2 + 1) * srcW) / (2 * w) }
         var dst = 0
         for (y in 0 until h) {
@@ -70,6 +107,22 @@ fun interface TexturePixelSource {
         val h = grid.dstHeight
         val srcW = grid.srcWidth
         val srcH = grid.srcHeight
+        if (grid.hasExactStep) {
+            val stepX = srcW / w
+            val stepY = srcH / h
+            val halfX = stepX ushr 1
+            val halfY = stepY ushr 1
+            var dst = 0
+            for (y in 0 until h) {
+                var sx = (y * stepY + halfY) * srcW + halfX
+                for (x in 0 until w) {
+                    writeBgraGray(dstBgra, dst, extractByte.of(argbAt(sx)))
+                    sx += stepX
+                    dst += BGRA_PIXEL_BYTES
+                }
+            }
+            return
+        }
         val srcX = IntArray(w) { ((it * 2 + 1) * srcW) / (2 * w) }
         var dst = 0
         for (y in 0 until h) {
@@ -122,6 +175,22 @@ private class IntArrayPixelSource(private val data: IntArray) : TexturePixelSour
             }
             return
         }
+        if (grid.hasExactStep) {
+            val stepX = srcW / w
+            val stepY = srcH / h
+            val halfX = stepX ushr 1
+            val halfY = stepY ushr 1
+            var dst = 0
+            for (y in 0 until h) {
+                var sx = (y * stepY + halfY) * srcW + halfX
+                for (x in 0 until w) {
+                    writeBgraPixel(dstBgra, dst, data[sx] or opaqueAlpha)
+                    sx += stepX
+                    dst += BGRA_PIXEL_BYTES
+                }
+            }
+            return
+        }
         val srcX = IntArray(w) { ((it * 2 + 1) * srcW) / (2 * w) }
         var dst = 0
         for (y in 0 until h) {
@@ -147,6 +216,22 @@ private class IntArrayPixelSource(private val data: IntArray) : TexturePixelSour
             }
             return
         }
+        if (grid.hasExactStep) {
+            val stepX = srcW / w
+            val stepY = srcH / h
+            val halfX = stepX ushr 1
+            val halfY = stepY ushr 1
+            var dst = 0
+            for (y in 0 until h) {
+                var sx = (y * stepY + halfY) * srcW + halfX
+                for (x in 0 until w) {
+                    writeBgraGray(dstBgra, dst, data[sx] ushr bitShift)
+                    sx += stepX
+                    dst += BGRA_PIXEL_BYTES
+                }
+            }
+            return
+        }
         val srcX = IntArray(w) { ((it * 2 + 1) * srcW) / (2 * w) }
         var dst = 0
         for (y in 0 until h) {
@@ -169,6 +254,22 @@ private class IntArrayPixelSource(private val data: IntArray) : TexturePixelSour
             for (i in 0 until count) {
                 writeBgraGray(dstBgra, dst, extractByte.of(data[i]))
                 dst += BGRA_PIXEL_BYTES
+            }
+            return
+        }
+        if (grid.hasExactStep) {
+            val stepX = srcW / w
+            val stepY = srcH / h
+            val halfX = stepX ushr 1
+            val halfY = stepY ushr 1
+            var dst = 0
+            for (y in 0 until h) {
+                var sx = (y * stepY + halfY) * srcW + halfX
+                for (x in 0 until w) {
+                    writeBgraGray(dstBgra, dst, extractByte.of(data[sx]))
+                    sx += stepX
+                    dst += BGRA_PIXEL_BYTES
+                }
             }
             return
         }

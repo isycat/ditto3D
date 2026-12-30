@@ -11,20 +11,21 @@ import kotlin.math.sin
 import kotlin.math.sqrt
 
 /** Tips that are one clear thing, such as a stitch or a leaf. A stroke that follows its path lays them along y. */
-internal val SHAPE_TIPS: Map<PaintAlphaPreset, (x: Float, y: Float) -> Float> = mapOf(
-    PaintAlphaPreset.Stitch to ::stitch,
-    PaintAlphaPreset.CrossStitch to ::crossStitch,
-    PaintAlphaPreset.Zigzag to ::zigzag,
-    PaintAlphaPreset.Zipper to ::zipper,
-    PaintAlphaPreset.Rope to ::rope,
-    PaintAlphaPreset.Chain to ::chain,
-    PaintAlphaPreset.Leaf to ::leaf,
-    PaintAlphaPreset.Twig to ::twig,
-    PaintAlphaPreset.Footprints to ::footprints,
-    PaintAlphaPreset.Nail to ::nail,
-    PaintAlphaPreset.Screw to ::screw,
-    PaintAlphaPreset.Arrow to ::arrow,
-)
+internal fun drawShapeTip(preset: PaintAlphaPreset, size: Int): FloatArray? = when (preset) {
+    PaintAlphaPreset.Leaf -> drawLeaf(size)
+    PaintAlphaPreset.Twig -> drawTwig(size)
+    PaintAlphaPreset.Stitch -> drawCircleTip(size) { x, y -> stitch(x, y) }
+    PaintAlphaPreset.CrossStitch -> drawCircleTip(size) { x, y -> crossStitch(x, y) }
+    PaintAlphaPreset.Zigzag -> drawCircleTip(size) { x, y -> zigzag(x, y) }
+    PaintAlphaPreset.Zipper -> drawCircleTip(size) { x, y -> zipper(x, y) }
+    PaintAlphaPreset.Rope -> drawCircleTip(size) { x, y -> rope(x, y) }
+    PaintAlphaPreset.Chain -> drawCircleTip(size) { x, y -> chain(x, y) }
+    PaintAlphaPreset.Footprints -> drawBuiltInTip(size) { x, y -> footprints(x, y) }
+    PaintAlphaPreset.Nail -> drawCircleTip(size) { x, y -> nail(x, y) }
+    PaintAlphaPreset.Screw -> drawCircleTip(size) { x, y -> screw(x, y) }
+    PaintAlphaPreset.Arrow -> drawCircleTip(size) { x, y -> arrow(x, y) }
+    else -> null
+}
 
 private val STITCH_LINE = Line(0f, -0.42f, 0f, 0.42f)
 private val CROSS_OVER_LINE = Line(-0.42f, -0.42f, 0.42f, 0.42f)
@@ -85,10 +86,24 @@ private fun chain(x: Float, y: Float): Float {
     return max(filled(side), link)
 }
 
-private fun leaf(x: Float, y: Float): Float {
-    val curve = 0.22f * y * y - 0.06f
-    val stem = filled(line(x - curve, y, LEAF_STEM_LINE) - 0.025f) * 0.8f
-    return max(blade(x - curve, y), stem)
+private fun drawLeaf(size: Int): FloatArray {
+    val scale = 2f / (size - 1)
+    val out = FloatArray(size * size)
+    var idx = 0
+    for (row in 0 until size) {
+        val y = row * scale - 1f
+        val curve = 0.22f * y * y - 0.06f
+        val along = (y + 0.7f) / 1.6f
+        val hasBlade = along > 0f && along < 1f
+        val halfWidth = if (hasBlade) 0.42f * sin(PI.toFloat() * along.pow(0.75f)).pow(0.9f) else 0f
+        for (col in 0 until size) {
+            val bx = col * scale - 1f - curve
+            val stem = filled(line(bx, y, LEAF_STEM_LINE) - 0.025f) * 0.8f
+            val body = if (hasBlade) bladeAtHalfWidth(bx, y, halfWidth) else 0f
+            out[idx++] = max(body, stem).coerceIn(0f, 1f)
+        }
+    }
+    return out
 }
 
 /** The flat part of a leaf from -0.7 to 0.9, with its veins drawn weaker. */
@@ -98,6 +113,12 @@ private fun blade(x: Float, y: Float): Float {
     val along = (y + 0.7f) / 1.6f
     if (ax >= maxHalfWidth || along <= 0f || along >= 1f) return 0f
     val halfWidth = 0.42f * sin(PI.toFloat() * along.pow(0.75f)).pow(0.9f)
+    return bladeAtHalfWidth(x, y, halfWidth)
+}
+
+private fun bladeAtHalfWidth(x: Float, y: Float, halfWidth: Float): Float {
+    val ax = abs(x)
+    if (ax >= LEAF_BOUND_X) return 0f
     val body = filled(ax - halfWidth)
     if (body == 0f) return 0f
     val middleVein = 1f - filled(ax - 0.018f)
@@ -108,6 +129,10 @@ private fun blade(x: Float, y: Float): Float {
 }
 
 private const val TWIG_LEAF_COUNT = 9
+private const val LEAF_BOUND_X = 0.432f
+private const val LEAF_BOUND_MIN_ALONG = 0.02f
+private const val LEAF_BOUND_MAX_ALONG = 1.62f
+private const val LEAF_BOUND_EPS = 1e-4f
 
 private class TwigLeafSpec(number: Int) {
     val foot = -0.7f + number * 0.165f
@@ -120,18 +145,54 @@ private class TwigLeafSpec(number: Int) {
     val stemX = 0.12f * sin(foot * 2.2f)
     val cosA = cos(angle)
     val sinA = sin(angle)
-    val invScale = 1f / (0.27f - 0.008f * number)
+    private val leafScale = 0.27f - 0.008f * number
+    val invScale = 1f / leafScale
+    private val halfAcross = LEAF_BOUND_X * leafScale
+    private val minAlong = LEAF_BOUND_MIN_ALONG * leafScale
+    private val maxAlong = LEAF_BOUND_MAX_ALONG * leafScale
+    private val xCenter = stemX + 0.5f * (minAlong + maxAlong) * sinA
+    private val yCenter = foot + 0.5f * (minAlong + maxAlong) * cosA
+    private val halfAlong = 0.5f * (maxAlong - minAlong)
+    private val extX = abs(cosA) * halfAcross + abs(sinA) * halfAlong + LEAF_BOUND_EPS
+    private val extY = abs(sinA) * halfAcross + abs(cosA) * halfAlong + LEAF_BOUND_EPS
+    val minX = xCenter - extX
+    val maxX = xCenter + extX
+    val minY = yCenter - extY
+    val maxY = yCenter + extY
 }
 
 private val TWIG_LEAVES = Array(TWIG_LEAF_COUNT) { TwigLeafSpec(it) }
 
 /** A stem with small leaves on both sides and one at its end. */
-private fun twig(x: Float, y: Float): Float {
-    val bow = 0.12f * sin(y * 2.2f)
-    val stem = filled(abs(x - bow) + max(0f, abs(y) - 0.8f) - 0.018f)
+private fun drawTwig(size: Int): FloatArray {
+    val scale = 2f / (size - 1)
+    val out = FloatArray(size * size)
+    val active = arrayOfNulls<TwigLeafSpec>(TWIG_LEAF_COUNT)
+    var idx = 0
+    for (row in 0 until size) {
+        val y = row * scale - 1f
+        val bow = 0.12f * sin(y * 2.2f)
+        val yExcess = max(0f, abs(y) - 0.8f)
+        var activeCount = 0
+        for (i in TWIG_LEAVES.indices) {
+            val lf = TWIG_LEAVES[i]
+            if (y >= lf.minY && y <= lf.maxY) active[activeCount++] = lf
+        }
+        for (col in 0 until size) {
+            val x = col * scale - 1f
+            val stem = filled(abs(x - bow) + yExcess - 0.018f)
+            val leaves = twigLeavesPixel(x, y, active, activeCount)
+            out[idx++] = max(stem, leaves).coerceIn(0f, 1f)
+        }
+    }
+    return out
+}
+
+private fun twigLeavesPixel(x: Float, y: Float, active: Array<TwigLeafSpec?>, activeCount: Int): Float {
     var leaves = 0f
-    for (i in TWIG_LEAVES.indices) {
-        val lf = TWIG_LEAVES[i]
+    for (i in 0 until activeCount) {
+        val lf = active[i]!!
+        if (x < lf.minX || x > lf.maxX) continue
         val fromX = x - lf.stemX
         val fromY = y - lf.foot
         val across = fromX * lf.cosA - fromY * lf.sinA
@@ -139,7 +200,7 @@ private fun twig(x: Float, y: Float): Float {
         val v = blade(across * lf.invScale, along * lf.invScale - 0.72f)
         if (v > leaves) leaves = v
     }
-    return max(stem, leaves)
+    return leaves
 }
 
 /** A left and a right shoe, one step apart. */

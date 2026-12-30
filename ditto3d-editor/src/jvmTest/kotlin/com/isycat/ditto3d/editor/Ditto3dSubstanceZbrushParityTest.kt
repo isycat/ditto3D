@@ -199,12 +199,10 @@ class Ditto3dSubstanceZbrushParityTest {
             scene.sculpt.maskByCavity(meshId, factor = 3f)
             scene.sculpt.maskByFaceSet(meshId, faceSetId = 2, value = 1f)
             assertTrue(scene.sculpt.meshFilter(meshId, filterKind = 2, strength = 0.25f, iterations = 2) > 0)
-            assertTrue(
-                scene.sculpt.topologyRake(
-                    meshId,
-                    TopologyRakeParams(cx = 0f, cy = 1f, cz = 0f, dx = 0.2f, dy = 0f, dz = 0f, radius = 0.6f, strength = 0.5f),
-                ) > 0,
-            )
+            val rake = TopologyRakeParams(cx = 0f, cy = 1f, cz = 0f, dx = 0.2f, dy = 0f, dz = 0f, radius = 0.6f, strength = 0.5f)
+            assertEquals(0, scene.sculpt.topologyRake(meshId, rake), "a full mask holds everything under the rake")
+            scene.sculpt.maskByFaceSet(meshId, faceSetId = 2, value = 0f)
+            assertTrue(scene.sculpt.topologyRake(meshId, rake) > 0)
         }
     }
 

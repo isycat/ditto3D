@@ -28,7 +28,7 @@ def until(read, description, seconds=30):
 
 # The box of the control with a name, as the browser's accessibility tree states it. Compose keeps that tree beside its
 # canvas. A label wins over a text, and the last match wins over the ones before it: a menu stands after what it covers.
-FIND_CONTROL = """((name, role) => {
+FIND_CONTROL = """((name, role, chosen) => {
     const root = [...document.querySelectorAll('*')].map(e => e.shadowRoot?.querySelector('#cmp_a11y_root')).find(Boolean);
     if (!root) return null;
     const clean = text => text.replace(/[\\u2066-\\u2069]/g, '').split('\\n')[0].trim();
@@ -42,6 +42,7 @@ FIND_CONTROL = """((name, role) => {
     const found = { label: null, text: null };
     for (const e of root.querySelectorAll(role ? `[role="${role}"]` : '*')) {
         if (e.getAttribute('aria-disabled') === 'true') continue;
+        if (chosen && e.getAttribute('aria-selected') !== 'true') continue;
         const label = e.getAttribute('aria-label');
         const text = [...e.childNodes].filter(n => n.nodeType === Node.TEXT_NODE).map(n => n.data).join('');
         const kind = label && clean(label) === name ? 'label' : clean(text) === name ? 'text' : null;
@@ -50,7 +51,7 @@ FIND_CONTROL = """((name, role) => {
         if (r.width && r.height && shown(e, r.x + r.width / 2, r.y + r.height / 2)) found[kind] = [r.x, r.y, r.width, r.height];
     }
     return found.label ?? found.text;
-})(%s, %s)"""
+})(%s, %s, %s)"""
 
 
 class Page:
@@ -89,24 +90,24 @@ class Page:
         for event in ("mousePressed", "mouseReleased"):
             self.call("Input.dispatchMouseEvent", type=event, x=x, y=y, button=button, clickCount=1)
 
-    def box(self, name, role=None):
+    def box(self, name, role=None, chosen=False):
         """The left, top, width and height of a control, or None while it is missing or disabled."""
-        return self.evaluate(FIND_CONTROL % (json.dumps(name), json.dumps(role)))
+        return self.evaluate(FIND_CONTROL % (json.dumps(name), json.dumps(role), json.dumps(chosen)))
 
-    def control(self, name, role=None):
-        """The middle of a control, once it stands still. The tree follows the canvas a moment later."""
+    def control(self, name, role=None, chosen=False):
+        """The middle of a control (or only the [chosen] one), once it stands still. The tree follows the canvas a moment later."""
         boxes = []
 
         def settled():
-            boxes.append(self.box(name, role))
+            boxes.append(self.box(name, role, chosen))
             return boxes[-1] and len(boxes) > 3 and boxes[-4:] == [boxes[-1]] * 4
 
         until(settled, f"There is no {role or 'control'} named {name!r}")
         x, y, width, height = boxes[-1]
         return x + width / 2, y + height / 2
 
-    def press(self, name, role=None, button="left"):
-        self.click(*self.control(name, role), button=button)
+    def press(self, name, role=None, button="left", chosen=False):
+        self.click(*self.control(name, role, chosen), button=button)
 
     def tab(self, name):
         """Switch to one of the tabs over the viewport."""
@@ -349,11 +350,12 @@ def check_touch(page):
     until(lambda: page.pointer() == "none", "The pointer covers the brush")
     page.pen("mouseMoved", *page.control("Paint", "tab"))
     until(lambda: page.pointer() == "pointer", "The pointer did not come back over the buttons")
-    for over, at in (("a panel's heading", page.control("Layers")), ("the view cube", (cube_x, cube_y))):
+    # A heading folds its panel on a click, so it has the pointer of a button.
+    for over, at, shape in (("a panel's heading", page.control("Layers"), "pointer"), ("the view cube", (cube_x, cube_y), "default")):
         page.pen("mouseMoved", x, y)
         until(lambda: page.pointer() == "none", "The pointer covers the brush")
         page.pen("mouseMoved", *at)
-        until(lambda: page.pointer() == "default", f"The pointer did not come back over {over}")
+        until(lambda: page.pointer() == shape, f"The pointer did not come back over {over}")
     light = painted(stroke(0.1))
     assert light > 100, "A light pen stroke did not paint"
     page.shortcut("z")
@@ -449,11 +451,12 @@ def check_sculpt_mask(page):
     until(lambda: page.sculpt_pixels() == bare, "Ctrl+Alt+M did not hide the mask")
     page.shortcut("m", modifiers=3)
     until(lambda: page.sculpt_pixels() == painted, "Ctrl+Alt+M did not preserve the mask")
-    page.press("Mask", "button", button="right")
+    # The brush in the bar, not the panel of the same name.
+    page.press("Mask", "button", button="right", chosen=True)
     page.press("Grow", "button")
     grown = until(lambda: (n if (n := coverage(page.sculpt_pixels())) > area else None),
                   "Grow did not expand the mask")
-    page.press("Mask", "button", button="right")
+    page.press("Mask", "button", button="right", chosen=True)
     page.press("Shrink", "button")
     shrunk = until(lambda: (n if 0 < (n := coverage(page.sculpt_pixels())) < grown else None),
                    "Shrink did not contract the mask")
@@ -659,7 +662,7 @@ def check_openpbr_webgpu(page):
         grid.set(eye, 0); grid.set(forward, 4); grid.set(right, 8); grid.set(up, 12); grid[19] = distance;
         const frame = {
             background: [0.0, 0.0, 0.0, 1.0], orthographic: false, solo: 0, shading: 0, displacementScale: 0,
-            width: size, height: size, singleMesh: false, showGrid: false, dots: false,
+            width: size, height: size, singleMesh: false, showGrid: false, dots: false, showPaint: true,
             outline: new Float32Array(3), outlined: [],
         };
         const { verts, indices } = makeSphere(32, 48, 1.15);

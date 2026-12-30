@@ -13,8 +13,6 @@ import kotlin.math.sqrt
 /** Edge of a built-in tip. Its smallest specks still keep their shape at this size. */
 const val TIP_SIZE = 256
 
-private val DRAWN_TIPS = SHAPE_TIPS + GROWN_TIPS
-
 private val BUILT_IN = PaintAlphaPreset.entries.associateWith { preset -> lazy { drawTip(preset, TIP_SIZE) } }
 
 /** The built-in tip [preset], or null for a plain round dab. The first call draws it, which takes some milliseconds. */
@@ -27,10 +25,30 @@ fun drawTip(preset: PaintAlphaPreset, size: Int): FloatArray? = when (preset) {
     PaintAlphaPreset.FineLines -> ScratchesTip().draw(size).fromBelow(size)
     PaintAlphaPreset.SpongeBlots -> SpongeTip.draw(size).fromBelow(size)
     PaintAlphaPreset.Drops -> DropsTip.draw(size).fromBelow(size)
-    else -> PAINTED_TIPS[preset]?.draw(size)?.fromBelow(size) ?: drawBuiltInTip(size, DRAWN_TIPS[preset] ?: { x, y -> tipAt(preset, x, y) })
+    else -> PAINTED_TIPS[preset]?.draw(size)?.fromBelow(size)
+        ?: drawCoreTip(preset, size)
+        ?: drawShapeTip(preset, size)
+        ?: drawGrownTip(preset, size)
+        ?: drawBuiltInTip(size) { _, _ -> 1f }
 }
 
-private fun drawBuiltInTip(size: Int, tip: (x: Float, y: Float) -> Float): FloatArray {
+private fun drawCoreTip(preset: PaintAlphaPreset, size: Int): FloatArray? = when (preset) {
+    PaintAlphaPreset.Scratches -> drawScratches(size)
+    PaintAlphaPreset.Weave -> drawWeave(size)
+    PaintAlphaPreset.HardRound -> drawCircleTip(size) { x, y -> ramp(from = 1f, to = 0.85f, length2(x, y)) }
+    PaintAlphaPreset.Grunge -> drawCircleTip(size) { x, y -> grunge(x, y) }
+    PaintAlphaPreset.Bolts -> drawCircleTip(size) { x, y -> bolt(x, y) }
+    PaintAlphaPreset.Dirt -> drawCircleTip(size) { x, y -> dirt(x, y) }
+    PaintAlphaPreset.Specks -> drawCircleTip(size) { x, y -> specks(x, y) }
+    PaintAlphaPreset.Smears -> drawCircleTip(size) { x, y -> smears(x, y) }
+    PaintAlphaPreset.Bark -> drawCircleTip(size) { x, y -> bark(x, y) }
+    PaintAlphaPreset.BarkCracks -> drawCircleTip(size) { x, y -> barkCracks(x, y) }
+    PaintAlphaPreset.Square -> drawBuiltInTip(size) { x, y -> ramp(from = 0.86f, to = 0.78f, max(abs(x), abs(y))) }
+    PaintAlphaPreset.Splatter -> drawBuiltInTip(size) { x, y -> splatter(x, y) }
+    else -> null
+}
+
+internal inline fun drawBuiltInTip(size: Int, tip: (x: Float, y: Float) -> Float): FloatArray {
     val scale = 2f / (size - 1)
     val out = FloatArray(size * size)
     var idx = 0
@@ -43,36 +61,82 @@ private fun drawBuiltInTip(size: Int, tip: (x: Float, y: Float) -> Float): Float
     return out
 }
 
-/** How strongly the tip paints at a place in the dab, where both [x] and [y] go from -1 to 1. */
-private fun tipAt(preset: PaintAlphaPreset, x: Float, y: Float): Float = when (preset) {
-    PaintAlphaPreset.HardRound -> ramp(from = 1f, to = 0.85f, length2(x, y))
-    PaintAlphaPreset.Square -> ramp(from = 0.86f, to = 0.78f, max(abs(x), abs(y)))
-    PaintAlphaPreset.Grunge -> grunge(x, y)
-    PaintAlphaPreset.Splatter -> splatter(x, y)
-    PaintAlphaPreset.Scratches -> scratches(x, y)
-    PaintAlphaPreset.Bolts -> bolt(x, y)
-    PaintAlphaPreset.Weave -> weave(x, y)
-    PaintAlphaPreset.Dirt -> dirt(x, y)
-    PaintAlphaPreset.Specks -> specks(x, y)
-    PaintAlphaPreset.Smears -> smears(x, y)
-    PaintAlphaPreset.Bark -> bark(x, y)
-    PaintAlphaPreset.BarkCracks -> barkCracks(x, y)
-    else -> 1f
+/** Draws a tip whose support lies strictly inside the unit circle `x^2 + y^2 < 1`. */
+internal inline fun drawCircleTip(size: Int, tip: (x: Float, y: Float) -> Float): FloatArray {
+    val scale = 2f / (size - 1)
+    val out = FloatArray(size * size)
+    var idx = 0
+    for (row in 0 until size) {
+        val y = row * scale - 1f
+        val y2 = y * y
+        if (y2 >= 1f) {
+            idx += size
+            continue
+        }
+        for (col in 0 until size) {
+            val x = col * scale - 1f
+            if (x * x + y2 < 1f) {
+                out[idx] = tip(x, y).coerceIn(0f, 1f)
+            }
+            idx++
+        }
+    }
+    return out
 }
 
 private fun length2(x: Float, y: Float): Float = sqrt(x * x + y * y)
 
-private fun scratches(x: Float, y: Float): Float {
-    val wave = abs(sin((x * 11f + sin(y * 4f)) * 0.5f))
+private fun drawScratches(size: Int): FloatArray {
+    val scale = 2f / (size - 1)
+    val out = FloatArray(size * size)
     val crest = 0.86f
-    return if (wave > crest) ramp(from = 1f, to = 0.55f, length2(x, y)) else 0f
+    val xFreq = 11f
+    val half = 0.5f
+    var idx = 0
+    for (row in 0 until size) {
+        val y = row * scale - 1f
+        val y2 = y * y
+        if (y2 >= 1f) {
+            idx += size
+            continue
+        }
+        val yWave = sin(y * 4f)
+        for (col in 0 until size) {
+            val x = col * scale - 1f
+            val r2 = x * x + y2
+            if (r2 < 1f && abs(sin((x * xFreq + yWave) * half)) > crest) {
+                out[idx] = ramp(from = 1f, to = 0.55f, sqrt(r2)).coerceIn(0f, 1f)
+            }
+            idx++
+        }
+    }
+    return out
 }
 
-private fun weave(x: Float, y: Float): Float {
-    val r2 = x * x + y * y
-    if (r2 >= 1f) return 0f
+private fun drawWeave(size: Int): FloatArray {
+    val scale = 2f / (size - 1)
+    val out = FloatArray(size * size)
     val threads = 5f * PI.toFloat()
-    return ramp(from = 1f, to = 0.8f, sqrt(r2)) * (1f + sin(x * threads) * sin(y * threads)) / 2
+    var idx = 0
+    for (row in 0 until size) {
+        val y = row * scale - 1f
+        val y2 = y * y
+        if (y2 >= 1f) {
+            idx += size
+            continue
+        }
+        val sinY = sin(y * threads)
+        for (col in 0 until size) {
+            val x = col * scale - 1f
+            val r2 = x * x + y2
+            if (r2 < 1f) {
+                val v = ramp(from = 1f, to = 0.8f, sqrt(r2)) * (1f + sin(x * threads) * sinY) / 2
+                out[idx] = v.coerceIn(0f, 1f)
+            }
+            idx++
+        }
+    }
+    return out
 }
 
 /** A bolt head with six sides and a shallow hollow. */

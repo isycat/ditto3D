@@ -62,6 +62,8 @@ private const val MAX_TILES = 65_535L
 private const val MAX_COMPONENTS = 4
 private const val MAX_LEVELS = 32
 private const val MAX_BLOCK_BITS = 12
+private const val PARALLEL_STORE_AREA = 65_536
+private const val STORE_PARTS = 8
 
 /** Right, bottom, left and top. */
 private const val CORNER_NUMBERS = 4
@@ -302,10 +304,25 @@ private class Codestream(private val input: ByteReader) {
         return true
     }
 
-    private fun store(samples: IntArray, area: Area, out: ShortArray) {
+    private suspend fun store(samples: IntArray, area: Area, out: ShortArray) {
+        val aw = area.width
+        if (aw == image.width && area.left == image.left && area.top == image.top) {
+            val total = aw * area.height
+            if (total >= PARALLEL_STORE_AREA) {
+                coroutineScope {
+                    (0 until STORE_PARTS).map { part ->
+                        val from = part * total / STORE_PARTS
+                        val to = (part + 1) * total / STORE_PARTS
+                        async(Dispatchers.Default) { storeFlatRange(samples, out, from, to) }
+                    }.awaitAll()
+                }
+            } else {
+                storeFlatRange(samples, out, 0, total)
+            }
+            return
+        }
         val middle = 1 shl (bits - 1)
         val largest = (1 shl bits) - 1
-        val aw = area.width
         var dstRow = (area.top - image.top) * image.width + area.left - image.left
         var srcRow = 0
         repeat(area.height) {
@@ -315,8 +332,30 @@ private class Codestream(private val input: ByteReader) {
         }
     }
 
+    private fun storeFlatRange(samples: IntArray, out: ShortArray, from: Int, to: Int) {
+        val middle = 1 shl (bits - 1)
+        val largest = (1 shl bits) - 1
+        for (i in from until to) out[i] = (samples[i] + middle).coerceIn(0, largest).toShort()
+    }
+
     /** Takes red, green and blue out of a brightness and two differences, storing straight into the output planes. */
-    private fun storeUnmixed(decoded: List<IntArray>, area: Area, out: List<ShortArray>) {
+    private suspend fun storeUnmixed(decoded: List<IntArray>, area: Area, out: List<ShortArray>) {
+        val aw = area.width
+        if (aw == image.width && area.left == image.left && area.top == image.top) {
+            val total = aw * area.height
+            if (total >= PARALLEL_STORE_AREA) {
+                coroutineScope {
+                    (0 until STORE_PARTS).map { part ->
+                        val from = part * total / STORE_PARTS
+                        val to = (part + 1) * total / STORE_PARTS
+                        async(Dispatchers.Default) { storeUnmixedRange(decoded, out, from, to) }
+                    }.awaitAll()
+                }
+            } else {
+                storeUnmixedRange(decoded, out, 0, total)
+            }
+            return
+        }
         val first = decoded[0]
         val second = decoded[1]
         val third = decoded[2]
@@ -325,7 +364,6 @@ private class Codestream(private val input: ByteReader) {
         val outB = out[2]
         val middle = 1 shl (bits - 1)
         val largest = (1 shl bits) - 1
-        val aw = area.width
         var dstRow = (area.top - image.top) * image.width + area.left - image.left
         var srcRow = 0
         repeat(area.height) {
@@ -341,6 +379,25 @@ private class Codestream(private val input: ByteReader) {
             }
             dstRow += image.width
             srcRow += aw
+        }
+    }
+
+    private fun storeUnmixedRange(decoded: List<IntArray>, out: List<ShortArray>, from: Int, to: Int) {
+        val first = decoded[0]
+        val second = decoded[1]
+        val third = decoded[2]
+        val outR = out[0]
+        val outG = out[1]
+        val outB = out[2]
+        val middle = 1 shl (bits - 1)
+        val largest = (1 shl bits) - 1
+        for (i in from until to) {
+            val c1 = second[i]
+            val c2 = third[i]
+            val green = first[i] - ((c1 + c2) shr 2)
+            outR[i] = (c2 + green + middle).coerceIn(0, largest).toShort()
+            outG[i] = (green + middle).coerceIn(0, largest).toShort()
+            outB[i] = (c1 + green + middle).coerceIn(0, largest).toShort()
         }
     }
 }
@@ -406,17 +463,24 @@ private class TileComponent(private val coding: Coding, private val area: Area, 
     suspend fun decode(): IntArray {
         val out = IntArray(area.width * area.height)
         val used = blocks.filter { it.passes > 0 }
-        coroutineScope {
-            // Every block writes to its own part of the picture.
-            used.chunked(maxOf(1, used.size / PARTS)).map { part ->
-                async(Dispatchers.Default) {
-                    val decoder = BlockDecoder()
-                    part.forEach { decodeBlock(decoder, it, out) }
-                }
-            }.awaitAll()
+        val parts = minOf(PARTS, used.size)
+        if (parts > 0) {
+            coroutineScope {
+                // Strided assignment balances heavy low-resolution and detail blocks across all workers.
+                (0 until parts).map { part ->
+                    async(Dispatchers.Default) {
+                        val decoder = BlockDecoder()
+                        var idx = part
+                        while (idx < used.size) {
+                            decodeBlock(decoder, used[idx], out)
+                            idx += parts
+                        }
+                    }
+                }.awaitAll()
+            }
         }
         val wavelet = Wavelet(out, area.width)
-        for (resolution in 1..coding.levels) wavelet.join(area.shrunk(coding.levels - resolution))
+        for (resolution in 1..coding.levels) wavelet.joinParallel(area.shrunk(coding.levels - resolution))
         return out
     }
 

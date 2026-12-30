@@ -46,6 +46,18 @@ internal abstract class CellNoise {
             farRight = farLeft
             nearLeft = corner(newColumn, newRow)
             farLeft = corner(newColumn, newRow + 1)
+        } else if (newColumn == column && newRow == row + 1) {
+            row = newRow
+            nearLeft = farLeft
+            nearRight = farRight
+            farLeft = corner(newColumn, newRow + 1)
+            farRight = corner(newColumn + 1, newRow + 1)
+        } else if (newColumn == column && newRow == row - 1) {
+            row = newRow
+            farLeft = nearLeft
+            farRight = nearRight
+            nearLeft = corner(newColumn, newRow)
+            nearRight = corner(newColumn + 1, newRow)
         } else {
             column = newColumn
             row = newRow

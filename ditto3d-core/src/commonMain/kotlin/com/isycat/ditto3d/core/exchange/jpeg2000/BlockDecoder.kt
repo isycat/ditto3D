@@ -17,7 +17,7 @@ internal class BlockDecoder(width: Int = 0, height: Int = 0, band: Band = Band.L
     private var stride: Int = 2
     private var flags: IntArray = IntArray(0)
     private var magnitudes: IntArray = IntArray(0)
-    private var zeroContexts: IntArray = ZERO_CONTEXTS.getValue(band)
+    private var zeroContexts: IntArray = ZERO_CONTEXTS[band.ordinal]
     private val mq: MqDecoder = MqDecoder()
 
     init {
@@ -37,7 +37,7 @@ internal class BlockDecoder(width: Int = 0, height: Int = 0, band: Band = Band.L
             flags.fill(0, 0, needed)
             magnitudes.fill(0, 0, needed)
         }
-        zeroContexts = ZERO_CONTEXTS.getValue(band)
+        zeroContexts = ZERO_CONTEXTS[band.ordinal]
     }
 
     /** Decodes [passes] passes, of which the first belongs to the bit plane [topPlane]. */
@@ -47,11 +47,12 @@ internal class BlockDecoder(width: Int = 0, height: Int = 0, band: Band = Band.L
         var kind = PASS_CLEANUP
         repeat(passes) {
             if (plane < 0) return@repeat
+            val bitMask = 1 shl plane
             when (kind) {
-                PASS_SIGNIFICANCE -> significancePass(mq, plane)
-                PASS_REFINEMENT -> refinementPass(mq, plane)
+                PASS_SIGNIFICANCE -> significancePass(mq, bitMask)
+                PASS_REFINEMENT -> refinementPass(mq, bitMask)
                 else -> {
-                    cleanupPass(mq, plane)
+                    cleanupPass(mq, bitMask)
                     plane--
                 }
             }
@@ -92,15 +93,15 @@ internal class BlockDecoder(width: Int = 0, height: Int = 0, band: Band = Band.L
         }
     }
 
-    private fun significancePass(bits: MqDecoder, plane: Int) {
+    private fun significancePass(bits: MqDecoder, bitMask: Int) {
         val st = stride
         for (top in 0 until height step STRIPE) {
             val rows = minOf(STRIPE, height - top)
-            significanceStripe(bits, (top + 1) * st + 1, rows, plane)
+            significanceStripe(bits, (top + 1) * st + 1, rows, bitMask)
         }
     }
 
-    private fun significanceStripe(bits: MqDecoder, baseRow: Int, rows: Int, plane: Int) {
+    private fun significanceStripe(bits: MqDecoder, baseRow: Int, rows: Int, bitMask: Int) {
         val st = stride
         val fl = flags
         val zc = zeroContexts
@@ -113,39 +114,39 @@ internal class BlockDecoder(width: Int = 0, height: Int = 0, band: Band = Band.L
                 val r2 = r0 + st2
                 val r3 = r0 + st3
                 if (((fl[r0] or fl[r1] or fl[r2] or fl[r3]) and NEIGHBOR_BITS) == 0) continue
-                significanceCell(bits, fl, zc, r0, plane)
-                significanceCell(bits, fl, zc, r1, plane)
-                significanceCell(bits, fl, zc, r2, plane)
-                significanceCell(bits, fl, zc, r3, plane)
+                significanceCell(bits, fl, zc, r0, bitMask)
+                significanceCell(bits, fl, zc, r1, bitMask)
+                significanceCell(bits, fl, zc, r2, bitMask)
+                significanceCell(bits, fl, zc, r3, bitMask)
             }
             return
         }
         for (x in 0 until width) {
             var at = baseRow + x
             repeat(rows) {
-                significanceCell(bits, fl, zc, at, plane)
+                significanceCell(bits, fl, zc, at, bitMask)
                 at += st
             }
         }
     }
 
-    private fun significanceCell(bits: MqDecoder, fl: IntArray, zc: IntArray, at: Int, plane: Int) {
+    private fun significanceCell(bits: MqDecoder, fl: IntArray, zc: IntArray, at: Int, bitMask: Int) {
         val flag = fl[at]
         if (flag and SIGNIFICANT != 0 || flag and NEIGHBOR_BITS == 0) return
         val context = zc[(flag ushr ZERO_CONTEXT_SHIFT) and ZERO_CONTEXT_MASK]
-        if (bits.bit(context) != 0) becomeSignificant(bits, at, plane)
+        if (bits.bit(context) != 0) becomeSignificant(bits, at, bitMask)
         fl[at] = fl[at] or VISITED
     }
 
-    private fun refinementPass(bits: MqDecoder, plane: Int) {
+    private fun refinementPass(bits: MqDecoder, bitMask: Int) {
         val st = stride
         for (top in 0 until height step STRIPE) {
             val rows = minOf(STRIPE, height - top)
-            refinementStripe(bits, (top + 1) * st + 1, rows, plane)
+            refinementStripe(bits, (top + 1) * st + 1, rows, bitMask)
         }
     }
 
-    private fun refinementStripe(bits: MqDecoder, baseRow: Int, rows: Int, plane: Int) {
+    private fun refinementStripe(bits: MqDecoder, baseRow: Int, rows: Int, bitMask: Int) {
         val st = stride
         val fl = flags
         val mags = magnitudes
@@ -158,23 +159,23 @@ internal class BlockDecoder(width: Int = 0, height: Int = 0, band: Band = Band.L
                 val r2 = r0 + st2
                 val r3 = r0 + st3
                 if (((fl[r0] or fl[r1] or fl[r2] or fl[r3]) and SIGNIFICANT) == 0) continue
-                refinementCell(bits, fl, mags, r0, plane)
-                refinementCell(bits, fl, mags, r1, plane)
-                refinementCell(bits, fl, mags, r2, plane)
-                refinementCell(bits, fl, mags, r3, plane)
+                refinementCell(bits, fl, mags, r0, bitMask)
+                refinementCell(bits, fl, mags, r1, bitMask)
+                refinementCell(bits, fl, mags, r2, bitMask)
+                refinementCell(bits, fl, mags, r3, bitMask)
             }
             return
         }
         for (x in 0 until width) {
             var at = baseRow + x
             repeat(rows) {
-                refinementCell(bits, fl, mags, at, plane)
+                refinementCell(bits, fl, mags, at, bitMask)
                 at += st
             }
         }
     }
 
-    private fun refinementCell(bits: MqDecoder, fl: IntArray, mags: IntArray, at: Int, plane: Int) {
+    private fun refinementCell(bits: MqDecoder, fl: IntArray, mags: IntArray, at: Int, bitMask: Int) {
         val flag = fl[at]
         if (flag and (SIGNIFICANT or VISITED) != SIGNIFICANT) return
         val context = if (flag and REFINED != 0) {
@@ -184,41 +185,47 @@ internal class BlockDecoder(width: Int = 0, height: Int = 0, band: Band = Band.L
         } else {
             REFINE_ALONE
         }
-        mags[at] = mags[at] or (bits.bit(context) shl plane)
+        if (bits.bit(context) != 0) mags[at] = mags[at] or bitMask
         fl[at] = flag or REFINED
     }
 
-    private fun cleanupPass(bits: MqDecoder, plane: Int) {
+    private fun cleanupPass(bits: MqDecoder, bitMask: Int) {
         val st = stride
         for (top in 0 until height step STRIPE) {
             val rows = minOf(STRIPE, height - top)
             val baseRow = (top + 1) * st + 1
-            for (x in 0 until width) cleanUpColumn(bits, plane, baseRow + x, rows)
+            for (x in 0 until width) cleanUpColumn(bits, bitMask, baseRow + x, rows)
         }
     }
 
-    private fun cleanUpColumn(bits: MqDecoder, plane: Int, first: Int, rows: Int) {
+    private fun cleanUpColumn(bits: MqDecoder, bitMask: Int, first: Int, rows: Int) {
         val st = stride
         val fl = flags
         val zc = zeroContexts
         var row = 0
-        val runMask = SIGNIFICANT or VISITED or NEIGHBOR_BITS
-        val r1 = first + st
-        val r2 = r1 + st
-        val r3 = r2 + st
-        // A column without anything near it is told in one go.
-        if (rows == STRIPE && ((fl[first] or fl[r1] or fl[r2] or fl[r3]) and runMask) == 0) {
-            if (bits.bit(MqDecoder.CONTEXT_RUN) == 0) return
-            row = (bits.bit(MqDecoder.CONTEXT_UNIFORM) shl 1) or bits.bit(MqDecoder.CONTEXT_UNIFORM)
-            becomeSignificant(bits, first + row * st, plane)
-            row++
+        if (rows == STRIPE) {
+            val f0 = fl[first]
+            val f1 = fl[first + st]
+            val f2 = fl[first + (st shl 1)]
+            val f3 = fl[first + (st shl 1) + st]
+            val orAll = f0 or f1 or f2 or f3
+            val runMask = SIGNIFICANT or VISITED or NEIGHBOR_BITS
+            // A column without anything near it is told in one go.
+            if ((orAll and runMask) == 0) {
+                if (bits.bit(MqDecoder.CONTEXT_RUN) == 0) return
+                row = (bits.bit(MqDecoder.CONTEXT_UNIFORM) shl 1) or bits.bit(MqDecoder.CONTEXT_UNIFORM)
+                becomeSignificant(bits, first + row * st, bitMask)
+                row++
+            } else if ((orAll and VISITED) == 0 && ((f0 and f1 and f2 and f3) and SIGNIFICANT) != 0) {
+                return
+            }
         }
         var at = first + row * st
         while (row < rows) {
             val flag = fl[at]
             if (flag and (SIGNIFICANT or VISITED) == 0) {
                 val ctx = zc[(flag ushr ZERO_CONTEXT_SHIFT) and ZERO_CONTEXT_MASK]
-                if (bits.bit(ctx) != 0) becomeSignificant(bits, at, plane)
+                if (bits.bit(ctx) != 0) becomeSignificant(bits, at, bitMask)
             } else if (flag and VISITED != 0) {
                 fl[at] = flag and VISITED.inv()
             }
@@ -227,7 +234,7 @@ internal class BlockDecoder(width: Int = 0, height: Int = 0, band: Band = Band.L
         }
     }
 
-    private fun becomeSignificant(bits: MqDecoder, at: Int, plane: Int) {
+    private fun becomeSignificant(bits: MqDecoder, at: Int, bitMask: Int) {
         val fl = flags
         val st = stride
         val above = at - st
@@ -237,7 +244,7 @@ internal class BlockDecoder(width: Int = 0, height: Int = 0, band: Band = Band.L
         val place = across * SIGN_ROW + along
         val context = SIGN_FIRST + if (place < 0) SIGN_CONTEXTS[-place] else SIGN_CONTEXTS[place]
         val negative = bits.bit(context) != (if (place < 0) 1 else 0)
-        magnitudes[at] = 1 shl plane
+        magnitudes[at] = bitMask
         fl[at] = fl[at] or if (negative) SIGNIFICANT or NEGATIVE else SIGNIFICANT
         fl[above - 1] += CORNER_INC
         fl[above] += ALONG_INC
@@ -280,7 +287,8 @@ internal class BlockDecoder(width: Int = 0, height: Int = 0, band: Band = Band.L
         /** Table D.3 by three times the horizontal sign plus the vertical one. The negative half is the same, with the sign turned. */
         val SIGN_CONTEXTS = intArrayOf(0, 1, 2, 3, 4)
 
-        val ZERO_CONTEXTS: Map<Band, IntArray> = Band.entries.associateWith { band ->
+        val ZERO_CONTEXTS: Array<IntArray> = Array(Band.entries.size) { ordinal ->
+            val band = Band.entries[ordinal]
             IntArray(ZERO_CONTEXT_SIZE) { packed ->
                 val across = (packed and 3).coerceAtMost(2)
                 val along = ((packed ushr 2) and 3).coerceAtMost(2)

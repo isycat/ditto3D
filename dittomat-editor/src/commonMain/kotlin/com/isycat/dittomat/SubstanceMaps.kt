@@ -226,34 +226,39 @@ private class BlockDownsampler(private val src: IntArray, private val width: Int
     private val shift = area.countTrailingZeroBits()
     private val swarSafe = step <= SWAR_MAX_STEP
 
-    fun downsampleExact(size: Int, out: IntArray) {
-        val samplePixel: (Int, Int) -> Int = selectSampler()
+    fun downsampleExact(size: Int, out: IntArray) = when {
+        swarSafe && pow2 -> downsampleExactWith(size, out) { l, t -> sampleSwarPow2(l, t) }
+        swarSafe -> downsampleExactWith(size, out) { l, t -> sampleSwarDiv(l, t) }
+        pow2 -> downsampleExactWith(size, out) { l, t -> sampleWidePow2(l, t) }
+        else -> downsampleExactWith(size, out) { l, t -> sampleWideDiv(l, t) }
+    }
+
+    fun downsampleScaled(height: Int, size: Int, srcX: IntArray, out: IntArray) = when {
+        swarSafe && pow2 -> downsampleScaledWith(height, size, srcX, out) { l, t -> sampleSwarPow2(l, t) }
+        swarSafe -> downsampleScaledWith(height, size, srcX, out) { l, t -> sampleSwarDiv(l, t) }
+        pow2 -> downsampleScaledWith(height, size, srcX, out) { l, t -> sampleWidePow2(l, t) }
+        else -> downsampleScaledWith(height, size, srcX, out) { l, t -> sampleWideDiv(l, t) }
+    }
+
+    private inline fun downsampleExactWith(size: Int, out: IntArray, sample: (Int, Int) -> Int) {
         var top = 0
         for (outY in 0 until size) {
             val dstRow = outY * size
             var left = 0
             for (outX in 0 until size) {
-                out[dstRow + outX] = samplePixel(left, top)
+                out[dstRow + outX] = sample(left, top)
                 left += step
             }
             top += step
         }
     }
 
-    fun downsampleScaled(height: Int, size: Int, srcX: IntArray, out: IntArray) {
-        val samplePixel: (Int, Int) -> Int = selectSampler()
+    private inline fun downsampleScaledWith(height: Int, size: Int, srcX: IntArray, out: IntArray, sample: (Int, Int) -> Int) {
         for (outY in 0 until size) {
             val top = outY * height / size
             val dstRow = outY * size
-            for (outX in 0 until size) out[dstRow + outX] = samplePixel(srcX[outX], top)
+            for (outX in 0 until size) out[dstRow + outX] = sample(srcX[outX], top)
         }
-    }
-
-    private fun selectSampler(): (Int, Int) -> Int = when {
-        swarSafe && pow2 -> ::sampleSwarPow2
-        swarSafe -> ::sampleSwarDiv
-        pow2 -> ::sampleWidePow2
-        else -> ::sampleWideDiv
     }
 
     private fun sampleSwarPow2(left: Int, top: Int): Int {

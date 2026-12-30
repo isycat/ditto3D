@@ -109,6 +109,56 @@ class SubstanceMapsTest {
     }
 
     @Test
+    fun parallelResampledAndSpecularPackingProduceExactResults() = runBlocking {
+        val pbrGraph = graphOf(
+            output("color", "baseColor"),
+            output("rough", "roughness"),
+            output("metal", "metallic"),
+            output("emit", "emissive"),
+        )
+        answerWith(
+            pbrGraph,
+            mapOf(
+                "color" to listOf(180, 90, 45, 255),
+                "rough" to listOf(80),
+                "metal" to listOf(200),
+                "emit" to listOf(200, 100, 50, 255),
+            ),
+        )
+        val pbrSource = SubstanceSource(SubstanceFile("par_resampled.sbsar", byteArrayOf(11)))
+        val pbrResults = Substances.render(pbrSource, 6, pbrGraph.outputs.map { it.id })
+        val resampled256 = substanceTextures(pbrGraph, pbrResults, 256)
+        val resampled16 = substanceTextures(pbrGraph, pbrResults, 16)
+        assertEquals(256 * 256, resampled256.baseColor?.pixels?.size)
+        assertEquals(resampled16.baseColor?.pixels?.first(), resampled256.baseColor?.pixels?.first())
+        assertEquals(resampled16.baseColor?.pixels?.first(), resampled256.baseColor?.pixels?.last())
+        assertEquals(resampled16.aorm?.pixels?.first(), resampled256.aorm?.pixels?.last())
+        assertEquals(resampled16.emissive?.pixels?.first(), resampled256.emissive?.pixels?.last())
+
+        val specGraph = graphOf(
+            output("diffuse", "diffuse"),
+            output("spec", "specular"),
+            output("gloss", "glossiness"),
+        )
+        answerWith(
+            specGraph,
+            mapOf(
+                "diffuse" to listOf(210, 140, 70, 255),
+                "spec" to listOf(230, 200, 160, 255),
+                "gloss" to listOf(190),
+            ),
+        )
+        val specSource = SubstanceSource(SubstanceFile("par_spec.sbsar", byteArrayOf(12)))
+        val specOutputs = specGraph.outputs.map { it.id }
+        val specSmall = substanceTextures(specGraph, Substances.render(specSource, 4, specOutputs), 16)
+        val specLarge = substanceTextures(specGraph, Substances.render(specSource, 8, specOutputs), 256)
+        assertEquals(specSmall.baseColor?.pixels?.first(), specLarge.baseColor?.pixels?.first())
+        assertEquals(specSmall.baseColor?.pixels?.first(), specLarge.baseColor?.pixels?.last())
+        assertEquals(specSmall.aorm?.pixels?.first(), specLarge.aorm?.pixels?.first())
+        assertEquals(specSmall.aorm?.pixels?.first(), specLarge.aorm?.pixels?.last())
+    }
+
+    @Test
     fun aRenderedGraphIsNotRenderedAgain() = runBlocking {
         answerWith(graphOf(output("height")), mapOf("height" to listOf(9)))
         val source = SubstanceSource(SubstanceFile("once.sbsar", byteArrayOf(3)))

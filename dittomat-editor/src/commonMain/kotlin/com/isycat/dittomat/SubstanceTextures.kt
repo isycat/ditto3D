@@ -6,13 +6,17 @@ import com.isycat.ditto3d.viewport.PbrTextureSet
 import com.isycat.ditto3d.viewport.Texture2D
 import com.isycat.ditto3d.viewport.linearToSrgb
 import com.isycat.ditto3d.viewport.srgbToLinear
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlin.math.floor
 import kotlin.math.max
 import kotlin.math.roundToInt
 import kotlin.math.sqrt
 
 /** The pictures of a graph as square maps of [edge] pixels. */
-internal fun substanceTextures(graph: SubstanceGraph, results: List<SubstanceResult>, edge: Int): PbrTextureSet {
+internal suspend fun substanceTextures(graph: SubstanceGraph, results: List<SubstanceResult>, edge: Int): PbrTextureSet {
     val byId = results.associateBy { it.output }
     val pictures = graph.channels().mapNotNull { (channel, id) -> byId[id]?.let { channel to Sampled(it, edge) } }.toMap()
     val packer = TexturePacker(pictures, edge)
@@ -37,28 +41,22 @@ private class TexturePacker(pictures: Map<SubstanceChannel, Sampled>, private va
     private val roughPic = pictures[SubstanceChannel.Roughness]
     private val heightPic = pictures[SubstanceChannel.Height]
     private val occPic = pictures[SubstanceChannel.Occlusion]
-    private val rgb = FloatArray(RGB)
-    private val specRgb = FloatArray(RGB)
-    private val lightScratch = FloatArray(RGB)
-    private val shineScratch = FloatArray(RGB)
 
-    fun packAll() {
+    suspend fun packAll() {
         if (canPackRowsFast()) {
-            packAllRowsFast()
+            runRowStripes(edge, ::packRowRangeFast)
             return
         }
-        var at = 0
-        for (y in 0 until edge) {
-            color?.prepareRow(y)
-            metallicPic?.prepareRow(y)
-            specular?.prepareRow(y)
-            opacityPic?.prepareRow(y)
-            glossPic?.prepareRow(y)
-            roughPic?.prepareRow(y)
-            heightPic?.prepareRow(y)
-            occPic?.prepareRow(y)
+        runRowStripes(edge, ::packRowRangeGeneral)
+    }
+
+    private fun packRowRangeGeneral(fromY: Int, toY: Int) {
+        val state = GeneralPackWorker()
+        for (y in fromY until toY) {
+            state.prepareRow(y)
+            var at = y * edge
             for (x in 0 until edge) {
-                packPixel(at++, x, y)
+                packPixel(state, at++, x, y)
             }
         }
     }
@@ -66,15 +64,15 @@ private class TexturePacker(pictures: Map<SubstanceChannel, Sampled>, private va
     private fun canPackRowsFast(): Boolean = specular == null &&
         listOfNotNull(color, metallicPic, opacityPic, glossPic, roughPic, heightPic, occPic).all { it.isSameSize }
 
-    private fun packAllRowsFast() {
+    private fun packRowRangeFast(fromY: Int, toY: Int) {
         val alphaRow = opacityPic?.let { IntArray(edge) }
         val surfaceRows = SurfaceRowBuffers(
-            height = heightPic?.let { IntArray(edge) },
-            occ = occPic?.let { IntArray(edge) },
-            rough = if (glossPic != null || roughPic != null) IntArray(edge) else null,
-            metal = metallicPic?.let { IntArray(edge) },
+            height = IntArray(edge).apply { if (heightPic == null) fill(DEFAULT_HEIGHT_BYTE) },
+            occ = IntArray(edge).apply { if (occPic == null) fill(BYTE_MAX) },
+            rough = IntArray(edge).apply { if (glossPic == null && roughPic == null) fill(DEFAULT_ROUGH_BYTE) },
+            metal = IntArray(edge),
         )
-        for (y in 0 until edge) {
+        for (y in fromY until toY) {
             val rowOff = y * edge
             packBaseRowFast(y, rowOff, alphaRow)
             packSurfaceRowFast(y, rowOff, surfaceRows)
@@ -93,28 +91,18 @@ private class TexturePacker(pictures: Map<SubstanceChannel, Sampled>, private va
     }
 
     private fun packSurfaceRowFast(y: Int, rowOff: Int, rows: SurfaceRowBuffers) {
-        rows.height?.let { heightPic?.readRowGrayBytes(y, it) }
-        rows.occ?.let { occPic?.readRowGrayBytes(y, it) }
-        rows.rough?.let { dst ->
-            if (glossPic != null) {
-                glossPic.readRowGrayBytes(y, dst, invert = true)
-            } else {
-                roughPic?.readRowGrayBytes(y, dst)
-            }
-        }
-        rows.metal?.let { metallicPic?.readRowGrayBytes(y, it) }
-        if (rows.allPresent) {
-            packSurfaceRowAll(rowOff, rows)
+        heightPic?.readRowGrayBytes(y, rows.height)
+        occPic?.readRowGrayBytes(y, rows.occ)
+        if (glossPic != null) {
+            glossPic.readRowGrayBytes(y, rows.rough, invert = true)
         } else {
-            packSurfaceRowPartial(rowOff, rows)
+            roughPic?.readRowGrayBytes(y, rows.rough)
         }
-    }
-
-    private fun packSurfaceRowAll(rowOff: Int, rows: SurfaceRowBuffers) {
-        val heightRow = checkNotNull(rows.height)
-        val occRow = checkNotNull(rows.occ)
-        val roughRow = checkNotNull(rows.rough)
-        val metalRow = checkNotNull(rows.metal)
+        metallicPic?.readRowGrayBytes(y, rows.metal)
+        val heightRow = rows.height
+        val occRow = rows.occ
+        val roughRow = rows.rough
+        val metalRow = rows.metal
         for (x in 0 until edge) {
             surface[rowOff + x] = (heightRow[x] shl ALPHA_SHIFT) or
                 (occRow[x] shl RED_SHIFT) or
@@ -123,45 +111,52 @@ private class TexturePacker(pictures: Map<SubstanceChannel, Sampled>, private va
         }
     }
 
-    private fun packSurfaceRowPartial(rowOff: Int, rows: SurfaceRowBuffers) {
-        surface.fill(rows.defaultMask, rowOff, rowOff + edge)
-        rows.height?.let { orShiftedRow(rowOff, it, ALPHA_SHIFT) }
-        rows.occ?.let { orShiftedRow(rowOff, it, RED_SHIFT) }
-        rows.rough?.let { orShiftedRow(rowOff, it, GREEN_SHIFT) }
-        rows.metal?.let { metalRow ->
-            for (x in 0 until edge) surface[rowOff + x] = surface[rowOff + x] or metalRow[x]
+    private class SurfaceRowBuffers(val height: IntArray, val occ: IntArray, val rough: IntArray, val metal: IntArray)
+
+    private inner class GeneralPackWorker {
+        val color = this@TexturePacker.color?.newCursor()
+        val metallic = metallicPic?.newCursor()
+        val specular = this@TexturePacker.specular?.newCursor()
+        val opacity = opacityPic?.newCursor()
+        val gloss = glossPic?.newCursor()
+        val rough = roughPic?.newCursor()
+        val height = heightPic?.newCursor()
+        val occ = occPic?.newCursor()
+        val rgb = FloatArray(RGB)
+        val specRgb = FloatArray(RGB)
+        val lightScratch = FloatArray(RGB)
+        val shineScratch = FloatArray(RGB)
+
+        fun prepareRow(y: Int) {
+            color?.prepareRow(y)
+            metallic?.prepareRow(y)
+            specular?.prepareRow(y)
+            opacity?.prepareRow(y)
+            gloss?.prepareRow(y)
+            rough?.prepareRow(y)
+            height?.prepareRow(y)
+            occ?.prepareRow(y)
         }
     }
 
-    private fun orShiftedRow(rowOff: Int, srcRow: IntArray, shift: Int) {
-        for (x in 0 until edge) surface[rowOff + x] = surface[rowOff + x] or (srcRow[x] shl shift)
-    }
-
-    private class SurfaceRowBuffers(val height: IntArray?, val occ: IntArray?, val rough: IntArray?, val metal: IntArray?) {
-        val allPresent: Boolean = (height != null && occ != null).and(rough != null && metal != null)
-        val defaultMask: Int = (if (height == null) DEFAULT_HEIGHT_BYTE shl ALPHA_SHIFT else 0) or
-            (if (occ == null) BYTE_MAX shl RED_SHIFT else 0) or
-            (if (rough == null) DEFAULT_ROUGH_BYTE shl GREEN_SHIFT else 0)
-    }
-
-    private fun packPixel(at: Int, x: Int, y: Int) {
-        readRgb(color, x, y, rgb, MID_GRAY)
-        val metal = computeMetal(x, y)
-        val opacity = opacityPic?.gray(x, y) ?: color?.alpha(x, y) ?: 1f
-        base[at] = argb(opacity, rgb[0], rgb[1], rgb[2])
-        val rough = glossPic?.let { 1f - it.gray(x, y) } ?: roughPic?.gray(x, y) ?: ROUGH
-        val height = heightPic?.gray(x, y) ?: NO_HEIGHT
-        val occ = occPic?.gray(x, y) ?: 1f
+    private fun packPixel(state: GeneralPackWorker, at: Int, x: Int, y: Int) {
+        readRgb(state.color, x, y, state.rgb, MID_GRAY)
+        val metal = computeMetal(state, x, y)
+        val opacity = state.opacity?.gray(x, y) ?: state.color?.alpha(x, y) ?: 1f
+        base[at] = argb(opacity, state.rgb[0], state.rgb[1], state.rgb[2])
+        val rough = state.gloss?.let { 1f - it.gray(x, y) } ?: state.rough?.gray(x, y) ?: ROUGH
+        val height = state.height?.gray(x, y) ?: NO_HEIGHT
+        val occ = state.occ?.gray(x, y) ?: 1f
         surface[at] = argb(height, occ, rough, metal)
     }
 
-    private fun computeMetal(x: Int, y: Int): Float {
-        val spec = specular ?: return metallicPic?.gray(x, y) ?: 0f
-        readRgb(spec, x, y, specRgb, 0f)
-        return metalFrom(rgb, specRgb, lightScratch, shineScratch)
+    private fun computeMetal(state: GeneralPackWorker, x: Int, y: Int): Float {
+        val spec = state.specular ?: return state.metallic?.gray(x, y) ?: 0f
+        readRgb(spec, x, y, state.specRgb, 0f)
+        return metalFrom(state.rgb, state.specRgb, state.lightScratch, state.shineScratch)
     }
 
-    private fun readRgb(src: Sampled?, x: Int, y: Int, dst: FloatArray, fallback: Float) {
+    private fun readRgb(src: SampledCursor?, x: Int, y: Int, dst: FloatArray, fallback: Float) {
         if (src != null) {
             src.readRgb(x, y, dst)
         } else {
@@ -172,29 +167,59 @@ private class TexturePacker(pictures: Map<SubstanceChannel, Sampled>, private va
     }
 }
 
-private fun glow(picture: Sampled, edge: Int): Texture2D {
-    val pixels = IntArray(edge * edge)
-    if (picture.isSameEightBit) {
-        for (y in 0 until edge) {
-            picture.readRowMappedOpaque(y, pixels, y * edge, SRGB_BYTE_TO_LINEAR_BYTE)
-        }
-        return Texture2D(edge, edge, pixels)
+private suspend fun runRowStripes(edge: Int, block: (fromY: Int, toY: Int) -> Unit) {
+    if (edge < PARALLEL_EDGE) {
+        block(0, edge)
+        return
     }
-    val rgb = FloatArray(RGB)
-    var at = 0
-    for (y in 0 until edge) {
-        picture.prepareRow(y)
-        for (x in 0 until edge) {
-            picture.readRgb(x, y, rgb)
-            pixels[at++] = argb(
-                1f,
-                srgbToLinear(rgb[0]),
-                srgbToLinear(rgb[1]),
-                srgbToLinear(rgb[2]),
-            )
-        }
+    coroutineScope {
+        (0 until PARALLEL_PARTS).map { part ->
+            val fromY = part * edge / PARALLEL_PARTS
+            val toY = (part + 1) * edge / PARALLEL_PARTS
+            async(Dispatchers.Default) { block(fromY, toY) }
+        }.awaitAll()
+    }
+}
+
+private suspend fun glow(picture: Sampled, edge: Int): Texture2D {
+    val pixels = IntArray(edge * edge)
+    when {
+        picture.isSameEightBit -> runRowStripes(edge) { fromY, toY -> glowRangeEightBit(picture, edge, pixels, fromY, toY) }
+        picture.isSameSize -> runRowStripes(edge) { fromY, toY -> glowRangeSameSize(picture, edge, pixels, fromY, toY) }
+        else -> runRowStripes(edge) { fromY, toY -> glowRangeResampled(picture, edge, pixels, fromY, toY) }
     }
     return Texture2D(edge, edge, pixels)
+}
+
+private fun glowRangeEightBit(picture: Sampled, edge: Int, pixels: IntArray, fromY: Int, toY: Int) {
+    for (y in fromY until toY) {
+        picture.readRowMappedOpaque(y, pixels, y * edge, SRGB_BYTE_TO_LINEAR_BYTE)
+    }
+}
+
+private fun glowRangeSameSize(picture: Sampled, edge: Int, pixels: IntArray, fromY: Int, toY: Int) {
+    val cursor = picture.newCursor()
+    val rgb = FloatArray(RGB)
+    for (y in fromY until toY) {
+        var at = y * edge
+        for (x in 0 until edge) {
+            cursor.readRgb(x, y, rgb)
+            pixels[at++] = argb(1f, srgbToLinear(rgb[0]), srgbToLinear(rgb[1]), srgbToLinear(rgb[2]))
+        }
+    }
+}
+
+private fun glowRangeResampled(picture: Sampled, edge: Int, pixels: IntArray, fromY: Int, toY: Int) {
+    val cursor = picture.newCursor()
+    val rgb = FloatArray(RGB)
+    for (y in fromY until toY) {
+        cursor.prepareRow(y)
+        var at = y * edge
+        for (x in 0 until edge) {
+            cursor.readRgb(x, y, rgb)
+            pixels[at++] = argb(1f, srgbToLinear(rgb[0]), srgbToLinear(rgb[1]), srgbToLinear(rgb[2]))
+        }
+    }
 }
 
 private const val MID_GRAY = 0.72f
@@ -204,6 +229,8 @@ private const val DEFAULT_ROUGH_BYTE = 128
 private const val DEFAULT_HEIGHT_BYTE = 128
 private const val BYTE_COUNT = 256
 private const val ROUND_HALF = 0.5f
+private const val PARALLEL_EDGE = 256
+private const val PARALLEL_PARTS = 8
 
 /** Neither raised nor lowered. */
 internal const val NO_HEIGHT = 0.5f
@@ -211,59 +238,33 @@ private const val RGB = 3
 private const val ALPHA = 3
 private const val RGBA = 4
 
-/** A result at the places of a square of [edge] pixels, whatever its own size is. */
-private class Sampled(private val result: SubstanceResult, edge: Int) {
-    private val srcW = result.width
-    private val srcH = result.height
-    private val hasColor = result.hasColor
-    private val sameWidth = srcW == edge
-    private val same = sameWidth && srcH == edge
+/** Immutable resampling plan for a [SubstanceResult] onto a square of [edge] pixels. */
+private class Sampled(val result: SubstanceResult, edge: Int) {
+    val srcW = result.width
+    val srcH = result.height
+    val hasColor = result.hasColor
+    val sameWidth = srcW == edge
+    val same = sameWidth && srcH == edge
     val isSameSize: Boolean get() = same
     val isSameEightBit: Boolean get() = same && result.isEightBit
-
-    fun readRowGrayBytes(y: Int, dst: IntArray, invert: Boolean = false) = result.readRowGrayBytes(y, dst, invert)
-
-    fun readRowArgb(y: Int, dst: IntArray, dstOffset: Int, alphaBytes: IntArray?) = result.readRowArgb(y, dst, dstOffset, alphaBytes)
-
-    fun readRowMappedOpaque(y: Int, dst: IntArray, dstOffset: Int, lut: IntArray) = result.readRowMappedOpaque(y, dst, dstOffset, lut)
-    private val channels = result.channels
-    private val outEdge = edge
-    private val scaleY = srcH.toFloat() / edge
-    private val x0Table: IntArray
-    private val x1Table: IntArray
-    private val acrossTable: FloatArray
-    private val rawRowScratch: FloatArray
-    private var rowDown: Float = 0f
-    private var cachedY0: Int = -1
-    private var cachedY1: Int = -1
-    private var row0Buf: FloatArray
-    private var row1Buf: FloatArray
-    private val grayRgb = FloatArray(RGB)
+    val channels = result.channels
+    val outEdge = edge
+    val scaleY = srcH.toFloat() / edge
+    val x0Table: IntArray
+    val x1Table: IntArray
+    val acrossTable: FloatArray
 
     init {
-        if (same) {
+        if (sameWidth) {
             x0Table = IntArray(0)
             x1Table = IntArray(0)
             acrossTable = FloatArray(0)
-            rawRowScratch = FloatArray(0)
-            row0Buf = FloatArray(0)
-            row1Buf = FloatArray(0)
-        } else if (sameWidth) {
-            x0Table = IntArray(0)
-            x1Table = IntArray(0)
-            acrossTable = FloatArray(0)
-            rawRowScratch = FloatArray(0)
-            row0Buf = FloatArray(edge * channels)
-            row1Buf = FloatArray(edge * channels)
         } else {
             val scaleX = srcW.toFloat() / edge
             val stride = channels
             x0Table = IntArray(edge)
             x1Table = IntArray(edge)
             acrossTable = FloatArray(edge)
-            rawRowScratch = FloatArray(srcW * stride)
-            row0Buf = FloatArray(edge * stride)
-            row1Buf = FloatArray(edge * stride)
             for (x in 0 until edge) {
                 val u = (x + HALF) * scaleX - HALF
                 val left = floor(u).toInt()
@@ -274,6 +275,47 @@ private class Sampled(private val result: SubstanceResult, edge: Int) {
             }
         }
     }
+
+    fun newCursor(): SampledCursor = SampledCursor(this)
+
+    fun readRowGrayBytes(y: Int, dst: IntArray, invert: Boolean = false) = result.readRowGrayBytes(y, dst, invert)
+
+    fun readRowArgb(y: Int, dst: IntArray, dstOffset: Int, alphaBytes: IntArray?) = result.readRowArgb(y, dst, dstOffset, alphaBytes)
+
+    fun readRowMappedOpaque(y: Int, dst: IntArray, dstOffset: Int, lut: IntArray) = result.readRowMappedOpaque(y, dst, dstOffset, lut)
+
+    companion object {
+        const val HALF = 0.5f
+
+        fun wrap(index: Int, limit: Int): Int = when {
+            index in 0 until limit -> index
+            index == -1 -> limit - 1
+            index == limit -> 0
+            else -> index.mod(limit)
+        }
+    }
+}
+
+/** Per-worker row cache reading from an immutable [Sampled] plan without cross-thread contention. */
+private class SampledCursor(private val sampled: Sampled) {
+    private val result = sampled.result
+    private val srcH = sampled.srcH
+    private val hasColor = sampled.hasColor
+    private val sameWidth = sampled.sameWidth
+    private val same = sampled.same
+    private val channels = sampled.channels
+    private val outEdge = sampled.outEdge
+    private val scaleY = sampled.scaleY
+    private val x0Table = sampled.x0Table
+    private val x1Table = sampled.x1Table
+    private val acrossTable = sampled.acrossTable
+    private val rawRowScratch = if (same || sameWidth) FloatArray(0) else FloatArray(sampled.srcW * channels)
+    private var row0Buf = if (same) FloatArray(0) else FloatArray(outEdge * channels)
+    private var row1Buf = if (same) FloatArray(0) else FloatArray(outEdge * channels)
+    private var rowDown: Float = 0f
+    private var cachedY0: Int = -1
+    private var cachedY1: Int = -1
+    private val grayRgb = FloatArray(RGB)
 
     private fun fillHorizontalRow(srcY: Int, dst: FloatArray) {
         if (sameWidth) {
@@ -363,9 +405,9 @@ private class Sampled(private val result: SubstanceResult, edge: Int) {
 
     fun prepareRow(y: Int) {
         if (same) return
-        val v = (y + HALF) * scaleY - HALF
+        val v = (y + Sampled.HALF) * scaleY - Sampled.HALF
         val top = floor(v).toInt()
-        val y0 = wrap(top, srcH)
+        val y0 = Sampled.wrap(top, srcH)
         val y1 = if (y0 + 1 < srcH) y0 + 1 else 0
         rowDown = v - top
         if (y0 == cachedY0 && y1 == cachedY1) return
@@ -374,11 +416,7 @@ private class Sampled(private val result: SubstanceResult, edge: Int) {
             row0Buf = row1Buf
             row1Buf = tmp
             cachedY0 = y0
-            if (y1 == y0) {
-                row0Buf.copyInto(row1Buf)
-            } else {
-                fillHorizontalRow(y1, row1Buf)
-            }
+            if (y1 == y0) row0Buf.copyInto(row1Buf) else fillHorizontalRow(y1, row1Buf)
             cachedY1 = y1
             return
         }
@@ -436,17 +474,6 @@ private class Sampled(private val result: SubstanceResult, edge: Int) {
     }
 
     fun alpha(x: Int, y: Int): Float = if (hasColor) value(x, y, ALPHA) else 1f
-
-    private fun wrap(index: Int, limit: Int): Int = when {
-        index in 0 until limit -> index
-        index == -1 -> limit - 1
-        index == limit -> 0
-        else -> index.mod(limit)
-    }
-
-    private companion object {
-        const val HALF = 0.5f
-    }
 }
 
 private const val DIELECTRIC = 0.04f

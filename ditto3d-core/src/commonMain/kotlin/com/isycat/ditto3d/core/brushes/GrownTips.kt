@@ -11,16 +11,17 @@ import kotlin.math.sin
 import kotlin.math.sqrt
 
 /** Tips for skin, liquids and other grown or spilled things. */
-internal val GROWN_TIPS: Map<PaintAlphaPreset, (x: Float, y: Float) -> Float> = mapOf(
-    PaintAlphaPreset.Veins to ::veins,
-    PaintAlphaPreset.SkinPores to ::skinPores,
-    PaintAlphaPreset.Wrinkles to ::wrinkles,
-    PaintAlphaPreset.Leaks to ::leaks,
-    PaintAlphaPreset.Fibers to ::fibers,
-    PaintAlphaPreset.Crystals to ::crystals,
-    PaintAlphaPreset.Dots to ::dots,
-    PaintAlphaPreset.Ink to ::ink,
-)
+internal fun drawGrownTip(preset: PaintAlphaPreset, size: Int): FloatArray? = when (preset) {
+    PaintAlphaPreset.Veins -> drawVeins(size)
+    PaintAlphaPreset.Wrinkles -> drawWrinkles(size)
+    PaintAlphaPreset.Leaks -> drawLeaks(size)
+    PaintAlphaPreset.Fibers -> drawFibers(size)
+    PaintAlphaPreset.SkinPores -> drawCircleTip(size) { x, y -> skinPores(x, y) }
+    PaintAlphaPreset.Crystals -> drawBuiltInTip(size) { x, y -> crystals(x, y) }
+    PaintAlphaPreset.Dots -> drawCircleTip(size) { x, y -> dots(x, y) }
+    PaintAlphaPreset.Ink -> drawCircleTip(size) { x, y -> ink(x, y) }
+    else -> null
+}
 
 private class Vein(val line: Line, val width: Float) {
     val widthSq = width * width
@@ -29,8 +30,6 @@ private class Vein(val line: Line, val width: Float) {
     val maxX = max(line.fromX, line.fromX + line.wayX) + width
     val minY = min(line.fromY, line.fromY + line.wayY) - width
     val maxY = max(line.fromY, line.fromY + line.wayY) + width
-
-    fun contains(x: Float, y: Float): Boolean = x in minX..maxX && y in minY..maxY
 }
 
 /** Where a vein begins, and the [angle] it sets out with. */
@@ -66,11 +65,36 @@ private fun MutableList<Vein>.grow(from: Sprout, width: Float, steps: Int, seed:
     }
 }
 
-private fun veins(x: Float, y: Float): Float {
+private fun drawVeins(size: Int): FloatArray {
+    val scale = 2f / (size - 1)
+    val out = FloatArray(size * size)
+    val all = VEINS
+    val active = arrayOfNulls<Vein>(all.size)
+    var idx = 0
+    for (row in 0 until size) {
+        val y = row * scale - 1f
+        var activeCount = 0
+        for (i in all.indices) {
+            val vein = all[i]
+            if (y >= vein.minY && y <= vein.maxY) active[activeCount++] = vein
+        }
+        if (activeCount == 0) {
+            idx += size
+            continue
+        }
+        for (col in 0 until size) {
+            val x = col * scale - 1f
+            out[idx++] = veinsRowValue(x, y, active, activeCount).coerceIn(0f, 1f)
+        }
+    }
+    return out
+}
+
+private fun veinsRowValue(x: Float, y: Float, active: Array<Vein?>, activeCount: Int): Float {
     var strongest = 0f
-    for (i in VEINS.indices) {
-        val vein = VEINS[i]
-        if (!vein.contains(x, y)) continue
+    for (i in 0 until activeCount) {
+        val vein = active[i]!!
+        if (x < vein.minX || x > vein.maxX) continue
         val distSq = lineDistSq(x, y, vein.line)
         if (distSq >= vein.widthSq) continue
         val v = ramp(from = vein.width, to = vein.core, sqrt(distSq))
@@ -109,6 +133,19 @@ private fun skinPores(x: Float, y: Float): Float {
 private const val WRINKLE_COUNT = 9
 private const val LEAK_COUNT = 9
 private const val FIBER_COUNT = 26
+private const val FADE_OUTER = 0.97f
+private const val FADE_OUTER_SQ = FADE_OUTER * FADE_OUTER
+private const val FILLED_SOFT = 0.012f
+private const val LEAK_TOP = 0.8f
+private const val DROP_X_SCALE = 1.1f
+private const val DROP_Y_SCALE = 0.7f
+private const val LEAK_WAVE_NUMBER_SCALE = 7f
+private const val LEAK_WAVE_Y_SCALE = 3f
+private const val LEAK_WAVE_SEED = 5287
+private const val LEAK_WAVE_HALF = 0.5f
+private const val LEAK_WAVE_AMP = 0.05f
+private const val FIBER_WIDTH = 0.02f
+private const val FIBER_BOUND_EPS = 1e-4f
 
 private class WrinkleSpec(val number: Int) {
     val baseX = -0.72f + number * 0.18f
@@ -120,22 +157,64 @@ private class WrinkleSpec(val number: Int) {
 private val WRINKLES = Array(WRINKLE_COUNT) { WrinkleSpec(it) }
 
 /** Creases side by side that run along y, fade out and meet now and then. */
-private fun wrinkles(x: Float, y: Float): Float {
-    val fade = fading(x, y)
-    if (fade == 0f) return 0f
-    var strongest = 0f
+private fun drawWrinkles(size: Int): FloatArray {
+    val scale = 2f / (size - 1)
+    val out = FloatArray(size * size)
+    val mid = FloatArray(WRINKLE_COUNT)
+    val halfW = FloatArray(WRINKLE_COUNT)
+    val gain = FloatArray(WRINKLE_COUNT)
+    var idx = 0
+    for (row in 0 until size) {
+        val y = row * scale - 1f
+        if (y * y >= FADE_OUTER_SQ) {
+            idx += size
+            continue
+        }
+        val active = prepareWrinkleRow(y, mid, halfW, gain)
+        if (active == 0) {
+            idx += size
+            continue
+        }
+        for (col in 0 until size) {
+            val x = col * scale - 1f
+            val fade = fading(x, y)
+            if (fade > 0f) {
+                out[idx] = (wrinkleRowPixel(x, active, mid, halfW, gain) * fade).coerceIn(0f, 1f)
+            }
+            idx++
+        }
+    }
+    return out
+}
+
+private fun prepareWrinkleRow(y: Float, mid: FloatArray, halfW: FloatArray, gain: FloatArray): Int {
+    var active = 0
     for (i in WRINKLES.indices) {
         val w = WRINKLES[i]
         val along = ramp(from = w.start, to = w.start + 0.4f, y) * ramp(from = w.end, to = w.end - 0.4f, y)
         if (along <= 0f) continue
+        val hw = 0.05f * along * (0.6f + 0.6f * noise(w.number * 5f, y * 4f, 5273))
+        if (hw <= 0f) continue
         val middle = w.baseX + bend(w.number * 3.1f, y * 1.4f, 5261) * 0.5f
-        val halfWidth = 0.05f * along * (0.6f + 0.6f * noise(w.number * 5f, y * 4f, 5273))
-        if (halfWidth > 0f) {
-            val v = w.strength * along * ramp(from = halfWidth, to = 0f, abs(x - middle))
+        mid[active] = middle
+        halfW[active] = hw
+        gain[active] = w.strength * along
+        active++
+    }
+    return active
+}
+
+private fun wrinkleRowPixel(x: Float, active: Int, mid: FloatArray, halfW: FloatArray, gain: FloatArray): Float {
+    var strongest = 0f
+    for (i in 0 until active) {
+        val dx = abs(x - mid[i])
+        val hw = halfW[i]
+        if (dx < hw) {
+            val v = gain[i] * ramp(from = hw, to = 0f, dx)
             if (v > strongest) strongest = v
         }
     }
-    return strongest * fade
+    return strongest
 }
 
 private class LeakSpec(val number: Int) {
@@ -143,26 +222,76 @@ private class LeakSpec(val number: Int) {
     val end = 0.55f - 1.35f * random(number, 1, 5283).pow(1.3f)
     val halfWidth = 0.018f + 0.035f * random(number, 2, 5283)
     val dropRadius = halfWidth * 1.5f
+    val dropRadiusPlusSoft = dropRadius + FILLED_SOFT
+    val dropLimit = dropRadiusPlusSoft / DROP_X_SCALE
 }
 
 private val LEAKS = Array(LEAK_COUNT) { LeakSpec(it) }
 
+private class LeakRowState {
+    val specs = arrayOfNulls<LeakSpec>(LEAK_COUNT)
+    val waves = FloatArray(LEAK_COUNT)
+    val runLimits = FloatArray(LEAK_COUNT)
+    val yRunBounds = FloatArray(LEAK_COUNT)
+    val dyDropSq = FloatArray(LEAK_COUNT)
+    var count = 0
+
+    fun prepare(y: Float, flare: Float) {
+        var n = 0
+        for (i in LEAKS.indices) {
+            val lk = LEAKS[i]
+            val yRunBound = max(lk.end - y, y - LEAK_TOP)
+            val dyDrop = (y - lk.end) * DROP_Y_SCALE
+            if (yRunBound >= FILLED_SOFT && abs(dyDrop) >= lk.dropRadiusPlusSoft) continue
+            specs[n] = lk
+            val waveNoise = noise(lk.number * LEAK_WAVE_NUMBER_SCALE, y * LEAK_WAVE_Y_SCALE, LEAK_WAVE_SEED)
+            waves[n] = lk.at + (waveNoise - LEAK_WAVE_HALF) * LEAK_WAVE_AMP
+            runLimits[n] = lk.halfWidth + flare + FILLED_SOFT
+            yRunBounds[n] = yRunBound
+            dyDropSq[n] = dyDrop * dyDrop
+            n++
+        }
+        count = n
+    }
+}
+
 /** Runs of a liquid from an uneven edge at the top, some with a drop at their end. */
-private fun leaks(x: Float, y: Float): Float {
-    val edge = 0.68f + bend(x * 3f, 0f, 5281) * 0.12f + 0.12f * x * x
-    val pool = filled(max(edge - y, max(y - 0.86f, abs(x) - 0.82f)))
-    val flare = 0.08f * ramp(from = 0.35f, to = 0.75f, y).pow(2)
+private fun drawLeaks(size: Int): FloatArray {
+    val scale = 2f / (size - 1)
+    val out = FloatArray(size * size)
+    val edges = FloatArray(size) { col ->
+        val x = col * scale - 1f
+        0.68f + bend(x * 3f, 0f, 5281) * 0.12f + 0.12f * x * x
+    }
+    val rowState = LeakRowState()
+    var idx = 0
+    for (row in 0 until size) {
+        val y = row * scale - 1f
+        val flare = 0.08f * ramp(from = 0.35f, to = 0.75f, y).pow(2)
+        rowState.prepare(y, flare)
+        val yPoolBound = y - 0.86f
+        for (col in 0 until size) {
+            val x = col * scale - 1f
+            val pool = filled(max(edges[col] - y, max(yPoolBound, abs(x) - 0.82f)))
+            out[idx++] = max(pool, leakRunsPixel(x, flare, rowState)).coerceIn(0f, 1f)
+        }
+    }
+    return out
+}
+
+private fun leakRunsPixel(x: Float, flare: Float, state: LeakRowState): Float {
     var runs = 0f
-    for (i in LEAKS.indices) {
-        val lk = LEAKS[i]
-        val wave = lk.at + (noise(lk.number * 7f, y * 3f, 5287) - 0.5f) * 0.05f
-        val run = filled(max(abs(x - wave) - lk.halfWidth - flare, max(lk.end - y, y - 0.8f)))
-        val dxDrop = (x - wave) * 1.1f
-        val dyDrop = (y - lk.end) * 0.7f
-        val drop = filled(sqrt(dxDrop * dxDrop + dyDrop * dyDrop) - lk.dropRadius)
+    for (i in 0 until state.count) {
+        val lk = state.specs[i]!!
+        val dx = x - state.waves[i]
+        val absDx = abs(dx)
+        if (absDx >= state.runLimits[i] && absDx >= lk.dropLimit) continue
+        val run = filled(max(absDx - lk.halfWidth - flare, state.yRunBounds[i]))
+        val dxDrop = dx * DROP_X_SCALE
+        val drop = filled(sqrt(dxDrop * dxDrop + state.dyDropSq[i]) - lk.dropRadius)
         runs = max(runs, max(run, drop))
     }
-    return max(pool, runs)
+    return runs
 }
 
 private class FiberSpec(number: Int) {
@@ -175,28 +304,66 @@ private class FiberSpec(number: Int) {
     val length = 0.25f + 0.35f * random(number, 4, 5297)
     val fadeLength = length * 0.7f
     val strength = 0.5f + 0.5f * random(number, 5, 5297)
+    private val maxBeside = abs(bow) * length * length + FIBER_WIDTH
+    private val extX = abs(cosA) * length + abs(sinA) * maxBeside + FIBER_BOUND_EPS
+    private val extY = abs(sinA) * length + abs(cosA) * maxBeside + FIBER_BOUND_EPS
+    val minX = originX - extX
+    val maxX = originX + extX
+    val minY = originY - extY
+    val maxY = originY + extY
 }
 
 private val FIBERS = Array(FIBER_COUNT) { FiberSpec(it) }
 
 /** Loose thin hairs in every direction, bent a little. */
-private fun fibers(x: Float, y: Float): Float {
-    val fade = fading(x, y)
-    if (fade == 0f) return 0f
+private fun drawFibers(size: Int): FloatArray {
+    val scale = 2f / (size - 1)
+    val out = FloatArray(size * size)
+    val active = arrayOfNulls<FiberSpec>(FIBER_COUNT)
+    var idx = 0
+    for (row in 0 until size) {
+        val y = row * scale - 1f
+        if (y * y >= FADE_OUTER_SQ) {
+            idx += size
+            continue
+        }
+        var activeCount = 0
+        for (i in FIBERS.indices) {
+            val f = FIBERS[i]
+            if (y >= f.minY && y <= f.maxY) active[activeCount++] = f
+        }
+        if (activeCount == 0) {
+            idx += size
+            continue
+        }
+        for (col in 0 until size) {
+            val x = col * scale - 1f
+            val fade = fading(x, y)
+            if (fade > 0f) {
+                out[idx] = (fiberRowPixel(x, y, active, activeCount) * fade).coerceIn(0f, 1f)
+            }
+            idx++
+        }
+    }
+    return out
+}
+
+private fun fiberRowPixel(x: Float, y: Float, active: Array<FiberSpec?>, activeCount: Int): Float {
     var strongest = 0f
-    for (i in FIBERS.indices) {
-        val f = FIBERS[i]
+    for (i in 0 until activeCount) {
+        val f = active[i]!!
+        if (x < f.minX || x > f.maxX) continue
         val fromX = x - f.originX
         val fromY = y - f.originY
         val along = fromX * f.cosA + fromY * f.sinA
         val end = ramp(from = f.length, to = f.fadeLength, abs(along))
         if (end <= 0f) continue
         val beside = fromY * f.cosA - fromX * f.sinA
-        val hair = ramp(from = 0.02f, to = 0.006f, abs(beside - f.bow * along * along))
+        val hair = ramp(from = FIBER_WIDTH, to = 0.006f, abs(beside - f.bow * along * along))
         val v = f.strength * hair * end
         if (v > strongest) strongest = v
     }
-    return strongest * fade
+    return strongest
 }
 
 /** Flat facets with sharp edges, each lit from its own side. */
@@ -266,6 +433,5 @@ private fun ink(x: Float, y: Float): Float {
 
 private fun fading(x: Float, y: Float): Float {
     val r2 = x * x + y * y
-    val outer = 0.97f
-    return if (r2 >= outer * outer) 0f else smooth(from = outer, to = 0.55f, sqrt(r2))
+    return if (r2 >= FADE_OUTER_SQ) 0f else smooth(from = FADE_OUTER, to = 0.55f, sqrt(r2))
 }

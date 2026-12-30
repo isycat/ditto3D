@@ -68,6 +68,7 @@ internal object DittoMatCommonCache {
 
         results[resultKey]?.let { hit ->
             hit.lastUsed = now
+            results.touch(resultKey, hit)
             cacheHits++
             return hit.textures
         }
@@ -98,6 +99,7 @@ internal object DittoMatCommonCache {
             val entry = prefixes[prefixHashes[i]]
             if (entry != null) {
                 entry.lastUsed = now
+                prefixes.touch(prefixHashes[i], entry)
                 prefixLayersReused += i.toLong()
                 // When every layer is already in the prefix, packOutput only reads the snapshot.
                 return i to if (i == flatLayers.size) entry.snapshot else entry.snapshot.deepCopy()
@@ -128,6 +130,7 @@ internal object DittoMatCommonCache {
         val existing = patterns[patKey]
         val pat = if (existing != null) {
             existing.lastUsed = now
+            patterns.touch(patKey, existing)
             patternsReused++
             existing.data
         } else {
@@ -142,6 +145,9 @@ internal object DittoMatCommonCache {
     private fun storePattern(key: Long, data: FloatArray, now: Long) {
         val bytes = data.size * BYTES_PER_FLOAT
         if (bytes > MAX_CACHE_BYTES / 2) return
+        patterns.remove(key)?.let { old ->
+            cacheBytes = (cacheBytes - old.data.size * BYTES_PER_FLOAT).coerceAtLeast(0)
+        }
         evictIfNeeded(bytes)
         patterns[key] = PatternEntry(data, now)
         cacheBytes += bytes
@@ -164,16 +170,24 @@ internal object DittoMatCommonCache {
             (textures.openPbr?.pixels?.size ?: 0)
         val bytes = pixelTotal * BYTES_PER_INT
         if (bytes > MAX_CACHE_BYTES / 2) return
+        results.remove(key)?.let { old ->
+            cacheBytes = (cacheBytes - old.bytes).coerceAtLeast(0)
+        }
         evictIfNeeded(bytes)
         results[key] = ResultEntry(textures, bytes, nextTick())
         cacheBytes += bytes
     }
 
+    private fun <V> LinkedHashMap<Long, V>.touch(key: Long, value: V) {
+        remove(key)
+        put(key, value)
+    }
+
     private fun evictIfNeeded(incoming: Int) {
         while (cacheBytes + incoming > MAX_CACHE_BYTES) {
-            val pat = patterns.entries.minByOrNull { it.value.lastUsed }
-            val pre = prefixes.entries.minByOrNull { it.value.lastUsed }
-            val res = results.entries.minByOrNull { it.value.lastUsed }
+            val pat = patterns.entries.firstOrNull()
+            val pre = prefixes.entries.firstOrNull()
+            val res = results.entries.firstOrNull()
             val patT = pat?.value?.lastUsed ?: Long.MAX_VALUE
             val preT = pre?.value?.lastUsed ?: Long.MAX_VALUE
             val resT = res?.value?.lastUsed ?: Long.MAX_VALUE
