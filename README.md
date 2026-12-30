@@ -62,6 +62,8 @@ git tag release-1.2.0 origin/main && git push origin release-1.2.0
 
 `.github/workflows/release.yml` tests that commit, builds and starts the packed program for each system, and puts three files on the GitHub release: `ditto3D-windows-x64.zip`, `ditto3D-macos-arm64.zip` and `ditto3D-linux-x64.tar.gz`. If one of the three fails, there is no release. The browser app is built from the same commit and goes live once the tests pass. Everything is built with the newest commit of the kernel's `main`, so update that first.
 
+Every push to `main` also publishes the browser app to a preview site of its own (`.github/workflows/preview.yml`), so it can be tried before a release.
+
 `:ditto3d-program:packWindows`, `packLinux` and `packMacos` make the same files in `ditto3d-program/build/release`.
 
 ### Without a window

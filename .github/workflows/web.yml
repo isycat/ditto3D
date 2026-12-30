@@ -1,0 +1,58 @@
+name: Web
+
+# Builds the browser app as it is hosted, for release.yml and preview.yml.
+
+on:
+  workflow_call:
+    inputs:
+      kernel:
+        description: The commit of the mesh kernel to build with
+        type: string
+        required: true
+
+permissions: {}
+
+jobs:
+  web:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    permissions:
+      contents: read
+    env:
+      ORG_GRADLE_PROJECT_dittomeshDir: ${{ github.workspace }}/dittoMESH-kernel
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          repository: isycat/dittoMESH-kernel
+          ref: ${{ inputs.kernel }}
+          path: dittoMESH-kernel
+          persist-credentials: false
+      - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4.9.1
+        with:
+          java-version: '21'
+          distribution: 'temurin'
+      - uses: gradle/actions/setup-gradle@748248ddd2a24f49513d8f472f81c3a07d4d50e1 # v4.4.4
+        with:
+          cache-read-only: true
+      - uses: mlugg/setup-zig@d1434d08867e3ee9daa34448df10607b98908d29 # v2.2.1
+        with:
+          version: 0.16.0
+      - uses: actions-rust-lang/setup-rust-toolchain@166cdcfd11aee3cb47222f9ddb555ce30ddb9659 # v1.17.0
+        with:
+          rustflags: ''
+      - name: The site as it is hosted
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends build-essential
+          (cd dittoMESH-kernel && rustup target add wasm32-unknown-unknown)
+          (cd substance && rustup target add wasm32-unknown-unknown)
+          sh ./gradlew --console=plain --max-workers=2 hostedSite
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: web
+          path: build/hosted
+          if-no-files-found: error
+          retention-days: 7

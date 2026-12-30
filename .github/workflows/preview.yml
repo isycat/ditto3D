@@ -1,0 +1,58 @@
+name: Preview
+
+# Every push to main publishes the browser app to the preview site. The live site changes only with a release
+# (release.yml). Tests run beside it, in ci.yml.
+
+on:
+  push:
+    branches: [ main ]
+    paths-ignore:
+      - "**.md"
+      - "docs/**"
+
+permissions: {}
+
+# A newer commit of main takes the place of one that is still being built. The site changes in one step at the very end,
+# so a run cut short leaves it as it was.
+concurrency:
+  group: preview
+  cancel-in-progress: true
+
+jobs:
+  commit:
+    name: The commit is main's newest
+    if: ${{ !github.event.repository.fork }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      kernel: ${{ steps.kernel.outputs.commit }}
+    steps:
+      - name: The newest commit of main, and of the mesh kernel's main
+        id: kernel
+        run: |
+          # An old run that is started again must not replace a newer preview.
+          newest=$(git ls-remote "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" refs/heads/main | cut -f1)
+          [ "$newest" = "$GITHUB_SHA" ] || { echo "::error::main has moved on. Its newest commit gets the preview."; exit 1; }
+          commit=$(git ls-remote https://github.com/isycat/dittoMESH-kernel refs/heads/main | cut -f1)
+          [[ "$commit" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::The mesh kernel has no main"; exit 1; }
+          echo "commit=$commit" >> "$GITHUB_OUTPUT"
+
+  web:
+    needs: commit
+    permissions:
+      contents: read
+    uses: ./.github/workflows/web.yml
+    with:
+      kernel: ${{ needs.commit.outputs.kernel }}
+
+  deploy:
+    needs: web
+    permissions:
+      contents: read
+      id-token: write
+    uses: ./.github/workflows/deploy-web.yml
+    secrets:
+      provider: ${{ secrets.PREVIEW_WORKLOAD_IDENTITY_PROVIDER }}
+      account: ${{ secrets.PREVIEW_SERVICE_ACCOUNT }}
+      project: ${{ secrets.HOSTING_PROJECT }}
+      site: ${{ secrets.PREVIEW_SITE }}
