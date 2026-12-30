@@ -151,12 +151,12 @@ fun registerSite(siteName: String, variant: String) = tasks.register<Sync>(siteN
     from(project(":ditto3d-viewport").file("src/wasmJsMain/resources"))
     val archives = serviceOf<ArchiveOperations>()
     from(pageLibraries.elements.map { files -> files.map { archives.zipTree(it.asFile) } }) {
-        include("skiko.mjs", "skiko.wasm", "js-reexport-symbols.mjs", "**/dist/js-joda.esm.js", "**/js-joda__core/*/LICENSE")
-        include("ditto-fonts/**")
-        include("**/fflate/*/esm/browser.js", "**/fflate/*/LICENSE")
+        include("skiko.mjs", "skiko.wasm", "js-reexport-symbols.mjs", "**/dist/js-joda.esm.js")
+        include("ditto-fonts/*.ttf")
+        include("**/fflate/*/esm/browser.js")
         eachFile {
             if ("fflate" in relativePath.segments) {
-                path = if (name == "browser.js") "fflate/browser.mjs" else "fflate/$name"
+                path = "fflate/browser.mjs"
             } else if ("webjars" in relativePath.segments) {
                 path = "js-joda/$name"
             }

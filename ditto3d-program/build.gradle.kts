@@ -298,10 +298,11 @@ kotlin.targets.withType<KotlinNativeTarget>().configureEach {
                     font.get().forEach {
                         from(operations.archives.zipTree(it)) {
                             include("fonts/toolkit-symbols.ttf", "toolkit/ui/spell/**")
+                            exclude("**/*.class", "**/LICENSE", "**/SOURCES.txt")
                         }
                     }
                     designFonts.get().forEach {
-                        from(operations.archives.zipTree(it)) { include("ditto-fonts/**") }
+                        from(operations.archives.zipTree(it)) { include("ditto-fonts/*.ttf") }
                     }
                     reader?.let { from(it) }
                     from(iconPng)
