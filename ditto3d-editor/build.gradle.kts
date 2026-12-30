@@ -173,3 +173,8 @@ fluent {
         }
     }
 }
+
+// What the tests draw stays in their process, outside its heap: in one process it filled a machine of 32 GB.
+tasks.withType<Test>().configureEach {
+    setForkEvery(15)
+}
