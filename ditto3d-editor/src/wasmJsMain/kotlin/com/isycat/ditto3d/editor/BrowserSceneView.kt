@@ -62,7 +62,7 @@ internal class BrowserSceneView(private val doc: SceneEditorDocument, private va
         surface.gridStyle = doc.gridStyle()
         surface.showsBackground = state.showsBackground()
         surface.showsPaint = doc.showsPaint(state)
-        surface.outlined = if (state.isInMeshSubEdit) emptyList() else state.selectedIds.filter(state::isEffectivelyVisible)
+        surface.outlined = if (state.isInMeshSubEdit) emptyList() else doc.outlined(state).filter(state::isEffectivelyVisible)
         surface.showScene(
             prefs.shadingFor(state.macroMode, state.toolMode),
             doc.channelSolo,

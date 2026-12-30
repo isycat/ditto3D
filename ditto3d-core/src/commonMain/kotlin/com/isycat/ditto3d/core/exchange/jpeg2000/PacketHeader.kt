@@ -126,20 +126,25 @@ internal class CodeBlock(val band: Band, val x: Int, val y: Int, val width: Int,
     private fun passCount(bits: HeaderBits): Int {
         if (bits.bit() == 0) return 1
         if (bits.bit() == 0) return 2
-        for ((count, base) in PASS_CODES) {
-            val more = bits.bits(count)
-            if (more != (1 shl count) - 1 || count == PASS_CODES.last().first) return base + more
-        }
-        unreadable("The picture is damaged")
+        val two = bits.bits(PASS_BITS_2)
+        if (two != PASS_MASK_2) return PASS_BASE_2 + two
+        val five = bits.bits(PASS_BITS_5)
+        if (five != PASS_MASK_5) return PASS_BASE_5 + five
+        return PASS_BASE_7 + bits.bits(PASS_BITS_7)
     }
 
     private companion object {
         const val INITIAL_LENGTH_BITS = 3
         const val MAX_LENGTH_BITS = 32
         const val MAX_GROWTH = 1 shl 24
-
-        /** How many bits follow, and the number that they add to. All ones lead on to the next. */
-        val PASS_CODES = listOf(2 to 3, 5 to 6, 7 to 37)
+        const val PASS_BITS_2 = 2
+        const val PASS_MASK_2 = (1 shl PASS_BITS_2) - 1
+        const val PASS_BASE_2 = 3
+        const val PASS_BITS_5 = 5
+        const val PASS_MASK_5 = (1 shl PASS_BITS_5) - 1
+        const val PASS_BASE_5 = 6
+        const val PASS_BITS_7 = 7
+        const val PASS_BASE_7 = 37
     }
 }
 
@@ -150,24 +155,30 @@ internal class PacketBand(val columns: Int, val blocks: List<CodeBlock>) {
 
     /** Gives the blocks that the packet of [layer] adds to. */
     fun readHeader(bits: HeaderBits, layer: Int, into: MutableList<CodeBlock>) {
-        blocks.forEachIndexed { i, block ->
-            val x = i % columns
-            val y = i / columns
+        var x = 0
+        var y = 0
+        for (i in blocks.indices) {
+            val block = blocks[i]
             val first = block.passes == 0
             val here = if (first) included.isBelow(bits, x, y, layer + 1) else bits.bit() != 0
-            if (!here) return@forEachIndexed
-            if (first) block.emptyPlanes = emptyPlanes.value(bits, x, y, block.planes)
-            block.readAddition(bits)
-            into += block
+            if (here) {
+                if (first) block.emptyPlanes = emptyPlanes.value(bits, x, y, block.planes)
+                block.readAddition(bits)
+                into += block
+            }
+            if (++x == columns) {
+                x = 0
+                y++
+            }
         }
     }
 }
 
 internal class Packet(private val bands: List<PacketBand>) {
-    fun read(input: ByteReader, layer: Int) {
+    fun read(input: ByteReader, layer: Int, added: ArrayList<CodeBlock> = ArrayList()) {
         skipMarker(input, MARKER_START, MARKER_START_SIZE)
         val bits = HeaderBits(input)
-        val added = ArrayList<CodeBlock>()
+        added.clear()
         if (bits.bit() != 0) bands.forEach { it.readHeader(bits, layer, added) }
         bits.finish()
         skipMarker(input, MARKER_END, Short.SIZE_BYTES)

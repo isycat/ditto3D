@@ -23,6 +23,8 @@ let nextVersion = 0;
 const maxRanges = 512;
 const SCENE_SCRATCH_BYTES = 80 + maxRanges * 8;
 const sceneScratchByKernel = new WeakMap();
+const utf8Decoder = new TextDecoder();
+const utf8Encoder = new TextEncoder();
 
 function sceneScratch(k) {
     let ptr = sceneScratchByKernel.get(k);
@@ -380,6 +382,16 @@ function execute(k, op, bytes) {
                 normX: view.getFloat32(44, true), normY: view.getFloat32(48, true), normZ: view.getFloat32(52, true)
             };
         }
+        case "raycastAll": {
+            const [ray, most] = [bytes.slice(0, 7).map(Number), Number(bytes[7])];
+            return withAllocation(k, 12 * most, ids => {
+                const depths = ids + 8 * most;
+                const count = k.dm_scene_raycast_all(scene, ...ray, ids, depths, most);
+                const view = new DataView(k.memory.buffer);
+                return Array.from({ length: count }, (_, i) =>
+                    [view.getBigUint64(ids + 8 * i, true).toString(), String(view.getFloat32(depths + 4 * i, true))]).flat();
+            });
+        }
         case "export": {
             const skeleton = bytes.skeletonId == null ? 0 : rigs.get(BigInt(bytes.skeletonId)) ?? 0;
             return withPaint(k, bytes.sets ?? [], (...stacks) => writeSceneFile(k, scene, skeleton, bytes.id, bytes.format, stacks, bytes));
@@ -389,7 +401,7 @@ function execute(k, op, bytes) {
         case "exportProject": {
             const [names, meshes, skeletons] = bytes;
             for (let i = 0; i < names.length; i += 2) {
-                const name = new TextEncoder().encode(names[i + 1]);
+                const name = utf8Encoder.encode(names[i + 1]);
                 withAllocation(k, name.length + 1, ptr => {
                     new Uint8Array(k.memory.buffer, ptr, name.length).set(name);
                     if (!k.dm_mesh_set_name(scene, BigInt(names[i]), ptr, name.length)) throw Error("Could not save mesh name");
@@ -409,7 +421,7 @@ function execute(k, op, bytes) {
                 for (let i = 0; i < k.dm_sculpt_layer_count(scene, id); i++) {
                     if (!k.dm_sculpt_layer_get(scene, id, i, ptr, ptr + 4)) throw Error("Invalid sculpt layer");
                     const length = k.dm_sculpt_layer_name(scene, id, i, ptr + 8, 256);
-                    const name = new TextDecoder().decode(new Uint8Array(k.memory.buffer, ptr + 8, length)).replace(/\0+$/, "");
+                    const name = utf8Decoder.decode(new Uint8Array(k.memory.buffer, ptr + 8, length)).replace(/\0+$/, "");
                     const view = new DataView(k.memory.buffer);
                     out.push(name, String(view.getFloat32(ptr, true)), String(view.getUint32(ptr + 4, true)));
                 }
@@ -420,15 +432,18 @@ function execute(k, op, bytes) {
             const {id, colors} = bytes;
             return withAllocation(k, Math.max(1, colors.length * 48), ptr => {
                 const corners = new Float32Array(k.memory.buffer, ptr, colors.length * 12);
-                colors.forEach((color, triangle) => {
+                const inv255 = 1 / 255;
+                for (let triangle = 0; triangle < colors.length; triangle++) {
+                    const color = colors[triangle];
                     const rgb = color < 0 ? 0xffffff : color;
-                    for (let at = triangle * 12; at < triangle * 12 + 12; at += 4) {
-                        corners[at] = (rgb >> 16 & 255) / 255;
-                        corners[at + 1] = (rgb >> 8 & 255) / 255;
-                        corners[at + 2] = (rgb & 255) / 255;
-                        corners[at + 3] = 1;
-                    }
-                });
+                    const r = ((rgb >> 16) & 255) * inv255;
+                    const g = ((rgb >> 8) & 255) * inv255;
+                    const b = (rgb & 255) * inv255;
+                    const base = triangle * 12;
+                    corners[base] = r; corners[base + 1] = g; corners[base + 2] = b; corners[base + 3] = 1;
+                    corners[base + 4] = r; corners[base + 5] = g; corners[base + 6] = b; corners[base + 7] = 1;
+                    corners[base + 8] = r; corners[base + 9] = g; corners[base + 10] = b; corners[base + 11] = 1;
+                }
                 return Boolean(k.dm_mesh_set_corner_colors(scene, id, ptr, colors.length * 3));
             });
         }
@@ -823,11 +838,11 @@ function execute(k, op, bytes) {
             const id = BigInt(bytes[0]), count = k.dm_shapekey_count(scene, id), out = [];
             if (count <= 0) return out;
             return withAllocation(k, 272, ptr => {
-                const view = new DataView(k.memory.buffer), dec = new TextDecoder();
+                const view = new DataView(k.memory.buffer);
                 for (let i = 0; i < count; i++) {
                     const nlen = k.dm_shapekey_get_info(scene, id, i, ptr, ptr + 4, ptr + 8, 256);
                     if (nlen < 0) continue;
-                    const name = dec.decode(new Uint8Array(k.memory.buffer, ptr + 8, nlen));
+                    const name = utf8Decoder.decode(new Uint8Array(k.memory.buffer, ptr + 8, nlen));
                     out.push(name, String(view.getFloat32(ptr, true)), String(view.getUint32(ptr + 4, true)));
                 }
                 return out;
@@ -838,7 +853,7 @@ function execute(k, op, bytes) {
             if (op === "captureBasis") return k.dm_shapekey_capture_basis(scene, id);
             if (op === "resetBasis") return k.dm_shapekey_reset_to_basis(scene, id);
             if (op === "add" || op === "bakeMix") {
-                const enc = new TextEncoder().encode(bytes[2] || "Key");
+                const enc = utf8Encoder.encode(bytes[2] || "Key");
                 return withAllocation(k, Math.max(1, enc.length), ptr => {
                     if (enc.length > 0) new Uint8Array(k.memory.buffer, ptr, enc.length).set(enc);
                     return op === "add"
@@ -919,43 +934,44 @@ function overlays(k, id, context = "Vertex") {
         return offset + 60;
     };
     let points;
-    if (!isVertexCtx) {
-        points = new Float32Array(selection.vertices * 60);
-        if (selection.vertices > 0 && vertexU32) {
-            let offset = 0;
-            const totalWords = (vertexLimit + 31) >>> 5;
-            for (let w = 0; w < totalWords; w++) {
-                let bits = vertexU32[w];
-                if (!bits) continue;
-                const base = w << 5;
-                while (bits) {
-                    const lsb = bits & -bits;
-                    const i = base + 31 - Math.clz32(lsb);
-                    if (i < vertexLimit) offset = writePoint(points, offset, i, true);
-                    bits ^= lsb;
-                }
+    const forEachSelectedVertex = fn => {
+        if (!vertexU32 || selection.vertices === 0) return;
+        const totalWords = (vertexLimit + 31) >>> 5;
+        for (let w = 0; w < totalWords; w++) {
+            let bits = vertexU32[w];
+            if (!bits) continue;
+            const base = w << 5;
+            while (bits) {
+                const lsb = bits & -bits;
+                const i = base + 31 - Math.clz32(lsb);
+                if (i < vertexLimit) fn(i);
+                bits ^= lsb;
             }
         }
+    };
+    if (!isVertexCtx) {
+        points = new Float32Array(selection.vertices * 60);
+        let offset = 0;
+        forEachSelectedVertex(i => { offset = writePoint(points, offset, i, true); });
     } else if (selection.vertices === 0) {
         const markers = count ? Math.floor((count - 1) / step) + 1 : 0;
         points = new Float32Array(markers * 60);
         let offset = 0;
         for (let i = 0; i < count; i += step) offset = writePoint(points, offset, i, false);
     } else {
-        let markers = 0;
-        for (let i = 0; i < count; i++) {
-            if (vertexSelected(i)) {
-                accumulate(i);
-                markers++;
-            } else if (i % step === 0) markers++;
+        let idleMarkers = 0;
+        for (let i = 0; i < count; i += step) {
+            if (!vertexSelected(i)) idleMarkers++;
         }
-        points = new Float32Array(markers * 60);
+        points = new Float32Array((idleMarkers + selection.vertices) * 60);
         let offset = 0;
-        for (let i = 0; i < count; i++) {
-            const on = vertexSelected(i);
-            if (!on && i % step !== 0) continue;
-            offset = writePoint(points, offset, i, on);
+        for (let i = 0; i < count; i += step) {
+            if (!vertexSelected(i)) offset = writePoint(points, offset, i, false);
         }
+        forEachSelectedVertex(i => {
+            accumulate(i);
+            offset = writePoint(points, offset, i, true);
+        });
     }
     const edges = word(edit + 8), flags = new Uint8Array(mem, word(edit + 4), edges);
     const pairs = new Uint32Array(mem, word(edit), 2 * edges);

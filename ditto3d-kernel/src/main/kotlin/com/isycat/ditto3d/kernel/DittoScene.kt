@@ -266,6 +266,28 @@ class DittoSceneViews internal constructor(private val scene: DittoScene) {
         )
     }
 
+    /** Every visible mesh that a ray meets, front to back. */
+    fun raycastAll(ray: RayQuery): List<MeshOnRay> = Arena.ofConfined().use { arena ->
+        val ids = arena.allocate(ValueLayout.JAVA_LONG, MOST_MESHES_ON_RAY.toLong())
+        val depths = arena.allocate(ValueLayout.JAVA_FLOAT, MOST_MESHES_ON_RAY.toLong())
+        val count = scene.native.dmSceneRaycastAll.invokeExact(
+            scene.scenePtr,
+            ray.ox,
+            ray.oy,
+            ray.oz,
+            ray.dx,
+            ray.dy,
+            ray.dz,
+            ray.tMax,
+            ids,
+            depths,
+            MOST_MESHES_ON_RAY,
+        ) as Int
+        List(count) {
+            MeshOnRay(ids.getAtIndex(ValueLayout.JAVA_LONG, it.toLong()), depths.getAtIndex(ValueLayout.JAVA_FLOAT, it.toLong()))
+        }
+    }
+
     /** Single-mesh O(log T) BVH raycast with zero per-call Arena allocation (used during active paint/sculpt strokes). */
     fun raycastMesh(meshId: Long, ray: RayQuery): RayHit? {
         val res = scene.native.dmMeshRaycast.invokeExact(

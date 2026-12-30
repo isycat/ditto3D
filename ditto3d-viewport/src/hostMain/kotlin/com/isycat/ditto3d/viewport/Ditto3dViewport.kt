@@ -256,6 +256,8 @@ fun Ditto3dViewport(
                         circleOverlay = null
                         interactions.onHoverExit()
                     },
+                    onHold = { interactions.onPrimaryHold(it) },
+                    onHoldEnd = { interactions.onPrimaryHoldEnd(it) },
                 ),
         ) {
             if (directViewport != null) {

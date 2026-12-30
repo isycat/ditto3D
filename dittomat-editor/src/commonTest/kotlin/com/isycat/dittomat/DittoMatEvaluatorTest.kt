@@ -98,6 +98,39 @@ class DittoMatEvaluatorTest {
     }
 
     @Test
+    fun specializedPatternAndMaskRowsMatchReferenceAcrossAllCombinations() {
+        val size = 32
+        for (gen in MatGeneratorKind.entries) {
+            for (mask in MatMaskKind.entries) {
+                for (invert in listOf(false, true)) {
+                    val layer = MatLayer(
+                        id = "combo",
+                        name = "${gen.name}_${mask.name}_$invert",
+                        kind = MatLayerKind.Generator,
+                        generator = gen,
+                        maskKind = mask,
+                        maskInvert = invert,
+                        scale = 7f,
+                        maskBalance = 0.42f,
+                        maskContrast = 0.65f,
+                        baseR = 0.25f,
+                        baseG = 0.65f,
+                        baseB = 0.9f,
+                        roughness = 0.35f,
+                        height = 0.4f,
+                    )
+                    val mat = DittoMatData(name = layer.name, layers = listOf(layer))
+                    DittoMatCommonCache.clear()
+                    val fast = DittoMatCommonCache.evaluate(mat, size = size, soloCustomChannel = null)
+                    val ref = DittoMatEvaluator.evaluateReference(mat, size = size)
+                    assertTexturesClose(layer.name, "baseColor", fast.baseColor, ref.baseColor)
+                    assertTexturesClose(layer.name, "aorm", fast.aorm, ref.aorm)
+                }
+            }
+        }
+    }
+
+    @Test
     fun dagCacheCountsColdHitScalarEditAndGeneratorEditSeparately() {
         val stack = sampleDagStack()
         DittoMatEvaluator.clearCache()

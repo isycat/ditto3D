@@ -187,6 +187,7 @@ private fun RetopologyRows(doc: Ditto3dDocument, session: RetopoSessionState) {
         clear = Ditto3dStrings.retopoClearPoints(),
         onClear = { doc.retopoSession = doc.retopoSession.copy(pendingPoints = emptyList()) }.takeIf { session.pendingPoints.isNotEmpty() },
     )
+    KeyHintLine(KeyHint(listOf("Shift"), Ditto3dStrings.retopoExtendHint()))
     ButtonsRow {
         Button(Ditto3dStrings.retopoSnap(), { Ditto3dRetopoTool.snapOrRelax(doc, meshId, relax = false) })
         Button(Ditto3dStrings.retopoRelax(), { Ditto3dRetopoTool.snapOrRelax(doc, meshId, relax = true) })

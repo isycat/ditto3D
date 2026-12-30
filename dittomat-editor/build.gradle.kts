@@ -50,6 +50,7 @@ kotlin {
         commonTest.dependencies { implementation(kotlin("test")) }
         jvmTest.dependencies {
             implementation(skikoRuntime)
+            implementation(libs.compose.ui.test)
         }
     }
 }

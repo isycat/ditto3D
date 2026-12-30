@@ -9,6 +9,7 @@ import com.isycat.ditto3d.core.SceneDocumentState
 import com.isycat.ditto3d.core.Vec3
 import com.isycat.ditto3d.kernel.BoxSelectQuery
 import com.isycat.ditto3d.kernel.CircleSelectQuery
+import com.isycat.ditto3d.kernel.ElementsUnderQuery
 import com.isycat.ditto3d.kernel.LassoSelectQuery
 import com.isycat.ditto3d.kernel.MeshMode
 import com.isycat.ditto3d.kernel.ProportionalMoveSpec
@@ -35,6 +36,7 @@ import com.isycat.ditto3d.kernel.cinterop.dm_edit_set_selected
 import com.isycat.ditto3d.kernel.cinterop.dm_edit_update_transform
 import com.isycat.ditto3d.kernel.cinterop.dm_mesh_dyntopo_refine
 import com.isycat.ditto3d.kernel.cinterop.dm_mesh_edge
+import com.isycat.ditto3d.kernel.cinterop.dm_mesh_elements_under_ndc
 import com.isycat.ditto3d.kernel.cinterop.dm_mesh_get_selected_indices
 import com.isycat.ditto3d.kernel.cinterop.dm_mesh_pick_edge_ndc
 import com.isycat.ditto3d.kernel.cinterop.dm_mesh_pick_vertex_ndc
@@ -298,6 +300,19 @@ private class NativeSceneInput(private val doc: Ditto3dDocument) : SceneInput {
                 dm_mesh_pick_vertex_ndc(sc, id.toULong(), vp.addressOf(0), pick.x, pick.y, pick.radius)
             }
             if (raw == NO_HIT_U32) -1 else raw.toInt()
+        }
+    }
+
+    override suspend fun elementsUnder(id: Long, query: ElementsUnderQuery): List<Int> = actor.runOnKernel { sc ->
+        memScoped {
+            val found = allocArray<UIntVar>(query.most)
+            val (kind, most) = query.domain.code.toUInt() to query.most.toUInt()
+            val at = query.place
+            val count = query.viewProjColMajor.usePinned { vp ->
+                val matrix = vp.addressOf(0)
+                dm_mesh_elements_under_ndc(sc, id.toULong(), matrix, kind, at.ndcX, at.ndcY, at.reach, at.aspect, found, most)
+            }
+            List(count.toInt()) { found[it].toInt() }
         }
     }
 

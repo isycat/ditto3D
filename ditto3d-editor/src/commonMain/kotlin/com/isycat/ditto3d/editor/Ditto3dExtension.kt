@@ -8,6 +8,7 @@ import com.isycat.editormodule.extension.EditorExtensionHost
 import com.isycat.editormodule.extension.EditorModuleApi
 import com.isycat.editormodule.extension.ShortcutLine
 import toolkit.appshell.InterfaceSettings
+import toolkit.appshell.keys.Keymap
 
 /**
  * Host callbacks wired by standalone `ditto3d-program` or host shells (`dittoCAD`, `moonshine`) so
@@ -19,6 +20,9 @@ object Ditto3dHostHooks {
 
     /** The person's choices about the interface, among them how full an action bar is. Null where the host keeps none. */
     var interfaceSettings: InterfaceSettings? = null
+
+    /** The person's keys, so that what is shown is what they press. Null where the host keeps none: the first keys then show. */
+    var keymap: Keymap<*>? = null
     var onNewScene: (() -> Unit)? = null
     var onPickImportFile: (suspend () -> toolkit.files.FilePath?)? = null
     var onPickImageFile: (suspend () -> toolkit.files.FilePath?)? = null

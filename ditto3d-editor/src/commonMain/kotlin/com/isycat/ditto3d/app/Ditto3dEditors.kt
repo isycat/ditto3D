@@ -31,6 +31,7 @@ class Ditto3dApplication(additional: Iterable<EditorExtension> = emptyList(), pr
     private val modules = ditto3dEditors(additional)
     private val settings = HostSettings(preferences, Command.STANDARD + Command.LEFT_PANELS, program.keyScopes, program.mainView).also {
         Ditto3dHostHooks.interfaceSettings = it.interfaceSettings
+        Ditto3dHostHooks.keymap = it.keymap
     }
 
     init {

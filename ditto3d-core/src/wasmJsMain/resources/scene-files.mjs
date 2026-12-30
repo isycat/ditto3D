@@ -1,3 +1,6 @@
+const utf8Decoder = new TextDecoder();
+const utf8Encoder = new TextEncoder();
+
 export function withAllocation(kernel, size, action) {
     // Addresses past 2 GB come back negative.
     const ptr = kernel.dm_wasm_alloc(size) >>> 0;
@@ -14,7 +17,7 @@ function nativeString(kernel, copy) {
     if (!length) return "";
     return withAllocation(kernel, length + 1, ptr => {
         const written = copy(ptr, length + 1);
-        return new TextDecoder().decode(new Uint8Array(kernel.memory.buffer, ptr, written));
+        return utf8Decoder.decode(new Uint8Array(kernel.memory.buffer, ptr, written));
     });
 }
 
@@ -104,7 +107,7 @@ const NAME_BYTES = 256;
 function nameOf(kernel, read, skeleton, index) {
     return withAllocation(kernel, NAME_BYTES, ptr => {
         const written = read(skeleton, index, ptr, NAME_BYTES);
-        return new TextDecoder().decode(new Uint8Array(kernel.memory.buffer, ptr, written)).replace(/\0+$/, "");
+        return utf8Decoder.decode(new Uint8Array(kernel.memory.buffer, ptr, written)).replace(/\0+$/, "");
     });
 }
 
@@ -189,7 +192,7 @@ function exportThreeMf(kernel, scene, id, stacks, {name, maxColors = 8, scaleToM
     const write = ptr => kernel.dm_mesh_export_3mf_with_stacks(
         scene, id, ...stacks, ptr, maxColors, scaleToMm, maxSubdiv, paintMode, length);
     if (!name) return write(0);
-    const utf8 = new TextEncoder().encode(name + "\0");
+    const utf8 = utf8Encoder.encode(name + "\0");
     return withAllocation(kernel, utf8.length, ptr => {
         new Uint8Array(kernel.memory.buffer, ptr, utf8.length).set(utf8);
         return write(ptr);

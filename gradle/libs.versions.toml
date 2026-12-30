@@ -10,6 +10,8 @@ kotlinx-coroutines = "1.10.2"
 kotlinx-atomicfu = "0.28.0"
 kotlinx-serialization = "1.9.0"
 isycat-host = "0.56.0"
+# Ahead of the one the host brings, whose view cube has no axes and letters beyond it. Goes once a host brings this or a later one.
+compose-lib = "1.0.55"
 isycat-fluent = "0.2.0"
 dittomesh-kernel = "0.1.0-SNAPSHOT"
 ditto3d-renderer = "0.1.0-SNAPSHOT"
@@ -21,6 +23,7 @@ detekt = "1.23.8"
 xmlutil-core = { module = "io.github.pdvrieze.xmlutil:core", version.ref = "xmlutil" }
 xmlutil-stax = { module = "io.github.pdvrieze.xmlutil:core-jdk", version.ref = "xmlutil" }
 # Standard Host / Frame / Editor Module Framework (KMP: JVM + WasmJS)
+compose-lib-ditto = { module = "com.isycat.compose:compose-lib-ditto", version.ref = "compose-lib" }
 editor-module-api = { module = "com.isycat:editor-module-api", version.ref = "isycat-host" }
 editor-module-api-ui = { module = "com.isycat:editor-module-api-ui", version.ref = "isycat-host" }
 editor-module-host = { module = "com.isycat:editor-module-host", version.ref = "isycat-host" }

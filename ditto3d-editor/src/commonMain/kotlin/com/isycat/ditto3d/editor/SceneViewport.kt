@@ -216,7 +216,7 @@ internal fun pbrChannelSoloLabel(solo: PbrChannelSolo): String = when (solo) {
     PbrChannelSolo.Opacity -> Ditto3dStrings.paintOpacity()
 }
 
-fun SceneEditorDocument.shortcutHint(declaration: KeyDeclaration): String? = Ditto3dKeys.formatShortcut(declaration)
+fun SceneEditorDocument.shortcutHint(declaration: KeyDeclaration): String? = shownKeys(declaration)
 
 internal fun SceneEditorDocument.toggleViewportBloom() {
     state = state.copy(viewportPrefs = state.viewportPrefs.copy(bloom = !state.viewportPrefs.bloom))

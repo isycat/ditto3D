@@ -52,11 +52,11 @@ The colors are compose-lib's `Tokens`. The renderer can't reach those on every p
 
 | Thing | Place |
 |---|---|
-| Modes, and the menus of the mode beside them | One floating row at the top (`WorkspaceTopBar.kt`). The menus are compose-lib's `FloatingMenus`. As room runs out all of them lose their names and keep icon and arrow, then the last ones go into More at the end; then a view cube in a corner at the top goes under the row; last, the modes become one button. The first menu always stands for itself |
+| Modes, and the menus of the mode beside them | One floating row at the top (`WorkspaceTopBar.kt`). The menus are compose-lib's `FloatingMenus`. As room runs out all of them lose their names and keep icon and arrow, then the last ones go into More at the end; then a view cube in a corner at the top goes under the row; last, the modes become one button. The first menu always stands for itself. The modes stand in the same place in every mode, so they stay under the pointer |
 | Scene hierarchy | Left |
 | Panels of what is chosen, or of the mode | Right, 316 wide, or 240 in a window under 1100, until they are sized by hand |
 | Action bar: icons only | Bottom center, only where there are tools to switch between |
-| View cube | Top right at first, beside panels that are there. A drag takes it to another corner, or to the middle of the top or bottom edge, and never turns the view. It is always clear of the panels, the bars, the status text and the eye (`MovableViewCube.kt`) |
+| View cube | One dark cube with bright names on its faces, and the X, Y and Z axes running from its corner well past it, to their letters. Top right at first, beside panels that are there. A drag takes it to another corner, or to the middle of the top or bottom edge, and never turns the view. It is always clear of the panels, the bars, the status text and the eye (`MovableViewCube.kt`) |
 | Symmetry | Top right, beside panels that are there, wherever the cube is, and under the cube while that is there |
 | View menu (the eye) | Bottom right, or beside the panels that come down to it; under the cube, on one centre line, while that is there |
 | What is chosen, with its counts | Bottom left, flat |
@@ -104,6 +104,7 @@ Keys are not listed here. They are declared in `Ditto3dKeys.kt` and `Ditto3dKeyH
 ## 6. Navigation and speed
 
 - **The pointer's rate changes nothing.** All pointer input of the view goes through `PointerSteps.kt` and `PerFrame.kt` (`PointerInputRuleTest`, `PointerRateWorkTest`). Strokes are spaced by distance, so a fast mouse neither paints more nor lags.
+- **A press held still lists what overlaps:** all that lies under it and that a click could take (objects in Edit, the vertices, edges or faces of the mesh being edited, bones in Rig), what a click takes first. A row lights its thing through the mesh. The list is compose-lib's `HeldPress`, opened by `UnderPressList`. Brushes, handles and tools that take the clicks open none.
 - **The camera moves as in dittoCAD:** the orbit point is fixed on press (selection, cursor or view), panning stays at the depth under the pointer (`panAtDepth`), and the wheel zooms toward the pointer (`zoomToward`). A SpaceMouse moves it on all six axes.
 - **The grid** adapts in steps of 1, 2 and 5, is hidden by geometry in front of it, and shows more strongly around the objects.
 - Lines on the mesh never flicker against its surface.

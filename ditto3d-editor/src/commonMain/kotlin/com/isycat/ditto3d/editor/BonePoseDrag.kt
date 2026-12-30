@@ -29,7 +29,7 @@ internal class BonePoseDrag(private val doc: Ditto3dDocument) {
 
     /** Selects the bone at a place in the view, if there is one, so that dragging turns it. */
     fun begin(normX: Float, normY: Float) {
-        val hitIdx = Ditto3dRigWeightOps.findBoneAtRay(doc, normX, normY)
+        val hitIdx = findBoneAtRay(doc, normX, normY)
         if (hitIdx < 0) return
         val skelId = Ditto3dHierarchyOps.activeSkeletonId(doc) ?: return
         val bone = doc.skeletonBones.getOrNull(hitIdx) ?: return

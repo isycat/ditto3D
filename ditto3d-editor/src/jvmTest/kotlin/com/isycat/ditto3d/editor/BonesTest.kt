@@ -129,7 +129,7 @@ class BonesTest {
             Ditto3dPreferencesPages.viewportPrefs = kept.withBones(state.macroMode, state.toolMode, share)
         }
         fun picked() = (0..PICKS * PICKS).any {
-            Ditto3dRigWeightOps.findBoneAtRay(this, it / PICKS / PICKS.toFloat(), it % PICKS / PICKS.toFloat()) >= 0
+            findBoneAtRay(this, it / PICKS / PICKS.toFloat(), it % PICKS / PICKS.toFloat()) >= 0
         }
         try {
             assertTrue(picked())

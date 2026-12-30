@@ -39,7 +39,12 @@ internal fun meshEditTools(doc: Ditto3dDocument): List<List<Tool>> = listOf(
             enabled = doc.state.canSubEdit,
             why = Ditto3dStrings.offNoMesh(),
         ) { doc.actions.extrudeActive() },
-        Tool(Ditto3dStrings.toolMeasureFeature(), Ditto3dActionIcons.measure, on = doc.measureSession.active) {
+        Tool(
+            Ditto3dStrings.toolMeasureFeature(),
+            Ditto3dActionIcons.measure,
+            keys = listOf("Shift", "M"),
+            on = doc.measureSession.active,
+        ) {
             Ditto3dMeasureTool.toggle(doc)
         },
         snapTool(doc),

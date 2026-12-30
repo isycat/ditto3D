@@ -6,6 +6,7 @@ import com.isycat.ditto3d.kernel.DittoSceneRig
 import com.isycat.ditto3d.kernel.GeoBytecodeSpec
 import com.isycat.ditto3d.kernel.MeshExportFormat
 import com.isycat.ditto3d.kernel.MeshMode
+import com.isycat.ditto3d.kernel.MeshOnRay
 import com.isycat.ditto3d.kernel.RayQuery
 import com.isycat.ditto3d.kernel.SceneRayHit
 import com.isycat.ditto3d.kernel.SceneRaycaster
@@ -250,6 +251,8 @@ class JvmSceneActor(private val libraryPath: Path = DittoMeshLibrary.locate()) :
     }
 
     override suspend fun raycastScene(ray: RayQuery): SceneRayHit? = runOnKernel { it.views.raycastScene(ray) }
+
+    override suspend fun raycastAll(ray: RayQuery): List<MeshOnRay> = runOnKernel { it.views.raycastAll(ray) }
 
     suspend fun exportMesh(meshId: Long, format: MeshExportFormat, rig: () -> DittoSceneRig?): ByteArray = runOnKernel { scene ->
         when (format) {

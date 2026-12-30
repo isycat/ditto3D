@@ -117,7 +117,7 @@ internal fun DittoMatWorkspace(doc: DittoMatDocument, modifier: Modifier = Modif
 /** Whether the large view is the 3D one, which has the view cube. */
 fun DittoMatDocument.showsCube(): Boolean = !data.useGraph || graphViews.swapped
 
-private fun matPanels(doc: DittoMatDocument): List<PanelSpec> =
+internal fun matPanels(doc: DittoMatDocument): List<PanelSpec> =
     if (doc.data.useGraph) graphPanels(doc) else listOf(layerStackPanel(doc)) + layerPanels(doc)
 
 /** The node graph and the material it makes. One fills the window, the other floats over it, and they swap. */

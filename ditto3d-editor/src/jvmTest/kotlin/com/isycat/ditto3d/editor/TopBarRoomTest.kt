@@ -13,6 +13,7 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.runDesktopComposeUiTest
+import com.isycat.compose.ditto.CubePlace
 import com.isycat.ditto3d.core.MacroMode
 import com.isycat.ditto3d.core.ModelToolMode
 import com.isycat.ditto3d.core.TopMenuPlacement
@@ -69,10 +70,10 @@ class TopBarRoomTest {
     @Test
     fun theMenusFoldBeforeTheCubeGivesWay() {
         val all = listOf("Add", "Select", "Mesh", "Boolean")
-        assertEquals(Bar(CUBE_BESIDE_BAR, all, names = all), inEdit(1920))
+        assertEquals(Bar(CUBE_BESIDE_BAR, all, names = all), inEdit(2040))
         assertEquals(Bar(CUBE_BESIDE_BAR, all), inEdit(1600))
-        assertEquals(Bar(CUBE_BESIDE_BAR, all), inEdit(1200))
-        assertEquals(Bar(CUBE_BESIDE_BAR, listOf("Add", "More")), inEdit(1100))
+        assertEquals(Bar(CUBE_BESIDE_BAR, all), inEdit(1280))
+        assertEquals(Bar(CUBE_BESIDE_BAR, listOf("Add", "More")), inEdit(1180))
         assertEquals(Bar(CUBE_BESIDE_BAR + CUBE_DOWN, listOf("Add", "More")), inEdit(960))
     }
 
@@ -90,6 +91,23 @@ class TopBarRoomTest {
     }
 
     @Test
+    fun theModesStayInPlaceWhicheverIsChosen() {
+        for (width in 960..2100 step 60) {
+            onWorkspace(width) { doc ->
+                for (cube in listOf(CubePlace.TopRight, CubePlace.TopLeft, CubePlace.Bottom)) {
+                    sceneLayout.cube = cube
+                    val places = MODES.associate { (name, choose) ->
+                        choose(doc)
+                        waitForIdle()
+                        name to modes().left.toInt()
+                    }
+                    assertEquals(1, places.values.toSet().size, "$width wide, cube at $cube: $places")
+                }
+            }
+        }
+    }
+
+    @Test
     fun theFirstMenuAlwaysStandsForItself() {
         for (width in 900..1300 step 20) {
             val bar = inEdit(width)
@@ -99,7 +117,7 @@ class TopBarRoomTest {
     }
 
     @Test
-    fun theLastButtonHoldsEveryMenuThatHasNoRoom() = onWorkspace(1100) { doc ->
+    fun theLastButtonHoldsEveryMenuThatHasNoRoom() = onWorkspace(1180) { doc ->
         onNodeWithContentDescription("More").performClick()
         for (menu in listOf("Select", "Mesh", "Boolean")) onNodeWithText(menu).assertExists()
         assertTrue(!shows("Add"))
@@ -146,7 +164,7 @@ class TopBarRoomTest {
         text in nodes().flatMap { it.config.getOrNull(SemanticsProperties.Text).orEmpty() }.map { it.text }
 
     private fun SemanticsNode.label(): String = config.getOrNull(SemanticsProperties.ContentDescription)?.firstOrNull()
-        ?: config.getOrNull(SemanticsProperties.Text)?.joinToString("").orEmpty()
+        ?: config.getOrNull(SemanticsProperties.Text)?.distinct()?.joinToString("").orEmpty()
 
     private fun DesktopComposeUiTest.inBar() = nodes().filter {
         SemanticsActions.OnClick in it.config && it.boundsInRoot.height > 0f &&
@@ -182,7 +200,7 @@ class TopBarRoomTest {
         const val BESIDE_PANEL = 24
         const val LEAST_BAR = 180
         const val CUBE_BESIDE_BAR = 8f
-        const val CUBE_DOWN = 44f
+        const val CUBE_DOWN = 52f
         val MODE_NAMES = setOf("Edit", "Sculpt", "Paint", "UV", "Rig", "Nodes")
         val MENU_NAMES = setOf("Add", "Select", "Boolean", "Mesh", "UV", "Rig", "Nodes", "More")
         val MODES: List<Pair<String, (Ditto3dDocument) -> Unit>> = listOf(

@@ -206,6 +206,22 @@ class DittoMeshSurfaceNative internal constructor(private val linker: Linker, pr
             ValueLayout.JAVA_FLOAT,
         ),
     )
+    val dmMeshElementsUnderNdc: MethodHandle = downcall(
+        "dm_mesh_elements_under_ndc",
+        FunctionDescriptor.of(
+            ValueLayout.JAVA_INT,
+            ValueLayout.ADDRESS,
+            ValueLayout.JAVA_LONG,
+            ValueLayout.ADDRESS,
+            ValueLayout.JAVA_INT,
+            ValueLayout.JAVA_FLOAT,
+            ValueLayout.JAVA_FLOAT,
+            ValueLayout.JAVA_FLOAT,
+            ValueLayout.JAVA_FLOAT,
+            ValueLayout.ADDRESS,
+            ValueLayout.JAVA_INT,
+        ),
+    )
     val dmMeshEdge: MethodHandle = downcall(
         "dm_mesh_edge",
         FunctionDescriptor.of(

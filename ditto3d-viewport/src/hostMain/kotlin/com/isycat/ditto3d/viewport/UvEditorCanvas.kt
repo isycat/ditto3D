@@ -50,7 +50,6 @@ import toolkit.ui.MenuItem
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.atan2
-import kotlin.math.hypot
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.pow
@@ -107,8 +106,6 @@ private const val UV_GIZMO_TICK_OUT = 56f
 private const val UV_GIZMO_STROKE_PX = 2.4f
 private const val UV_GIZMO_ACTIVE_STROKE_PX = 3.4f
 private const val UV_STRETCH_EPS = 1e-5f
-private const val UV_STRETCH_RATIO_MIN = 0.25f
-private const val UV_STRETCH_RATIO_MAX = 3.0f
 private const val UV_STRETCH_DIV = 1.5f
 private const val UV_STRETCH_LOW_T = 0.35f
 private const val UV_STRETCH_MID_T = 0.70f
@@ -166,7 +163,9 @@ private const val SEAM_GRID_DIM = 16
 private const val SEAM_GRID_CELLS = SEAM_GRID_DIM * SEAM_GRID_DIM
 private const val SEAM_GRID_MIN_CHAINS = 16
 private const val SEAM_CORNER_COS_SQ = SEAM_CORNER_COS_LIMIT * SEAM_CORNER_COS_LIMIT
+private const val SEAM_MIN_LINK_DIST_SQ = SEAM_MIN_LINK_DIST * SEAM_MIN_LINK_DIST
 private const val UV_STRETCH_EPS_SQ = UV_STRETCH_EPS * UV_STRETCH_EPS
+private val UV_TILE_BORDER_STROKE = Stroke(width = 1.2f)
 
 private val UV_TRANSFORM_TOOLS = setOf(UvToolKind.Move, UvToolKind.Rotate, UvToolKind.Scale)
 
@@ -203,6 +202,7 @@ private class UvSeamHoverState {
     val linkPath = Path()
     val anchorCoords = FloatArray(MAX_HOVER_ANCHOR_FLOATS)
     var anchorCount: Int = 0
+    val hitQuery = SeamHitQuery(0f, 0f, 0f, -1, 0f)
 }
 
 private class UvSeamPaths(val cut: Path?, val seam: Path?, val pairs: SeamPairIndex?)
@@ -494,7 +494,7 @@ fun UvEditorCanvas(
                         seamHover.hoveredChain = if (pairIndex != null) {
                             val cx = (step.x - originX(sc)) / sc
                             val cy = (step.y - originY(sc)) / sc
-                            hitTestSeamChain(pairIndex, cx, cy, SEAM_HOVER_HIT_PX / sc)
+                            hitTestSeamChain(pairIndex, cx, cy, SEAM_HOVER_HIT_PX / sc, seamHover.hitQuery)
                         } else {
                             -1
                         }
@@ -525,7 +525,7 @@ fun UvEditorCanvas(
                 }
                 drawUvTileBackdrop(tx, oy, sc, backdropMode, backdropBitmap, tileSrc)
                 drawUvTileGrid(tx, oy, sc, gridOpacity)
-                drawRect(colors.borderStrong, Offset(tx, oy), Size(sc, sc), style = Stroke(width = 1.2f))
+                drawRect(colors.borderStrong, Offset(tx, oy), Size(sc, sc), style = UV_TILE_BORDER_STROKE)
             }
 
             if (cachedPaths != null) {
@@ -548,7 +548,7 @@ fun UvEditorCanvas(
                 val h = max(mStart.y, mEnd.y) - top
                 if (w > 2f || h > 2f) {
                     drawRect(UV_MARQUEE_FILL, Offset(left, top), Size(w, h))
-                    drawRect(UV_MARQUEE_BORDER, Offset(left, top), Size(w, h), style = Stroke(width = 1.2f))
+                    drawRect(UV_MARQUEE_BORDER, Offset(left, top), Size(w, h), style = UV_TILE_BORDER_STROKE)
                 }
             }
         }
@@ -644,7 +644,14 @@ private fun DrawScope.drawUvTileGrid(tx: Float, ty: Float, sc: Float, opacity: F
 
 private const val UV_PIVOT_HALF = 0.5f
 
+private const val UV_STRETCH_LOW_LO = 1f - UV_STRETCH_LOW_T * UV_STRETCH_DIV
+private const val UV_STRETCH_LOW_HI = 1f + UV_STRETCH_LOW_T * UV_STRETCH_DIV
+private const val UV_STRETCH_MID_HI = 1f + UV_STRETCH_MID_T * UV_STRETCH_DIV
+
 private class UvPathBuilder(private val stretchOverlay: Boolean, private val avgLen: Float) {
+    private val lowLoSq = (UV_STRETCH_LOW_LO * avgLen).let { it * it }
+    private val lowHiSq = (UV_STRETCH_LOW_HI * avgLen).let { it * it }
+    private val midHiSq = (UV_STRETCH_MID_HI * avgLen).let { it * it }
     private val paths = arrayOfNulls<Path>(UV_LINE_STYLES.size)
     private val dots = ArrayList<Offset>()
     var minU = Float.POSITIVE_INFINITY
@@ -661,8 +668,17 @@ private class UvPathBuilder(private val stretchOverlay: Boolean, private val avg
         }
         (flags and EditOverlayFlags.EDGE_SEAM_BIT) != 0 -> LINE_SEAM
         (flags and EditOverlayFlags.EDGE_UV_CUT_BIT) != 0 -> LINE_CUT
-        stretchOverlay -> LINE_STRETCH + stretchBucket(u1 - u0, v1 - v0, avgLen)
+        stretchOverlay -> LINE_STRETCH + stretchBucketSq(u1 - u0, v1 - v0)
         else -> LINE_NORMAL
+    }
+
+    private fun stretchBucketSq(du: Float, dv: Float): Int {
+        val lenSq = du * du + dv * dv
+        return when {
+            lenSq > lowLoSq && lenSq < lowHiSq -> 0
+            lenSq < midHiSq -> 1
+            else -> 2
+        }
     }
 
     fun addEdge(u0: Float, v0: Float, u1: Float, v1: Float, flags: Int) {
@@ -1002,10 +1018,11 @@ private fun buildSeamPairIndex(pairs: FloatArray, flags: ByteArray, count: Int):
     val rawChains = traceSeamChains(split)
     if (rawChains.isEmpty()) return null
     val chains = rawChains.toMutableList()
+    val order = chains.indices.sortedByDescending { chains[it].arcLength }
     var pairOf = IntArray(chains.size) { -1 }
     var revOf = BooleanArray(chains.size)
-    matchSeamChains(chains, pairOf, revOf, crossLoopOnly = true)
-    matchSeamChains(chains, pairOf, revOf, crossLoopOnly = false)
+    matchSeamChains(chains, order, pairOf, revOf, crossLoopOnly = true)
+    matchSeamChains(chains, order, pairOf, revOf, crossLoopOnly = false)
     val expanded = splitUnpairedClosedLoops(chains, pairOf, revOf)
     if (expanded != null) {
         pairOf = expanded.first
@@ -1225,8 +1242,9 @@ private class ChainMatchCtx(
     private fun scoreTwin(ca: SeamChain, cb: SeamChain, ratio: Float): Float {
         val dx = ca.bounds.midX - cb.bounds.midX
         val dy = ca.bounds.midY - cb.bounds.midY
-        val dist = sqrt(dx * dx + dy * dy)
-        if (dist < SEAM_MIN_LINK_DIST) return Float.POSITIVE_INFINITY
+        val d2 = dx * dx + dy * dy
+        if (d2 < SEAM_MIN_LINK_DIST_SQ) return Float.POSITIVE_INFINITY
+        val dist = sqrt(d2)
         val segErr = abs(ca.segCount - cb.segCount).toFloat() / max(ca.segCount, cb.segCount).coerceAtLeast(1)
         return (1f - ratio) * SEAM_LINK_LEN_WEIGHT + segErr + dist * SEAM_LINK_DIST_WEIGHT
     }
@@ -1255,8 +1273,7 @@ private class ChainMatchCtx(
     }
 }
 
-private fun matchSeamChains(chains: List<SeamChain>, pairOf: IntArray, revOf: BooleanArray, crossLoopOnly: Boolean) {
-    val order = chains.indices.sortedByDescending { chains[it].arcLength }
+private fun matchSeamChains(chains: List<SeamChain>, order: List<Int>, pairOf: IntArray, revOf: BooleanArray, crossLoopOnly: Boolean) {
     val minRatio = if (crossLoopOnly) SEAM_CROSS_LEN_RATIO else SEAM_SAME_LEN_RATIO
     val ctx = ChainMatchCtx(chains, order, pairOf, crossLoopOnly, minRatio)
     for (posA in order.indices) {
@@ -1391,14 +1408,14 @@ private fun buildSeamSpatialGrid(chains: List<SeamChain>, pairOf: IntArray): Sea
 }
 
 private fun SeamBounds.containsWithin(x: Float, y: Float, radius: Float): Boolean =
-    x in (minX - radius)..(maxX + radius) && y in (minY - radius)..(maxY + radius)
+    x >= minX - radius && x <= maxX + radius && y >= minY - radius && y <= maxY + radius
 
 private fun isCloserChain(d2: Float, i: Int, bestD2: Float, bestIdx: Int): Boolean {
     if (d2 < bestD2) return true
     return bestIdx >= 0 && d2 == bestD2 && i < bestIdx
 }
 
-private class SeamHitQuery(val x: Float, val y: Float, val radius: Float, var index: Int, var distSq: Float)
+private class SeamHitQuery(var x: Float, var y: Float, var radius: Float, var index: Int, var distSq: Float)
 
 private fun scanSeamCell(chains: List<SeamChain>, grid: SeamSpatialGrid, cell: Int, query: SeamHitQuery) {
     val start = grid.cellStart[cell]
@@ -1415,7 +1432,7 @@ private fun scanSeamCell(chains: List<SeamChain>, grid: SeamSpatialGrid, cell: I
     }
 }
 
-private fun hitTestSeamChain(pairIndex: SeamPairIndex, x: Float, y: Float, radius: Float): Int {
+private fun hitTestSeamChain(pairIndex: SeamPairIndex, x: Float, y: Float, radius: Float, query: SeamHitQuery): Int {
     val r2 = radius * radius
     val chains = pairIndex.chains
     val grid = pairIndex.grid ?: return hitTestSeamChainLinear(pairIndex, x, y, radius, r2)
@@ -1423,7 +1440,11 @@ private fun hitTestSeamChain(pairIndex: SeamPairIndex, x: Float, y: Float, radiu
     val cx1 = seamCell(x + radius)
     val cy0 = seamCell(y - radius)
     val cy1 = seamCell(y + radius)
-    val query = SeamHitQuery(x = x, y = y, radius = radius, index = -1, distSq = r2)
+    query.x = x
+    query.y = y
+    query.radius = radius
+    query.index = -1
+    query.distSq = r2
     for (cy in cy0..cy1) {
         val row = cy * SEAM_GRID_DIM
         for (cx in cx0..cx1) {
@@ -1467,17 +1488,6 @@ private fun minDistSqToChain(pts: FloatArray, px: Float, py: Float): Float {
     return best
 }
 
-private fun stretchBucket(du: Float, dv: Float, meanLen: Float): Int {
-    val len = sqrt(du * du + dv * dv)
-    val ratio = (len / meanLen).coerceIn(UV_STRETCH_RATIO_MIN, UV_STRETCH_RATIO_MAX)
-    val t = (kotlin.math.abs(ratio - 1f) / UV_STRETCH_DIV).coerceIn(0f, 1f)
-    return when {
-        t < UV_STRETCH_LOW_T -> 0
-        t < UV_STRETCH_MID_T -> 1
-        else -> 2
-    }
-}
-
 private enum class UvGizmoAxis { Free, U, V }
 
 private fun wrapDeltaAngle(delta: Float): Float {
@@ -1496,12 +1506,12 @@ private const val UV_GIZMO_DOT_RADIUS_PX = 4f
 private fun hitTestUvGizmoAxis(pt: Offset, pivot: Offset): UvGizmoAxis {
     val dx = pt.x - pivot.x
     val dy = pt.y - pivot.y
-    val dist = hypot(dx.toDouble(), dy.toDouble()).toFloat()
-    val axisRange = UV_GIZMO_CENTER_PX..(UV_GIZMO_LEN_PX + UV_GIZMO_HIT_PX)
+    val centerLim = UV_GIZMO_CENTER_PX + UV_GIZMO_CENTER_SLOP_PX
+    val axisMax = UV_GIZMO_LEN_PX + UV_GIZMO_HIT_PX
     return when {
-        dist <= UV_GIZMO_CENTER_PX + UV_GIZMO_CENTER_SLOP_PX -> UvGizmoAxis.Free
-        dx in axisRange && kotlin.math.abs(dy) <= UV_GIZMO_HIT_PX -> UvGizmoAxis.U
-        -dy in axisRange && kotlin.math.abs(dx) <= UV_GIZMO_HIT_PX -> UvGizmoAxis.V
+        dx * dx + dy * dy <= centerLim * centerLim -> UvGizmoAxis.Free
+        dx >= UV_GIZMO_CENTER_PX && dx <= axisMax && abs(dy) <= UV_GIZMO_HIT_PX -> UvGizmoAxis.U
+        -dy >= UV_GIZMO_CENTER_PX && -dy <= axisMax && abs(dx) <= UV_GIZMO_HIT_PX -> UvGizmoAxis.V
         else -> UvGizmoAxis.Free
     }
 }

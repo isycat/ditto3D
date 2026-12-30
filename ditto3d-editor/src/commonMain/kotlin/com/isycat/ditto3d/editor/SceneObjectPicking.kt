@@ -1,5 +1,6 @@
 package com.isycat.ditto3d.editor
 
+import com.isycat.ditto3d.core.Ray3
 import com.isycat.ditto3d.kernel.SelectionDomain
 import kotlinx.coroutines.launch
 import kotlin.math.max
@@ -48,10 +49,7 @@ internal fun SceneEditorDocument.pickObjectByRay(normX: Float, normY: Float, shi
     val ray = camera.screenRay(normX, normY, viewportAspect())
     context.scope.launch {
         val mesh = raycaster.raycastScene(ray.toQuery())?.meshId?.takeIf { it in state.objectsById }
-        // Bones lie inside their mesh, so a click takes the mesh first and the skeleton with the next one.
-        val meshIsChosen = !shift && !ctrl && mesh != null && state.selectedIds == setOf(mesh)
-        val skeleton = if (mesh == null || meshIsChosen) skeletonAtRay(ray) else null
-        val picked = skeleton ?: mesh
+        val picked = objectForClick(ray, mesh, adds = shift || ctrl)
         if (picked != null) {
             selectObjectWithModifiers(picked, shift, ctrl)
         } else if (!shift && !ctrl) {
@@ -63,6 +61,15 @@ internal fun SceneEditorDocument.pickObjectByRay(normX: Float, normY: Float, shi
             requestRender()
         }
     }
+}
+
+/**
+ * What a click along [ray] takes, where [mesh] is the nearest one there. Bones lie inside their mesh, so a click takes the
+ * mesh first and the skeleton with the next one.
+ */
+internal fun SceneEditorDocument.objectForClick(ray: Ray3, mesh: Long?, adds: Boolean): Long? {
+    val meshIsChosen = !adds && mesh != null && state.selectedIds == setOf(mesh)
+    return (if (mesh == null || meshIsChosen) skeletonAtRay(ray) else null) ?: mesh
 }
 
 internal data class SubPickAnchor(val meshId: Long, val domain: SelectionDomain, val index: Int) {

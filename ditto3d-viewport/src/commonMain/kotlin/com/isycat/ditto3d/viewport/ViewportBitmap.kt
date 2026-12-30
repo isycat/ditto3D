@@ -41,6 +41,21 @@ fun Texture2D.channelPreviewBitmap(maxEdge: Int = PREVIEW_EDGE, extractByte: Cha
     }
 }
 
+/** Extracts the byte at [bitShift] (0, 8, 16, or 24) of each ARGB pixel as an opaque grayscale preview bitmap. */
+fun Texture2D.channelPreviewBitmap(maxEdge: Int = PREVIEW_EDGE, bitShift: Int): ImageBitmap {
+    val longest = maxOf(width, height)
+    val edge = minOf(longest, maxEdge.coerceAtLeast(1))
+    val w = (width * edge / longest).coerceAtLeast(1)
+    val h = (height * edge / longest).coerceAtLeast(1)
+    val grid = PreviewGrid(width, height, w, h)
+    return withTextureLock(this) {
+        val source = previewSource()
+        val scratch = scratchBuffer(w * h * BYTES_PER_PIXEL)
+        source.copyChannelBytePreviewBgraTo(grid, bitShift, scratch)
+        makeBgraBitmap(w, h, scratch)
+    }
+}
+
 private fun Texture2D.scratchBuffer(size: Int): ByteArray =
     previewScratch?.takeIf { it.size == size } ?: ByteArray(size).also { previewScratch = it }
 

@@ -30,6 +30,7 @@ internal class WorkerViewport(val renderer: Renderer, private val canvas: Canvas
         /** The material slots whose faces don't show from behind. */
         var hiddenBacks = intArrayOf()
         var materials = listOf(Material())
+        var plainMaterials = listOf(Material())
         var hasSurface = false
         var visible = true
         var points = OverlayVertices.NONE
@@ -167,6 +168,7 @@ internal class WorkerViewport(val renderer: Renderer, private val canvas: Canvas
         // Slots without a material of their own have the first one, so those behind the last that hides its backs need one too.
         val count = maxOf(looks.size, (hiddenBacks.maxOrNull() ?: -1) + 2)
         materials = List(count) { slot -> (looks.getOrNull(slot) ?: looks.first()).copy(hidesBacks = slot in hiddenBacks) }
+        plainMaterials = List(count) { slot -> Material(hidesBacks = slot in hiddenBacks) }
     }
 
     private fun LongArray.toMaterial(glows: Boolean) = Material(
@@ -181,9 +183,11 @@ internal class WorkerViewport(val renderer: Renderer, private val canvas: Canvas
     fun draw(frame: ViewportFrame, activeId: Long) {
         val active = meshes[activeId]
         val draws = meshes.mapNotNull { (id, mesh) ->
+            if (!mesh.hasSurface) return@mapNotNull null
             val shown = if (frame.activeOnly) id == activeId else id !in hidden
-            val materials = if (frame.showsPaint) mesh.materials else mesh.materials.map { Material(hidesBacks = it.hidesBacks) }
-            MeshDraw(id, materials, selected = frame.outlines(id)).takeIf { shown && mesh.hasSurface }
+            if (!shown) return@mapNotNull null
+            val materials = if (frame.showsPaint) mesh.materials else mesh.plainMaterials
+            MeshDraw(id, materials, selected = frame.outlines(id))
         }
         val dotted = active?.takeIf { frame.showsVertices && activeId !in hidden }
         val overlays = Overlays(

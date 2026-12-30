@@ -562,6 +562,12 @@ internal object DittoMatNoise {
     private const val MASK_CONTRAST_GAIN = 4f
     private const val DIRT_GAIN = 1.15f
     private const val FBM_OCTAVES = 4
+    private const val FBM_AMP_1 = 0.25f
+    private const val FBM_AMP_2 = 0.125f
+    private const val FBM_AMP_3 = 0.0625f
+    private const val FREQ_OCT_1 = 2f
+    private const val FREQ_OCT_2 = 4f
+    private const val FREQ_OCT_3 = 8f
     private const val VORONOI_NEIGHBORS = 9
     private const val VORONOI_INIT_DIST_SQ = 4f
     private const val VORONOI_OFF_X = 17.3f
@@ -596,21 +602,42 @@ internal object DittoMatNoise {
         private val warpMask = if (warpPeriod and (warpPeriod - 1) == 0) warpPeriod - 1 else -1
         private val warpLut: FloatArray? = if (hasPattern && layer.generator == MatGeneratorKind.Stripes) buildHashLut(warpPeriod) else null
 
+        private class OctCursor(val blended: FloatArray, val period: Int, val mask: Int) {
+            private var lastIx = Int.MIN_VALUE
+            private var a = 0f
+            private var diff = 0f
+
+            fun reset() {
+                lastIx = Int.MIN_VALUE
+            }
+
+            fun at(x: Float): Float {
+                val ix = floorInt(x)
+                if (ix != lastIx) {
+                    lastIx = ix
+                    val x0 = if (mask >= 0) ix and mask else wrapFast(ix, period)
+                    val v0 = blended[x0]
+                    a = v0
+                    diff = blended[x0 + 1] - v0
+                }
+                val fx = x - ix.toFloat()
+                return a + diff * (fx * fx * (SMOOTH_A - SMOOTH_B * fx))
+            }
+        }
+
         // Row-hoisted Y state updated once per scanline in prepareRow(v) (zero allocations per row/pixel).
         private var rowV = 0f
         private var rowVy = 0f
         private var rowIy = 0
-        private val octBlended: Array<FloatArray?> = Array(FBM_OCTAVES) { oct ->
-            if (octaves[oct] != null) FloatArray((p shl oct) + 1) else null
+        private val octCursors: Array<OctCursor?> = Array(FBM_OCTAVES) { oct ->
+            val period = p shl oct
+            if (octaves[oct] != null) OctCursor(FloatArray(period + 1), period, octMask[oct]) else null
         }
-        private val warpBlended: FloatArray? = if (warpLut != null) FloatArray(warpPeriod + 1) else null
+        private val warpCursor: OctCursor? = if (warpLut != null) OctCursor(FloatArray(warpPeriod + 1), warpPeriod, warpMask) else null
         private val vorCells: Array<FloatArray>? = if (voronoiLut != null) Array(3) { FloatArray((p + 2) * 2) } else null
         private val vorSiteX: FloatArray? = if (voronoiLut != null) FloatArray(VORONOI_NEIGHBORS) else null
         private val vorSiteDySq: FloatArray? = if (voronoiLut != null) FloatArray(VORONOI_NEIGHBORS) else null
         private var vorLastIx = Int.MIN_VALUE
-        private val octLastIx = IntArray(FBM_OCTAVES) { Int.MIN_VALUE }
-        private val octA = FloatArray(FBM_OCTAVES)
-        private val octDiff = FloatArray(FBM_OCTAVES)
         private var rowBrickInY = true
         private var rowBrickShift = 0f
         private var rowGradMask = 1f
@@ -640,7 +667,6 @@ internal object DittoMatNoise {
             rowVy = v * sc
             rowIy = floorInt(rowVy)
             vorLastIx = Int.MIN_VALUE
-            octLastIx.fill(Int.MIN_VALUE)
             val brickFy = rowVy - rowIy.toFloat()
             rowBrickInY = brickFy in BRICK_MIN_Y..BRICK_MAX_Y
             rowBrickShift = if ((rowIy and 1) != 0) MASK_BIAS else 0f
@@ -650,20 +676,20 @@ internal object DittoMatNoise {
             }
             if (isZeroRow()) return
             var freq = 1f
-            var period = p
             for (oct in 0 until FBM_OCTAVES) {
                 val lut = octaves[oct]
-                val blended = octBlended[oct]
-                if (lut != null && blended != null) {
-                    fillBlendedRow(lut, blended, rowVy * freq, period, octMask[oct])
+                val cursor = octCursors[oct]
+                if (lut != null && cursor != null) {
+                    fillBlendedRow(lut, cursor.blended, rowVy * freq, cursor.period, cursor.mask)
+                    cursor.reset()
                 }
                 freq *= 2f
-                period = period shl 1
             }
             val wLut = warpLut
-            val wBlended = warpBlended
-            if (wLut != null && wBlended != null) {
-                fillBlendedRow(wLut, wBlended, v * warpPeriod.toFloat(), warpPeriod, warpMask)
+            val wCursor = warpCursor
+            if (wLut != null && wCursor != null) {
+                fillBlendedRow(wLut, wCursor.blended, v * warpPeriod.toFloat(), warpPeriod, warpMask)
+                wCursor.reset()
             }
             val vLut = voronoiLut
             val vCells = vorCells
@@ -718,30 +744,148 @@ internal object DittoMatNoise {
         }
 
         fun fillRow(out: FloatArray, rowOffset: Int, size: Int, inv: Float) {
-            if (!hasMask && hasPattern) {
-                when (layer.generator) {
-                    MatGeneratorKind.Noise -> if (octBlended[0] != null) {
-                        fillNoiseRow(out, rowOffset, size, inv)
-                    } else {
-                        fillGenericRow(out, rowOffset, size, inv)
+            val handled = when {
+                !hasMask && hasPattern -> fillPatternOnlyRow(out, rowOffset, size, inv)
+                !hasPattern && hasMask -> fillMaskOnlyRow(out, rowOffset, size, inv)
+                hasPattern && layer.maskKind == MatMaskKind.Gradient -> {
+                    val ok = fillPatternOnlyRow(out, rowOffset, size, inv)
+                    if (ok && rowGradMask != 1f) {
+                        val m = rowGradMask
+                        for (i in rowOffset until rowOffset + size) out[i] *= m
                     }
-                    MatGeneratorKind.Fbm -> if (octBlended[FBM_OCTAVES - 1] != null) {
-                        fillFbmRow(out, rowOffset, size, inv)
-                    } else {
-                        fillGenericRow(out, rowOffset, size, inv)
-                    }
-                    MatGeneratorKind.Voronoi -> if (vorCells != null) {
-                        fillVoronoiRow(out, rowOffset, size, inv)
-                    } else {
-                        fillGenericRow(out, rowOffset, size, inv)
-                    }
-                    MatGeneratorKind.Checker -> fillCheckerRow(out, rowOffset, size, inv)
-                    MatGeneratorKind.Bricks -> fillBrickRow(out, rowOffset, size, inv)
-                    else -> fillGenericRow(out, rowOffset, size, inv)
+                    ok
                 }
-            } else {
-                fillGenericRow(out, rowOffset, size, inv)
+                hasPattern && hasMask -> fillPatternAndMaskRow(out, rowOffset, size, inv)
+                else -> false
             }
+            if (!handled) fillGenericRow(out, rowOffset, size, inv)
+        }
+
+        private fun fillPatternOnlyRow(out: FloatArray, rowOffset: Int, size: Int, inv: Float): Boolean = when (layer.generator) {
+            MatGeneratorKind.Noise -> octCursors[0]?.let { fillNoiseRow(out, rowOffset, size, inv, it) } != null
+            MatGeneratorKind.Fbm -> fillRowFbm(out, rowOffset, size, inv) { _, _, fbm -> fbm }
+            MatGeneratorKind.EdgeWear -> fillRowOct2(out, rowOffset, size, inv) { o0, o1 -> edgeWearOf(o0, o1) }
+            MatGeneratorKind.DirtCavity -> fillRowFbm(out, rowOffset, size, inv) { _, _, fbm -> dirtCavityOf(fbm) }
+            MatGeneratorKind.Stripes -> warpCursor?.let { fillStripesRow(out, rowOffset, size, inv, it) } != null
+            MatGeneratorKind.Voronoi -> if (vorCells != null) {
+                fillVoronoiRow(out, rowOffset, size, inv)
+                true
+            } else {
+                false
+            }
+            MatGeneratorKind.Checker -> {
+                fillCheckerRow(out, rowOffset, size, inv)
+                true
+            }
+            MatGeneratorKind.Bricks -> {
+                fillBrickRow(out, rowOffset, size, inv)
+                true
+            }
+            MatGeneratorKind.None -> {
+                out.fill(1f, rowOffset, rowOffset + size)
+                true
+            }
+        }
+
+        private fun fillMaskOnlyRow(out: FloatArray, rowOffset: Int, size: Int, inv: Float): Boolean = when (layer.maskKind) {
+            MatMaskKind.Gradient -> {
+                out.fill(rowGradMask, rowOffset, rowOffset + size)
+                true
+            }
+            MatMaskKind.Noise -> octCursors[0]?.let { fillNoiseMaskRow(out, rowOffset, size, inv, it) } != null
+            MatMaskKind.AmbientOcclusion -> fillRowFbm(out, rowOffset, size, inv) { _, _, fbm -> applyMaskCurve(1f - fbm) }
+            MatMaskKind.Curvature -> fillRowFbm(out, rowOffset, size, inv) { _, o1, fbm -> applyMaskCurve(curvatureOf(fbm, o1)) }
+            MatMaskKind.None -> {
+                out.fill(1f, rowOffset, rowOffset + size)
+                true
+            }
+        }
+
+        private fun fillPatternAndMaskRow(out: FloatArray, rowOffset: Int, size: Int, inv: Float): Boolean = when (layer.generator) {
+            MatGeneratorKind.Noise -> fillNoiseWithMaskRow(out, rowOffset, size, inv)
+            MatGeneratorKind.EdgeWear -> fillEdgeWearWithMaskRow(out, rowOffset, size, inv)
+            MatGeneratorKind.Fbm -> fillFbmWithMaskRow(out, rowOffset, size, inv)
+            MatGeneratorKind.DirtCavity -> fillDirtCavityWithMaskRow(out, rowOffset, size, inv)
+            else -> isMaskCursorReady() && fillPatternOnlyRow(out, rowOffset, size, inv) && mulMaskRow(out, rowOffset, size, inv)
+        }
+
+        private fun fillNoiseWithMaskRow(out: FloatArray, rowOffset: Int, size: Int, inv: Float): Boolean = when (layer.maskKind) {
+            MatMaskKind.Noise -> octCursors[0]?.let { c0 ->
+                val step = inv * sc
+                var dst = rowOffset
+                for (x in 0 until size) {
+                    val o0 = c0.at((x + MASK_BIAS) * step)
+                    out[dst++] = o0 * applyMaskCurve(o0)
+                }
+                true
+            } ?: false
+            MatMaskKind.AmbientOcclusion -> fillRowFbm(out, rowOffset, size, inv) { o0, _, fbm -> o0 * applyMaskCurve(1f - fbm) }
+            MatMaskKind.Curvature -> fillRowFbm(out, rowOffset, size, inv) { o0, o1, fbm -> o0 * applyMaskCurve(curvatureOf(fbm, o1)) }
+            else -> false
+        }
+
+        private fun fillEdgeWearWithMaskRow(out: FloatArray, rowOffset: Int, size: Int, inv: Float): Boolean = when (layer.maskKind) {
+            MatMaskKind.Noise -> fillRowOct2(out, rowOffset, size, inv) { o0, o1 -> edgeWearOf(o0, o1) * applyMaskCurve(o0) }
+            MatMaskKind.AmbientOcclusion -> fillRowFbm(out, rowOffset, size, inv) { o0, o1, fbm ->
+                edgeWearOf(o0, o1) * applyMaskCurve(1f - fbm)
+            }
+            MatMaskKind.Curvature -> fillRowFbm(out, rowOffset, size, inv) { o0, o1, fbm ->
+                edgeWearOf(o0, o1) * applyMaskCurve(curvatureOf(fbm, o1))
+            }
+            else -> false
+        }
+
+        private fun fillFbmWithMaskRow(out: FloatArray, rowOffset: Int, size: Int, inv: Float): Boolean = when (layer.maskKind) {
+            MatMaskKind.Noise -> fillRowFbm(out, rowOffset, size, inv) { o0, _, fbm -> fbm * applyMaskCurve(o0) }
+            MatMaskKind.AmbientOcclusion -> fillRowFbm(out, rowOffset, size, inv) { _, _, fbm -> fbm * applyMaskCurve(1f - fbm) }
+            MatMaskKind.Curvature -> fillRowFbm(out, rowOffset, size, inv) { _, o1, fbm -> fbm * applyMaskCurve(curvatureOf(fbm, o1)) }
+            else -> false
+        }
+
+        private fun fillDirtCavityWithMaskRow(out: FloatArray, rowOffset: Int, size: Int, inv: Float): Boolean = when (layer.maskKind) {
+            MatMaskKind.Noise -> fillRowFbm(out, rowOffset, size, inv) { o0, _, fbm -> dirtCavityOf(fbm) * applyMaskCurve(o0) }
+            MatMaskKind.AmbientOcclusion -> fillRowFbm(out, rowOffset, size, inv) { _, _, fbm ->
+                dirtCavityOf(fbm) * applyMaskCurve(1f - fbm)
+            }
+            MatMaskKind.Curvature -> fillRowFbm(out, rowOffset, size, inv) { _, o1, fbm ->
+                dirtCavityOf(fbm) * applyMaskCurve(curvatureOf(fbm, o1))
+            }
+            else -> false
+        }
+
+        private fun isMaskCursorReady(): Boolean = when (layer.maskKind) {
+            MatMaskKind.Noise -> octCursors[0] != null
+            MatMaskKind.AmbientOcclusion, MatMaskKind.Curvature -> octCursors[FBM_OCTAVES - 1] != null
+            MatMaskKind.Gradient, MatMaskKind.None -> true
+        }
+
+        private fun mulMaskRow(out: FloatArray, rowOffset: Int, size: Int, inv: Float): Boolean = when (layer.maskKind) {
+            MatMaskKind.Noise -> octCursors[0]?.let { mulNoiseMaskRow(out, rowOffset, size, inv, it) } != null
+            MatMaskKind.AmbientOcclusion -> mulRowFbm(out, rowOffset, size, inv) { _, fbm -> applyMaskCurve(1f - fbm) }
+            MatMaskKind.Curvature -> mulRowFbm(out, rowOffset, size, inv) { o1, fbm -> applyMaskCurve(curvatureOf(fbm, o1)) }
+            else -> false
+        }
+
+        private fun mulNoiseMaskRow(out: FloatArray, rowOffset: Int, size: Int, inv: Float, c0: OctCursor) {
+            val step = inv * sc
+            var dst = rowOffset
+            for (x in 0 until size) {
+                val pVal = out[dst]
+                if (pVal != 0f) out[dst] = pVal * applyMaskCurve(c0.at((x + MASK_BIAS) * step))
+                dst++
+            }
+        }
+
+        private fun edgeWearOf(o0: Float, o1: Float): Float =
+            ((o0 * WEAR_COARSE_W + o1 * WEAR_FINE_W - WEAR_LOW) * INV_WEAR_SPAN).coerceIn(0f, 1f)
+
+        private fun dirtCavityOf(fbm: Float): Float = (1f - fbm * DIRT_GAIN).coerceIn(0f, 1f)
+
+        private fun curvatureOf(fbm: Float, o1: Float): Float = fbm * WEAR_COARSE_W + o1 * WEAR_FINE_W
+
+        private fun applyMaskCurve(raw: Float): Float {
+            val clamped = ((raw - maskBias) * maskContrastScale + MASK_BIAS).coerceIn(0f, 1f)
+            return if (layer.maskInvert) 1f - clamped else clamped
         }
 
         private fun fillGenericRow(out: FloatArray, rowOffset: Int, size: Int, inv: Float) {
@@ -751,46 +895,96 @@ internal object DittoMatNoise {
             }
         }
 
-        private fun fillNoiseRow(out: FloatArray, rowOffset: Int, size: Int, inv: Float) {
-            val blended = octBlended[0]!!
-            val mask = octMask[0]
-            var lastIx = Int.MIN_VALUE
-            var a = 0f
-            var diff = 0f
+        private fun fillNoiseRow(out: FloatArray, rowOffset: Int, size: Int, inv: Float, c0: OctCursor) {
             val step = inv * sc
             var dst = rowOffset
             for (x in 0 until size) {
-                val ux = (x + MASK_BIAS) * step
-                val ix = floorInt(ux)
-                if (ix != lastIx) {
-                    lastIx = ix
-                    val x0 = if (mask >= 0) ix and mask else wrapFast(ix, p)
-                    a = blended[x0]
-                    diff = blended[x0 + 1] - a
-                }
-                val fx = ux - ix.toFloat()
-                val sx = fx * fx * (SMOOTH_A - SMOOTH_B * fx)
-                out[dst++] = a + diff * sx
+                out[dst++] = c0.at((x + MASK_BIAS) * step)
             }
         }
 
-        private fun fillFbmRow(out: FloatArray, rowOffset: Int, size: Int, inv: Float) {
+        private fun fillNoiseMaskRow(out: FloatArray, rowOffset: Int, size: Int, inv: Float, c0: OctCursor) {
+            val step = inv * sc
+            var dst = rowOffset
+            for (x in 0 until size) {
+                out[dst++] = applyMaskCurve(c0.at((x + MASK_BIAS) * step))
+            }
+        }
+
+        private fun fillStripesRow(out: FloatArray, rowOffset: Int, size: Int, inv: Float, wCursor: OctCursor) {
+            val step = inv * sc
+            val wStep = inv * warpPeriod.toFloat()
+            var dst = rowOffset
+            for (x in 0 until size) {
+                val xm = x + MASK_BIAS
+                val warp = wCursor.at(xm * wStep) * STRIPE_WARP_AMP
+                out[dst++] = MASK_BIAS + MASK_BIAS * sin((xm * step + warp) * TWO_PI)
+            }
+        }
+
+        private inline fun fillRowOct2(out: FloatArray, rowOffset: Int, size: Int, inv: Float, compute: (Float, Float) -> Float): Boolean {
+            val c1 = octCursors[1] ?: return false
+            val c0 = checkNotNull(octCursors[0])
             val step = inv * sc
             var dst = rowOffset
             for (x in 0 until size) {
                 val ux = (x + MASK_BIAS) * step
-                var sum = sampleOctRow(ux, rowVy, p, 0) * MASK_BIAS
-                var amp = MASK_BIAS * MASK_BIAS
-                var freq = 2f
-                var period = p shl 1
-                for (oct in 1 until FBM_OCTAVES) {
-                    sum += sampleOctRow(ux * freq, rowVy * freq, period, oct) * amp
-                    freq *= 2f
-                    period = period shl 1
-                    amp *= MASK_BIAS
-                }
-                out[dst++] = sum.coerceIn(0f, 1f)
+                out[dst++] = compute(c0.at(ux), c1.at(ux * FREQ_OCT_1))
             }
+            return true
+        }
+
+        private inline fun fillRowFbm(
+            out: FloatArray,
+            rowOffset: Int,
+            size: Int,
+            inv: Float,
+            compute: (Float, Float, Float) -> Float,
+        ): Boolean {
+            val c3 = octCursors[FBM_OCTAVES - 1] ?: return false
+            val c0 = checkNotNull(octCursors[0])
+            val c1 = checkNotNull(octCursors[1])
+            val c2 = checkNotNull(octCursors[2])
+            val step = inv * sc
+            var dst = rowOffset
+            for (x in 0 until size) {
+                val ux = (x + MASK_BIAS) * step
+                val o0 = c0.at(ux)
+                val o1 = c1.at(ux * FREQ_OCT_1)
+                val fbm = (
+                    o0 * MASK_BIAS +
+                        o1 * FBM_AMP_1 +
+                        c2.at(ux * FREQ_OCT_2) * FBM_AMP_2 +
+                        c3.at(ux * FREQ_OCT_3) * FBM_AMP_3
+                    ).coerceIn(0f, 1f)
+                out[dst++] = compute(o0, o1, fbm)
+            }
+            return true
+        }
+
+        private inline fun mulRowFbm(out: FloatArray, rowOffset: Int, size: Int, inv: Float, maskOf: (Float, Float) -> Float): Boolean {
+            val c3 = octCursors[FBM_OCTAVES - 1] ?: return false
+            val c0 = checkNotNull(octCursors[0])
+            val c1 = checkNotNull(octCursors[1])
+            val c2 = checkNotNull(octCursors[2])
+            val step = inv * sc
+            var dst = rowOffset
+            for (x in 0 until size) {
+                val pVal = out[dst]
+                if (pVal != 0f) {
+                    val ux = (x + MASK_BIAS) * step
+                    val o1 = c1.at(ux * FREQ_OCT_1)
+                    val fbm = (
+                        c0.at(ux) * MASK_BIAS +
+                            o1 * FBM_AMP_1 +
+                            c2.at(ux * FREQ_OCT_2) * FBM_AMP_2 +
+                            c3.at(ux * FREQ_OCT_3) * FBM_AMP_3
+                        ).coerceIn(0f, 1f)
+                    out[dst] = pVal * maskOf(o1, fbm)
+                }
+                dst++
+            }
+            return true
         }
 
         private fun fillVoronoiRow(out: FloatArray, rowOffset: Int, size: Int, inv: Float) {
@@ -905,31 +1099,9 @@ internal object DittoMatNoise {
             return cachedFbm
         }
 
-        private fun sampleOctRow(x: Float, y: Float, period: Int, oct: Int): Float {
-            val blended = octBlended[oct] ?: return valueNoise(x, y, period)
-            val ix = floorInt(x)
-            if (ix != octLastIx[oct]) {
-                octLastIx[oct] = ix
-                val mask = octMask[oct]
-                val x0 = if (mask >= 0) ix and mask else wrapFast(ix, period)
-                val a = blended[x0]
-                octA[oct] = a
-                octDiff[oct] = blended[x0 + 1] - a
-            }
-            val fx = x - ix.toFloat()
-            val sx = fx * fx * (SMOOTH_A - SMOOTH_B * fx)
-            return octA[oct] + octDiff[oct] * sx
-        }
+        private fun sampleOctRow(x: Float, y: Float, period: Int, oct: Int): Float = octCursors[oct]?.at(x) ?: valueNoise(x, y, period)
 
-        private fun sampleWarpRow(x: Float, y: Float): Float {
-            val blended = warpBlended ?: return valueNoise(x, y, warpPeriod)
-            val ix = floorInt(x)
-            val fx = x - ix.toFloat()
-            val sx = fx * fx * (SMOOTH_A - SMOOTH_B * fx)
-            val x0 = if (warpMask >= 0) ix and warpMask else wrapFast(ix, warpPeriod)
-            val a = blended[x0]
-            return a + (blended[x0 + 1] - a) * sx
-        }
+        private fun sampleWarpRow(x: Float, y: Float): Float = warpCursor?.at(x) ?: valueNoise(x, y, warpPeriod)
 
         private fun wrapNext(idx: Int, period: Int): Int = if (idx + 1 == period) 0 else idx + 1
 

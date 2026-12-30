@@ -73,10 +73,10 @@ private const val MIN_RADIUS_UV = 0.00006f
 private const val LEAST_MESH_RADIUS = 1e-4f
 private const val MAX_RADIUS_UV = 0.45f
 private const val MIN_2D_SPACING = 0.15f
-private const val BYTE_MASK = 0xFF
 private const val SHIFT_A = 24
 private const val SHIFT_R = 16
 private const val SHIFT_G = 8
+private const val SHIFT_B = 0
 private const val UV_EDGE_STRIDE = 4
 private const val UV_WIRE_STROKE_PX = 0.8f
 private const val MIN_WIRE_STROKE = 1e-5f
@@ -150,14 +150,14 @@ internal fun Texture2dFloatingPane(
         bmp = withContext(Dispatchers.Default) {
             when (channel.kind) {
                 Texture2dChannelKind.BaseColor -> texSet?.baseColor?.previewBitmap(previewEdge)
-                Texture2dChannelKind.Roughness -> texSet?.aorm?.channelPreviewBitmap(previewEdge) { (it ushr SHIFT_G) and BYTE_MASK }
-                Texture2dChannelKind.Metallic -> texSet?.aorm?.channelPreviewBitmap(previewEdge) { it and BYTE_MASK }
-                Texture2dChannelKind.Height -> texSet?.aorm?.channelPreviewBitmap(previewEdge) { it ushr SHIFT_A }
-                Texture2dChannelKind.Ao -> texSet?.aorm?.channelPreviewBitmap(previewEdge) { (it ushr SHIFT_R) and BYTE_MASK }
-                Texture2dChannelKind.Opacity -> texSet?.baseColor?.channelPreviewBitmap(previewEdge) { it ushr SHIFT_A }
+                Texture2dChannelKind.Roughness -> texSet?.aorm?.channelPreviewBitmap(previewEdge, SHIFT_G)
+                Texture2dChannelKind.Metallic -> texSet?.aorm?.channelPreviewBitmap(previewEdge, SHIFT_B)
+                Texture2dChannelKind.Height -> texSet?.aorm?.channelPreviewBitmap(previewEdge, SHIFT_A)
+                Texture2dChannelKind.Ao -> texSet?.aorm?.channelPreviewBitmap(previewEdge, SHIFT_R)
+                Texture2dChannelKind.Opacity -> texSet?.baseColor?.channelPreviewBitmap(previewEdge, SHIFT_A)
                 Texture2dChannelKind.Normal -> texSet?.normal?.previewBitmap(previewEdge)
                 Texture2dChannelKind.Emissive -> texSet?.emissive?.previewBitmap(previewEdge, opaque = true)
-                Texture2dChannelKind.Custom -> refreshedCustom?.channelPreviewBitmap(previewEdge) { (it ushr SHIFT_R) and BYTE_MASK }
+                Texture2dChannelKind.Custom -> refreshedCustom?.channelPreviewBitmap(previewEdge, SHIFT_R)
             }
         }
         lastPreviewMark = TimeSource.Monotonic.markNow()
@@ -386,11 +386,17 @@ private fun Texture2dInteractiveCanvas(
                     filterQuality = FilterQuality.Medium,
                 )
             }
+            val viewW = size.width
+            val viewH = size.height
             for (r in 0 until udimRows) {
+                val ty = oy + r * sc
+                if (ty + sc < 0f || ty > viewH) continue
                 for (c in 0 until udimCols) {
+                    val tx = ox + c * sc
+                    if (tx + sc < 0f || tx > viewW) continue
                     drawRect(
                         color = TILE_BORDER_COLOR,
-                        topLeft = Offset(ox + c * sc, oy + r * sc),
+                        topLeft = Offset(tx, ty),
                         size = Size(sc, sc),
                         style = TILE_BORDER_STROKE,
                     )

@@ -35,6 +35,7 @@ import androidx.compose.ui.node.PointerInputModifierNode
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
+import com.isycat.compose.ditto.DittoMotion
 import kotlinx.coroutines.channels.Channel
 import toolkit.ui.wheelNotches
 import kotlin.math.abs
@@ -94,6 +95,7 @@ private fun PointerEvent.isPrimaryHeld(change: PointerInputChange? = changes.fir
     (change != null && change.pressed && (change.type == PointerType.Touch || systemPen()?.isEraser == true))
 
 private class ButtonCallbacks(
+    val hold: HoldCallbacks,
     val onPress: (PointerPressInfo) -> Unit,
     val onRelease: (x: Float, y: Float, button: Int, wasDrag: Boolean, shift: Boolean, ctrl: Boolean) -> Unit,
 )
@@ -107,6 +109,8 @@ private class GestureCallbacks(
     val onExit: () -> Unit,
 )
 
+private class HoldCallbacks(val onBegin: (Offset) -> Unit, val onEnd: (goesOn: Boolean) -> Unit)
+
 private class GestureTracker(private val dragThresholdPx: Float, private val callbacks: GestureCallbacks) {
     var pressX: Float = 0f
     var pressY: Float = 0f
@@ -116,10 +120,32 @@ private class GestureTracker(private val dragThresholdPx: Float, private val cal
     var dragged: Boolean = false
     private var pressedPointer: PointerId? = null
 
+    /** When the press that may become a held one began, and when it was last heard of, while it is neither held yet nor over. */
+    private var waitsSince: Long? = null
+    private var heardAt: Long = 0
+    private var held: Boolean = false
+
+    /** How long the press has to stay still from now on to be a held one, or null where it can't become one. */
+    fun untilHeld(): Long? = waitsSince?.let { (DittoMotion.HOLD - (heardAt - it)).coerceAtLeast(1) }
+
+    fun hold() {
+        waitsSince = null
+        held = true
+        callbacks.buttons.hold.onBegin(Offset(pressX, pressY))
+    }
+
+    private fun endHold(goesOn: Boolean) {
+        waitsSince = null
+        if (!held) return
+        held = false
+        callbacks.buttons.hold.onEnd(goesOn)
+    }
+
     fun onEvent(event: PointerEvent, coalescer: PerFrameCoalescer, scheduleFlush: () -> Unit, flushNow: () -> Unit) {
-        val held = event.changes.firstOrNull { it.id == pressedPointer }
-        if (held != null && isOtherFinger(event, held)) return
-        onChange(event, held ?: event.changes.firstOrNull(), coalescer, scheduleFlush, flushNow)
+        val pressed = event.changes.firstOrNull { it.id == pressedPointer }
+        if (event.changes.count { it.pressed } > 1) endHold(goesOn = true)
+        if (pressed != null && isOtherFinger(event, pressed)) return
+        onChange(event, pressed ?: event.changes.firstOrNull(), coalescer, scheduleFlush, flushNow)
     }
 
     /** A finger pressed or lifted beside the [held] one that began the gesture, which leaves the gesture as it is. */
@@ -139,10 +165,13 @@ private class GestureTracker(private val dragThresholdPx: Float, private val cal
         val mods = event.keyboardModifiers
         val btnMask = buttonMask(event, change)
         val stylus = event.readStylus(change)
+        heardAt = change?.uptimeMillis ?: heardAt
         when (event.type) {
             PointerEventType.Press -> {
                 flushNow()
+                endHold(goesOn = true)
                 pressedPointer = change?.id
+                if (btnMask == PointerSteps.PRIMARY && !mods.isAltPressed) waitsSince = heardAt
                 if (pos != null) handlePress(pos.x, pos.y, btnMask, mods, stylus)
             }
             PointerEventType.Move, PointerEventType.Enter -> if (pos != null) {
@@ -152,12 +181,14 @@ private class GestureTracker(private val dragThresholdPx: Float, private val cal
             PointerEventType.Release -> {
                 flushNow()
                 if (pos != null) handleRelease(pos.x, pos.y, btnMask, mods.isShiftPressed, mods.isCtrlPressed)
+                endHold(goesOn = btnMask != 0)
                 if (btnMask == 0) {
                     pressedPointer = null
                     coalescer.forgetPath()
                 }
             }
             PointerEventType.Scroll -> if (pos != null) {
+                endHold(goesOn = true)
                 handleScroll(pos.x, pos.y, event.wheelNotches().y, mods, coalescer)
                 scheduleFlush()
             }
@@ -211,6 +242,7 @@ private class GestureTracker(private val dragThresholdPx: Float, private val cal
         lastY = input.y
         if (pressedButtons != 0 && !dragged && hypot(input.x - pressX, input.y - pressY) >= dragThresholdPx) {
             dragged = true
+            endHold(goesOn = true)
         }
         if (dragged || input.btnMask == 0) {
             if (input.btnMask != 0) input.passed.forEach(coalescer::recordPassed)
@@ -275,6 +307,8 @@ fun Modifier.viewportPointerSteps(
     onButtonRelease: (x: Float, y: Float, button: Int, wasDrag: Boolean, shift: Boolean, ctrl: Boolean) -> Unit =
         { _, _, _, _, _, _ -> },
     onExit: () -> Unit = {},
+    onHold: (Offset) -> Unit = {},
+    onHoldEnd: (goesOn: Boolean) -> Unit = {},
 ): Modifier = composed {
     val coalescer = remember { PerFrameCoalescer() }
     val pendingSignal = remember { Channel<Unit>(Channel.CONFLATED) }
@@ -287,6 +321,8 @@ fun Modifier.viewportPointerSteps(
     val currentBtnPress by rememberUpdatedState(onButtonPress)
     val currentBtnRelease by rememberUpdatedState(onButtonRelease)
     val currentExit by rememberUpdatedState(onExit)
+    val currentHold by rememberUpdatedState(onHold)
+    val currentHoldEnd by rememberUpdatedState(onHoldEnd)
 
     LaunchedEffect(coalescer) {
         while (true) {
@@ -306,6 +342,7 @@ fun Modifier.viewportPointerSteps(
                 onPrimaryPress = { info -> currentPress(info) },
                 onPrimaryRelease = { x, y, wasDrag, shift -> currentRelease(x, y, wasDrag, shift) },
                 buttons = ButtonCallbacks(
+                    hold = HoldCallbacks({ currentHold(it) }, { currentHoldEnd(it) }),
                     onPress = { info -> currentBtnPress(info) },
                     onRelease = { x, y, btn, wasDrag, shift, ctrl -> currentBtnRelease(x, y, btn, wasDrag, shift, ctrl) },
                 ),
@@ -314,8 +351,14 @@ fun Modifier.viewportPointerSteps(
         )
         awaitPointerEventScope {
             while (true) {
+                val wait = tracker.untilHeld()
+                val event = if (wait == null) awaitPointerEvent() else withTimeoutOrNull(wait) { awaitPointerEvent() }
+                if (event == null) {
+                    tracker.hold()
+                    continue
+                }
                 tracker.onEvent(
-                    event = awaitPointerEvent(),
+                    event = event,
                     coalescer = coalescer,
                     scheduleFlush = { pendingSignal.trySend(Unit) },
                     flushNow = { coalescer.flushFrame()?.let(currentStep) },

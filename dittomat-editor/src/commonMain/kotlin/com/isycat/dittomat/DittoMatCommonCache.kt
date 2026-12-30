@@ -99,7 +99,8 @@ internal object DittoMatCommonCache {
             if (entry != null) {
                 entry.lastUsed = now
                 prefixLayersReused += i.toLong()
-                return i to entry.snapshot.deepCopy()
+                // When every layer is already in the prefix, packOutput only reads the snapshot.
+                return i to if (i == flatLayers.size) entry.snapshot else entry.snapshot.deepCopy()
             }
         }
         val first = flatLayers.firstOrNull()
@@ -242,7 +243,10 @@ internal object DittoMatCommonCache {
         h = mix(h, l.maskContrast.toRawBits().toLong())
         h = mix(h, if (l.maskInvert) 1L else 0L)
         h = mix(h, enableFlagsOf(l).toLong())
-        if (l.customValues.isNotEmpty()) {
+        if (l.customValues.size == 1) {
+            val entry = l.customValues.entries.first()
+            h = mix(mix(h, entry.key.hashCode().toLong()), entry.value.toRawBits().toLong())
+        } else if (l.customValues.isNotEmpty()) {
             for ((k, v) in l.customValues.entries.sortedBy { it.key }) {
                 h = mix(mix(h, k.hashCode().toLong()), v.toRawBits().toLong())
             }

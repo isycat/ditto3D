@@ -129,6 +129,7 @@ internal object Ditto3dHierarchyOps {
         val activeSkel = activeSkeletonId(doc, doc.bonesBySkeletonId.keys)
         val inRig = st.macroMode == com.isycat.ditto3d.core.MacroMode.Rig
         val activeBoneIdx = doc.selectedBoneIndex
+        val lit = doc.thingLight.thing
         for ((id, bones) in doc.bonesBySkeletonId) {
             if (!st.isEffectivelyVisible(id)) continue
             val isActiveSkel = id == activeSkel
@@ -136,10 +137,11 @@ internal object Ditto3dHierarchyOps {
             val placed = if (moved == null) bones else bones.map { it.copy(head = it.head.movedBy(moved), tail = it.tail.movedBy(moved)) }
             val byId = placed.associateBy { it.id }
             for ((idx, bone) in placed.withIndex()) {
-                val boneSelected = if (inRig && isActiveSkel) {
-                    idx == activeBoneIdx
-                } else {
-                    id in st.selectedIds || isActiveSkel
+                val boneSelected = when {
+                    lit is LitThing.Bone -> isActiveSkel && idx == lit.index
+                    lit is LitThing.Object -> id == lit.id
+                    inRig && isActiveSkel -> idx == activeBoneIdx
+                    else -> id in st.selectedIds || isActiveSkel
                 }
                 val linkFrom = byId[bone.parentId]?.takeIf { (it.tail - bone.head).length() > BONE_JOINED_EPS }?.head
                 out.add(BoneOnView(head = bone.head, tail = bone.tail, chosen = boneSelected, linkFrom = linkFrom))

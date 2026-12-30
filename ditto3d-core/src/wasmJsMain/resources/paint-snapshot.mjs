@@ -79,11 +79,24 @@ class PaintMap {
                     dst[out + i] = (c & 0xff00ff00) | ((c & 255) << 16) | ((c >>> 16) & 255);
                 }
             } else {
-                for (let i = 0; i < take; i++) {
-                    const cx = x + i;
-                    const page = row[cx >> 6];
-                    const c = page ? page.data[page.offset + (y - page.rect.y) * page.rect.width + cx - page.rect.x] : base[idx + i];
-                    dst[out + i] = (c & 0xff00ff00) | ((c & 255) << 16) | ((c >>> 16) & 255);
+                let i = 0;
+                while (i < take) {
+                    const tx = (x + i) >> 6;
+                    const runEnd = Math.min(take, ((tx + 1) << 6) - x);
+                    const page = row[tx];
+                    if (page) {
+                        const pData = page.data;
+                        const pOff = page.offset + (y - page.rect.y) * page.rect.width - page.rect.x + x;
+                        for (; i < runEnd; i++) {
+                            const c = pData[pOff + i];
+                            dst[out + i] = (c & 0xff00ff00) | ((c & 255) << 16) | ((c >>> 16) & 255);
+                        }
+                    } else {
+                        for (; i < runEnd; i++) {
+                            const c = base[idx + i];
+                            dst[out + i] = (c & 0xff00ff00) | ((c & 255) << 16) | ((c >>> 16) & 255);
+                        }
+                    }
                 }
             }
             idx += take;
@@ -112,10 +125,22 @@ class PaintMap {
                     dst[out++] = (c & 0xff00ff00) | ((c & 255) << 16) | ((c >>> 16) & 255);
                 }
             } else {
+                let lastTx = -1;
+                let page = undefined;
+                let pData = null;
+                let pOff = 0;
                 for (let x = 0; x < dstW; x++) {
                     const sx = srcX[x];
-                    const page = row[sx >> 6];
-                    const c = page ? page.data[page.offset + (sy - page.rect.y) * page.rect.width + sx - page.rect.x] : base[rowOff + sx];
+                    const tx = sx >> 6;
+                    if (tx !== lastTx) {
+                        lastTx = tx;
+                        page = row[tx];
+                        if (page) {
+                            pData = page.data;
+                            pOff = page.offset + (sy - page.rect.y) * page.rect.width - page.rect.x;
+                        }
+                    }
+                    const c = page ? pData[pOff + sx] : base[rowOff + sx];
                     dst[out++] = (c & 0xff00ff00) | ((c & 255) << 16) | ((c >>> 16) & 255);
                 }
             }

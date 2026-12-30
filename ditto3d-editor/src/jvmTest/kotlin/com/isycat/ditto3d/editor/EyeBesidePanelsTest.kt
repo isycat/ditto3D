@@ -42,20 +42,20 @@ class EyeBesidePanelsTest {
 
     @Test
     fun theBarStandsInTheMiddleWhereItFits() {
-        assertEquals(PaddingValues(403.dp, 58.dp, 403.dp, 16.dp), barMargins(1600.dp, besidePanels, atFoot = true))
+        assertEquals(PaddingValues(426.dp, 58.dp, 426.dp, 16.dp), barMargins(1600.dp, besidePanels, atFoot = true))
         assertEquals(PaddingValues(340.dp, 58.dp, 340.dp, 16.dp), barMargins(1600.dp, inCorner, atFoot = true))
     }
 
     @Test
     fun theBarOfANarrowWindowKeepsClearOfTheEye() {
-        assertEquals(PaddingValues(177.dp, 58.dp, 403.dp, 16.dp), barMargins(1100.dp, besidePanels, atFoot = true))
-        assertEquals(PaddingValues(16.dp, 58.dp, 403.dp, 16.dp), barMargins(700.dp, besidePanels, atFoot = true))
+        assertEquals(PaddingValues(154.dp, 58.dp, 426.dp, 16.dp), barMargins(1100.dp, besidePanels, atFoot = true))
+        assertEquals(PaddingValues(16.dp, 58.dp, 426.dp, 16.dp), barMargins(700.dp, besidePanels, atFoot = true))
     }
 
     private companion object {
         /** Right of it the column of 316 with its margin of 16, a gap of 8, and half of what the cube is wider than it. */
-        val EYE_BESIDE_PANELS = 359.dp
+        val EYE_BESIDE_PANELS = 382.dp
         val inCorner = ViewportHudInsets(headsUpTop = 58.dp, start = 288.dp, end = 340.dp)
-        val besidePanels = inCorner.copy(eyeEnd = 359.dp)
+        val besidePanels = inCorner.copy(eyeEnd = 382.dp)
     }
 }

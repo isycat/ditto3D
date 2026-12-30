@@ -75,6 +75,7 @@ private fun BrushRows(doc: Ditto3dDocument) {
         { radius -> change { copy(radius = radius) } },
         MIN_BRUSH_RADIUS..MAX_PAINT_RADIUS,
         doc.sceneLength(),
+        hints = brushRadiusHints(),
     )
     ShareRow(Ditto3dStrings.brushStrength(), Ditto3dStrings.paintStrengthTip(), brush.strength, 0.05..1.0) {
         change { copy(strength = it) }
@@ -158,7 +159,11 @@ private fun BrushToolRow(doc: Ditto3dDocument, brush: PaintBrushState) {
             { scope -> doc.paint.updateBrush { it.copy(polygonFillMode = scope) } },
             Ditto3dStrings.paintFillScopeTip(),
         )
-        PaintToolKind.MaskPaint -> PropertyRow(Ditto3dStrings.paintToolMask(), tip = Ditto3dStrings.paintMaskTip()) {
+        PaintToolKind.MaskPaint -> HintedRow(
+            Ditto3dStrings.paintToolMask(),
+            Ditto3dStrings.paintMaskTip(),
+            listOf(KeyHint(listOf("X"), Ditto3dStrings.paintMaskSwitch())),
+        ) {
             SegmentedChoice(
                 listOf(
                     Choice(true, Ditto3dStrings.paintMaskReveal(), tip = Ditto3dStrings.paintMaskPaintWhite()),

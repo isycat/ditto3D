@@ -10,7 +10,14 @@ import java.nio.file.Path
 internal actual inline fun <T> withTextureLock(texture: Texture2D, block: () -> T): T = synchronized(texture, block)
 
 private const val BGRA_PIXEL_BYTES = 4
+private const val WORD_SHIFT = 2
+private const val BYTE_SHIFT_BITS = 3
+private const val BYTE_ALIGN_MASK = 7
+private const val MAX_BYTE_SHIFT = 24
+private const val BYTE_MASK = 0xFF
 private val IS_LITTLE_ENDIAN = ByteOrder.nativeOrder() == ByteOrder.LITTLE_ENDIAN
+
+private fun isByteAlignedShift(bitShift: Int): Boolean = (bitShift and BYTE_ALIGN_MASK) == 0 && bitShift in 0..MAX_BYTE_SHIFT
 
 private class NativePixels(val segment: MemorySegment) : TexturePixelSource {
     override fun argbAt(index: Int): Int = segment.getAtIndex(ValueLayout.JAVA_INT, index.toLong())
@@ -61,6 +68,37 @@ private class NativePixels(val segment: MemorySegment) : TexturePixelSource {
             val rowOff = (((y * 2 + 1) * srcH) / (2 * h)) * srcW
             for (x in 0 until w) {
                 writeBgraPixel(dstBgra, dst, segment.getAtIndex(ValueLayout.JAVA_INT, (rowOff + srcX[x]).toLong()) or opaqueAlpha)
+                dst += BGRA_PIXEL_BYTES
+            }
+        }
+    }
+
+    override fun copyChannelBytePreviewBgraTo(grid: PreviewGrid, bitShift: Int, dstBgra: ByteArray) {
+        if (!IS_LITTLE_ENDIAN || !isByteAlignedShift(bitShift)) {
+            copyChannelPreviewBgraTo(grid, { (it ushr bitShift) and BYTE_MASK }, dstBgra)
+            return
+        }
+        val byteLane = (bitShift ushr BYTE_SHIFT_BITS).toLong()
+        val w = grid.dstWidth
+        val h = grid.dstHeight
+        val srcW = grid.srcWidth
+        val srcH = grid.srcHeight
+        if (w == srcW && h == srcH) {
+            val count = w * h
+            var dst = 0
+            for (i in 0 until count) {
+                writeBgraGray(dstBgra, dst, segment.get(ValueLayout.JAVA_BYTE, (i.toLong() shl WORD_SHIFT) + byteLane).toInt())
+                dst += BGRA_PIXEL_BYTES
+            }
+            return
+        }
+        val srcX = IntArray(w) { ((it * 2 + 1) * srcW) / (2 * w) }
+        var dst = 0
+        for (y in 0 until h) {
+            val rowOff = (((y * 2 + 1) * srcH) / (2 * h)) * srcW
+            for (x in 0 until w) {
+                val byteOff = ((rowOff + srcX[x]).toLong() shl WORD_SHIFT) + byteLane
+                writeBgraGray(dstBgra, dst, segment.get(ValueLayout.JAVA_BYTE, byteOff).toInt())
                 dst += BGRA_PIXEL_BYTES
             }
         }

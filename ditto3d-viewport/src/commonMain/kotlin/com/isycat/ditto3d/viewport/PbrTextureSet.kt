@@ -49,6 +49,22 @@ fun interface TexturePixelSource {
         }
     }
 
+    fun copyChannelBytePreviewBgraTo(grid: PreviewGrid, bitShift: Int, dstBgra: ByteArray) {
+        val w = grid.dstWidth
+        val h = grid.dstHeight
+        val srcW = grid.srcWidth
+        val srcH = grid.srcHeight
+        val srcX = IntArray(w) { ((it * 2 + 1) * srcW) / (2 * w) }
+        var dst = 0
+        for (y in 0 until h) {
+            val rowOff = (((y * 2 + 1) * srcH) / (2 * h)) * srcW
+            for (x in 0 until w) {
+                writeBgraGray(dstBgra, dst, argbAt(rowOff + srcX[x]) ushr bitShift)
+                dst += BGRA_PIXEL_BYTES
+            }
+        }
+    }
+
     fun copyChannelPreviewBgraTo(grid: PreviewGrid, extractByte: ChannelByte, dstBgra: ByteArray) {
         val w = grid.dstWidth
         val h = grid.dstHeight
@@ -112,6 +128,31 @@ private class IntArrayPixelSource(private val data: IntArray) : TexturePixelSour
             val rowOff = (((y * 2 + 1) * srcH) / (2 * h)) * srcW
             for (x in 0 until w) {
                 writeBgraPixel(dstBgra, dst, data[rowOff + srcX[x]] or opaqueAlpha)
+                dst += BGRA_PIXEL_BYTES
+            }
+        }
+    }
+
+    override fun copyChannelBytePreviewBgraTo(grid: PreviewGrid, bitShift: Int, dstBgra: ByteArray) {
+        val w = grid.dstWidth
+        val h = grid.dstHeight
+        val srcW = grid.srcWidth
+        val srcH = grid.srcHeight
+        if (w == srcW && h == srcH) {
+            val count = w * h
+            var dst = 0
+            for (i in 0 until count) {
+                writeBgraGray(dstBgra, dst, data[i] ushr bitShift)
+                dst += BGRA_PIXEL_BYTES
+            }
+            return
+        }
+        val srcX = IntArray(w) { ((it * 2 + 1) * srcW) / (2 * w) }
+        var dst = 0
+        for (y in 0 until h) {
+            val rowOff = (((y * 2 + 1) * srcH) / (2 * h)) * srcW
+            for (x in 0 until w) {
+                writeBgraGray(dstBgra, dst, data[rowOff + srcX[x]] ushr bitShift)
                 dst += BGRA_PIXEL_BYTES
             }
         }

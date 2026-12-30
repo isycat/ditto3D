@@ -62,6 +62,13 @@ private class IntBuf(initialCapacity: Int = BUF_INIT_CAP) {
     var size: Int = 0
         private set
 
+    fun fill(count: Int, value: Int) {
+        if (count <= 0) return
+        if (size + count > data.size) data = data.copyOf(maxOf(data.size * 2, size + count))
+        data.fill(value, size, size + count)
+        size += count
+    }
+
     fun add1(v: Int) {
         if (size + 1 > data.size) data = data.copyOf(data.size * 2)
         data[size++] = v
@@ -284,7 +291,7 @@ object ThreeMfImporter {
         }
         if (packed == UNCOLORED_PACKED) return
         val lazy = IntBuf((triIndex + 1).coerceAtLeast(BUF_INIT_CAP))
-        repeat(triIndex) { lazy.add1(UNCOLORED_PACKED) }
+        lazy.fill(triIndex, UNCOLORED_PACKED)
         lazy.add1(packed)
         s.curTriColors = lazy
         s.curHasAnyColor = true
@@ -438,6 +445,8 @@ object ThreeMfImporter {
     }
 
     private fun multiply3mf(a: FloatArray, b: FloatArray): FloatArray {
+        if (a === IDENTITY) return b
+        if (b === IDENTITY) return a
         val r = FloatArray(MATRIX_LEN)
         for (row in 0 until ROW_COUNT) {
             val rowOff = row * COL_COUNT
@@ -504,10 +513,13 @@ object ThreeMfImporter {
         val tris = IntArray(valid.size * TRI_STRIDE)
         // A mirrored part has its outside where the order of its corners says inside.
         val (second, third) = if (mirrored) 2 to 1 else 1 to 2
-        for ((out, t) in valid.withIndex()) {
-            tris[out * TRI_STRIDE] = srcTris[t * TRI_STRIDE]
-            tris[out * TRI_STRIDE + 1] = srcTris[t * TRI_STRIDE + second]
-            tris[out * TRI_STRIDE + 2] = srcTris[t * TRI_STRIDE + third]
+        for (out in valid.indices) {
+            val t = valid[out]
+            val dstBase = out * TRI_STRIDE
+            val srcBase = t * TRI_STRIDE
+            tris[dstBase] = srcTris[srcBase]
+            tris[dstBase + 1] = srcTris[srcBase + second]
+            tris[dstBase + 2] = srcTris[srcBase + third]
         }
         val colors = srcColors?.let { all -> IntArray(valid.size) { all[valid[it]] } }
         return tris to colors
@@ -522,6 +534,15 @@ object ThreeMfImporter {
 
     private fun transformPositionsToYUp(srcVerts: FloatArray, vertCount: Int, m: FloatArray, unitScale: Float): FloatArray {
         val pos = FloatArray(srcVerts.size)
+        if (m === IDENTITY) {
+            for (v in 0 until vertCount) {
+                val b = v * TRI_STRIDE
+                pos[b] = srcVerts[b] * unitScale
+                pos[b + 1] = srcVerts[b + 2] * unitScale
+                pos[b + 2] = -(srcVerts[b + 1] * unitScale)
+            }
+            return pos
+        }
         val m00 = m[0] * unitScale
         val m01 = m[1] * unitScale
         val m02 = m[2] * unitScale
@@ -547,6 +568,7 @@ object ThreeMfImporter {
     }
 
     private fun mirrors(m: FloatArray): Boolean {
+        if (m === IDENTITY) return false
         val x = m[0] * (m[ROW_1_OFF + 1] * m[ROW_2_OFF + 2] - m[ROW_1_OFF + 2] * m[ROW_2_OFF + 1])
         val y = m[1] * (m[ROW_1_OFF + 2] * m[ROW_2_OFF] - m[ROW_1_OFF] * m[ROW_2_OFF + 2])
         val z = m[2] * (m[ROW_1_OFF] * m[ROW_2_OFF + 1] - m[ROW_1_OFF + 1] * m[ROW_2_OFF])

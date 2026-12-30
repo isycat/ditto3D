@@ -115,13 +115,22 @@ class SubstanceResult internal constructor(info: PictureInfo, private val bytes:
         }
         val d2 = depth * 2
         if (depth == 1) {
-            for (x in 0 until width) {
-                val r = (bytes[base].toInt() and BYTE_MASK) * invScale
-                val g = (bytes[base + 1].toInt() and BYTE_MASK) * invScale
-                val b = (bytes[base + 2].toInt() and BYTE_MASK) * invScale
-                val luma = LUMA_R * r + LUMA_G * g + LUMA_B * b
-                dst[x] = toByte(if (invert) 1f - luma else luma)
-                base += stride
+            if (invert) {
+                for (x in 0 until width) {
+                    val r = (bytes[base].toInt() and BYTE_MASK) * invScale
+                    val g = (bytes[base + 1].toInt() and BYTE_MASK) * invScale
+                    val b = (bytes[base + 2].toInt() and BYTE_MASK) * invScale
+                    dst[x] = toByte(1f - (LUMA_R * r + LUMA_G * g + LUMA_B * b))
+                    base += stride
+                }
+            } else {
+                for (x in 0 until width) {
+                    val r = (bytes[base].toInt() and BYTE_MASK) * invScale
+                    val g = (bytes[base + 1].toInt() and BYTE_MASK) * invScale
+                    val b = (bytes[base + 2].toInt() and BYTE_MASK) * invScale
+                    dst[x] = toByte(LUMA_R * r + LUMA_G * g + LUMA_B * b)
+                    base += stride
+                }
             }
             return
         }
@@ -210,6 +219,10 @@ class SubstanceResult internal constructor(info: PictureInfo, private val bytes:
     }
 
     private fun readRowArgbHighDepth(rowBase: Int, stride: Int, dst: IntArray, dstOffset: Int, alphaBytes: IntArray?) {
+        if (depth == Short.SIZE_BYTES) {
+            readRowArgb16(rowBase, stride, dst, dstOffset, alphaBytes)
+            return
+        }
         var base = rowBase
         val alphaOff = BYTE_3_OFFSET * depth
         val hasAlphaChannel = channels >= ALPHA_CHANNEL_COUNT
@@ -228,6 +241,32 @@ class SubstanceResult internal constructor(info: PictureInfo, private val bytes:
             val r = toByte(readAt(base))
             val g = toByte(readAt(base + depth))
             val b = toByte(readAt(base + d2))
+            dst[dstOffset + x] = (a shl BYTE_3_SHIFT) or (r shl BYTE_2_SHIFT) or (g shl Byte.SIZE_BITS) or b
+            base += stride
+        }
+    }
+
+    private fun readRowArgb16(rowBase: Int, stride: Int, dst: IntArray, dstOffset: Int, alphaBytes: IntArray?) {
+        var base = rowBase
+        val scale = invScale
+        if (channels <= 1) {
+            for (x in 0 until width) {
+                val a = alphaBytes?.get(x) ?: BYTE_MASK
+                val g = toByte(readU16(base) * scale)
+                dst[dstOffset + x] = (a shl BYTE_3_SHIFT) or (g shl BYTE_2_SHIFT) or (g shl Byte.SIZE_BITS) or g
+                base += stride
+            }
+            return
+        }
+        val hasAlphaChannel = channels >= ALPHA_CHANNEL_COUNT
+        val offG = Short.SIZE_BYTES
+        val offB = Short.SIZE_BYTES * 2
+        val offA = Short.SIZE_BYTES * BYTE_3_OFFSET
+        for (x in 0 until width) {
+            val a = alphaBytes?.get(x) ?: if (hasAlphaChannel) toByte(readU16(base + offA) * scale) else BYTE_MASK
+            val r = toByte(readU16(base) * scale)
+            val g = toByte(readU16(base + offG) * scale)
+            val b = toByte(readU16(base + offB) * scale)
             dst[dstOffset + x] = (a shl BYTE_3_SHIFT) or (r shl BYTE_2_SHIFT) or (g shl Byte.SIZE_BITS) or b
             base += stride
         }

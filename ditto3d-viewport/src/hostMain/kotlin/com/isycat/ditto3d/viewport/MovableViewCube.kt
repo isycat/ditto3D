@@ -26,25 +26,25 @@ import com.isycat.compose.ditto.CubeSpot
 import com.isycat.compose.ditto.Turn
 import com.isycat.compose.ditto.Upright
 import com.isycat.compose.ditto.ViewCube
+import com.isycat.compose.ditto.ViewCubeSize
 import com.isycat.ditto3d.core.OrbitCamera
 import com.isycat.ditto3d.core.Vec3
 import com.isycat.ditto3d.core.squareFacing
 
-internal val CUBE_SIZE = 84.dp
+internal val CUBE_SIZE = ViewCubeSize
 
-/** The view cube stands a little higher than the panels, and into the gap beside them. */
+/** The view cube stands a little higher than the panels. Its letters may reach out of it by almost a [FLOATING_GAP]. */
 internal val CUBE_TOP = 8.dp
-private val CUBE_OVER_GAP = 5.dp
-private val CUBE_UNDER_BAR = 44.dp
+private val CUBE_UNDER_BAR = 52.dp
 
 /** At the foot it stands over the tool bar, the status text and the eye, as far as the panels do. */
-internal val CUBE_FOOT = PANELS_CLEAR_OF_FOOT - CUBE_TOP
+internal val CUBE_FOOT = PANELS_CLEAR_OF_FOOT
 
 /** How far down the cube and the button under it reach at the top, also where they stand under the bar. */
 internal val CUBE_TOP_REACH = CUBE_UNDER_BAR + CUBE_SIZE + FLOATING_GAP + 32.dp
 
 /** How far the cube reaches in from the panels. */
-val CUBE_ROOM = CUBE_SIZE - CUBE_OVER_GAP
+val CUBE_ROOM = CUBE_SIZE
 
 val CubePlace.atTop: Boolean get() = this == CubePlace.TopLeft || this == CubePlace.Top || this == CubePlace.TopRight
 val CubePlace.atLeft: Boolean get() = this == CubePlace.TopLeft || this == CubePlace.BottomLeft
@@ -71,14 +71,14 @@ fun rememberCubeStand(layout: KeptLayout): CubeStand {
 
 /** Where the cube stands at [place] in a [window], clear of the panels, of the bar at the top and of what is at the foot. */
 fun ViewportHudInsets.cubeAt(place: CubePlace, window: DpSize): DpRect {
-    fun rightmost(end: Dp) = window.width - end + CUBE_OVER_GAP - CUBE_SIZE
+    fun rightmost(end: Dp) = window.width - end - CUBE_SIZE
     val left = when (place) {
-        CubePlace.TopLeft -> besidePanels(corners.topLeft) - CUBE_OVER_GAP
-        CubePlace.BottomLeft -> besidePanels(corners.bottomLeft) - CUBE_OVER_GAP
+        CubePlace.TopLeft -> besidePanels(corners.topLeft)
+        CubePlace.BottomLeft -> besidePanels(corners.bottomLeft)
         CubePlace.TopRight -> rightmost(besidePanels(corners.topRight))
         CubePlace.BottomRight -> rightmost(besidePanels(corners.bottomRight))
         CubePlace.Top, CubePlace.Bottom ->
-            ((window.width - CUBE_SIZE) / 2).coerceAtMost(rightmost(end)).coerceAtLeast(start - CUBE_OVER_GAP)
+            ((window.width - CUBE_SIZE) / 2).coerceAtMost(rightmost(end)).coerceAtLeast(start)
     }
     val under = cube?.underBar ?: UnderBar()
     val top = when {

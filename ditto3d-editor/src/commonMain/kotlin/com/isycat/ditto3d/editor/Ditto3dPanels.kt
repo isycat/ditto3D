@@ -74,7 +74,8 @@ private fun SculptBrushRows(doc: Ditto3dDocument) {
     val prefs = doc.state.brushPrefs
     LengthRow(
         name = Ditto3dStrings.brushRadius(),
-        tip = "World-space influence radius of the sculpt brush ([ / ] or Ctrl+Alt drag).",
+        tip = Ditto3dStrings.brushRadiusTip(),
+        hints = brushRadiusHints(),
         meters = prefs.radius,
         onChange = { v -> doc.updateBrushPrefs { it.copy(radius = v) } },
         range = MIN_BRUSH_RADIUS..maxSculptRadiusFor(doc),
@@ -82,7 +83,11 @@ private fun SculptBrushRows(doc: Ditto3dDocument) {
     )
     PercentRow(
         name = Ditto3dStrings.brushStrength(),
-        tip = "Intensity of each brush dab; hold Shift to smooth or Ctrl to invert.",
+        tip = Ditto3dStrings.brushStrengthTip(),
+        hints = listOf(
+            KeyHint(listOf("Shift"), Ditto3dStrings.brushHoldSmooth()),
+            KeyHint(listOf("Ctrl"), Ditto3dStrings.brushHoldInvert()),
+        ),
         value = prefs.strength,
         onChange = { v -> doc.updateBrushPrefs { it.copy(strength = v) } },
         range = 0.05..1.0,

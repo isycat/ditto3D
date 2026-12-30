@@ -29,7 +29,15 @@ sealed interface MeasuredFeature {
         val length: Float get() = (b - a).length()
     }
 
-    data class Face(val meshId: Long, val index: Int, val centroid: Vec3, val normal: Vec3, val vertices: List<Vec3>) : MeasuredFeature {
+    data class Face(
+        val meshId: Long,
+        val index: Int,
+        val centroid: Vec3,
+        val normal: Vec3,
+        val vertices: List<Vec3>,
+        /** The corners of the triangles that it is made of. */
+        val triangles: List<Vec3> = emptyList(),
+    ) : MeasuredFeature {
         override val anchor: Vec3 get() = centroid
         override val label: String get() = "Face #$index"
     }

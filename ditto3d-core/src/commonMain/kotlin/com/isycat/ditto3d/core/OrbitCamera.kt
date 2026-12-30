@@ -77,12 +77,18 @@ data class OrbitCamera(
             return acos(maxOf(abs(f.x), abs(f.y), abs(f.z)).coerceIn(-1f, 1f))
         }
 
-    fun forward(): Vec3 = (target - eye).normalized()
+    fun forward(): Vec3 {
+        val cp = cos(pitchRad)
+        return Vec3(-cp * sin(yawRad), -sin(pitchRad), -cp * cos(yawRad))
+    }
 
     // Analytical right from yaw alone (matching dittoCAD Camera.kt) so pitching near poles never jitters or flips.
     fun right(): Vec3 = Vec3(cos(yawRad), 0f, -sin(yawRad))
 
-    fun up(): Vec3 = right().cross(forward()).normalized()
+    fun up(): Vec3 {
+        val sp = sin(pitchRad)
+        return Vec3(-sp * sin(yawRad), cos(pitchRad), -sp * cos(yawRad))
+    }
 
     fun orbit(deltaYawRad: Float, deltaPitchRad: Float): OrbitCamera = copy(
         yawRad = yawRad + deltaYawRad,
@@ -121,15 +127,22 @@ data class OrbitCamera(
         val ndcY = 1f - normY * 2f
         val halfH = tan(fovDegrees * HALF * DEG_TO_RAD)
         val halfW = halfH * max(aspect, EPSILON)
-        val fwd = forward()
-        val r = right()
-        val u = up()
+        val cp = cos(pitchRad)
+        val sp = sin(pitchRad)
+        val cy = cos(yawRad)
+        val sy = sin(yawRad)
+        val fx = -cp * sy
+        val fy = -sp
+        val fz = -cp * cy
+        val r = Vec3(cy, 0f, -sy)
+        val u = Vec3(-sp * sy, cp, -sp * cy)
+        val eyePos = Vec3(target.x - distance * fx, target.y - distance * fy, target.z - distance * fz)
         return if (isOrthographic) {
-            val orthoOrigin = eye + r * (ndcX * halfW * distance) + u * (ndcY * halfH * distance)
-            Ray3(orthoOrigin, fwd)
+            val orthoOrigin = eyePos + r * (ndcX * halfW * distance) + u * (ndcY * halfH * distance)
+            Ray3(orthoOrigin, Vec3(fx, fy, fz))
         } else {
-            val dir = (fwd + r * (ndcX * halfW) + u * (ndcY * halfH)).normalized()
-            Ray3(eye, dir)
+            val dir = (Vec3(fx, fy, fz) + r * (ndcX * halfW) + u * (ndcY * halfH)).normalized()
+            Ray3(eyePos, dir)
         }
     }
 
@@ -172,28 +185,39 @@ object CameraMatrices {
     private const val MAT4_SIZE = 16
 
     fun viewMatrix(camera: OrbitCamera): FloatArray {
-        val f = camera.forward()
-        val s = camera.right()
-        val u = s.cross(f)
-        val e = camera.eye
+        val cp = cos(camera.pitchRad)
+        val sp = sin(camera.pitchRad)
+        val cy = cos(camera.yawRad)
+        val sy = sin(camera.yawRad)
+        val fx = -cp * sy
+        val fy = -sp
+        val fz = -cp * cy
+        val sx = cy
+        val sz = -sy
+        val ux = -sp * sy
+        val uy = cp
+        val uz = -sp * cy
+        val ex = camera.target.x - camera.distance * fx
+        val ey = camera.target.y - camera.distance * fy
+        val ez = camera.target.z - camera.distance * fz
         return floatArrayOf(
-            s.x, u.x, -f.x, 0f,
-            s.y, u.y, -f.y, 0f,
-            s.z, u.z, -f.z, 0f,
-            -s.dot(e), -u.dot(e), f.dot(e), 1f,
+            sx, ux, -fx, 0f,
+            0f, uy, -fy, 0f,
+            sz, uz, -fz, 0f,
+            -(sx * ex + sz * ez), -(ux * ex + uy * ey + uz * ez), fx * ex + fy * ey + fz * ez, 1f,
         )
     }
 
     fun projectionMatrix(camera: OrbitCamera, aspect: Float): FloatArray {
         val safeAspect = max(aspect, OrbitCamera.EPSILON)
-        val f = 1f / tan(camera.fovDegrees * OrbitCamera.HALF * OrbitCamera.DEG_TO_RAD)
+        val tanHalfFov = tan(camera.fovDegrees * OrbitCamera.HALF * OrbitCamera.DEG_TO_RAD)
         val effectiveFar = max(camera.farPlane, camera.distance * DYNAMIC_FAR_RATIO)
         return if (camera.isOrthographic) {
             // Orthographic projection has no eye-plane singularity; a symmetric [-far, +far] clip
             // volume ensures zooming close to any mesh never slices through its front surface.
             val orthoNear = -effectiveFar
             val orthoNf = 1f / (orthoNear - effectiveFar)
-            val halfH = camera.distance * tan(camera.fovDegrees * OrbitCamera.HALF * OrbitCamera.DEG_TO_RAD)
+            val halfH = camera.distance * tanHalfFov
             val halfW = halfH * safeAspect
             floatArrayOf(
                 1f / halfW, 0f, 0f, 0f,
@@ -202,6 +226,7 @@ object CameraMatrices {
                 0f, 0f, (effectiveFar + orthoNear) * orthoNf, 1f,
             )
         } else {
+            val f = 1f / tanHalfFov
             val effectiveNear = (camera.distance * DYNAMIC_NEAR_RATIO).coerceIn(MIN_DYNAMIC_NEAR, MAX_DYNAMIC_NEAR)
             val nf = 1f / (effectiveNear - effectiveFar)
             floatArrayOf(
@@ -234,7 +259,10 @@ object CameraMatrices {
 }
 
 /** Unit vector pointing from target toward the viewer (opposite of [OrbitCamera.forward]). */
-fun OrbitCamera.facing(): Vec3 = (eye - target).normalized()
+fun OrbitCamera.facing(): Vec3 {
+    val cp = cos(pitchRad)
+    return Vec3(cp * sin(yawRad), sin(pitchRad), cp * cos(yawRad))
+}
 
 /** Orbits about [pivot] so [pivot] remains stationary on screen (matching dittoCAD's `Camera.orbitedAbout`). */
 fun OrbitCamera.orbitAbout(pivot: Vec3, deltaYawRad: Float, deltaPitchRad: Float): OrbitCamera {

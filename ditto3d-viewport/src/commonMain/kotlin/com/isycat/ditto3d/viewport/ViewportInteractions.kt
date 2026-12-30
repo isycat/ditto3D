@@ -1,5 +1,6 @@
 package com.isycat.ditto3d.viewport
 
+import androidx.compose.ui.geometry.Offset
 import com.isycat.ditto3d.core.Flight
 import com.isycat.ditto3d.core.SixAxis
 import com.isycat.ditto3d.core.Vec3
@@ -72,6 +73,10 @@ data class ViewportInteractions(
     val onPrimaryPress: (ViewportPressEvent) -> Unit = {},
     val onPrimaryDrag: (ViewportDragEvent) -> Unit = {},
     val onPrimaryRelease: (normX: Float, normY: Float, wasDrag: Boolean) -> Unit = { _, _, _ -> },
+    /** The primary button is held still at [at], in pixels of the view. The press goes on, and [onPrimaryHoldEnd] tells of its end. */
+    val onPrimaryHold: (at: Offset) -> Unit = {},
+    /** A held press ends: it was let go where it began, or it [goesOn] as a drag or with another button. */
+    val onPrimaryHoldEnd: (goesOn: Boolean) -> Unit = {},
     val isPrimaryToolDragActive: () -> Boolean = { false },
     /** Whether a drag that began as the tool's turned out to have begun on empty space, so that it turns the view. */
     val pressedOnNothing: () -> Boolean = { false },

@@ -403,7 +403,7 @@ internal fun Ditto3dDocument.renderRequest(
     texturesOverride: Map<Long, List<PbrTextureSet>>? = null,
 ): NativeViewportRenderRequest {
     val effectiveEditCtx = snap.editContext
-    val selected = snap.selectedIds.ifEmpty { setOfNotNull(snap.activeObjectId) }
+    val selected = outlined(snap).ifEmpty { setOfNotNull(snap.activeObjectId) }
     val texMap = texturesOverride ?: texturesByMesh
     val shading = snap.viewportPrefs.shadingFor(snap.macroMode, snap.toolMode)
     val customSolo = customChannelSolo

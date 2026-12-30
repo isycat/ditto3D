@@ -55,7 +55,11 @@ private fun WeightBrushRows(doc: Ditto3dDocument, boneIndex: Int) {
         doc.weightBrush = doc.weightBrush.change()
     }
     ActiveBoneRow(doc, boneIndex)
-    PropertyRow(Ditto3dStrings.weightLabelOp(), tip = Ditto3dStrings.weightOpTip()) {
+    HintedRow(
+        Ditto3dStrings.weightLabelOp(),
+        Ditto3dStrings.weightOpTip(),
+        listOf(KeyHint(listOf("Ctrl"), Ditto3dStrings.weightHoldSubtract())),
+    ) {
         SegmentedChoice(
             choices = WeightBrushOp.entries.map {
                 Choice(it, shortWeightOpLabel(it), tip = weightOpLabel(it))

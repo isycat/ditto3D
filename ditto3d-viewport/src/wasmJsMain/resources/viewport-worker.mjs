@@ -9,7 +9,7 @@ const join = (first, second) => {
     return both;
 };
 
-let renderer, foreground = new Float32Array(), cursor = new Float32Array(), firstFrame = true;
+let renderer, foreground = new Float32Array(), cursor = new Float32Array(), firstFrame = true, rectScratch = new Int32Array(64);
 
 // The page shows the pictures itself, so that what it draws over a picture changes in the same moment.
 const canvas = new OffscreenCanvas(1, 1);
@@ -28,7 +28,9 @@ function upload(mesh) {
 function texture({ id, material, slot, width, height, bytes: rgba, rects }) {
     if (!rgba) renderer.removeTexture(id, material, slot);
     else if (rects) {
-        const packed = new Int32Array(rects.length * 4);
+        const len = rects.length * 4;
+        if (rectScratch.length < len) rectScratch = new Int32Array(len);
+        const packed = rectScratch.subarray(0, len);
         for (let i = 0; i < rects.length; i++) {
             const r = rects[i];
             const b = i * 4;

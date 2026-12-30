@@ -5,6 +5,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import com.isycat.compose.ditto.DittoIcons
+import com.isycat.compose.ditto.Keycaps
 import com.isycat.compose.ditto.Option
 import com.isycat.compose.ditto.Setting
 import com.isycat.compose.ditto.SettingsSection
@@ -64,7 +65,7 @@ private fun gestureSettings(gesture: BrushGesturePreferences): List<Setting> = b
         },
     )
     if (!gesture.enabled) return@buildList
-    val triggers = BrushGestureTrigger.entries.map { Option(it, triggerLabel(it)) }
+    val triggers = BrushGestureTrigger.entries.map { Option(it, it.movement(), picture = { Keycaps(it.keys()) }) }
     add(
         pick(Ditto3dStrings.prefGestureTrigger(), "", triggers, gesture.trigger, Start(usualGesture.trigger)) { trigger ->
             updateGesture { it.copy(trigger = trigger) }
@@ -96,13 +97,6 @@ private fun gestureSettings(gesture: BrushGesturePreferences): List<Setting> = b
             Start(usualGesture.axisDeadzoneDeg),
         ) { value -> updateGesture { it.copy(axisDeadzoneDeg = value) } },
     )
-}
-
-private fun triggerLabel(trigger: BrushGestureTrigger): String = when (trigger) {
-    BrushGestureTrigger.CtrlAltDrag -> Ditto3dStrings.prefGestureCtrlAlt()
-    BrushGestureTrigger.CtrlRightDrag -> Ditto3dStrings.prefGestureCtrlRight()
-    BrushGestureTrigger.AltRightDrag -> Ditto3dStrings.prefGestureAltRight()
-    BrushGestureTrigger.ShiftRightDrag -> Ditto3dStrings.prefGestureShiftRight()
 }
 
 private fun axisLabel(axis: BrushGestureAxis): String = when (axis) {

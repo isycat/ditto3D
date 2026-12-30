@@ -5,8 +5,10 @@ package com.isycat.ditto3d.core
 import cnames.structs.DmScene
 import cnames.structs.DmSkeleton
 import com.isycat.ditto3d.kernel.FaceGroupInfo
+import com.isycat.ditto3d.kernel.MOST_MESHES_ON_RAY
 import com.isycat.ditto3d.kernel.MeshExportFormat
 import com.isycat.ditto3d.kernel.MeshMode
+import com.isycat.ditto3d.kernel.MeshOnRay
 import com.isycat.ditto3d.kernel.RayHit
 import com.isycat.ditto3d.kernel.RayQuery
 import com.isycat.ditto3d.kernel.SceneRayHit
@@ -92,6 +94,7 @@ import com.isycat.ditto3d.kernel.cinterop.dm_scene_import_project
 import com.isycat.ditto3d.kernel.cinterop.dm_scene_mesh_count
 import com.isycat.ditto3d.kernel.cinterop.dm_scene_mesh_ids
 import com.isycat.ditto3d.kernel.cinterop.dm_scene_raycast
+import com.isycat.ditto3d.kernel.cinterop.dm_scene_raycast_all
 import com.isycat.ditto3d.kernel.cinterop.dm_scene_take_skeleton
 import com.isycat.ditto3d.kernel.cinterop.dm_select_convert
 import com.isycat.ditto3d.kernel.cinterop.dm_skeleton_bone_count
@@ -102,6 +105,7 @@ import com.isycat.ditto3d.kernel.cinterop.dm_weight_preview_to_color0
 import kotlinx.cinterop.ByteVar
 import kotlinx.cinterop.CPointer
 import kotlinx.cinterop.CPointerVar
+import kotlinx.cinterop.FloatVar
 import kotlinx.cinterop.UByteVar
 import kotlinx.cinterop.ULongVar
 import kotlinx.cinterop.addressOf
@@ -444,6 +448,15 @@ class NativeSceneActor :
                     MaterialSlot(material, dm_mesh_material_hides_backs(sc, meshId.toULong(), slot.toUInt()) != 0u)
                 },
             )
+        }
+    }
+
+    override suspend fun raycastAll(ray: RayQuery): List<MeshOnRay> = runOnKernel { sc ->
+        memScoped {
+            val ids = allocArray<ULongVar>(MOST_MESHES_ON_RAY)
+            val depths = allocArray<FloatVar>(MOST_MESHES_ON_RAY)
+            val count = with(ray) { dm_scene_raycast_all(sc, ox, oy, oz, dx, dy, dz, tMax, ids, depths, MOST_MESHES_ON_RAY.toUInt()) }
+            List(count.toInt()) { MeshOnRay(ids[it].toLong(), depths[it]) }
         }
     }
 

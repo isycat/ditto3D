@@ -160,18 +160,15 @@ internal fun Texture2D.resampled(size: Int): Texture2D {
         downsample2x2Exact(src, width, size, out)
         return Texture2D(size, size, out)
     }
+    if (step > STEP_2X2 && width == size * step && height == size * step) {
+        BlockDownsampler(src, width, step).downsampleExact(size, out)
+        return Texture2D(size, size, out)
+    }
     val srcX = IntArray(size) { it * width / size }
     when (step) {
         1 -> resampleNearest(size, srcX, out)
         STEP_2X2 -> downsample2x2(size, srcX, out)
-        else -> {
-            val sampler = BlockDownsampler(src, width, step)
-            for (outY in 0 until size) {
-                val top = outY * height / size
-                val dstRow = outY * size
-                for (outX in 0 until size) out[dstRow + outX] = sampler.sample(srcX[outX], top)
-            }
-        }
+        else -> BlockDownsampler(src, width, step).downsampleScaled(height, size, srcX, out)
     }
     return Texture2D(size, size, out)
 }
@@ -229,23 +226,64 @@ private class BlockDownsampler(private val src: IntArray, private val width: Int
     private val shift = area.countTrailingZeroBits()
     private val swarSafe = step <= SWAR_MAX_STEP
 
-    fun sample(left: Int, top: Int): Int = if (swarSafe) sampleSwar(left, top) else sampleWide(left, top)
+    fun downsampleExact(size: Int, out: IntArray) {
+        val samplePixel: (Int, Int) -> Int = selectSampler()
+        var top = 0
+        for (outY in 0 until size) {
+            val dstRow = outY * size
+            var left = 0
+            for (outX in 0 until size) {
+                out[dstRow + outX] = samplePixel(left, top)
+                left += step
+            }
+            top += step
+        }
+    }
 
-    private fun sampleSwar(left: Int, top: Int): Int {
+    fun downsampleScaled(height: Int, size: Int, srcX: IntArray, out: IntArray) {
+        val samplePixel: (Int, Int) -> Int = selectSampler()
+        for (outY in 0 until size) {
+            val top = outY * height / size
+            val dstRow = outY * size
+            for (outX in 0 until size) out[dstRow + outX] = samplePixel(srcX[outX], top)
+        }
+    }
+
+    private fun selectSampler(): (Int, Int) -> Int = when {
+        swarSafe && pow2 -> ::sampleSwarPow2
+        swarSafe -> ::sampleSwarDiv
+        pow2 -> ::sampleWidePow2
+        else -> ::sampleWideDiv
+    }
+
+    private fun sampleSwarPow2(left: Int, top: Int): Int {
         var sumRb = 0
         var sumAg = 0
-        for (y in top until top + step) {
-            val row = y * width
-            for (x in left until left + step) {
+        var row = top * width + left
+        repeat(step) {
+            for (x in 0 until step) {
                 val px = src[row + x]
                 sumRb += px and RB_MASK
                 sumAg += (px ushr BYTE_SHIFT) and RB_MASK
             }
+            row += width
         }
-        if (pow2) {
-            val rb = ((sumRb + halfPair) ushr shift) and RB_MASK
-            val ag = ((sumAg + halfPair) ushr shift) and RB_MASK
-            return (ag shl BYTE_SHIFT) or rb
+        val rb = ((sumRb + halfPair) ushr shift) and RB_MASK
+        val ag = ((sumAg + halfPair) ushr shift) and RB_MASK
+        return (ag shl BYTE_SHIFT) or rb
+    }
+
+    private fun sampleSwarDiv(left: Int, top: Int): Int {
+        var sumRb = 0
+        var sumAg = 0
+        var row = top * width + left
+        repeat(step) {
+            for (x in 0 until step) {
+                val px = src[row + x]
+                sumRb += px and RB_MASK
+                sumAg += (px ushr BYTE_SHIFT) and RB_MASK
+            }
+            row += width
         }
         val a = ((sumAg ushr HALF_WORD_SHIFT) + half) / area
         val r = ((sumRb ushr HALF_WORD_SHIFT) + half) / area
@@ -254,26 +292,43 @@ private class BlockDownsampler(private val src: IntArray, private val width: Int
         return (a shl ALPHA_SHIFT) or (r shl RED_SHIFT) or (g shl GREEN_SHIFT) or b
     }
 
-    private fun sampleWide(left: Int, top: Int): Int {
+    private fun sampleWidePow2(left: Int, top: Int): Int {
         var sumA = 0
         var sumR = 0
         var sumG = 0
         var sumB = 0
-        for (y in top until top + step) {
-            val row = y * width
-            for (x in left until left + step) {
+        var row = top * width + left
+        repeat(step) {
+            for (x in 0 until step) {
                 val px = src[row + x]
                 sumA += (px ushr ALPHA_SHIFT) and BYTE_MAX
                 sumR += (px ushr RED_SHIFT) and BYTE_MAX
                 sumG += (px ushr GREEN_SHIFT) and BYTE_MAX
                 sumB += px and BYTE_MAX
             }
+            row += width
         }
-        if (pow2) {
-            return (((sumA + half) ushr shift) shl ALPHA_SHIFT) or
-                (((sumR + half) ushr shift) shl RED_SHIFT) or
-                (((sumG + half) ushr shift) shl GREEN_SHIFT) or
-                ((sumB + half) ushr shift)
+        return (((sumA + half) ushr shift) shl ALPHA_SHIFT) or
+            (((sumR + half) ushr shift) shl RED_SHIFT) or
+            (((sumG + half) ushr shift) shl GREEN_SHIFT) or
+            ((sumB + half) ushr shift)
+    }
+
+    private fun sampleWideDiv(left: Int, top: Int): Int {
+        var sumA = 0
+        var sumR = 0
+        var sumG = 0
+        var sumB = 0
+        var row = top * width + left
+        repeat(step) {
+            for (x in 0 until step) {
+                val px = src[row + x]
+                sumA += (px ushr ALPHA_SHIFT) and BYTE_MAX
+                sumR += (px ushr RED_SHIFT) and BYTE_MAX
+                sumG += (px ushr GREEN_SHIFT) and BYTE_MAX
+                sumB += px and BYTE_MAX
+            }
+            row += width
         }
         return (((sumA + half) / area) shl ALPHA_SHIFT) or
             (((sumR + half) / area) shl RED_SHIFT) or

@@ -58,7 +58,21 @@ private fun SbsGraph.defaults(): Map<String, List<Float>> =
 
 private class SbsImporter(private val source: SbsPackage) {
     val notes = ArrayList<MatImportNote>()
+    private val usedOutputsByGraph = HashMap<String, Map<String, Set<String?>>>()
     private var nodeCount = 0
+
+    private fun usedOutputs(graph: SbsGraph, nodeUid: String): Set<String?> {
+        val byNode = usedOutputsByGraph.getOrPut(graph.path) {
+            val map = HashMap<String, MutableSet<String?>>()
+            for (node in graph.nodes) {
+                for (link in node.links.values) {
+                    map.getOrPut(link.node) { HashSet() }.add(link.output)
+                }
+            }
+            map
+        }
+        return byNode[nodeUid].orEmpty()
+    }
 
     fun convert(graph: SbsGraph, variables: Map<String, List<Float>>, place: Place): ConvertedGraph {
         val left = graph.nodes.minOfOrNull { it.position.x } ?: 0f
@@ -155,7 +169,7 @@ private class SbsImporter(private val source: SbsPackage) {
         val variables = SYSTEM_VARIABLES + nested.defaults().mapValues { (name, value) -> overrides[name.lowercase()] ?: value }
         val inside = place.inside(firstId, nested, draft.source.links.keys)
         val inner = convert(nested, variables, inside)
-        val used = graph.nodes.flatMap { it.links.values }.filter { it.node == draft.source.uid }.map { it.output }.toSet()
+        val used = usedOutputs(graph, draft.source.uid)
         val slots = nestedSlots(nested)
         val data = slots.entries.fold(inner.data) { data, (output, slot) ->
             data.withOutput(slot, inner.sources[output.uid] ?: UNCONNECTED)

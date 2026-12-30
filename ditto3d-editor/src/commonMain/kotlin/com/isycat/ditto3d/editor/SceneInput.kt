@@ -8,6 +8,7 @@ import com.isycat.ditto3d.kernel.BoxSelectQuery
 import com.isycat.ditto3d.kernel.BrushDabParams
 import com.isycat.ditto3d.kernel.CircleSelectQuery
 import com.isycat.ditto3d.kernel.DabPoint
+import com.isycat.ditto3d.kernel.ElementsUnderQuery
 import com.isycat.ditto3d.kernel.LassoSelectQuery
 import com.isycat.ditto3d.kernel.ProportionalMoveSpec
 import com.isycat.ditto3d.kernel.RayHit
@@ -117,6 +118,7 @@ internal interface MeshPicking {
     suspend fun selectCircleNdc(id: Long, query: CircleSelectQuery)
     suspend fun selectLassoNdc(id: Long, query: LassoSelectQuery)
     suspend fun pickElementNdc(id: Long, pick: ElementPick): Int
+    suspend fun elementsUnder(id: Long, query: ElementsUnderQuery): List<Int>
     suspend fun vertex(id: Long, idx: Int): Vec3?
     suspend fun edge(id: Long, idx: Int): MeasuredFeature.Edge?
     suspend fun face(id: Long, idx: Int): MeasuredFeature.Face?

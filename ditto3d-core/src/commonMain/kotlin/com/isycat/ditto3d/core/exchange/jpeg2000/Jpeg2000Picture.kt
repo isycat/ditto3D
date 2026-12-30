@@ -207,6 +207,7 @@ private class Codestream(private val input: ByteReader) {
         if (image.isEmpty || exponents.size < BANDS * coding.levels + 1) unreadable("The picture is damaged")
         if (tiles.size < tileColumns * tileRows) unreadable("The picture is incomplete")
         val out = List(components) { ShortArray(image.width * image.height) }
+        val tileJobs = ArrayList<Pair<Area, List<IntRange>>>(tiles.size)
         for ((index, parts) in tiles) {
             if (index >= tileColumns * tileRows) unreadable("The picture is damaged")
             val x = firstTile.left + index % tileColumns * firstTile.width
@@ -217,8 +218,14 @@ private class Codestream(private val input: ByteReader) {
                 right = minOf(x + firstTile.width, image.right),
                 bottom = minOf(y + firstTile.height, image.bottom),
             )
-            if (area.isEmpty) continue
-            decodeTile(coding, area, parts, out)
+            if (!area.isEmpty) tileJobs += area to parts
+        }
+        if (tileJobs.size <= 1) {
+            tileJobs.firstOrNull()?.let { (area, parts) -> decodeTile(coding, area, parts, out) }
+        } else {
+            coroutineScope {
+                tileJobs.map { (area, parts) -> async(Dispatchers.Default) { decodeTile(coding, area, parts, out) } }.awaitAll()
+            }
         }
         return Jpeg2000Picture(image.width, image.height, bits, out)
     }
@@ -249,24 +256,47 @@ private class Codestream(private val input: ByteReader) {
     }
 
     private fun readPackets(coding: Coding, tile: List<TileComponent>, packets: ByteReader) {
-        val resolutions = 0..coding.levels
-        val layers = 0 until coding.layers
-        val order = if (coding.byResolution) {
-            resolutions.asSequence().flatMap { resolution -> layers.asSequence().map { it to resolution } }
+        val addedScratch = ArrayList<CodeBlock>()
+        if (coding.byResolution) {
+            readPacketsByResolution(coding, tile, packets, addedScratch)
         } else {
-            layers.asSequence().flatMap { layer -> resolutions.asSequence().map { layer to it } }
-        }
-        for ((layer, resolution) in order) {
-            if (!readResolutionPackets(tile, resolution, layer, packets)) return
+            readPacketsByLayer(coding, tile, packets, addedScratch)
         }
     }
 
-    private fun readResolutionPackets(tile: List<TileComponent>, resolution: Int, layer: Int, packets: ByteReader): Boolean {
+    private fun readPacketsByResolution(
+        coding: Coding,
+        tile: List<TileComponent>,
+        packets: ByteReader,
+        addedScratch: ArrayList<CodeBlock>,
+    ) {
+        for (resolution in 0..coding.levels) {
+            for (layer in 0 until coding.layers) {
+                if (!readResolutionPackets(tile, resolution, layer, packets, addedScratch)) return
+            }
+        }
+    }
+
+    private fun readPacketsByLayer(coding: Coding, tile: List<TileComponent>, packets: ByteReader, addedScratch: ArrayList<CodeBlock>) {
+        for (layer in 0 until coding.layers) {
+            for (resolution in 0..coding.levels) {
+                if (!readResolutionPackets(tile, resolution, layer, packets, addedScratch)) return
+            }
+        }
+    }
+
+    private fun readResolutionPackets(
+        tile: List<TileComponent>,
+        resolution: Int,
+        layer: Int,
+        packets: ByteReader,
+        addedScratch: ArrayList<CodeBlock>,
+    ): Boolean {
         for (comp in tile) {
             for (packet in comp.packets[resolution]) {
                 // A file may leave out the last packets, which only hold detail.
                 if (packets.remaining == 0) return false
-                packet.read(packets, layer)
+                packet.read(packets, layer, addedScratch)
             }
         }
         return true

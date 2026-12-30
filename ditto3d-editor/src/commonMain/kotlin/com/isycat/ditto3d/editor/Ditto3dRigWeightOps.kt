@@ -21,7 +21,7 @@ private const val BONE_PICK_MAX_DIST = 0.85f
 private const val BONE_PICK_MIN_DEPTH = 0.05f
 
 /** How near a click has to come to a bone to take its skeleton: nearer than in Rig mode, so that one beside it still deselects. */
-private const val SKELETON_PICK = 0.5f
+internal const val SKELETON_PICK = 0.5f
 private const val BONE_CHILD_LEN = 0.45f
 private const val BONE_STEP_Y = 0.6f
 private const val MIN_VEC_EPS = 1e-6f
@@ -205,23 +205,6 @@ internal object Ditto3dRigWeightOps {
         }
     }
 
-    fun findBoneAtRay(doc: Ditto3dDocument, normX: Float, normY: Float): Int {
-        if (doc.state.bonesShare() == 0f) return -1
-        val bones = doc.skeletonBones
-        if (bones.isEmpty()) return -1
-        val ray = doc.camera.screenRay(normX, normY, doc.viewportAspect())
-        var bestIdx = -1
-        var bestScore = 1f
-        for ((idx, bone) in bones.withIndex()) {
-            val score = missedBy(ray, bone)
-            if (score < bestScore) {
-                bestScore = score
-                bestIdx = idx
-            }
-        }
-        return bestIdx
-    }
-
     /** How far [ray] passes from a bone: below 1 it still hits it, and at 0 it goes through its middle. */
     fun missedBy(ray: Ray3, bone: SkeletonBoneItem): Float {
         val (dist, depth) = rayToSegmentHit(ray.origin, ray.direction, bone.head, bone.tail)
@@ -231,13 +214,8 @@ internal object Ditto3dRigWeightOps {
     }
 
     fun pickBoneAtRay(doc: Ditto3dDocument, normX: Float, normY: Float): Boolean {
-        val bestIdx = findBoneAtRay(doc, normX, normY)
-        if (bestIdx < 0) return false
-        val bone = doc.skeletonBones.getOrNull(bestIdx) ?: return false
-        selectBone(doc, bestIdx)
-        val label = if (doc.rigSubMode == RigSubMode.WeightPaint) "Weight paint: ${bone.name}" else "Selected ${bone.name}"
-        doc.announce(label)
-        return true
+        val bone = doc.skeletonBones.getOrNull(findBoneAtRay(doc, normX, normY)) ?: return false
+        return chooseBone(doc, bone.id)
     }
 
     fun addChildBone(doc: Ditto3dDocument, explicitParentIndex: Int? = null) {
@@ -441,7 +419,7 @@ internal object Ditto3dRigWeightOps {
     internal fun rayToSegmentDistance(rayOrigin: Vec3, rayDir: Vec3, a: Vec3, b: Vec3): Float =
         rayToSegmentHit(rayOrigin, rayDir, a, b).first
 
-    private fun rayToSegmentHit(rayOrigin: Vec3, rayDir: Vec3, a: Vec3, b: Vec3): Pair<Float, Float> {
+    internal fun rayToSegmentHit(rayOrigin: Vec3, rayDir: Vec3, a: Vec3, b: Vec3): Pair<Float, Float> {
         val u = rayDir.normalized()
         val v = b - a
         val w0 = rayOrigin - a
@@ -469,14 +447,7 @@ internal object Ditto3dRigWeightOps {
 }
 
 /** The skeleton with the bone that is seen at [ray] in Edit mode. */
-internal fun SceneEditorDocument.skeletonAtRay(ray: Ray3): Long? {
-    val inEdit = state.macroMode == MacroMode.Model && state.toolMode == ModelToolMode.MeshEdit
-    if (!inEdit || state.bonesShare() == 0f) return null
-    return bonesBySkeletonId.filterKeys(state::isEffectivelyVisible)
-        .mapNotNull { (id, bones) -> bones.minOfOrNull { Ditto3dRigWeightOps.missedBy(ray, it) }?.let { id to it } }
-        .filter { (_, missed) -> missed < SKELETON_PICK }
-        .minByOrNull { (_, missed) -> missed }?.first
-}
+internal fun SceneEditorDocument.skeletonAtRay(ray: Ray3): Long? = skeletonsAtRay(ray).minByOrNull { it.missed }?.id
 
 fun Ditto3dStudioActions.addSkeletonBone() {
     val skelId = Ditto3dHierarchyOps.activeSkeletonId(doc) ?: Ditto3dHierarchyOps.addSkeletonObject(doc)

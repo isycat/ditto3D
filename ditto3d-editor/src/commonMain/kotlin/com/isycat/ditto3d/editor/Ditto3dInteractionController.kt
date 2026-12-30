@@ -52,8 +52,6 @@ internal data class CircleSelectSpec(val normX: Float, val normY: Float, val rad
 
 internal fun Ray3.query() = RayQuery(origin.x, origin.y, origin.z, direction.x, direction.y, direction.z)
 
-private data class SubPickSpec(val meshId: Long, val domain: SelectionDomain, val shift: Boolean, val ctrl: Boolean)
-
 private data class PendingStrokeStep(
     val normX: Float,
     val normY: Float,
@@ -157,6 +155,9 @@ internal class Ditto3dInteractionController(internal val doc: Ditto3dDocument) {
 
     private val heldInput = HeldBrushInput()
 
+    /** The list of what lies under a press that is held still. */
+    val underPress = UnderPressList(this)
+
     /** Whether the kernel still has something to do for a brush stroke, also after its release. */
     private val strokeRuns: Boolean get() = strokeInFlight || sculptMeshId != null
 
@@ -180,7 +181,7 @@ internal class Ditto3dInteractionController(internal val doc: Ditto3dDocument) {
     fun isPrimaryToolDragActive(): Boolean = isStrokeOrPoseActive() || gizmo.isActive || !heldInput.isEmpty
 
     fun onHover(normX: Float, normY: Float) {
-        if (sculptMeshId != null || strokeClaimed || bonePose.isActive) return
+        if (isStrokeOrPoseActive() || underPress.list.at != null) return
         when (doc.state.macroMode) {
             MacroMode.Rig -> handleRigHover(normX, normY)
             MacroMode.Model -> handleModelHover(normX, normY)
@@ -303,6 +304,7 @@ internal class Ditto3dInteractionController(internal val doc: Ditto3dDocument) {
 
     fun onPrimaryPress(press: ViewportPressEvent) {
         emptySpace.beginPress()
+        underPress.beginPress()
         if (press.alt || doc.measureSession.active) return
         val normX = press.normX
         val normY = press.normY
@@ -385,6 +387,7 @@ internal class Ditto3dInteractionController(internal val doc: Ditto3dDocument) {
     }
 
     fun cancelActiveDrag(): Boolean = when {
+        underPress.cancel() -> true
         bonePose.isActive -> true.also { bonePose.finish(commit = false, wasDrag = true) }
         gizmo.isActive -> true.also { gizmo.finishDrag(commit = false, cancelled = true) }
         heldInput.dropLast() -> true
@@ -922,12 +925,6 @@ private val UNRECORDED_BRUSHES = setOf(
     BrushKind.FaceSet,
 )
 
-internal const val PICK_NDC_DIST = 0.08f
-
-private fun primarySelectedMeshId(doc: Ditto3dDocument): Long? =
-    doc.state.activeObjectId?.takeIf { it in doc.state.selectedIds && doc.state.objectById(it)?.isMesh == true }
-        ?: doc.state.selectedMeshIds.firstOrNull()
-
 internal fun smoothSculptNormal(prevNorm: Vec3, rawHitNormal: Vec3): Vec3 {
     val rawNorm = rawHitNormal.normalized()
     return if (rawNorm.length() > Ditto3dInteractionController.NORM_EPS) {
@@ -1048,93 +1045,6 @@ private fun SymmetrySettings.turned(v: Vec3, turn: Int): Vec3 {
         0 -> Vec3(v.x, v.y * ca - v.z * sa, v.y * sa + v.z * ca)
         2 -> Vec3(v.x * ca - v.y * sa, v.x * sa + v.y * ca, v.z)
         else -> Vec3(v.x * ca + v.z * sa, v.y, -v.x * sa + v.z * ca)
-    }
-}
-
-private suspend fun applySubPick(controller: Ditto3dInteractionController, spec: SubPickSpec, idx: Int) {
-    val snap = controller.doc.state
-    if (spec.meshId !in snap.selectedIds || snap.activeFeatureDomain != spec.domain) return
-    val wasSelected = spec.ctrl && idx >= 0 && controller.doc.input.isSelected(spec.meshId, spec.domain, idx)
-    val keepExisting = spec.ctrl || spec.shift
-    for (d in SelectionDomain.entries) {
-        if (!keepExisting || d != spec.domain) controller.doc.primitives.clearSelection(spec.meshId, d)
-    }
-    if (idx < 0) {
-        if (!keepExisting) controller.lastSubPickAnchor = null
-    } else {
-        applySubPickSelection(controller, spec, idx, wasSelected)
-    }
-    controller.doc.enforceKernelSelectionInvariant()
-}
-
-private suspend fun applySubPickSelection(controller: Ditto3dInteractionController, spec: SubPickSpec, idx: Int, wasSelected: Boolean) {
-    val scene = controller.doc.input
-    when {
-        spec.ctrl -> {
-            val selectNow = !wasSelected
-            scene.setSelected(spec.meshId, spec.domain, idx, selectNow)
-            if (selectNow) controller.lastSubPickAnchor = SubPickAnchor(spec.meshId, spec.domain, idx)
-        }
-        spec.shift -> {
-            val anchor = controller.lastSubPickAnchor
-            val chained = if (anchor != null && anchor.canChainTo(spec.meshId, spec.domain, idx)) {
-                scene.selectShortestPath(spec.meshId, spec.domain, anchor.index, idx)
-            } else {
-                0
-            }
-            if (chained <= 0) scene.setSelected(spec.meshId, spec.domain, idx, true)
-            controller.lastSubPickAnchor = SubPickAnchor(spec.meshId, spec.domain, idx)
-        }
-        else -> {
-            scene.setSelected(spec.meshId, spec.domain, idx, true)
-            controller.lastSubPickAnchor = SubPickAnchor(spec.meshId, spec.domain, idx)
-        }
-    }
-}
-
-private data class SubPickRequest(
-    val meshId: Long,
-    val domain: SelectionDomain,
-    val normX: Float,
-    val normY: Float,
-    val shift: Boolean,
-    val ctrl: Boolean,
-    val uvSeamAction: Boolean? = null,
-)
-
-private fun pickSubElement(controller: Ditto3dInteractionController, req: SubPickRequest) {
-    val doc = controller.doc
-    val cam = doc.camera
-    val aspect = doc.viewportAspect()
-    val ndcX = req.normX * 2f - 1f
-    val ndcY = 1f - req.normY * 2f
-    val vp = cam.viewProjectionMatrix(aspect)
-    val ray = cam.screenRay(req.normX, req.normY, aspect)
-    doc.context.scope.launch {
-        if (req.meshId !in doc.state.selectedIds || doc.state.activeFeatureDomain != req.domain) return@launch
-        doc.primitives.setMode(req.meshId, MeshMode.Edit)
-        val idx = if (req.domain == SelectionDomain.Face) {
-            doc.raycaster.raycastScene(
-                ray.query(),
-            )?.takeIf { it.meshId == req.meshId }?.hit?.faceIndex ?: -1
-        } else {
-            doc.input.pickElementNdc(req.meshId, ElementPick(vp, ndcX, ndcY, PICK_NDC_DIST, edge = req.domain == SelectionDomain.Edge))
-        }
-        applySubPick(controller, SubPickSpec(req.meshId, req.domain, req.shift, req.ctrl), idx)
-        if (idx >= 0 && req.uvSeamAction != null) {
-            val label = if (req.uvSeamAction) {
-                com.isycat.ditto3d.i18n.Ditto3dStrings.uvMarkSeam()
-            } else {
-                com.isycat.ditto3d.i18n.Ditto3dStrings.uvClearSeam()
-            }
-            doc.history.run(label, EditScope.meshAndPaint(req.meshId)) {
-                doc.primitives.uv.markSelectedSeams(req.meshId, seam = req.uvSeamAction)
-                if (!req.uvSeamAction) doc.syncPaintAfterUvChange(req.meshId)
-            }
-            doc.announce(label)
-        }
-        if (doc.state.macroMode == MacroMode.Uv) doc.studio.refreshUvPreview()
-        doc.requestRender()
     }
 }
 

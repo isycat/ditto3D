@@ -16,36 +16,50 @@ const SAMPLE_VALUES = 11;
 /** Reads what `pathValues` in Ditto3dPaintController.wasmJs.kt packs: where the stroke has got to, then each place passed. */
 export function readPaintPath(values) {
     const start = {
-        ray: [...values.subarray(0, 6)],
-        hit: values[6] ? [...values.subarray(7, 10)] : null,
+        ray: [values[0], values[1], values[2], values[3], values[4], values[5]],
+        hit: values[6] ? [values[7], values[8], values[9]] : null,
         sinceDab: values[10],
-        lastDab: [...values.subarray(11, 14)],
+        lastDab: [values[11], values[12], values[13]],
     };
     const samples = [];
     for (let at = START_VALUES; at < values.length; at += SAMPLE_VALUES) {
-        const [radius, strength, alpha, eraser, spacing] = values.subarray(at + 6, at + SAMPLE_VALUES);
-        samples.push({ray: [...values.subarray(at, at + 6)], pen: {radius, strength, alpha, eraser}, radius, spacing});
+        const radius = values[at + 6];
+        const strength = values[at + 7];
+        const alpha = values[at + 8];
+        const eraser = values[at + 9];
+        const spacing = values[at + 10];
+        samples.push({
+            ray: [values[at], values[at + 1], values[at + 2], values[at + 3], values[at + 4], values[at + 5]],
+            pen: {radius, strength, alpha, eraser},
+            radius,
+            spacing,
+        });
     }
     return {start, samples};
 }
 
-const distance = (a, b) => Math.hypot(b[0] - a[0], b[1] - a[1], b[2] - a[2]);
-/** How far `p` is from the line between `a` and `b`. */
-function awayFromLine(p, a, b) {
+const distance = (a, b) => {
+    const dx = b[0] - a[0], dy = b[1] - a[1], dz = b[2] - a[2];
+    return Math.sqrt(dx * dx + dy * dy + dz * dz);
+};
+/** Squared distance from `p` to the segment between `a` and `b`. */
+function awayFromLineSq(p, a, b) {
     const wx = b[0] - a[0], wy = b[1] - a[1], wz = b[2] - a[2];
     const along = wx * wx + wy * wy + wz * wz;
     const share = along > 0 ? (wx * (p[0] - a[0]) + wy * (p[1] - a[1]) + wz * (p[2] - a[2])) / along : 0;
     const t = share <= 0 ? 0 : (share >= 1 ? 1 : share);
-    return Math.hypot(p[0] - (a[0] + wx * t), p[1] - (a[1] + wy * t), p[2] - (a[2] + wz * t));
+    const dx = p[0] - (a[0] + wx * t), dy = p[1] - (a[1] + wy * t), dz = p[2] - (a[2] + wz * t);
+    return dx * dx + dy * dy + dz * dz;
 }
 
 const samePen = (a, b) => a.radius === b.radius && a.strength === b.strength && a.alpha === b.alpha && a.eraser === b.eraser;
 
 /** The ray halfway between two that the same camera sent: they share an origin in perspective and a direction without it. */
 function midway(a, b) {
-    const dir = [a[3] + b[3], a[4] + b[4], a[5] + b[5]];
-    const length = Math.hypot(...dir) || 1;
-    return [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2, (a[2] + b[2]) / 2, dir[0] / length, dir[1] / length, dir[2] / length];
+    const dx = a[3] + b[3], dy = a[4] + b[4], dz = a[5] + b[5];
+    const length = Math.sqrt(dx * dx + dy * dy + dz * dz) || 1;
+    const inv = 1 / length;
+    return [(a[0] + b[0]) * 0.5, (a[1] + b[1]) * 0.5, (a[2] + b[2]) * 0.5, dx * inv, dy * inv, dz * inv];
 }
 
 const LEAST_FACING = 1e-3;
@@ -86,8 +100,9 @@ export function tracePaintPath(start, samples, everyDab, cast) {
         if (!done) {
             const middle = nodeAt(midway(a.ray, b.ray));
             // A tiny brush would split on and on. Where the surface runs straight, that tells it nothing more.
+            const straightLim = radius * STRAIGHT_RADII;
             const straight = splits <= FINE_SPLITS && a.pos && b.pos && middle.pos
-                && awayFromLine(middle.pos, a.pos, b.pos) <= radius * STRAIGHT_RADII;
+                && awayFromLineSq(middle.pos, a.pos, b.pos) <= straightLim * straightLim;
             if (!straight) {
                 follow(a, middle, radius, splits - 1, gap, strands);
                 follow(middle, b, radius, splits - 1, gap, strands);
@@ -110,7 +125,7 @@ export function tracePaintPath(start, samples, everyDab, cast) {
             const from = strand[i - 1], to = strand[i];
             const fx = from[0], fy = from[1], fz = from[2];
             const dx = to[0] - fx, dy = to[1] - fy, dz = to[2] - fz;
-            const length = Math.hypot(dx, dy, dz);
+            const length = Math.sqrt(dx * dx + dy * dy + dz * dz);
             let along = spacing - sinceDab;
             while (along <= length) {
                 const t = length > 0 ? Math.min(1, Math.max(0, along / length)) : 0;
@@ -134,7 +149,9 @@ export function tracePaintPath(start, samples, everyDab, cast) {
             previous.points.push(...dabs);
             previous.triIndex = triIndex;
         } else {
-            runs.push({points: dabs, pen, triIndex, from, landings: new Map(way ? [[0, way]] : [])});
+            const landings = new Map();
+            if (way) landings.set(0, way);
+            runs.push({points: dabs, pen, triIndex, from, landings});
         }
     }
 

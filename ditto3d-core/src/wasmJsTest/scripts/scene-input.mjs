@@ -25,6 +25,13 @@ check((await ray())[5] === 1, "mesh ray");
 const v = (await call("pick", 1,1,0.01,0,...matrix))[0];
 check(v >= 0 && (await call("vertex", v))[0] === 1, "vertex snap");
 check((await call("edge", 0)).length === 6, "edge snap");
+// From the front, with the whole cube between the near and the far end.
+const front = [1,0,0,0, 0,1,0,0, 0,0,-0.25,0, 0,0,0.5,1];
+const above = (domain, x, y) => call("elementsUnder", domain, x,y,0.05,1,24, ...front);
+check((await above(0, 1, 1)).length === 2 && (await above(1, 0.98, 0)).length === 2, "all corners and edges under a place");
+check((await above(2, 0.1, 0.2)).length === 2, "all faces under a place");
+const meshes = await send("raycastAll", [0,0,5, 0,0,-1, 100, 64].map(String));
+check(meshes.length === 2 && meshes[0] === id.toString() && Number(meshes[1]) === 4, "all meshes on a ray");
 check((await call("face", (await ray())[2]))[0] === 4, "quad measure");
 for (let d = 0; d < 3; d++) {
     await call("clearSelection", d);

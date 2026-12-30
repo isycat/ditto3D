@@ -216,7 +216,8 @@ private class Sampled(private val result: SubstanceResult, edge: Int) {
     private val srcW = result.width
     private val srcH = result.height
     private val hasColor = result.hasColor
-    private val same = srcW == edge && srcH == edge
+    private val sameWidth = srcW == edge
+    private val same = sameWidth && srcH == edge
     val isSameSize: Boolean get() = same
     val isSameEightBit: Boolean get() = same && result.isEightBit
 
@@ -247,6 +248,13 @@ private class Sampled(private val result: SubstanceResult, edge: Int) {
             rawRowScratch = FloatArray(0)
             row0Buf = FloatArray(0)
             row1Buf = FloatArray(0)
+        } else if (sameWidth) {
+            x0Table = IntArray(0)
+            x1Table = IntArray(0)
+            acrossTable = FloatArray(0)
+            rawRowScratch = FloatArray(0)
+            row0Buf = FloatArray(edge * channels)
+            row1Buf = FloatArray(edge * channels)
         } else {
             val scaleX = srcW.toFloat() / edge
             val stride = channels
@@ -268,62 +276,88 @@ private class Sampled(private val result: SubstanceResult, edge: Int) {
     }
 
     private fun fillHorizontalRow(srcY: Int, dst: FloatArray) {
+        if (sameWidth) {
+            result.readRowFloats(srcY, dst)
+            return
+        }
         result.readRowFloats(srcY, rawRowScratch)
+        when (channels) {
+            1 -> interpolateRowGray(dst)
+            RGB -> interpolateRowRgb(dst)
+            RGBA -> interpolateRowRgba(dst)
+            else -> interpolateRowGeneric(dst)
+        }
+    }
+
+    private fun interpolateRowGray(dst: FloatArray) {
         val src = rawRowScratch
         val x0s = x0Table
         val x1s = x1Table
         val across = acrossTable
-        when (channels) {
-            1 -> for (x in 0 until outEdge) {
-                val c0 = src[x0s[x]]
-                dst[x] = c0 + (src[x1s[x]] - c0) * across[x]
+        for (x in 0 until outEdge) {
+            val c0 = src[x0s[x]]
+            dst[x] = c0 + (src[x1s[x]] - c0) * across[x]
+        }
+    }
+
+    private fun interpolateRowRgb(dst: FloatArray) {
+        val src = rawRowScratch
+        val x0s = x0Table
+        val x1s = x1Table
+        val across = acrossTable
+        var out = 0
+        for (x in 0 until outEdge) {
+            val o0 = x0s[x]
+            val o1 = x1s[x]
+            val f = across[x]
+            val c0 = src[o0]
+            val c1 = src[o0 + 1]
+            val c2 = src[o0 + 2]
+            dst[out] = c0 + (src[o1] - c0) * f
+            dst[out + 1] = c1 + (src[o1 + 1] - c1) * f
+            dst[out + 2] = c2 + (src[o1 + 2] - c2) * f
+            out += RGB
+        }
+    }
+
+    private fun interpolateRowRgba(dst: FloatArray) {
+        val src = rawRowScratch
+        val x0s = x0Table
+        val x1s = x1Table
+        val across = acrossTable
+        var out = 0
+        for (x in 0 until outEdge) {
+            val o0 = x0s[x]
+            val o1 = x1s[x]
+            val f = across[x]
+            val c0 = src[o0]
+            val c1 = src[o0 + 1]
+            val c2 = src[o0 + 2]
+            val c3 = src[o0 + ALPHA]
+            dst[out] = c0 + (src[o1] - c0) * f
+            dst[out + 1] = c1 + (src[o1 + 1] - c1) * f
+            dst[out + 2] = c2 + (src[o1 + 2] - c2) * f
+            dst[out + ALPHA] = c3 + (src[o1 + ALPHA] - c3) * f
+            out += RGBA
+        }
+    }
+
+    private fun interpolateRowGeneric(dst: FloatArray) {
+        val src = rawRowScratch
+        val x0s = x0Table
+        val x1s = x1Table
+        val across = acrossTable
+        val stride = channels
+        var out = 0
+        for (x in 0 until outEdge) {
+            val o0 = x0s[x]
+            val o1 = x1s[x]
+            val f = across[x]
+            for (c in 0 until stride) {
+                val c0 = src[o0 + c]
+                dst[out + c] = c0 + (src[o1 + c] - c0) * f
             }
-            RGB -> {
-                var out = 0
-                for (x in 0 until outEdge) {
-                    val o0 = x0s[x]
-                    val o1 = x1s[x]
-                    val f = across[x]
-                    val c0 = src[o0]
-                    val c1 = src[o0 + 1]
-                    val c2 = src[o0 + 2]
-                    dst[out] = c0 + (src[o1] - c0) * f
-                    dst[out + 1] = c1 + (src[o1 + 1] - c1) * f
-                    dst[out + 2] = c2 + (src[o1 + 2] - c2) * f
-                    out += RGB
-                }
-            }
-            RGBA -> {
-                var out = 0
-                for (x in 0 until outEdge) {
-                    val o0 = x0s[x]
-                    val o1 = x1s[x]
-                    val f = across[x]
-                    val c0 = src[o0]
-                    val c1 = src[o0 + 1]
-                    val c2 = src[o0 + 2]
-                    val c3 = src[o0 + ALPHA]
-                    dst[out] = c0 + (src[o1] - c0) * f
-                    dst[out + 1] = c1 + (src[o1 + 1] - c1) * f
-                    dst[out + 2] = c2 + (src[o1 + 2] - c2) * f
-                    dst[out + ALPHA] = c3 + (src[o1 + ALPHA] - c3) * f
-                    out += RGBA
-                }
-            }
-            else -> {
-                val stride = channels
-                var out = 0
-                for (x in 0 until outEdge) {
-                    val o0 = x0s[x]
-                    val o1 = x1s[x]
-                    val f = across[x]
-                    for (c in 0 until stride) {
-                        val c0 = src[o0 + c]
-                        dst[out + c] = c0 + (src[o1 + c] - c0) * f
-                    }
-                    out += stride
-                }
-            }
+            out += stride
         }
     }
 

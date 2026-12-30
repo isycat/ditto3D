@@ -66,6 +66,7 @@ class NoticePlaceTest {
                             rightInset = FLOATING_PANEL_GAP,
                             cubeRoom = FLOATING_PANEL_GAP,
                             cubeAt = CubePlace.TopRight,
+                            buttonRoom = FLOATING_PANEL_GAP,
                             placement = TopMenuPlacement.NextToModePill,
                             modifier = Modifier
                                 .fillMaxWidth()

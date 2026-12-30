@@ -6,9 +6,11 @@ import com.isycat.ditto3d.kernel.FaceGroupInfo
 import com.isycat.ditto3d.kernel.GlbTextureFormat
 import com.isycat.ditto3d.kernel.ImportedMaterial
 import com.isycat.ditto3d.kernel.ImportedPicture
+import com.isycat.ditto3d.kernel.MOST_MESHES_ON_RAY
 import com.isycat.ditto3d.kernel.MeshExportFormat
 import com.isycat.ditto3d.kernel.MeshExporter
 import com.isycat.ditto3d.kernel.MeshMode
+import com.isycat.ditto3d.kernel.MeshOnRay
 import com.isycat.ditto3d.kernel.RayHit
 import com.isycat.ditto3d.kernel.RayQuery
 import com.isycat.ditto3d.kernel.RemeshReport
@@ -312,6 +314,18 @@ class WasmSceneActor :
             options.maxSubdiv,
             options.paintMode,
         ).await<JsAny>().toBytes()
+
+    override suspend fun raycastAll(ray: RayQuery): List<MeshOnRay> {
+        val found = worker.command(
+            "raycastAll",
+            (ray.numbers() + MOST_MESHES_ON_RAY).map {
+                it.toString()
+            }.toJsStrings(),
+        ).await<JsArray<JsString>>()
+        return List(found.length / 2) { MeshOnRay(found[it * 2].toString().toLong(), found[it * 2 + 1].toString().toFloat()) }
+    }
+
+    private fun RayQuery.numbers(): List<Number> = listOf(ox, oy, oz, dx, dy, dz, tMax)
 
     override suspend fun raycastScene(ray: RayQuery): SceneRayHit? {
         val args = JsArray<JsNumber>()

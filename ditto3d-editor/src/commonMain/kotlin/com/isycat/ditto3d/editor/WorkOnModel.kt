@@ -88,6 +88,7 @@ internal fun WorkOnModel(doc: Ditto3dDocument, modifier: Modifier = Modifier) {
         }
         cutPoints(doc.modelingSession, chosen, ::onView)
         doc.modelingSession.lines?.let { toolLines(it, chosen, before, projector) }
+        doc.thingLight.shape?.let { litShape(it, chosen, ::onView) }
     }
 }
 

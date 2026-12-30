@@ -92,8 +92,9 @@ internal fun barMargins(width: Dp, insets: ViewportHudInsets, atFoot: Boolean): 
 /** These margins, and more at the top or at the foot where the bar would lie over the view cube or the button at the top right. */
 internal fun PaddingValues.clearOfCube(at: BarPlace.At, window: DpSize, insets: ViewportHudInsets): PaddingValues {
     val place = insets.cube?.place ?: return this
-    val clearOfButton = insets.buttonAt(window)?.let { clearOf(it, true, at, window) } ?: this
-    return clearOfButton.clearOf(insets.cubeAt(place, window), place.atTop, at, window)
+    val clearOfCube = clearOf(insets.cubeAt(place, window), place.atTop, at, window)
+    // Last, as the button stands under a cube at the top right, right where the bar went to make way for that.
+    return insets.buttonAt(window)?.let { clearOfCube.clearOf(it, true, at, window) } ?: clearOfCube
 }
 
 private fun PaddingValues.clearOf(thing: DpRect, atTop: Boolean, at: BarPlace.At, window: DpSize): PaddingValues {
@@ -134,9 +135,7 @@ private fun BarEnd(place: BarPlace, buttons: @Composable () -> Unit) {
 }
 
 /** The keys of [action] as a tool's tooltip shows them, one mark each. */
-internal fun Ditto3dDocument.toolKeys(action: KeyDeclaration): List<String> = keyMarks(shortcutHint(action))
-
-private fun keyMarks(hint: String?): List<String> = hint.orEmpty().split('+').filter { it.isNotEmpty() }
+internal fun Ditto3dDocument.toolKeys(action: KeyDeclaration): List<String> = keyMarks(action)
 
 /** A button at a bar's end that opens a menu, on the side of it that is away from the edge the bar stands at. */
 @Composable

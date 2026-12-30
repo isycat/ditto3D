@@ -32,6 +32,7 @@ import com.isycat.compose.ditto.CubePlace
 import com.isycat.compose.ditto.Ditto
 import com.isycat.compose.ditto.Edge
 import com.isycat.compose.ditto.Folds
+import com.isycat.compose.ditto.HeldList
 import com.isycat.compose.ditto.LocalFolds
 import com.isycat.compose.ditto.PanelArea
 import com.isycat.compose.ditto.PanelPlaces
@@ -170,9 +171,10 @@ internal fun Ditto3dWorkspace(doc: Ditto3dDocument, modifier: Modifier = Modifie
                     setMacroMode = doc::setSceneMacroMode,
                     leftInset = leftInset,
                     rightInset = rightInset,
-                    cubeRoom = if (doc.showsCube()) CUBE_ROOM else 0.dp,
+                    // Kept free also in the modes without them, for the bar to stand in the same place in every mode.
+                    cubeRoom = CUBE_ROOM + FLOATING_GAP,
                     cubeAt = cube.place,
-                    buttonRoom = if (hudInsets.button > 0.dp) hudInsets.button + FLOATING_GAP else 0.dp,
+                    buttonRoom = SYMMETRY_BUTTON + FLOATING_GAP,
                     placement = Ditto3dPreferencesPages.viewportPrefs.topMenuPlacement,
                     modifier = Modifier.fillMaxWidth().padding(top = FLOATING_PANEL_GAP),
                     onUnderBar = { cube.underBar = it },
@@ -215,7 +217,7 @@ private class BackToView(private val doc: Ditto3dDocument, private val focus: Fo
     }
 }
 
-private fun workspacePanels(doc: Ditto3dDocument): List<PanelSpec> = listOf(hierarchyPanel(doc)) + when (doc.state.macroMode) {
+internal fun workspacePanels(doc: Ditto3dDocument): List<PanelSpec> = listOf(hierarchyPanel(doc)) + when (doc.state.macroMode) {
     MacroMode.Uv -> uvPanels(doc)
     MacroMode.Rig -> rigPanels(doc)
     MacroMode.Nodes -> nodesPanels(doc)
@@ -242,6 +244,8 @@ internal fun SharedViewportArea(
             onPrimaryPress = doc.interaction::onPrimaryPress,
             onPrimaryDrag = doc.interaction::onPrimaryDrag,
             onPrimaryRelease = { _, _, wasDrag -> doc.interaction.onPrimaryRelease(wasDrag) },
+            onPrimaryHold = doc.interaction.underPress::hold,
+            onPrimaryHoldEnd = doc.interaction.underPress::endHold,
             isPrimaryToolDragActive = doc.interaction::isPrimaryToolDragActive,
             pressedOnNothing = { doc.interaction.emptySpace.pressed },
             onBoxSelect = { sx, sy, ex, ey, shift, ctrl ->
@@ -270,6 +274,7 @@ internal fun SharedViewportArea(
             WorkOnModel(doc, Modifier.fillMaxSize())
             if (doc.measureSession.active) MeasureOnModel(doc, Modifier.fillMaxSize())
         }
+        HeldList(doc.interaction.underPress.list)
         if (showHandles) TransformFieldOnView(doc, hudInsets)
         doc.brushReadout?.let { BrushReadout(doc, it) }
         sculptPaintViewportWarning(doc.state)?.let { notice ->

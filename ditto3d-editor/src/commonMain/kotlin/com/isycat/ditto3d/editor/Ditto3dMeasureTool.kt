@@ -159,7 +159,7 @@ internal fun measuredFace(meshId: Long, faceIdx: Int, verts: List<Vec3>, triangl
     }
     val centroid = verts.fold(Vec3.ZERO) { acc, point -> acc + point } * (1f / verts.size)
     val direction = if (normal.length() > NORMAL_EPS) normal.normalized() else Vec3.UNIT_Y
-    return MeasuredFeature.Face(meshId, faceIdx, centroid, direction, verts)
+    return MeasuredFeature.Face(meshId, faceIdx, centroid, direction, verts, triangles)
 }
 
 /** How far the readout stands from the lower edge: clear of the bar. */
@@ -221,6 +221,7 @@ internal fun MeasureHudPill(doc: Ditto3dDocument, modifier: Modifier = Modifier)
                 Labels.inputMeasureClose(),
                 { Ditto3dMeasureTool.close(doc) },
                 size = IconSize.Small,
+                keys = listOf("Esc"),
                 tipSide = Side.Above,
             )
         }

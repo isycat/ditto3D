@@ -210,6 +210,12 @@ private class Bits8Resizer(
     }
 
     override fun fillHorizontalRow(srcRowOffset: Int, row: FloatArray) {
+        if (across.isIdentity) {
+            for (i in 0 until rowFloats) {
+                row[i] = (src[srcRowOffset + i].toInt() and BYTE_MASK_RESIZE).toFloat()
+            }
+            return
+        }
         val lowX = across.lowOffset
         val highX = across.highOffset
         val partX = across.part
@@ -289,6 +295,14 @@ private class Bits16Resizer(
     }
 
     override fun fillHorizontalRow(srcRowOffset: Int, row: FloatArray) {
+        if (across.isIdentity) {
+            var at = srcRowOffset
+            for (i in 0 until rowFloats) {
+                row[i] = readU16Le(src, at).toFloat()
+                at += U16_BYTES
+            }
+            return
+        }
         val lowX = across.lowOffset
         val highX = across.highOffset
         val partX = across.part
@@ -382,6 +396,14 @@ private class Float32Resizer(
     }
 
     override fun fillHorizontalRow(srcRowOffset: Int, row: FloatArray) {
+        if (across.isIdentity) {
+            var at = srcRowOffset
+            for (i in 0 until rowFloats) {
+                row[i] = readF32Le(src, at)
+                at += Float.SIZE_BYTES
+            }
+            return
+        }
         val lowX = across.lowOffset
         val highX = across.highOffset
         val partX = across.part
@@ -466,21 +488,30 @@ private fun readF32Le(bytes: ByteArray, at: Int): Float = Float.fromBits(
 
 /** For each texel of a side with [size] texels, the pre-scaled byte offsets of the two of [from] that it lies between and its blend factor. */
 private class BlendedPlaces(from: Int, size: Int, stride: Int) {
+    val isIdentity = from == size
     val lowOffset = IntArray(size)
     val highOffset = IntArray(size)
     val part = FloatArray(size)
 
     init {
-        val last = from - 1
-        val maxPlace = last.toFloat()
-        val scale = from.toFloat() / size
-        for (i in 0 until size) {
-            val place = ((i + HALF) * scale - HALF).coerceIn(0f, maxPlace)
-            val lo = place.toInt()
-            val hi = if (lo < last) lo + 1 else last
-            lowOffset[i] = lo * stride
-            highOffset[i] = hi * stride
-            part[i] = place - lo
+        if (isIdentity) {
+            for (i in 0 until size) {
+                val off = i * stride
+                lowOffset[i] = off
+                highOffset[i] = off
+            }
+        } else {
+            val last = from - 1
+            val maxPlace = last.toFloat()
+            val scale = from.toFloat() / size
+            for (i in 0 until size) {
+                val place = ((i + HALF) * scale - HALF).coerceIn(0f, maxPlace)
+                val lo = place.toInt()
+                val hi = if (lo < last) lo + 1 else last
+                lowOffset[i] = lo * stride
+                highOffset[i] = hi * stride
+                part[i] = place - lo
+            }
         }
     }
 

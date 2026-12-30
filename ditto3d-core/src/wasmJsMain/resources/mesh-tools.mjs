@@ -2,6 +2,7 @@ import { withAllocation } from "./scene-files.mjs";
 
 const EDIT_MODE = 1;
 const SCULPT_MODE = 2;
+const utf8Encoder = new TextEncoder();
 
 export function meshTool(k, scene, { op, id, parameters, data }) {
     const [first, second] = parameters;
@@ -36,7 +37,7 @@ export function meshTool(k, scene, { op, id, parameters, data }) {
         case "addLayer": {
             k.dm_mesh_set_mode(scene, id, SCULPT_MODE);
             k.dm_sculpt_layer_record_active(scene, id);
-            const bytes = new TextEncoder().encode(data);
+            const bytes = utf8Encoder.encode(data);
             return withAllocation(k, bytes.byteLength, ptr => {
                 new Uint8Array(k.memory.buffer, ptr, bytes.length).set(bytes);
                 return k.dm_sculpt_layer_add(scene, id, ptr, bytes.length);

@@ -296,6 +296,7 @@ abstract class SceneEditorDocument internal constructor(
 
     internal val gridSpots = GridSpots(this)
     internal val faceGroupLight = FaceGroupLight(this)
+    internal val thingLight = ThingLight(this)
 
     var gizmoRotatePreview: GizmoRotatePreview? by mutableStateOf(null)
         internal set

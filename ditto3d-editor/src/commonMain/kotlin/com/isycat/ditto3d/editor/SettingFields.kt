@@ -139,8 +139,9 @@ internal fun PercentRow(
     value: Float,
     onChange: (Float) -> Unit,
     range: ClosedFloatingPointRange<Double> = 0.0..1.0,
+    hints: List<KeyHint> = emptyList(),
 ) {
-    PropertyRow(name, tip = tip) { PercentField(name, value, onChange, Modifier.weight(1f), range) }
+    HintedRow(name, tip, hints) { PercentField(name, value, onChange, Modifier.weight(1f), range) }
 }
 
 /** A row of its own for a [LengthField]. */
@@ -153,8 +154,9 @@ internal fun LengthRow(
     range: ClosedFloatingPointRange<Float>,
     length: SceneLength,
     default: Float? = null,
+    hints: List<KeyHint> = emptyList(),
 ) {
-    PropertyRow(name, tip = tip, changed = changedFrom(meters, default), onBack = {
+    HintedRow(name, tip, hints, changed = changedFrom(meters, default), onBack = {
         default?.let(onChange)
     }) { LengthField(name, meters, onChange, range, length, Modifier.weight(1f)) }
 }

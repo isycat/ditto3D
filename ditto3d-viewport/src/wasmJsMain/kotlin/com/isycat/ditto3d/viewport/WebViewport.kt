@@ -475,6 +475,29 @@ private class PackedPaintPixels(val rgba: JsAny) : TexturePixelSource {
         }
     }
 
+    override fun copyChannelBytePreviewBgraTo(grid: PreviewGrid, bitShift: Int, dstBgra: ByteArray) {
+        val w = grid.dstWidth
+        val h = grid.dstHeight
+        if (w <= 0 || h <= 0) return
+        val rowsPerChunk = (PIXEL_CHUNK / w).coerceIn(1, h)
+        val dims = (w shl PACK_SHIFT) or h
+        withScopedMemoryAllocator { memory ->
+            val base = memory.allocate((rowsPerChunk * w) shl WORD_SHIFT).address
+            var rowStart = 0
+            var dst = 0
+            while (rowStart < h) {
+                val rows = minOf(rowsPerChunk, h - rowStart)
+                val count = rows * w
+                copyPaintPreviewRows(rgba, wasmMemory, base.toInt(), dims, (rowStart shl PACK_SHIFT) or rows)
+                for (i in 0 until count) {
+                    writeBgraGray(dstBgra, dst, Pointer(base + (i shl WORD_SHIFT).toUInt()).loadInt() ushr bitShift)
+                    dst += BGRA_STRIDE
+                }
+                rowStart += rows
+            }
+        }
+    }
+
     override fun copyChannelPreviewBgraTo(grid: PreviewGrid, extractByte: ChannelByte, dstBgra: ByteArray) {
         val w = grid.dstWidth
         val h = grid.dstHeight

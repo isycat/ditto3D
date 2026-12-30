@@ -21,6 +21,7 @@ import com.isycat.compose.ditto.Text
 import com.isycat.compose.ditto.Tooltip
 import com.isycat.ditto3d.core.AccessibilityPreferencesState
 import com.isycat.ditto3d.core.BasicQuickAction
+import com.isycat.ditto3d.core.Ditto3dKeys
 import com.isycat.ditto3d.core.QuickActionSurfaceConfig
 import com.isycat.ditto3d.i18n.Ditto3dStrings
 import toolkit.appshell.PreferencesPage
@@ -83,7 +84,7 @@ private fun ActionRow(action: BasicQuickAction, config: QuickActionSurfaceConfig
         Arrangement.spacedBy(6.dp),
         Alignment.CenterVertically,
     ) {
-        Box(Modifier.weight(1f)) { Tooltip(action.about()) { Text(action.label(), color = Ditto.colors.onSurface) } }
+        Box(Modifier.weight(1f)) { Tooltip(action.about(), keys = action.keys()) { Text(action.label(), color = Ditto.colors.onSurface) } }
         Switch(config.isEnabled(action), { onChange(config.withToggled(action, it)) }, action.label())
         IconButton(DittoIcons.Close, Ditto3dStrings.prefAccessRemove(action.label()), { onChange(config.withRemoved(action)) })
     }
@@ -93,6 +94,12 @@ private fun BasicQuickAction.label(): String = when (this) {
     BasicQuickAction.ResetView -> Ditto3dStrings.viewReset()
     BasicQuickAction.Delete -> Ditto3dDocument.stripMnemonic(Ditto3dStrings.actionDelete())
     BasicQuickAction.Dissolve -> Ditto3dDocument.stripMnemonic(Ditto3dStrings.actionDissolve())
+}
+
+private fun BasicQuickAction.keys(): List<String> = when (this) {
+    BasicQuickAction.ResetView -> keyMarks(Ditto3dKeys.frameSelection)
+    BasicQuickAction.Delete -> listOf("Del")
+    BasicQuickAction.Dissolve -> keyMarks(Ditto3dKeys.dissolve)
 }
 
 private fun BasicQuickAction.about(): String = when (this) {

@@ -38,4 +38,7 @@ fun nativeDitto3dSettings(program: EditorProgram, shared: Preferences?): HostSet
     Command.STANDARD + Command.LEFT_PANELS,
     program.keyScopes,
     program.mainView,
-).also { Ditto3dHostHooks.interfaceSettings = it.interfaceSettings }
+).also {
+    Ditto3dHostHooks.interfaceSettings = it.interfaceSettings
+    Ditto3dHostHooks.keymap = it.keymap
+}

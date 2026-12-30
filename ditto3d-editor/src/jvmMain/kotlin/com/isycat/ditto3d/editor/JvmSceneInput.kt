@@ -7,6 +7,7 @@ import com.isycat.ditto3d.kernel.BoxSelectQuery
 import com.isycat.ditto3d.kernel.CircleSelectQuery
 import com.isycat.ditto3d.kernel.DittoMeshNative
 import com.isycat.ditto3d.kernel.DittoScene
+import com.isycat.ditto3d.kernel.ElementsUnderQuery
 import com.isycat.ditto3d.kernel.LassoSelectQuery
 import com.isycat.ditto3d.kernel.MeshMode
 import com.isycat.ditto3d.kernel.ProportionalMoveSpec
@@ -20,6 +21,7 @@ import com.isycat.ditto3d.kernel.dissolveSelectedEdges
 import com.isycat.ditto3d.kernel.dissolveSelectedFaces
 import com.isycat.ditto3d.kernel.dissolveSelectedVertices
 import com.isycat.ditto3d.kernel.edge
+import com.isycat.ditto3d.kernel.elementsUnderNdc
 import com.isycat.ditto3d.kernel.getSelectedIndices
 import com.isycat.ditto3d.kernel.proportionalTranslate
 import com.isycat.ditto3d.kernel.selectBoundaryEdges
@@ -234,6 +236,10 @@ private class JvmSceneInput(private val doc: Ditto3dDocument) : SceneInput {
 
     override suspend fun pickElementNdc(id: Long, pick: ElementPick): Int = actor.runOnKernel { scene ->
         scene.surface.pickElementNdc(id, pick.vp, pick.x, pick.y, pick.radius, edge = pick.edge)
+    }
+
+    override suspend fun elementsUnder(id: Long, query: ElementsUnderQuery): List<Int> = actor.runOnKernel { scene ->
+        scene.surface.elementsUnderNdc(id, query).toList()
     }
 
     override suspend fun vertex(id: Long, idx: Int): Vec3? = actor.runOnKernel { scene ->

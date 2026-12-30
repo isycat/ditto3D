@@ -59,7 +59,7 @@ internal class StepWriter(pictures: List<StepPicture>) {
     private var out = ByteArray(FIRST_SIZE)
     private var size = 0
 
-    fun bytes(): ByteArray = out.copyOf(size)
+    fun bytes(): ByteArray = if (size == out.size) out else out.copyOf(size)
 
     fun steps(steps: LayerSteps) {
         int(VERSION)
@@ -338,6 +338,7 @@ private class StepReader(private val bytes: ByteArray) {
 
     private fun text(): String {
         val size = int()
+        if (size == 0) return ""
         return bytes.decodeToString(next, next + size).also { next += size }
     }
 
@@ -388,7 +389,9 @@ private class StepReader(private val bytes: ByteArray) {
         val size = float()
         val sizeSpace = SizeSpace.entries[int()]
         val laying = TipLaying.entries[int()]
-        val (flow, spacing, rotation) = floats(count = 3)
+        val flow = float()
+        val spacing = float()
+        val rotation = float()
         val followsPath = flag()
         val culls = flag()
         val culling = float().takeIf { culls }

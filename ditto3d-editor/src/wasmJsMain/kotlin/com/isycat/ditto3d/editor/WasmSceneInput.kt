@@ -8,6 +8,7 @@ import com.isycat.ditto3d.core.inputCommand
 import com.isycat.ditto3d.core.inputCommandRaw
 import com.isycat.ditto3d.kernel.BoxSelectQuery
 import com.isycat.ditto3d.kernel.CircleSelectQuery
+import com.isycat.ditto3d.kernel.ElementsUnderQuery
 import com.isycat.ditto3d.kernel.LassoSelectQuery
 import com.isycat.ditto3d.kernel.ProportionalMoveSpec
 import com.isycat.ditto3d.kernel.RayHit
@@ -150,6 +151,11 @@ private class WasmSceneInput(private val doc: Ditto3dDocument) : SceneInput {
 
     override suspend fun pickElementNdc(id: Long, pick: ElementPick): Int =
         with(pick) { doc.actor.inputCommand("pick", id, listOf<Number>(x, y, radius, edge.bit()) + vp.asList()).first().toInt() }
+
+    override suspend fun elementsUnder(id: Long, query: ElementsUnderQuery): List<Int> = with(query) {
+        val args = listOf<Number>(domain.code, place.ndcX, place.ndcY, place.reach, place.aspect, most)
+        doc.actor.inputCommand("elementsUnder", id, args + viewProjColMajor.asList()).map { it.toInt() }
+    }
 
     override suspend fun vertex(id: Long, idx: Int): Vec3? = call("vertex", id, idx).takeIf { it.isNotEmpty() }?.vec(0)
 

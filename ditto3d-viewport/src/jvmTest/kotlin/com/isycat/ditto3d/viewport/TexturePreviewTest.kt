@@ -89,6 +89,27 @@ class TexturePreviewTest {
             assertEquals(0xFF555555.toInt(), green[1])
             assertEquals(0xFF888888.toInt(), green[2])
             assertEquals(0xFFBBBBBB.toInt(), green[3])
+
+            val cpuTex = Texture2D(2, 2, pixels.copyOf())
+            for (shift in listOf(0, 8, 16, 24)) {
+                val expected = IntArray(4)
+                val nativeShift = IntArray(4)
+                val cpuShift = IntArray(4)
+                tex.channelPreviewBitmap(maxEdge = 2) { (it ushr shift) and 0xFF }.readPixels(expected)
+                tex.channelPreviewBitmap(maxEdge = 2, bitShift = shift).readPixels(nativeShift)
+                cpuTex.channelPreviewBitmap(maxEdge = 2, bitShift = shift).readPixels(cpuShift)
+                assertEquals(expected.toList(), nativeShift.toList())
+                assertEquals(expected.toList(), cpuShift.toList())
+
+                val expectedHalf = IntArray(1)
+                val nativeHalf = IntArray(1)
+                val cpuHalf = IntArray(1)
+                tex.channelPreviewBitmap(maxEdge = 1) { (it ushr shift) and 0xFF }.readPixels(expectedHalf)
+                tex.channelPreviewBitmap(maxEdge = 1, bitShift = shift).readPixels(nativeHalf)
+                cpuTex.channelPreviewBitmap(maxEdge = 1, bitShift = shift).readPixels(cpuHalf)
+                assertEquals(expectedHalf[0], nativeHalf[0])
+                assertEquals(expectedHalf[0], cpuHalf[0])
+            }
         }
     }
 }

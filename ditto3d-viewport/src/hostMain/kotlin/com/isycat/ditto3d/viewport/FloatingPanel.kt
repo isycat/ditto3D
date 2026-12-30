@@ -40,7 +40,7 @@ val PANELS_CLEAR_OF_FOOT = 72.dp
 internal val EYE_SIZE = 36.dp
 
 /** Puts the eye beside the panels on the centre line of the view cube. */
-private val EYE_UNDER_CUBE = 19.dp
+private val EYE_UNDER_CUBE = (CUBE_SIZE - EYE_SIZE) / 2
 
 /** Lets the panels at the right take the eye's room when they are too tall without it. */
 fun PanelPlaces.withEyeRoom(): PanelPlaces = apply { eyeRoom = PANELS_CLEAR_OF_FOOT - FLOATING_PANEL_GAP }

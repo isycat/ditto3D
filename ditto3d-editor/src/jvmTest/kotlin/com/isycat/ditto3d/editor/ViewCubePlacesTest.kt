@@ -71,7 +71,7 @@ class ViewCubePlacesTest {
     @Test
     fun aDragTakesTheCubeToEveryPlaceAndTurnsNothing() = withWorkspace { workspace ->
         val before = camera
-        var from = Offset(1223f, 50f)
+        var from = MIDDLES.getValue(CubePlace.TopRight)
         val steps = listOf(
             CubePlace.TopLeft to Offset(330f, 120f),
             CubePlace.Top to Offset(790f, 200f),
@@ -181,12 +181,12 @@ class ViewCubePlacesTest {
         const val SYMMETRY = "Symmetry settings"
         const val DRAG_STEPS = 12
         val MIDDLES = mapOf(
-            CubePlace.TopLeft to Offset(325f, 50f),
-            CubePlace.Top to Offset(800f, 94f),
-            CubePlace.TopRight to Offset(1223f, 50f),
-            CubePlace.BottomLeft to Offset(53f, 894f),
-            CubePlace.Bottom to Offset(800f, 894f),
-            CubePlace.BottomRight to Offset(1547f, 894f),
+            CubePlace.TopLeft to Offset(348f, 68f),
+            CubePlace.Top to Offset(800f, 120f),
+            CubePlace.TopRight to Offset(1200f, 68f),
+            CubePlace.BottomLeft to Offset(76f, 868f),
+            CubePlace.Bottom to Offset(800f, 868f),
+            CubePlace.BottomRight to Offset(1524f, 868f),
         )
         val MODES: List<Pair<String, (Ditto3dDocument) -> Unit>> = listOf(
             "Edit" to { it.setSceneToolMode(ModelToolMode.MeshEdit) },
