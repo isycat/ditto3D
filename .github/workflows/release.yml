@@ -48,8 +48,7 @@ jobs:
       contents: read
     uses: ./.github/workflows/ci.yml
 
-  # The last link takes 9 GB. GitHub's machines have 8 for a private repository, so Linux and Windows are both built on
-  # the gcp-spot machines, and 16 for a public one, which the gcp-spot machines refuse. A Mac has 7 and swaps.
+  # The last link takes 9 GB. GitHub's Linux machines have 16 for a public repository. A Mac has 7 and swaps.
   program:
     name: ${{ matrix.system }}
     needs: commit
@@ -66,7 +65,7 @@ jobs:
           - system: macos
             task: packMacos -Pkotlin.native.disableCompilerDaemon=true
             file: ditto3D-macos-arm64.zip
-    runs-on: ${{ matrix.system == 'macos' && 'macos-latest' || github.event.repository.private && fromJSON('["self-hosted", "linux", "x64", "gcp-spot"]') || 'ubuntu-latest' }}
+    runs-on: ${{ matrix.system == 'macos' && 'macos-latest' || 'ubuntu-latest' }}
     timeout-minutes: 180
     permissions:
       contents: read
@@ -201,7 +200,7 @@ jobs:
 
   web:
     needs: commit
-    runs-on: ${{ github.event.repository.private && fromJSON('["self-hosted", "linux", "x64", "gcp-spot"]') || 'ubuntu-latest' }}
+    runs-on: ubuntu-latest
     timeout-minutes: 90
     permissions:
       contents: read
