@@ -111,7 +111,6 @@ private class SculptSpec(
  */
 internal class Ditto3dInteractionController(internal val doc: Ditto3dDocument) {
     val input = createSceneInput(doc)
-    val camera: Ditto3dCameraController = doc.cameraController
     val gizmo: Ditto3dGizmoController = Ditto3dGizmoController(doc)
 
     private var sculptMeshId: Long? = null
@@ -278,7 +277,6 @@ internal class Ditto3dInteractionController(internal val doc: Ditto3dDocument) {
             doc.sculptCursor = null
             return
         }
-        camera.lastHoverHit = hit?.let { Vec3(it.posX, it.posY, it.posZ) }
         doc.sculptCursor = hit?.let {
             SculptCursorState(
                 center = Vec3(it.posX, it.posY, it.posZ),
@@ -296,7 +294,6 @@ internal class Ditto3dInteractionController(internal val doc: Ditto3dDocument) {
         pendingHover = null
         emptySpace.forget()
         doc.gizmoLitPart = null
-        camera.lastHoverHit = null
         if (doc.sculptCursor != null && sculptMeshId == null) {
             doc.sculptCursor = null
         }

@@ -16,7 +16,6 @@ import com.isycat.ditto3d.core.lockedAbout
 import com.isycat.ditto3d.core.orbitAbout
 import com.isycat.ditto3d.core.withPaintToggled
 import com.isycat.ditto3d.core.withWireframeToggled
-import com.isycat.ditto3d.core.zoomToward
 import com.isycat.ditto3d.kernel.MeshMode
 import com.isycat.ditto3d.viewport.PbrChannelSolo
 import kotlinx.coroutines.launch
@@ -179,12 +178,6 @@ fun Ditto3dViewActions.orbitWithPrefs(deltaYawRad: Float, deltaPitchRad: Float) 
     updateCamera { cam ->
         cam.orbitAbout(pivot, deltaYawRad, deltaPitchRad).lockedAbout(pivot)
     }
-}
-
-fun Ditto3dViewActions.zoomAt(factor: Float, normX: Float, normY: Float) {
-    val aspect = doc.viewportAspect()
-    val under = doc.sculptCursor?.center
-    updateCamera { it.zoomToward(factor, normX, normY, aspect, under) }
 }
 
 fun Ditto3dViewActions.snapCamera(preset: ViewPreset) {
