@@ -150,6 +150,9 @@ internal class Ditto3dInteractionController(internal val doc: Ditto3dDocument) {
     val emptySpace = EmptySpace()
     private var releasePending = false
     private var cancelPending = false
+
+    /** Whether the stroke was given up for two fingers, so that no brush is over the mesh when it ends. */
+    internal var givenUp = false
     private val bonePose = BonePoseDrag(doc)
 
     private val heldInput = HeldBrushInput()
@@ -162,12 +165,6 @@ internal class Ditto3dInteractionController(internal val doc: Ditto3dDocument) {
 
     internal val isInteractiveDragActive: Boolean
         get() = isStrokeOrPoseActive() || strokeInFlight || !heldInput.isEmpty
-
-    internal var lastSubPickAnchor: SubPickAnchor?
-        get() = doc.lastSubPickAnchor
-        set(value) {
-            doc.lastSubPickAnchor = value
-        }
 
     fun clearHoverCursor() {
         hoverGen++
@@ -500,6 +497,7 @@ internal class Ditto3dInteractionController(internal val doc: Ditto3dDocument) {
         strokeInFlight = true
         releasePending = false
         cancelPending = false
+        givenUp = false
         val gen = ++strokeGen
         pendingSteps.clear()
         lastStep = null
@@ -767,7 +765,7 @@ internal class Ditto3dInteractionController(internal val doc: Ditto3dDocument) {
         sculptMeshId = null
         pendingSteps.clear()
         lastStep = null
-        doc.sculptCursor = doc.sculptCursor?.copy(stroking = false, inverted = false)
+        doc.sculptCursor = doc.sculptCursor?.takeUnless { givenUp }?.copy(stroking = false, inverted = false)
         if (wasPaint) {
             finishPaintBrushStroke(doc, strokeSet ?: doc.paintSet(targetId), label, cancelPending, strokePath?.waiting)
             return
@@ -788,6 +786,12 @@ internal class Ditto3dInteractionController(internal val doc: Ditto3dDocument) {
         const val MAX_PENDING_STEPS = 64
     }
 }
+
+internal var Ditto3dInteractionController.lastSubPickAnchor: SubPickAnchor?
+    get() = doc.lastSubPickAnchor
+    set(value) {
+        doc.lastSubPickAnchor = value
+    }
 
 private data class InitialSculptDabSpec(
     val targetId: Long,

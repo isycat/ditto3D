@@ -58,6 +58,12 @@ private class ViewportDragSession {
     var startX: Float = 0f
     var startY: Float = 0f
     val lassoPoints: ArrayList<Offset> = ArrayList()
+
+    /** Two fingers came down and have not moved yet. */
+    var pinchBegins: Boolean = false
+
+    /** Two fingers move the view. */
+    var pinchMoves: Boolean = false
 }
 
 private class OverlaySetters(
@@ -258,6 +264,27 @@ fun Ditto3dViewport(
                     },
                     onHold = { interactions.onPrimaryHold(it) },
                     onHoldEnd = { interactions.onPrimaryHoldEnd(it) },
+                    onGiveUp = {
+                        val given = dragSession.kind
+                        dragSession.kind = ActiveDragKind.NONE
+                        dragSession.lassoPoints.clear()
+                        lassoRevision++
+                        marquee = null
+                        circleOverlay = null
+                        when (given) {
+                            ActiveDragKind.ORBIT, ActiveDragKind.PAN -> interactions.onViewDragEnd()
+                            ActiveDragKind.BRUSH_ADJUST -> interactions.onBrushAdjustEnd()
+                            else -> Unit
+                        }
+                        interactions.onPrimaryGiveUp()
+                    },
+                    onPinchStart = { dragSession.pinchBegins = true },
+                    onPinch = { handleViewportPinch(it, env) },
+                    onPinchEnd = {
+                        if (dragSession.pinchMoves) interactions.onViewDragEnd()
+                        dragSession.pinchBegins = false
+                        dragSession.pinchMoves = false
+                    },
                 ),
         ) {
             if (directViewport != null) {
@@ -332,6 +359,39 @@ fun Ditto3dViewport(
     }
 }
 
+/** What lies between the fingers stays there: the view goes along with them and comes nearer as they part. */
+private fun handleViewportPinch(pinch: PinchStep, env: StepEnv) {
+    val (widthPx, heightPx) = env.sizePx
+    val session = env.session
+    if (session.pinchBegins) {
+        val from = pinch.at - pinch.moved
+        env.interactions.onPanStart(from.x / widthPx, from.y / heightPx)
+        session.pinchBegins = false
+        session.pinchMoves = true
+    }
+    if (pinch.moved != Offset.Zero) panBy(pinch.moved.x, pinch.moved.y, env)
+    if (pinch.zoom != 1f) zoomAt(1f / pinch.zoom, pinch.at, env)
+}
+
+private fun zoomAt(factor: Float, at: Offset, env: StepEnv) {
+    val (widthPx, heightPx) = env.sizePx
+    val zoomAt = env.interactions.onZoomAt
+    if (zoomAt != null) zoomAt(factor, at.x / widthPx, at.y / heightPx) else env.interactions.onZoom(factor)
+}
+
+private fun panBy(dxPx: Float, dyPx: Float, env: StepEnv) {
+    val heightPx = env.sizePx.second
+    val panPx = env.interactions.onPanPixels
+    if (panPx != null) {
+        panPx(dxPx, dyPx, heightPx)
+    } else {
+        val cam = env.cameraProvider()
+        val worldH = 2f * cam.distance * tan(cam.fovDegrees * HALF * DEG_TO_RAD)
+        val panScale = worldH / heightPx
+        env.interactions.onPan(-dxPx * panScale, dyPx * panScale)
+    }
+}
+
 private fun handleViewportStep(step: PointerFrameStep, env: StepEnv, overlays: OverlaySetters) {
     val (widthPx, heightPx) = env.sizePx
     val invW = 1f / widthPx.toFloat()
@@ -341,9 +401,7 @@ private fun handleViewportStep(step: PointerFrameStep, env: StepEnv, overlays: O
     // 3DxWare turns a SpaceMouse cap pushed/tilted in an app without a 3DxWare profile into
     // synthetic mouse wheel notches too: ignore wheel zoom while SpaceMouse flight is active.
     if (step.wheelDeltaY != 0f && !env.isFlying()) {
-        val zoomFactor = wheelZoomFactor(step.wheelDeltaY)
-        val zoomAt = interactions.onZoomAt
-        if (zoomAt != null) zoomAt(zoomFactor, step.x * invW, step.y * invH) else interactions.onZoom(zoomFactor)
+        zoomAt(wheelZoomFactor(step.wheelDeltaY), Offset(step.x, step.y), env)
     }
     if (step.buttons == 0) {
         if (env.leftDragMode == LeftDragMode.CircleSelect) {
@@ -381,17 +439,7 @@ private fun dispatchActiveDrag(step: PointerFrameStep, env: StepEnv, overlays: O
             val orbitRadPerPx = PI.toFloat() * invH
             interactions.onOrbit(-step.deltaX * orbitRadPerPx, step.deltaY * orbitRadPerPx)
         }
-        ActiveDragKind.PAN -> {
-            val panPx = interactions.onPanPixels
-            if (panPx != null) {
-                panPx(step.deltaX, step.deltaY, heightPx)
-            } else {
-                val cam = env.cameraProvider()
-                val worldH = 2f * cam.distance * tan(cam.fovDegrees * HALF * DEG_TO_RAD)
-                val panScale = worldH * invH
-                interactions.onPan(-step.deltaX * panScale, step.deltaY * panScale)
-            }
-        }
+        ActiveDragKind.PAN -> panBy(step.deltaX, step.deltaY, env)
         ActiveDragKind.BRUSH_ADJUST -> interactions.onBrushAdjust(step.deltaX, step.deltaY)
         ActiveDragKind.PRIMARY_TOOL -> interactions.onPrimaryDrag(
             ViewportDragEvent(

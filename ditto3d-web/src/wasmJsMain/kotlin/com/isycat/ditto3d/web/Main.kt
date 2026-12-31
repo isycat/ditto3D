@@ -14,8 +14,6 @@ import com.isycat.editormodule.frame.BrowserScreen
 import com.isycat.editormodule.host.sessionHome
 import kotlinx.browser.document
 import kotlinx.browser.window
-import kotlinx.coroutines.MainScope
-import kotlinx.coroutines.launch
 import org.w3c.dom.events.Event
 import toolkit.files.FilePath
 import toolkit.ui.EditorTheme
@@ -26,11 +24,7 @@ fun main() {
     Substances.reader = BrowserSubstanceReader
     penAsMouse()
     focusCanvasOnPress()
-    // The fonts come first, so that no text is drawn twice.
-    MainScope().launch {
-        loadDittoFonts()
-        showApp()
-    }
+    showApp()
 }
 
 @OptIn(ExperimentalComposeUiApi::class)

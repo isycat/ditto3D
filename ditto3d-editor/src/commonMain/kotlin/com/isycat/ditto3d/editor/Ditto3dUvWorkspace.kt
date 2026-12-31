@@ -105,6 +105,7 @@ private fun UvFlatView(
                 doc.transformSelectedUvs(UvTransformStep(du, dv, rot, su, sv, recordUndo))
             },
             onTransformFinish = { doc.finishUvTransform() },
+            onTransformCancel = { doc.cancelUvTransform() },
             onUvSculptDab = { kind, u, v, du, dv ->
                 doc.runUvSculptDab(UvSculptDabSpec(kind, u, v, du, dv))
             },

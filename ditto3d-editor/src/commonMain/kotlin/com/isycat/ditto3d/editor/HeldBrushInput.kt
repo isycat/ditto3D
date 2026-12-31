@@ -43,3 +43,11 @@ internal class HeldBrushInput {
     /** The next input in line. A press only comes when no stroke is [busy]. */
     fun next(busy: Boolean): BrushInput? = if (busy && waiting.firstOrNull() is BrushInput.Press) null else waiting.removeFirstOrNull()
 }
+
+/** Takes back what the press under way began and ends it, for a second finger that came down. */
+internal fun Ditto3dInteractionController.giveUpPress() {
+    givenUp = true
+    cancelActiveDrag()
+    onPrimaryRelease(wasDrag = false)
+    doc.sculptCursor = null
+}

@@ -244,6 +244,7 @@ internal fun SharedViewportArea(
             onPrimaryPress = doc.interaction::onPrimaryPress,
             onPrimaryDrag = doc.interaction::onPrimaryDrag,
             onPrimaryRelease = { _, _, wasDrag -> doc.interaction.onPrimaryRelease(wasDrag) },
+            onPrimaryGiveUp = { doc.interaction.giveUpPress() },
             onPrimaryHold = doc.interaction.underPress::hold,
             onPrimaryHoldEnd = doc.interaction.underPress::endHold,
             isPrimaryToolDragActive = doc.interaction::isPrimaryToolDragActive,

@@ -121,7 +121,7 @@ class PanelHeadingsTest {
     private fun DesktopComposeUiTest.checkBare(panel: PanelSpec) {
         assertEquals(0, stops(panel).size, "${panel.title} has nothing to fold")
         val heading = onNodeWithText(panel.title, useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
-        assertTrue(!picture().arrowAt(panel, heading), "${panel.title} has nothing to unfold")
+        assertTrue(picture().hasInkAtItsEnd(panel, heading), "The plus of ${panel.title} stands at the edge, where others have their arrow")
         checkLight(panel, heading)
     }
 
@@ -130,7 +130,7 @@ class PanelHeadingsTest {
         checkLight(panel, heading)
         for (says in listOf(DittoWords().fold, DittoWords().open)) {
             assertEquals(1, onAllNodes(names(panel) and hasStateDescription(says)).fetchSemanticsNodes().size, "${panel.title}: $says")
-            assertTrue(picture().arrowAt(panel, heading), "${panel.title} has its arrow: $says")
+            assertTrue(picture().hasInkAtItsEnd(panel, heading), "${panel.title} has its arrow: $says")
             onRoot().performMouseInput { click(heading.center) }
             waitForIdle()
         }
@@ -157,8 +157,8 @@ class PanelHeadingsTest {
 
     private fun PixelMap.at(place: Offset) = this[place.x.toInt(), place.y.toInt()]
 
-    /** Whether something lighter than the heading's ground is drawn where the arrow of [panel] stands. */
-    private fun PixelMap.arrowAt(panel: PanelSpec, heading: Rect): Boolean {
+    /** Whether something lighter than the heading's ground is drawn at its end: the arrow of [panel], or the plus of an empty one. */
+    private fun PixelMap.hasInkAtItsEnd(panel: PanelSpec, heading: Rect): Boolean {
         val side = when (PanelKey.valueOf(panel.key).side) {
             Edge.Left -> FLOATING_PANEL_GAP.value + firstPanelPlaces().width(Edge.Left).value
             else -> WIDTH - FLOATING_PANEL_GAP.value

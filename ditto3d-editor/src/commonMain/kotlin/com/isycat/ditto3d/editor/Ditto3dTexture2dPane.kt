@@ -236,6 +236,21 @@ private fun Texture2dInteractiveCanvas(
     fun originX(sc: Float): Float = (widthPx - sc * udimCols) * 0.5f + panX
     fun originY(sc: Float): Float = (heightPx - sc * udimRows) * 0.5f + panY
 
+    fun panBy(moved: Offset) {
+        panX += moved.x
+        panY += moved.y
+    }
+
+    fun zoomAt(at: Offset, factor: Float) {
+        val oldSc = effectiveScale()
+        val newSc = (oldSc * factor).coerceIn(MIN_ZOOM_SCALE, MAX_ZOOM_SCALE)
+        val uAt = (at.x - originX(oldSc)) / oldSc
+        val vTopAt = (at.y - originY(oldSc)) / oldSc
+        scalePx = newSc
+        panX = at.x - uAt * newSc - (widthPx - newSc * udimCols) * 0.5f
+        panY = at.y - vTopAt * newSc - (heightPx - newSc * udimRows) * 0.5f
+    }
+
     val wireImage = rememberUvWireImage(denseWire, UV_WIRE_STYLES) {
         val sc = effectiveScale()
         UvWireView(originX(sc), originY(sc) + (udimRows - 1) * sc, sc, widthPx.roundToInt(), heightPx.roundToInt())
@@ -291,6 +306,14 @@ private fun Texture2dInteractiveCanvas(
         doc.paint.stroke2d.end(set, Ditto3dStrings.paintToolBrush())
     }
 
+    fun giveUpStroke() {
+        val set = strokeSet ?: return
+        strokeEnd = null
+        path.end()
+        strokeSet = null
+        doc.paint.stroke2d.cancel(set, Ditto3dStrings.paintToolBrush())
+    }
+
     Box(
         modifier = modifier
             .onSizeChanged { sz ->
@@ -342,20 +365,23 @@ private fun Texture2dInteractiveCanvas(
                     hoverX = -1f
                     hoverY = -1f
                 },
+                onGiveUp = {
+                    if (adjustingBrush) Ditto3dBrushGesture.endDrag(doc)
+                    adjustingBrush = false
+                    giveUpStroke()
+                    hoverX = -1f
+                    hoverY = -1f
+                },
+                onPinch = { pinch ->
+                    panBy(pinch.moved)
+                    zoomAt(pinch.at, pinch.zoom)
+                },
                 onStep = { step ->
                     if (!adjustingBrush) {
                         hoverX = step.x
                         hoverY = step.y
                     }
-                    if (step.wheelDeltaY != 0f) {
-                        val oldSc = effectiveScale()
-                        val newSc = (oldSc * ZOOM_BASE.pow(-step.wheelDeltaY)).coerceIn(MIN_ZOOM_SCALE, MAX_ZOOM_SCALE)
-                        val uAt = (step.x - originX(oldSc)) / oldSc
-                        val vTopAt = (step.y - originY(oldSc)) / oldSc
-                        scalePx = newSc
-                        panX = step.x - uAt * newSc - (widthPx - newSc * udimCols) * 0.5f
-                        panY = step.y - vTopAt * newSc - (heightPx - newSc * udimRows) * 0.5f
-                    }
+                    if (step.wheelDeltaY != 0f) zoomAt(Offset(step.x, step.y), ZOOM_BASE.pow(-step.wheelDeltaY))
                     val moved = step.deltaX != 0f || step.deltaY != 0f
                     val panButtons = (step.buttons and (PointerSteps.MIDDLE or PointerSteps.SECONDARY)) != 0
                     val primary = (step.buttons and PointerSteps.PRIMARY) != 0
@@ -363,10 +389,7 @@ private fun Texture2dInteractiveCanvas(
                     when {
                         adjustingBrush && moved && (primary || secondary) ->
                             Ditto3dBrushGesture.applyDrag(doc, step.deltaX, step.deltaY)
-                        panButtons && moved -> {
-                            panX += step.deltaX
-                            panY += step.deltaY
-                        }
+                        panButtons && moved -> panBy(Offset(step.deltaX, step.deltaY))
                         primary && moved -> continueStroke(step)
                     }
                 },

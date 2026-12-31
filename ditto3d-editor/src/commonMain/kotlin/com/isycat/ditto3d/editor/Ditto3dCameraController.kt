@@ -43,7 +43,9 @@ internal class Ditto3dCameraController(private val doc: CameraDocument) {
 
     @Volatile private var activeOrbitPivot: Vec3? = null
 
-    @Volatile private var activePanDepth: Float? = null
+    /** What the pan holds on to. Zooming meanwhile brings it nearer, so its depth is measured at each step. */
+    @Volatile private var panAnchor: Vec3? = null
+    private var panRevision = 0L
 
     private var gestureRevision = 0L
 
@@ -72,29 +74,28 @@ internal class Ditto3dCameraController(private val doc: CameraDocument) {
     }
 
     fun beginPan(normX: Float, normY: Float) {
-        val revision = ++gestureRevision
+        gestureRevision++
+        val revision = ++panRevision
         val cam = doc.camera
         val ray = cam.screenRay(normX, normY, doc.viewportAspect())
         val onBounds = doc.depthOfBounds(ray)?.takeIf { it > MIN_DEPTH }?.let { ray.origin + ray.direction * it }
-        activePanDepth = cam.depthOf(onBounds ?: sceneCenterOrOrigin()).takeIf { it > MIN_DEPTH } ?: cam.distance
+        panAnchor = onBounds ?: sceneCenterOrOrigin()
         doc.cameraScope.launch {
             val hit = doc.raycaster.raycastScene(ray.toQuery())
-            if (hit != null && revision == gestureRevision) {
-                val d = doc.camera.depthOf(Vec3(hit.hit.posX, hit.hit.posY, hit.hit.posZ))
-                if (d > MIN_DEPTH) activePanDepth = d
-            }
+            if (hit != null && revision == panRevision) panAnchor = Vec3(hit.hit.posX, hit.hit.posY, hit.hit.posZ)
         }
     }
 
     fun continuePanPixels(dxPx: Float, dyPx: Float, heightPx: Int) {
-        val depth = activePanDepth ?: doc.camera.distance
+        val depth = panAnchor?.let(doc.camera::depthOf)?.takeIf { it > MIN_DEPTH } ?: doc.camera.distance
         doc.updateCamera { cam -> cam.panAtDepth(dxPx, dyPx, heightPx, depth) }
     }
 
     fun endViewDrag() {
         val revision = ++gestureRevision
         activeOrbitPivot = null
-        activePanDepth = null
+        panAnchor = null
+        panRevision++
         val ray = doc.camera.screenRay(SCREEN_CENTER, SCREEN_CENTER, doc.viewportAspect())
         val fallback = nearestAlongRayToScene(ray) ?: groundAlongY0(ray)
         doc.cameraScope.launch {

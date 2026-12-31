@@ -75,6 +75,16 @@ internal fun Ditto3dDocument.finishUvTransform() {
     }
 }
 
+/** Takes back what the drag did since it began. */
+internal fun Ditto3dDocument.cancelUvTransform() {
+    uvDrag.pause()
+    context.scope.launch {
+        history.endGesture(Ditto3dStrings.uvTransform(), cancelled = true)
+        refreshUvPreview()
+        requestRender()
+    }
+}
+
 /**
  * One step that does what this one and [next] do, or null where there is none. Each kind keeps the middle of the selection, around
  * which the kernel turns and scales, or moves it along.

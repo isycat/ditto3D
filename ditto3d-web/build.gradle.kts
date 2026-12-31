@@ -43,7 +43,7 @@ tasks.named<Detekt>("detekt") {
 
 dependencies {
     pageLibraries("org.jetbrains.skiko:skiko-wasm-js:${libs.versions.skiko.get()}:skiko-runtime")
-    // The ditto design's fonts.
+    // The interface's fonts, which the host fetches from beside the page.
     pageLibraries("com.isycat:toolkit-widgets-wasm-js:${libs.versions.isycat.host.get()}:page")
     pageLibraries("org.webjars.npm:js-joda__core:3.2.0")
     pageLibraries("org.webjars.npm:fflate:0.8.2")
@@ -152,7 +152,7 @@ fun registerSite(siteName: String, variant: String) = tasks.register<Sync>(siteN
     val archives = serviceOf<ArchiveOperations>()
     from(pageLibraries.elements.map { files -> files.map { archives.zipTree(it.asFile) } }) {
         include("skiko.mjs", "skiko.wasm", "js-reexport-symbols.mjs", "**/dist/js-joda.esm.js")
-        include("ditto-fonts/*.ttf")
+        include("ditto-fonts/*.ttf", "fonts/*.ttf")
         include("**/fflate/*/esm/browser.js")
         eachFile {
             if ("fflate" in relativePath.segments) {

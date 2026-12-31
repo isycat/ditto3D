@@ -240,6 +240,7 @@ internal class Paint2dStrokeQueue(private val layers: ScenePaintLayers) {
         data class Begin(val set: PaintSet) : Op
         data class Dabs(val set: PaintSet, val edits: List<LayerEdit.Dabs2d>) : Op
         data class End(val set: PaintSet, val label: String) : Op
+        data class Cancel(val set: PaintSet, val label: String) : Op
     }
 
     private val ops = ArrayDeque<Op>()
@@ -273,6 +274,12 @@ internal class Paint2dStrokeQueue(private val layers: ScenePaintLayers) {
         drain()
     }
 
+    /** Takes the stroke back, with the dabs of it that the kernel has not seen yet. */
+    fun cancel(set: PaintSet, label: String) {
+        ops.addLast(Op.Cancel(set, label))
+        drain()
+    }
+
     private fun drain() {
         if (draining) return
         draining = true
@@ -287,6 +294,9 @@ internal class Paint2dStrokeQueue(private val layers: ScenePaintLayers) {
                         }
                         is Op.Dabs -> layers.attachTexture(op.set, layers.paint2dDabsFast(op.set, op.edits))
                         is Op.End -> finishStroke(op.set, op.label)
+                        is Op.Cancel -> doc.history.endGesture(op.label, cancelled = true) {
+                            layers.runEdit(op.set, LayerEdit.CancelStroke)
+                        }
                     }
                 }
             } finally {

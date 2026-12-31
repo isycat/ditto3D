@@ -70,6 +70,8 @@ data class UvCanvasInteractions(
     val onBoxSelect: (minU: Float, minV: Float, maxU: Float, maxV: Float, additive: Boolean) -> Unit,
     val onTransformStep: (du: Float, dv: Float, rotRad: Float, scaleU: Float, scaleV: Float, recordUndo: Boolean) -> Unit,
     val onTransformFinish: () -> Unit,
+    /** Takes back what the drag did since it began. [onTransformFinish] does not follow. */
+    val onTransformCancel: () -> Unit = onTransformFinish,
     val onUvSculptDab: (brushKind: Int, u: Float, v: Float, du: Float, dv: Float) -> Unit = { _, _, _, _, _ -> },
 )
 
@@ -260,7 +262,7 @@ private val UV_GRID_MAJOR_PATH: Path = buildUvGridPath(major = true)
  * Interactive RizomUV-grade 2D UV Editor canvas:
  * - Renders UV tiles (`[0..udimTiles] × [0..1]`), optional checker or live painted PBR texture backdrop,
  *   and crisp vector UV edges (normal, seam, and selected islands highlighted in gold).
- * - Middle-drag or right-drag pans; mouse wheel zooms smoothly toward the cursor.
+ * - Middle-drag or right-drag pans; mouse wheel zooms smoothly toward the cursor. Two fingers do both.
  * - Left-click selects the UV island under the cursor (`Shift` adds); left-drag marquee-selects in
  *   [UvToolKind.Select] or directly moves / rotates / scales selected UV islands in transform modes.
  */
@@ -329,6 +331,19 @@ fun UvEditorCanvas(
         val ox = originX(sc)
         val oy = originY(sc)
         return Offset((sx - ox) / sc, 1f - (sy - oy) / sc)
+    }
+
+    fun panBy(moved: Offset) {
+        panX += moved.x
+        panY += moved.y
+    }
+
+    fun zoomAt(at: Offset, factor: Float) {
+        val nextScale = (effectiveScale() * factor).coerceIn(MIN_ZOOM_PX, MAX_ZOOM_PX)
+        val under = screenToUv(at.x, at.y)
+        scalePx = nextScale
+        panX += at.x - under.x * nextScale - originX(nextScale)
+        panY += at.y - (1f - under.y) * nextScale - originY(nextScale)
     }
 
     val wireImage = rememberUvWireImage(cachedPaths?.wire, UV_LINE_STYLES) {
@@ -422,20 +437,25 @@ fun UvEditorCanvas(
                     }
                 },
                 onExit = { seamHover.hoveredChain = -1 },
+                onGiveUp = {
+                    if (transformUndoSent) currentInteractions.onTransformCancel()
+                    transformUndoSent = false
+                    gizmoDragging = false
+                    activeGizmoAxis = UvGizmoAxis.Free
+                    lastRotateAngle = null
+                    marqueeStart = null
+                    marqueeEnd = null
+                },
+                onPinch = { pinch ->
+                    panBy(pinch.moved)
+                    zoomAt(pinch.at, pinch.zoom)
+                },
                 onStep = { step ->
                     val sc = effectiveScale()
-                    if (step.wheelDeltaY != 0f) {
-                        val factor = WHEEL_ZOOM_BASE.pow(-step.wheelDeltaY)
-                        val nextScale = (sc * factor).coerceIn(MIN_ZOOM_PX, MAX_ZOOM_PX)
-                        val uvBefore = screenToUv(step.x, step.y)
-                        scalePx = nextScale
-                        panX += step.x - uvBefore.x * nextScale - originX(nextScale)
-                        panY += step.y - (1f - uvBefore.y) * nextScale - originY(nextScale)
-                    }
+                    if (step.wheelDeltaY != 0f) zoomAt(Offset(step.x, step.y), WHEEL_ZOOM_BASE.pow(-step.wheelDeltaY))
                     val panButtons = (step.buttons and (PointerSteps.MIDDLE or PointerSteps.SECONDARY)) != 0
                     if (panButtons && (step.deltaX != 0f || step.deltaY != 0f)) {
-                        panX += step.deltaX
-                        panY += step.deltaY
+                        panBy(Offset(step.deltaX, step.deltaY))
                     } else if ((step.buttons and PointerSteps.PRIMARY) != 0 && (step.deltaX != 0f || step.deltaY != 0f)) {
                         seamHover.hoveredChain = -1
                         when (activeTool) {

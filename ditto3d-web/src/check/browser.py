@@ -332,16 +332,7 @@ def check_touch(page):
         time.sleep(0.03)
     page.finger("touchEnd")
     until(lambda: view() != before, "A finger's drag did not turn the view")
-    # A second finger set down and lifted beside the first leaves the first one's drag going.
-    page.finger("touchStart", x - 200, y - 150)
-    page.finger("touchStart", x - 200, y - 150, second=(x + 200, y - 150))
-    page.finger("touchMove", x - 200, y - 150)  # Only the second is lifted
-    before = view()
-    for step in range(1, 13):
-        page.finger("touchMove", x - 200 + step * 10, y - 150)
-        time.sleep(0.03)
-    page.finger("touchEnd")
-    until(lambda: view() != before, "A second finger ended the first one's drag")
+    check_two_fingers(page, x, y, view)
 
     def pen_click(at_x, at_y):
         # The pen hovers before it presses, as a real one does.
@@ -390,6 +381,63 @@ def check_touch(page):
     firm = painted(stroke(1.0))
     assert firm > light * 1.5, f"A firm pen stroke painted no wider than a light one: {firm}, {light}"
     print(f"Pen strokes, light and firm, painted {light} and {firm} pixels")
+
+
+def check_two_fingers(page, x, y, view):
+    """Two fingers over the mesh in Sculpt mode: they move and zoom the view, and take back what the first one sculpted."""
+    def changed(before, after):
+        return sum(abs(a - b) > 5 for a, b in zip(before, after, strict=True))
+
+    def pinch(apart, to, moved=(0, 0), steps=12):
+        page.finger("touchStart", x - apart, y)
+        page.finger("touchStart", x - apart, y, second=(x + apart, y))
+        for step in range(1, steps + 1):
+            part, half = step / steps, apart + (to - apart) * step / steps
+            at_x, at_y = x + moved[0] * part, y + moved[1] * part
+            page.finger("touchMove", at_x - half, at_y, second=(at_x + half, at_y))
+            time.sleep(0.03)
+        page.finger("touchEnd")
+        time.sleep(1)
+
+    def mesh():
+        """The left, top, right and bottom of the mesh, which is lighter than all behind it."""
+        clip = dict(x=x - 240, y=y - 210, width=480, height=420, scale=1)
+        return page.sample_pixels(clip, """
+            let [l, t, r, b] = [image.width, image.height, 0, 0];
+            for (let i = 0; i < pixels.length; i += 4) {
+                if (pixels[i + 1] < 90) continue;
+                const px = i / 4 % image.width, py = Math.floor(i / 4 / image.width);
+                [l, t, r, b] = [Math.min(l, px), Math.min(t, py), Math.max(r, px), Math.max(b, py)];
+            }
+            return [l, t, r, b];
+        """)
+
+    time.sleep(1)
+    bare, cube = page.sculpt_pixels(), view()
+    page.finger("touchStart", x - 40, y)
+    time.sleep(0.5)
+    for dx in range(-35, 25, 5):
+        page.finger("touchMove", x + dx, y)
+        time.sleep(0.05)
+    until(lambda: changed(bare, page.sculpt_pixels()) > 100, "A finger did not sculpt")
+    page.finger("touchStart", x + 20, y, second=(x + 120, y))
+    page.finger("touchEnd")
+    until(lambda: changed(bare, page.sculpt_pixels()) < 20, "A second finger did not take back what the first one sculpted")
+
+    before = mesh()
+    pinch(60, 90)
+    near = mesh()
+    grown = (near[2] - near[0]) / (before[2] - before[0])
+    assert 1.3 < grown < 1.8, f"Fingers that parted to 1.5 times as far made the mesh {grown} times as wide: {before}, {near}"
+    pinch(90, 60)
+    pinch(60, 60, moved=(80, 40))
+    moved = mesh()
+    way = (moved[0] + moved[2] - before[0] - before[2]) / 2, (moved[1] + moved[3] - before[1] - before[3]) / 2
+    assert abs(way[0] - 80) < 15 and abs(way[1] - 40) < 15, f"Fingers that moved by 80, 40 moved the mesh by {way}"
+    pinch(60, 60, moved=(-80, -40))
+    assert view() == cube, "Two fingers turned the view"
+    assert page.evaluate("visualViewport.scale") == 1, "Two fingers zoomed the page"
+    print(f"Two fingers took a stroke back, made the mesh {grown:.2f} times as wide and moved it by {way}")
 
 
 def check_nodes(page):

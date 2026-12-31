@@ -2,6 +2,7 @@ package com.isycat.ditto3d.viewport
 
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
@@ -36,6 +37,8 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import com.isycat.compose.ditto.DittoMotion
+import com.isycat.compose.ditto.Pinch
+import com.isycat.compose.ditto.pinches
 import kotlinx.coroutines.channels.Channel
 import toolkit.ui.wheelNotches
 import kotlin.math.abs
@@ -69,6 +72,21 @@ data class PenSample(
     val secondary: Boolean = false,
 )
 
+/** What two fingers did in a frame: the view goes along by [moved], then becomes [zoom] times as large about [at], in its pixels. */
+data class PinchStep(val at: Offset, val moved: Offset, val zoom: Float)
+
+/** Joins the pinches of a frame. Each keeps what lies between the fingers there, so all of them together are one pinch too. */
+private class PinchCoalescer {
+    private var waiting: PinchStep? = null
+
+    fun record(pinch: Pinch) {
+        val before = waiting
+        waiting = PinchStep(pinch.at, (before?.moved ?: Offset.Zero) + pinch.moved, (before?.zoom ?: 1f) * pinch.zoom)
+    }
+
+    fun flushFrame(): PinchStep? = waiting.also { waiting = null }
+}
+
 private data class MoveInput(
     val x: Float,
     val y: Float,
@@ -98,6 +116,7 @@ private class ButtonCallbacks(
     val hold: HoldCallbacks,
     val onPress: (PointerPressInfo) -> Unit,
     val onRelease: (x: Float, y: Float, button: Int, wasDrag: Boolean, shift: Boolean, ctrl: Boolean) -> Unit,
+    val onGiveUp: () -> Unit,
 )
 
 private class GestureCallbacks(
@@ -125,6 +144,9 @@ private class GestureTracker(private val dragThresholdPx: Float, private val cal
     private var heardAt: Long = 0
     private var held: Boolean = false
 
+    /** From the second finger's press until the last one is lifted, when the fingers move the view and nothing else. */
+    private var pinching: Boolean = false
+
     /** How long the press has to stay still from now on to be a held one, or null where it can't become one. */
     fun untilHeld(): Long? = waitsSince?.let { (DittoMotion.HOLD - (heardAt - it)).coerceAtLeast(1) }
 
@@ -141,15 +163,31 @@ private class GestureTracker(private val dragThresholdPx: Float, private val cal
         callbacks.buttons.hold.onEnd(goesOn)
     }
 
+    /** A second finger came down: what the first one began is given up, without a click. */
+    fun beginPinch(coalescer: PerFrameCoalescer, flushNow: () -> Unit) {
+        flushNow()
+        endHold(goesOn = true)
+        pinching = true
+        if (pressedButtons != 0) callbacks.buttons.onGiveUp()
+        pressedButtons = 0
+        dragged = false
+        pressedPointer = null
+        coalescer.forgetPath()
+    }
+
     fun onEvent(event: PointerEvent, coalescer: PerFrameCoalescer, scheduleFlush: () -> Unit, flushNow: () -> Unit) {
+        if (pinching) {
+            pinching = event.changes.any { it.pressed }
+            return
+        }
         val pressed = event.changes.firstOrNull { it.id == pressedPointer }
         if (event.changes.count { it.pressed } > 1) endHold(goesOn = true)
-        if (pressed != null && isOtherFinger(event, pressed)) return
+        if (pressed != null && isBesideFinger(event, pressed)) return
         onChange(event, pressed ?: event.changes.firstOrNull(), coalescer, scheduleFlush, flushNow)
     }
 
-    /** A finger pressed or lifted beside the [held] one that began the gesture, which leaves the gesture as it is. */
-    private fun isOtherFinger(event: PointerEvent, held: PointerInputChange): Boolean {
+    /** A pen pressed or lifted beside the [held] finger that began the gesture, which leaves the gesture as it is. */
+    private fun isBesideFinger(event: PointerEvent, held: PointerInputChange): Boolean {
         val pressesOrLifts = event.type == PointerEventType.Press || event.type == PointerEventType.Release
         return pressesOrLifts && held.type == PointerType.Touch && held.pressed && held.previousPressed
     }
@@ -187,7 +225,8 @@ private class GestureTracker(private val dragThresholdPx: Float, private val cal
                     coalescer.forgetPath()
                 }
             }
-            PointerEventType.Scroll -> if (pos != null) {
+            // A pinch on a touchpad scrolls too, and is consumed.
+            PointerEventType.Scroll -> if (pos != null && !change.isConsumed) {
                 endHold(goesOn = true)
                 handleScroll(pos.x, pos.y, event.wheelNotches().y, mods, coalescer)
                 scheduleFlush()
@@ -296,6 +335,10 @@ private class GestureTracker(private val dragThresholdPx: Float, private val cal
  *
  * All high-frequency move and wheel events are coalesced by [PerFrameCoalescer] and delivered at most
  * once per display frame (`withFrameNanos`), keeping UI work strictly invariant to mouse polling rate.
+ *
+ * Two fingers move and zoom the view, by [onPinch]. When the second one comes down, [onGiveUp] takes back what the first
+ * one's press and drag did, for which neither a release nor a click comes any more. [onPinchStart] and [onPinchEnd] frame what
+ * fingers do. A pinch on a touchpad has neither.
  */
 fun Modifier.viewportPointerSteps(
     onStep: (PointerFrameStep) -> Unit,
@@ -309,6 +352,10 @@ fun Modifier.viewportPointerSteps(
     onExit: () -> Unit = {},
     onHold: (Offset) -> Unit = {},
     onHoldEnd: (goesOn: Boolean) -> Unit = {},
+    onGiveUp: () -> Unit = {},
+    onPinchStart: () -> Unit = {},
+    onPinch: (PinchStep) -> Unit = {},
+    onPinchEnd: () -> Unit = {},
 ): Modifier = composed {
     val coalescer = remember { PerFrameCoalescer() }
     val pendingSignal = remember { Channel<Unit>(Channel.CONFLATED) }
@@ -323,6 +370,7 @@ fun Modifier.viewportPointerSteps(
     val currentExit by rememberUpdatedState(onExit)
     val currentHold by rememberUpdatedState(onHold)
     val currentHoldEnd by rememberUpdatedState(onHoldEnd)
+    val currentGiveUp by rememberUpdatedState(onGiveUp)
 
     LaunchedEffect(coalescer) {
         while (true) {
@@ -333,8 +381,8 @@ fun Modifier.viewportPointerSteps(
         }
     }
 
-    pointerInput(coalescer, dragThresholdPx) {
-        val tracker = GestureTracker(
+    val tracker = remember(dragThresholdPx) {
+        GestureTracker(
             dragThresholdPx = dragThresholdPx,
             callbacks = GestureCallbacks(
                 onPrimaryClick = { x, y, shift, ctrl -> currentClick(x, y, shift, ctrl) },
@@ -345,27 +393,57 @@ fun Modifier.viewportPointerSteps(
                     hold = HoldCallbacks({ currentHold(it) }, { currentHoldEnd(it) }),
                     onPress = { info -> currentBtnPress(info) },
                     onRelease = { x, y, btn, wasDrag, shift, ctrl -> currentBtnRelease(x, y, btn, wasDrag, shift, ctrl) },
+                    onGiveUp = { currentGiveUp() },
                 ),
                 onExit = { currentExit() },
             ),
         )
+    }
+    val flushNow: () -> Unit = { coalescer.flushFrame()?.let(currentStep) }
+
+    val begins = {
+        tracker.beginPinch(coalescer, flushNow)
+        onPinchStart()
+    }
+    pinchSteps(begins, onPinch, onPinchEnd).pointerInput(coalescer, tracker) {
         awaitPointerEventScope {
             while (true) {
-                val wait = tracker.untilHeld()
-                val event = if (wait == null) awaitPointerEvent() else withTimeoutOrNull(wait) { awaitPointerEvent() }
-                if (event == null) {
-                    tracker.hold()
-                    continue
-                }
-                tracker.onEvent(
-                    event = event,
-                    coalescer = coalescer,
-                    scheduleFlush = { pendingSignal.trySend(Unit) },
-                    flushNow = { coalescer.flushFrame()?.let(currentStep) },
-                )
+                val event = nextEvent(tracker) ?: continue
+                tracker.onEvent(event, coalescer, scheduleFlush = { pendingSignal.trySend(Unit) }, flushNow = flushNow)
             }
         }
     }
+}
+
+/** What comes next, or null where nothing did for so long that the press is a held one now. */
+private suspend fun AwaitPointerEventScope.nextEvent(tracker: GestureTracker): PointerEvent? {
+    val wait = tracker.untilHeld() ?: return awaitPointerEvent()
+    return withTimeoutOrNull(wait) { awaitPointerEvent() }.also { if (it == null) tracker.hold() }
+}
+
+/** The pinches over a view, one for each frame at most. */
+@Composable
+private fun Modifier.pinchSteps(onStart: () -> Unit, onStep: (PinchStep) -> Unit, onEnd: () -> Unit): Modifier {
+    val coalescer = remember { PinchCoalescer() }
+    val pending = remember { Channel<Unit>(Channel.CONFLATED) }
+    val currentStep by rememberUpdatedState(onStep)
+    LaunchedEffect(coalescer) {
+        while (true) {
+            pending.receive()
+            withFrameNanos { coalescer.flushFrame()?.let(currentStep) }
+        }
+    }
+    return pinches(
+        onStart = onStart,
+        onEnd = {
+            coalescer.flushFrame()?.let(currentStep)
+            onEnd()
+        },
+        onPinch = { pinch ->
+            coalescer.record(pinch)
+            pending.trySend(Unit)
+        },
+    )
 }
 
 /**
