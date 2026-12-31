@@ -105,7 +105,7 @@ ditto3D.exe --convert model.fbx model.ditto3d
 ditto3D.exe --convert model.ditto3d model.glb
 ditto3D.exe --convert scene.ditto3d chair.glb --object Chair
 ditto3D.exe --convert model.ditto3d model.glb --textures png
-ditto3D.exe --render model.ditto3d picture.png 1920x1080 --view front
+ditto3D.exe --render model.ditto3d image.png 1920x1080 --view front
 ```
 
 - Only a project holds several objects. For the other formats, `--object` chooses one by its name. The settings are those that the Export dialog starts with. A GLB is one file with every texture and channel in it.
