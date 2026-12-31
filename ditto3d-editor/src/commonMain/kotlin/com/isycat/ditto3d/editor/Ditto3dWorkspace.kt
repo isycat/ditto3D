@@ -15,12 +15,14 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.focus.FocusManager
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
@@ -65,6 +67,7 @@ import toolkit.ui.Icon
 import toolkit.ui.LocalColors
 import toolkit.ui.LocalTextFocus
 import toolkit.ui.MenuItem
+import toolkit.ui.TextFocus
 
 internal val HEADS_UP_BELOW_PILL = 58.dp
 
@@ -84,6 +87,7 @@ internal fun Ditto3dWorkspace(doc: Ditto3dDocument, modifier: Modifier = Modifie
     val typing = LocalTextFocus.current
     val focusedPlace = remember { FocusedPlace() }
     val backToView = remember(doc, focusManager) { BackToView(doc, focusManager, focusRequester) }
+    var hasKeyboard by remember { mutableStateOf(false) }
     LaunchedEffect(Unit) { runCatching { focusRequester.requestFocus() } }
     LaunchedEffect(doc, doc.state.activeObjectId) {
         doc.history.unrecorded {
@@ -105,6 +109,11 @@ internal fun Ditto3dWorkspace(doc: Ditto3dDocument, modifier: Modifier = Modifie
 
     val panels = workspacePanels(doc)
     val oneOff = doc.oneOffPanel()
+    LaunchedEffect(oneOff == null) {
+        // The panel had the keyboard, and it goes to nothing when the panel closes.
+        withFrameNanos { }
+        if (oneOff == null && !hasKeyboard && !TextFocus.typing) runCatching { focusRequester.requestFocus() }
+    }
     val panelKeys = panels.mapTo(HashSet()) { it.key }
     val leftInset = places.clearOf(Edge.Left, panelKeys)
     val rightInset = places.clearOf(Edge.Right, panelKeys, oneOffOpen = oneOff != null)
@@ -141,9 +150,10 @@ internal fun Ditto3dWorkspace(doc: Ditto3dDocument, modifier: Modifier = Modifie
                             runCatching { focusRequester.requestFocus() }
                         }
                     }
+                    .onFocusChanged { hasKeyboard = it.hasFocus }
                     .focusRequester(focusRequester)
                     .focusable()
-                    .onPreviewKeyEvent { ev -> handleDitto3dKeyEvent(doc, ev) }
+                    .onPreviewKeyEvent { ev -> hearsViewKey(doc, barPlace, ev) }
                     .holdsFocused(focusedPlace),
             ) {
                 when (doc.state.macroMode) {

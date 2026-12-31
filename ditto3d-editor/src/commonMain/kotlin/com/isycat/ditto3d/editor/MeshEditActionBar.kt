@@ -59,7 +59,9 @@ private fun selectTool(doc: Ditto3dDocument): Tool {
         SelectToolKind.Lasso -> Ditto3dStrings.selectModeLasso()
     }
     val inHand = doc.state.gizmoMode == GizmoMode.Select
-    return Tool(name, Ditto3dActionIcons.selectTool, { selectMenu(doc) }, on = inHand) { doc.view.setGizmoMode(GizmoMode.Select) }
+    return Tool(name, Ditto3dActionIcons.selectTool, { selectMenu(doc) }, keys = listOf("Q"), on = inHand) {
+        doc.view.setGizmoMode(GizmoMode.Select)
+    }
 }
 
 private fun gizmoTool(

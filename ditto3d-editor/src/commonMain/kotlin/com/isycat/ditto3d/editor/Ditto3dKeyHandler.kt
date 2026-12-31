@@ -9,6 +9,7 @@ import androidx.compose.ui.input.key.isShiftPressed
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.key.utf16CodePoint
+import com.isycat.compose.ditto.BarPlace
 import com.isycat.ditto3d.core.EditContext
 import com.isycat.ditto3d.core.GizmoMode
 import com.isycat.ditto3d.core.MacroMode
@@ -18,6 +19,7 @@ import com.isycat.ditto3d.core.SelectToolKind
 import com.isycat.ditto3d.core.UvToolKind
 import com.isycat.ditto3d.kernel.BrushKind
 import com.isycat.ditto3d.viewport.PbrChannelSolo
+import toolkit.appshell.keys.chordOf
 import toolkit.ui.TextFocus
 import com.isycat.ditto3d.i18n.Ditto3dStrings as Labels
 
@@ -26,6 +28,26 @@ private const val MIN_BRUSH_SELECT_PX = 8f
 private const val MAX_BRUSH_SELECT_PX = 200f
 private const val NUMBER_SIGNS = "-.,"
 internal val PRINTED = 32..126
+
+/**
+ * A key in the workspace. The key of a tool on [bar] that has a menu acts as it is let go, and opens the menu when held;
+ * every other key acts as it goes down.
+ */
+internal fun hearsViewKey(doc: Ditto3dDocument, bar: BarPlace, ev: KeyEvent): Boolean {
+    // A field that is typed in has the presses, but a key pressed before it opened is still let go here.
+    val forBar = ev.type == KeyEventType.KeyUp || !TextFocus.typing
+    val can = { !doc.history.inGesture && !TextFocus.typing }
+    return (forBar && bar.hears(ev, can) { doc.tapKey(it) }) || handleDitto3dKeyEvent(doc, ev)
+}
+
+/** Does what [press] does. The bar kept it from the host, so the keys that ditto3D leaves to the host are looked up here. */
+private fun Ditto3dDocument.tapKey(press: KeyEvent) {
+    if (handleDitto3dKeyEvent(this, press) || TextFocus.typing || history.inGesture) return
+    val chord = chordOf(press) ?: return
+    val keymap = Ditto3dHostHooks.keymap
+    val action = if (keymap == null) keyActions.firstOrNull { chord in it.defaults } else keymap.action(chord, keyActions)
+    action?.takeIf { it.enabled() }?.run?.invoke()
+}
 
 internal fun handleDitto3dKeyEvent(doc: Ditto3dDocument, ev: KeyEvent): Boolean {
     if (ev.type != KeyEventType.KeyDown) return false

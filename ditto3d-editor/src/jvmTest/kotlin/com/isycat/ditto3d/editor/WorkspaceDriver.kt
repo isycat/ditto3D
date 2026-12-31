@@ -56,10 +56,17 @@ internal class WorkspaceDriver(val doc: Ditto3dDocument, above: Dp = 0.dp) : Aut
     private fun render(): Image = scene.render(++frame * FRAME_NANOS)
 
     fun press(key: Key, ctrl: Boolean = false, shift: Boolean = false) {
-        for (type in listOf(KeyEventType.KeyDown, KeyEventType.KeyUp)) {
-            scene.sendKeyEvent(KeyEvent(key, type, DIGITS[key] ?: 0, isCtrlPressed = ctrl, isShiftPressed = shift))
-        }
+        keyDown(key, ctrl, shift)
+        keyUp(key, ctrl, shift)
         draw()
+    }
+
+    fun keyDown(key: Key, ctrl: Boolean = false, shift: Boolean = false) = key(key, KeyEventType.KeyDown, ctrl, shift)
+
+    fun keyUp(key: Key, ctrl: Boolean = false, shift: Boolean = false) = key(key, KeyEventType.KeyUp, ctrl, shift)
+
+    private fun key(key: Key, type: KeyEventType, ctrl: Boolean, shift: Boolean) {
+        scene.sendKeyEvent(KeyEvent(key, type, DIGITS[key] ?: 0, isCtrlPressed = ctrl, isShiftPressed = shift))
     }
 
     /** Types [text] into the field that has the keyboard, as the window sends it once its keys are down. */
