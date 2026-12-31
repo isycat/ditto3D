@@ -25,6 +25,19 @@ One brush stroke paints base color, roughness and metalness together, plus any c
 - `:ditto3d-viewport-worker` — Browser worker that draws the viewport with `ditto3D-renderer`.
 - `:dittomat-editor` and `:dittomat-worker` — Shared material editor and browser background evaluation.
 
+## Building
+
+You need a JDK (21 or newer), Rust through `rustup`, Zig 0.16 and the kernel's source beside this folder:
+
+```sh
+git clone https://github.com/isycat/dittoMESH-kernel ../dittoMESH-kernel   # its dev branch goes with ours
+export ZIG=/path/to/zig                                                    # only if zig isn't on the PATH
+```
+
+- The kernel pins its own Rust toolchain, so run `rustup target add` inside `../dittoMESH-kernel`, and in `substance` too. Windows needs `x86_64-pc-windows-gnu`, the browser app `wasm32-unknown-unknown`.
+- The final link of the desktop app needs about 9 GB of free memory.
+- The tests draw with Vulkan or Metal. Linux without a graphics card needs `mesa-vulkan-drivers`.
+
 ## Commands
 
 ```powershell
@@ -55,7 +68,7 @@ One brush stroke paints base color, roughness and metalness together, plus any c
 `-PwindowsFromLinux=true` lets a Linux machine build the whole Windows program, the mesh kernel and the `.sbsar` reader included. The files are in `ditto3d-program/build/bin/mingwX64/releaseExecutable`.
 
 ```sh
-apt-get install gcc-mingw-w64-x86-64
+apt-get install gcc-mingw-w64-x86-64 g++-mingw-w64-x86-64
 rustup target add x86_64-pc-windows-gnu   # in ../dittoMESH-kernel and in substance: the kernel pins its own toolchain
 ./gradlew :ditto3d-program:linkReleaseExecutableMingwX64 -PwindowsFromLinux=true
 ```
@@ -78,10 +91,10 @@ Every push to `main` also publishes the browser app to a preview site of its own
 
 `:ditto3d-program:packWindows`, `packLinux` and `packMacos` make the same files in `ditto3d-program/build/release`. For Windows and Linux that is one file, which unpacks itself into `.ditto3d/apps` in the home folder when it first runs.
 
-A released ditto3D looks for a newer release when it starts and asks whether to install it (the editor host's `docs/updates.md`). Without a newer release, or a connection, it says nothing. A build without `-PreleaseVersion`, and one that runs from a folder of files as `deployExe` makes it, never updates itself.
+A released ditto3D looks for a newer release when it starts and asks whether to install it, now or for the next start. Without a newer release, or a connection, it says nothing. A build without `-PreleaseVersion`, and one that runs from a folder of files as `deployExe` makes it, never updates itself.
 
 - `signRelease` signs the files and writes `update.json`. ditto3D installs nothing without that signature.
-- On Linux the file has to keep the name `ditto3D`.
+- On Linux the file has to keep the name `ditto3D`, or it can't replace itself.
 
 ### Without a window
 
