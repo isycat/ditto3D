@@ -13,9 +13,9 @@ import kotlinx.cinterop.CPointer
 import kotlinx.cinterop.addressOf
 import kotlinx.cinterop.allocArray
 import kotlinx.cinterop.convert
+import kotlinx.cinterop.get
 import kotlinx.cinterop.memScoped
 import kotlinx.cinterop.reinterpret
-import kotlinx.cinterop.toKString
 import kotlinx.cinterop.usePinned
 import platform.posix.wchar_tVar
 
@@ -28,7 +28,16 @@ internal fun openHidapiDevice(path: String): MotionDevice? = hid_open_path(path)
 private class HidapiMotionDevice(private val device: CPointer<hid_device>) : MotionDevice {
     override val name: String? = memScoped {
         val text = allocArray<wchar_tVar>(NAME_CHARS)
-        if (hid_get_product_string(device, text, NAME_CHARS.convert()) == 0) text.toKString() else null
+        if (hid_get_product_string(device, text, NAME_CHARS.convert()) == 0) readText(text) else null
+    }
+
+    /** A `wchar_t` is 16 bits wide on Windows and 32 on macOS, for which Kotlin has no `toKString`. */
+    private fun readText(text: CPointer<wchar_tVar>): String = buildString {
+        for (index in 0 until NAME_CHARS) {
+            val code = text[index].toInt()
+            if (code == 0) break
+            append(code.toChar())
+        }
     }
 
     override val descriptor: ByteArray = ByteArray(DESCRIPTOR_BYTES).let { bytes ->
