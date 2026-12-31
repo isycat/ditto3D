@@ -1,8 +1,11 @@
 import ditto.gradle.KonanClangLibrary
 import ditto.gradle.WindowedProgram
+import ditto.gradle.signReleaseTask
+import ditto.gradle.singleFileTask
 import org.jetbrains.kotlin.gradle.plugin.mpp.Executable
 import org.jetbrains.kotlin.gradle.plugin.mpp.KotlinNativeTarget
 import org.jetbrains.kotlin.gradle.plugin.mpp.NativeBuildType
+import org.jetbrains.kotlin.gradle.plugin.mpp.SharedLibrary
 import org.jetbrains.kotlin.gradle.targets.native.tasks.KotlinNativeTest
 import org.jetbrains.kotlin.gradle.utils.NativeCompilerDownloader
 import org.jetbrains.kotlin.konan.target.HostManager
@@ -73,6 +76,9 @@ val compileWindowsIcon by tasks.registering {
     }
 }
 
+/** Skia's build lays this file beside a Windows program. */
+val skiaNotices = "THIRD-PARTY-skiaNotices.txt"
+
 /** The number of a release, from `-PreleaseVersion=1.2.0`. Only release.yml says one. */
 val releaseVersion: Provider<String> = providers.gradleProperty("releaseVersion")
 
@@ -106,8 +112,10 @@ val writeBuildFacts by tasks.registering {
         .zip(named) { said, name -> "$name $said" }
         .zip(renderer) { said, drawing -> "$said, renderer $drawing" }
         .zip(host) { said, version -> "$said, host $version" }
+    val version = releaseVersion.orElse("")
     val output = layout.buildDirectory.dir("generated/facts")
     inputs.property("facts", facts)
+    inputs.property("version", version)
     outputs.dir(output)
     doLast {
         output.get().file("BuildFacts.kt").asFile.writeText(
@@ -116,6 +124,9 @@ val writeBuildFacts by tasks.registering {
             |
             |internal object BuildFacts {
             |    const val DESCRIPTION: String = "${facts.get()}"
+            |
+            |    /** A release's number, and empty in any other build. */
+            |    const val VERSION: String = "${version.get()}"
             |}
             |
             """.trimMargin(),
@@ -141,6 +152,19 @@ kotlin {
                     inputs.file(windowsIconObject)
                 }
             }
+        }
+    }
+
+    // What the one file that is released for Windows runs in its own process (ProgramLibrary.kt).
+    mingwX64().binaries.sharedLib(listOf(NativeBuildType.RELEASE)) {
+        baseName = "ditto3D"
+        freeCompilerArgs += "-Xllvm-module-passes=globaldce"
+        // Without this list the linker exports only hidapi's functions, which are marked for it.
+        val exports = file("src/nativeInterop/ditto3D.def")
+        linkerOpts(exports.absolutePath)
+        linkTaskProvider.configure {
+            enabled = buildsWindows
+            inputs.file(exports)
         }
     }
 
@@ -272,10 +296,10 @@ kotlin.targets.withType<KotlinNativeTarget>().configureEach {
             environment("SUBSTANCE_FILE", rootProject.file("substance/importer/tests/files/patch.sbsar").path)
         }
     }
-    binaries.withType<Executable>().configureEach {
-        val executable = this
+    binaries.matching { it is Executable || it is SharedLibrary }.configureEach {
+        val program = this
         linkTaskProvider.configure {
-            val directory = executable.outputDirectory
+            val directory = program.outputDirectory
             val font = symbolsFont.elements.map { jars -> jars.map { it.asFile } }
             val designFonts = dittoFonts.elements.map { jars -> jars.map { it.asFile } }
             val thumbJars = thumbnailerNatives.elements.map { jars -> jars.map { it.asFile } }
@@ -372,7 +396,7 @@ abstract class DeployProgram : DefaultTask() {
     @TaskAction
     fun deploy() {
         val from = built.get().asFile
-        from.walkTopDown().filter { it.isFile }.forEach { source ->
+        from.walkTopDown().filter { it.isFile && it.name != skiaNotices }.forEach { source ->
             // Linux and macOS programs are built as .kexe; what opens them expects the plain name.
             val target = deployed.get().resolve(source.relativeTo(from).path.removeSuffix(".kexe"))
             target.parentFile.mkdirs()
@@ -389,41 +413,57 @@ abstract class DeployProgram : DefaultTask() {
 
 val releaseFiles = layout.buildDirectory.dir("release")
 
-fun builtProgram(target: String) = layout.buildDirectory.dir("bin/$target/releaseExecutable")
-
-/** The Windows download: a folder with the program and what lies beside it. */
-val packWindows by tasks.registering(Zip::class) {
-    group = "distribution"
-    dependsOn("linkReleaseExecutableMingwX64")
-    from(builtProgram("mingwX64")) { exclude("*.old") }
-    into("ditto3D")
-    archiveFileName = "ditto3D-windows-x64.zip"
-    destinationDirectory = releaseFiles
-}
-
-/** The Linux download. A tar.gz, because it keeps the right to be executed. */
-val packLinux by tasks.registering(Tar::class) {
-    group = "distribution"
+val stageLinux by tasks.registering(Sync::class) {
     dependsOn("linkReleaseExecutableLinuxX64")
-    from(builtProgram("linuxX64")) {
-        rename { it.removeSuffix(".kexe") }
-        eachFile { permissions { unix(if (file.canExecute()) "755" else "644") } }
-    }
-    into("ditto3D")
-    compression = Compression.GZIP
-    archiveFileName = "ditto3D-linux-x64.tar.gz"
-    destinationDirectory = releaseFiles
+    from(layout.buildDirectory.dir("bin/linuxX64/releaseExecutable")) { rename { it.removeSuffix(".kexe") } }
+    into(layout.buildDirectory.dir("stage/linux"))
 }
+
+val stageWindows by tasks.registering(Sync::class) {
+    dependsOn("linkReleaseSharedMingwX64")
+    // What a C program would be built with against the library, and notices that About has.
+    from(layout.buildDirectory.dir("bin/mingwX64/releaseShared")) { exclude("*.h", "*.def", "*.a", "*.lib", skiaNotices) }
+    into(layout.buildDirectory.dir("stage/windows"))
+}
+
+// The Linux download. The updater replaces it only while it has the name of the program in it.
+singleFileTask(
+    "packLinux",
+    layout.dir(stageLinux.map { it.destinationDir }),
+    launcher = "ditto3D",
+    program = releaseFiles.map { it.file("linux-x64/ditto3D") },
+    product = "ditto3d",
+    home = ".ditto3d",
+)
+
+// The Windows download.
+singleFileTask(
+    "packWindows",
+    layout.dir(stageWindows.map { it.destinationDir }),
+    launcher = "ditto3D.dll",
+    program = releaseFiles.map { it.file("windows-x64/ditto3D.exe") },
+    product = "ditto3d",
+    icon = provider { icons.file("ditto3d.ico") },
+    home = ".ditto3d",
+).configure { argumentProviders.add(CommandLineArgumentProvider { listOf("--system", "windows-x86_64") }) }
+
+// Signs the files in `-Prelease.dir`, which has a directory for each system, and writes the `update.json` that ditto3D looks for.
+signReleaseTask(
+    "signRelease",
+    program = "ditto3d",
+    version = releaseVersion,
+    files = rootProject.layout.projectDirectory.dir(providers.gradleProperty("release.dir")),
+)
 
 /** The macOS download: ditto3D.app in a zip. Only on a Mac. */
 val packMacos by tasks.registering(MacApp::class) {
     group = "distribution"
     dependsOn("linkReleaseExecutableMacosArm64")
-    built = builtProgram("macosArm64")
+    built = layout.buildDirectory.dir("bin/macosArm64/releaseExecutable")
     icon = icons.file("source/ditto3d.png")
     version = releaseVersion.orElse("0.0.0")
     work = layout.buildDirectory.dir("macosApp")
-    zip = releaseFiles.map { it.file("ditto3D-macos-arm64.zip") }
+    zip = releaseFiles.map { it.file("macos-arm64/ditto3D-macos-arm64.zip") }
 }
 
 /** Makes `ditto3D.app`. Its signature has no certificate behind it, but Apple silicon starts nothing without one. */
@@ -498,6 +538,8 @@ abstract class MacApp : DefaultTask() {
         val target = zip.get().asFile
         target.parentFile.mkdirs()
         target.delete()
+        // As ditto3D checks its next version, which it takes only then.
+        run("codesign", "--verify", "--deep", "--strict", app.path)
         run("ditto", "-c", "-k", "--keepParent", app.path, target.path)
     }
 }

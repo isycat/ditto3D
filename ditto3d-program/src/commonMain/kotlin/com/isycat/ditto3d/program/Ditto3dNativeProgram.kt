@@ -15,13 +15,15 @@ import com.isycat.editormodule.host.HostSettings
 import toolkit.files.FilePath
 import toolkit.files.Preferences
 
-fun nativeDitto3dProgram(
+/** [version] is a release's number, and empty in any other build, which is never updated. */
+internal fun nativeDitto3dProgram(
     kernelAbiVersion: Int,
+    version: String,
     picture: suspend (FilePath) -> ImageBitmap?,
     notices: @Composable () -> Unit,
 ): EditorProgram {
     check(kernelAbiVersion > 0) { "Invalid dittomesh ABI version: $kernelAbiVersion" }
-    return buildDitto3dProgram { program, documents ->
+    return buildDitto3dProgram(version, Ditto3dNativeBrand.updates) { program, documents ->
         SideEffect { wireNativeHostHooks(documents) }
         Ditto3dStartPage(documents, program, picture, notices)
     }
@@ -33,7 +35,7 @@ private fun wireNativeHostHooks(documents: HostDocuments) {
     Ditto3dHostHooks.onNewScene = { documents.new(scenes) }
 }
 
-fun nativeDitto3dSettings(program: EditorProgram, shared: Preferences?): HostSettings<Command> = HostSettings(
+internal fun nativeDitto3dSettings(program: EditorProgram, shared: Preferences?): HostSettings<Command> = HostSettings(
     shared,
     Command.STANDARD + Command.LEFT_PANELS,
     program.keyScopes,

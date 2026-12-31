@@ -7,7 +7,7 @@ import toolkit.shell.FileType
  * File types owned by ditto3D (`.ditto3d` scenes and `.dittomat` materials), both opting into generated preview
  * thumbnails across Windows, macOS, and Linux, with light folded-page document icons as fallback.
  */
-object Ditto3dFiles : FileOpener {
+internal object Ditto3dFiles : FileOpener {
     override val id: String = "ditto3d"
     override val name: String = "ditto3D"
     override val takesDefault: Boolean = true

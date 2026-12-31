@@ -38,12 +38,16 @@ import toolkit.appshell.interfaceSection
 import toolkit.ui.LocalAppIcon
 import toolkit.ui.LocalColors
 import toolkit.ui.NOTICE_TOP
+import toolkit.updates.UpdaterConfig
 
 /**
  * ditto3D on the editor host, wherever it runs: its name and look, its General page and its action bar. [start] is what
- * shows with no document open.
+ * shows with no document open. [version] is a release's number, and empty in any other build. [updates] is where a program
+ * that can replace itself finds newer releases.
  */
 fun buildDitto3dProgram(
+    version: String = "",
+    updates: UpdaterConfig? = null,
     start: @Composable (EditorProgram, HostDocuments) -> Unit = { program, documents -> Ditto3dStartPage(documents, program) },
 ): EditorProgram {
     lateinit var program: EditorProgram
@@ -57,11 +61,12 @@ fun buildDitto3dProgram(
         pages = { state -> listOf(generalPage(state)) },
         about = ProgramAbout(
             Ditto3dStrings.startSubtitle(),
-            version = "",
+            version = version,
             mark = { mark() },
             wordmark = { Wordmark() },
             licences = { ThirdPartyLicences.all() },
         ),
+        updates = updates,
         actionBar = actionBarPiece(),
         noticeTop = { documents -> noticeTop(documents.front) },
         start = { documents -> start(program, documents) },

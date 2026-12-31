@@ -72,12 +72,16 @@ internal object EarlierRuns {
 
     /** Puts the names of the functions into the stacks of a [report] that this very build wrote. */
     suspend fun nameFunctions(report: FilePath) {
+        val directory = programDirectory() ?: return
+        // The one file that is released for Windows runs the program as a library.
+        val program = listOf("dll", "exe").map { directory.resolve("${Ditto3dNativeBrand.PROGRAM}.$it") }
+            .firstOrNull { systemFiles.kind(it) == FileKind.FILE } ?: return
         val files = listOf(REPORT, THREADS).map(report::resolve).filter { systemFiles.kind(it) == FileKind.FILE }
-        val texts = files.associateWith { systemFiles.read(it).decodeToString() }.filterValues(ProgramSymbols::missingIn)
+        val texts = files.associateWith { systemFiles.read(it).decodeToString() }
+            .filterValues { ProgramSymbols.missingIn(it, program.name) }
         if (texts.isEmpty()) return
-        val program = programDirectory()?.resolve("${Ditto3dNativeBrand.PROGRAM}.exe")
-        val size = program?.let { systemFiles.size(it) } ?: return
-        val symbols = ProgramSymbols.of(size) { from, length -> systemFiles.read(program, from, length) } ?: return
+        val size = systemFiles.size(program) ?: return
+        val symbols = ProgramSymbols.of(program.name, size) { from, length -> systemFiles.read(program, from, length) } ?: return
         for ((file, text) in texts) systemFiles.write(file, symbols.name(text).encodeToByteArray())
     }
 

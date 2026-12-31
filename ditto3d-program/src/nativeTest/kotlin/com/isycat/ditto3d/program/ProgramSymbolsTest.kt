@@ -52,7 +52,7 @@ class ProgramSymbolsTest {
     }
 
     private fun read(program: ByteArray): ProgramSymbols? = runBlocking {
-        ProgramSymbols.of(program.size.toLong()) { from, length -> program.copyOfRange(from.toInt(), from.toInt() + length) }
+        ProgramSymbols.of("ditto3D.exe", program.size.toLong()) { from, length -> program.copyOfRange(from.toInt(), from.toInt() + length) }
     }
 
     @Test
@@ -72,7 +72,9 @@ class ProgramSymbolsTest {
         assertEquals("#0 ditto3D.exe+0x1108 (a_rather_long_name+0x8)", symbols.name("#0 ditto3D.exe+0x1108"))
         assertEquals("ditto3D.exe+0x11ff (a_rather_long_name+0xff)\n", symbols.name("ditto3D.exe+0x11ff\n"))
         assertEquals("ditto3D.exe+0x1200 (second+0x0)", symbols.name("ditto3D.exe+0x1200"))
-        for (kept in listOf("ditto3D.exe+0x1200 (main+0x1)", "ditto3D.exe+0x10", "ntdll.dll+0x1200")) assertEquals(kept, symbols.name(kept))
+        for (kept in listOf("ditto3D.exe+0x1200 (main+0x1)", "ditto3D.exe+0x10", "ditto3D.dll+0x1200", "ntdll.dll+0x1200")) {
+            assertEquals(kept, symbols.name(kept))
+        }
     }
 
     @Test

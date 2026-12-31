@@ -70,11 +70,16 @@ A release is a tag `release-<version>`, such as `release-1.2.0`, on a commit of 
 git tag release-1.2.0 origin/main && git push origin release-1.2.0
 ```
 
-`.github/workflows/release.yml` tests that commit, builds and starts the packed program for each system, and puts three files on the GitHub release: `ditto3D-windows-x64.zip`, `ditto3D-macos-arm64.zip` and `ditto3D-linux-x64.tar.gz`. If one of the three fails, there is no release. The browser app is built from the same commit and goes live once the tests pass. Everything is built with the newest commit of the kernel's `main`, so update that first.
+`.github/workflows/release.yml` tests that commit, builds and starts the packed program for each system, signs the three files and puts them on the GitHub release: `ditto3D.exe`, `ditto3D-macos-arm64.zip` and `ditto3D` for Linux. If one of the three fails, there is no release. The browser app is built from the same commit and goes live once the tests pass. Everything is built with the newest commit of the kernel's `main`, so update that first.
 
 Every push to `main` also publishes the browser app to a preview site of its own (`.github/workflows/preview.yml`), so it can be tried before a release.
 
-`:ditto3d-program:packWindows`, `packLinux` and `packMacos` make the same files in `ditto3d-program/build/release`.
+`:ditto3d-program:packWindows`, `packLinux` and `packMacos` make the same files in `ditto3d-program/build/release`. For Windows and Linux that is one file, which unpacks itself into `.ditto3d/apps` in the home folder when it first runs.
+
+A released ditto3D looks for a newer release when it starts and asks whether to install it (the editor host's `docs/updates.md`). Without a newer release, or a connection, it says nothing. A build without `-PreleaseVersion`, and one that runs from a folder of files as `deployExe` makes it, never updates itself.
+
+- `signRelease` signs the files and writes `update.json`. ditto3D installs nothing without that signature.
+- On Linux the file has to keep the name `ditto3D`.
 
 ### Without a window
 

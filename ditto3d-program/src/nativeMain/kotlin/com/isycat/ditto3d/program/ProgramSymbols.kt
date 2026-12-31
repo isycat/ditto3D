@@ -19,16 +19,18 @@ private const val FUNCTION_TYPE = 0x20
 private const val HEX = 16
 private const val LONGEST_NAME = 200
 
-/** `ditto3D.exe+0x1a2b`, unless a name follows already. */
-private val PLACE = Regex("""ditto3D\.exe\+0x([0-9a-f]+)(?! \()""", RegexOption.IGNORE_CASE)
+/** `ditto3D.exe+0x1a2b` for the [file] ditto3D.exe, unless a name follows already. */
+private fun placeIn(file: String) = Regex("""${Regex.escape(file)}\+0x([0-9a-f]+)(?! \()""", RegexOption.IGNORE_CASE)
 
 /**
  * The names of the functions in a Windows program, by the place where each begins. Windows' own tools don't read the table
  * that our linker writes them into, so a report made there only says how far into the program each call was.
  */
-internal class ProgramSymbols private constructor(private val starts: IntArray, private val names: (Int) -> String) {
+internal class ProgramSymbols private constructor(file: String, private val starts: IntArray, private val names: (Int) -> String) {
+    private val places = placeIn(file)
+
     /** [text] with the function's name after every place in the program. */
-    fun name(text: String): String = PLACE.replace(text) { found ->
+    fun name(text: String): String = places.replace(text) { found ->
         val place = found.groupValues[1].toLongOrNull(HEX)?.takeIf { it <= Int.MAX_VALUE }?.toInt()
         found.value + (place?.let(::at)?.let { " ($it)" }.orEmpty())
     }
@@ -45,10 +47,10 @@ internal class ProgramSymbols private constructor(private val starts: IntArray, 
     }
 
     companion object {
-        fun missingIn(text: String): Boolean = PLACE.containsMatchIn(text)
+        fun missingIn(text: String, file: String): Boolean = placeIn(file).containsMatchIn(text)
 
-        /** The names in a program of [size] bytes, which [read] gives from an offset on. Null when it has none. */
-        suspend fun of(size: Long, read: suspend (from: Long, length: Int) -> ByteArray): ProgramSymbols? {
+        /** The names in the program [file] of [size] bytes, which [read] gives from an offset on. Null when it has none. */
+        suspend fun of(file: String, size: Long, read: suspend (from: Long, length: Int) -> ByteArray): ProgramSymbols? {
             val pe = read(0, DOS_HEADER.toInt()).int(PE_OFFSET_AT).toLong()
             val header = read(pe, PE_HEADER)
             val sectionCount = header.short(SECTIONS_AT)
@@ -76,7 +78,7 @@ internal class ProgramSymbols private constructor(private val starts: IntArray, 
             }
             if (functions == 0) return null
             val sorted = found.copyOf(functions).apply { sort() }
-            return ProgramSymbols(IntArray(functions) { (sorted[it] shr Int.SIZE_BITS).toInt() }) { index ->
+            return ProgramSymbols(file, IntArray(functions) { (sorted[it] shr Int.SIZE_BITS).toInt() }) { index ->
                 val at = sorted[index].toInt() * SYMBOL_BYTES
                 // A long name is a zero and where it stands among the strings.
                 if (symbols.int(at) == 0) strings.text(symbols.int(at + Int.SIZE_BYTES)) else symbols.text(at, SHORT_NAME)

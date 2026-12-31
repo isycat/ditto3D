@@ -14,6 +14,9 @@ import com.isycat.dittomat.DittoMatExtension
 import com.isycat.editormodule.frame.WindowDialogs
 import com.isycat.editormodule.frame.runEditor
 import com.isycat.editormodule.host.HostDialogs
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.IO
+import kotlinx.coroutines.launch
 import toolkit.bugs.BugFiling
 import toolkit.bugs.BugSource
 import toolkit.crash.Crashes
@@ -44,15 +47,13 @@ fun main(args: Array<String>) {
     }
     RunRecord.begin()
     Outside.forPerson = true
-    // A run that ends by itself is a check, which leaves the system's file types alone.
-    if (QUIT_AFTER_FLAG !in args) ensureNativeFileAssociations()
     Ditto3dHostHooks.showFps = SHOW_FPS_FLAG in args
     installNativeFilePickers(WindowDialogs)
     SpaceMouse.start()
     val abiVersion = dm_abi_version().toInt()
     val preferences = Preferences.shared()
     Ditto3dPreferencesPages.keepIn(preferences)
-    val program = nativeDitto3dProgram(abiVersion, RecentPictures::of) { CrashNotice() }
+    val program = nativeDitto3dProgram(abiVersion, BuildFacts.VERSION, RecentPictures::of) { CrashNotice() }
     BugFiling.source = BugSource(
         app = Ditto3dNativeBrand.ID,
         version = BuildFacts.DESCRIPTION,
@@ -69,6 +70,9 @@ fun main(args: Array<String>) {
         settings = nativeDitto3dSettings(program, preferences),
         makeDocuments = { session ->
             RunRecord.follow(session)
+            // Not before runEditor, where a run ends that only tries out a downloaded version. A run that ends by itself is
+            // a check. Both leave the system's file types alone.
+            if (QUIT_AFTER_FLAG !in args) session.scope.launch(Dispatchers.IO) { ensureNativeFileAssociations() }
             failure?.start(session)
             session.documentsKeptAgainstCrashes(RunRecord::quitting)
         },

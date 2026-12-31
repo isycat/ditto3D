@@ -6,6 +6,7 @@ import kotlinx.cinterop.toKString
 import kotlinx.coroutines.runBlocking
 import platform.posix.chmod
 import platform.posix.getenv
+import toolkit.appshell.nativeLauncherFile
 import toolkit.files.FilePath
 import toolkit.files.programDirectory
 import toolkit.files.systemFiles
@@ -21,7 +22,8 @@ internal actual fun ensureNativeFileAssociations() {
 
 private fun registerLinuxAssociations() {
     val progDir = programDirectory() ?: return
-    val launcher = progDir.resolve("ditto3D").text
+    // The file that was started, not the copy that it unpacks. None in a build directory.
+    val launcher = nativeLauncherFile()?.text ?: return
     val home = getenv("HOME")?.toKString()?.takeIf { it.isNotBlank() } ?: return
     val data = getenv("XDG_DATA_HOME")?.toKString()?.takeIf { it.isNotBlank() } ?: "$home/.local/share"
     val stampPath = FilePath.of("$data/ditto/ditto3d-assoc-stamp.txt")
