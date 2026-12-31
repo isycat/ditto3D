@@ -4,6 +4,7 @@ import com.isycat.ditto3d.editor.Ditto3dDocumentType
 import com.isycat.ditto3d.editor.Ditto3dExtension
 import com.isycat.ditto3d.editor.Ditto3dHostHooks
 import com.isycat.ditto3d.editor.Ditto3dPreferencesPages
+import com.isycat.ditto3d.editor.IMAGE_EXTENSIONS
 import com.isycat.ditto3d.editor.SBSAR_EXTENSION
 import com.isycat.ditto3d.i18n.Ditto3dStrings
 import com.isycat.dittomat.DittoMatExtension
@@ -66,7 +67,8 @@ private fun bindDitto3dDocuments(documents: HostDocuments, dialogs: HostDialogs)
     DittoMatHostHooks.onOpenDocument = documents::show
     Ditto3dHostHooks.onPickImportFile = { pick(Ditto3dStrings.pickImportMesh(), scenes.extensions + scenes.imports) }
     Ditto3dHostHooks.onPickImageFile =
-        { pick(Ditto3dStrings.pickAlphaImage(), listOf("png", "webp", "tga", "jpg", "jpeg", "bmp", SBSAR_EXTENSION)) }
+        { pick(Ditto3dStrings.pickAlphaImage(), IMAGE_EXTENSIONS + SBSAR_EXTENSION) }
+    Ditto3dHostHooks.onPickPictureFile = { pick(Ditto3dStrings.pickPicture(), IMAGE_EXTENSIONS) }
     Ditto3dHostHooks.onPickMaterialFile =
         { pick(Ditto3dStrings.paintImportMaterialTitle(), listOf("dittomat", "mtlx", SBS_EXTENSION, SBSAR_EXTENSION)) }
     Ditto3dHostHooks.onPickExportFile = { title, suggested, patterns, description ->

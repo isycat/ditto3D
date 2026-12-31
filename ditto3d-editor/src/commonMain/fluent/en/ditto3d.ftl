@@ -419,6 +419,10 @@ gesture-zoom-input = Scroll wheel
 pick-import-mesh = Import 3D mesh
 pick-alpha-image = Load image (PNG, WebP, TGA)
 
+pick-picture = Add image
+action-add-image = Add image…
+images-add = Add { $count } images
+image-unreadable = Could not read { $names }
 action-import-mesh-file = Import file (glTF, USD, FBX, OBJ, 3MF, STL)…
 status-imported-file = Imported { $name }
 status-imported-without-nodes = Imported { $name } without its geometry nodes, because this scene has its own

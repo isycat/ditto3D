@@ -26,6 +26,7 @@ object Ditto3dHostHooks {
     var onNewScene: (() -> Unit)? = null
     var onPickImportFile: (suspend () -> toolkit.files.FilePath?)? = null
     var onPickImageFile: (suspend () -> toolkit.files.FilePath?)? = null
+    var onPickPictureFile: (suspend () -> toolkit.files.FilePath?)? = null
     var onPickMaterialFile: (suspend () -> toolkit.files.FilePath?)? = null
     var onPickExportFile: (
         suspend (

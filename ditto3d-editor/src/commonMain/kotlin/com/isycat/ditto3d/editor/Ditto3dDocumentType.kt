@@ -43,6 +43,10 @@ class Ditto3dDocumentType : FileDocumentType {
         return doc
     }
 
+    /** A new scene with nothing but these images. */
+    internal fun sceneOfImages(context: DocumentContext, images: List<FilePath>): EditorDocument =
+        Ditto3dDocument.createEmpty(context).also { it.addImages(images) }
+
     fun sculptSample(context: DocumentContext): EditorDocument {
         val doc = Ditto3dDocument.createEmpty(context, titleOverride = Ditto3dStrings.startSampleSculpt())
         doc.loadInitialPrimitive("quadsphere")

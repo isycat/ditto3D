@@ -32,8 +32,8 @@ private fun showApp() {
     val app = Ditto3dApplication()
     ComposeViewport(checkNotNull(document.body)) {
         val scope = rememberCoroutineScope()
+        val files = remember { BrowserDocumentFiles() }
         val documents = remember {
-            val files = BrowserDocumentFiles()
             val home = sessionHome(FilePath.of("/"), app.program.id, scope)
             app.documents(scope, files, home, files, onQuit = {})
         }
@@ -44,6 +44,7 @@ private fun showApp() {
                 onDispose { window.removeEventListener("beforeunload", warn) }
             }
         }
+        DroppedFiles(documents, files)
         CompositionLocalProvider(
             LocalAppIcon provides rememberAppMark(),
             LocalInterfaceSize provides documents.settings.interfaceSize.toFloat(),

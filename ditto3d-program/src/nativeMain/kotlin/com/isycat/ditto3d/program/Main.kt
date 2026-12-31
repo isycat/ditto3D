@@ -8,6 +8,7 @@ import com.isycat.ditto3d.core.substance.Substances
 import com.isycat.ditto3d.editor.Ditto3dExtension
 import com.isycat.ditto3d.editor.Ditto3dHostHooks
 import com.isycat.ditto3d.editor.Ditto3dPreferencesPages
+import com.isycat.ditto3d.editor.IMAGE_PATTERNS
 import com.isycat.ditto3d.i18n.Ditto3dStrings
 import com.isycat.ditto3d.kernel.cinterop.dm_abi_version
 import com.isycat.dittomat.DittoMatExtension
@@ -30,7 +31,6 @@ private const val SHOW_FPS_FLAG = "--show-fps"
 private const val QUIT_AFTER_FLAG = "--quit-after"
 private val IMPORT_MESH_PATTERNS = listOf("*.glb", "*.gltf", "*.usd", "*.usda", "*.fbx", "*.obj", "*.3mf", "*.stl", "*.ditto3d") +
     PaintingReaders.extensions.map { "*.$it" }
-private val IMAGE_PATTERNS = listOf("*.png", "*.webp", "*.tga", "*.jpg", "*.jpeg", "*.bmp", "*.sbsar")
 
 /** ditto3D native desktop entry point on `editor-module-frame` (`runEditor`, zero JVM, DWM-cloaked first frame). */
 fun main(args: Array<String>) {
@@ -92,6 +92,14 @@ private fun installNativeFilePickers(dialogs: HostDialogs) {
     Ditto3dHostHooks.onPickImageFile = {
         dialogs.openFile(
             title = Ditto3dStrings.actionLoadImage(),
+            directory = null,
+            patterns = IMAGE_PATTERNS + "*.sbsar",
+            description = Ditto3dStrings.fileFilterImages(),
+        )
+    }
+    Ditto3dHostHooks.onPickPictureFile = {
+        dialogs.openFile(
+            title = Ditto3dStrings.pickPicture(),
             directory = null,
             patterns = IMAGE_PATTERNS,
             description = Ditto3dStrings.fileFilterImages(),

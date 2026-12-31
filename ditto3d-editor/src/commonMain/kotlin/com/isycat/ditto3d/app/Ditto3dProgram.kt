@@ -69,6 +69,7 @@ fun buildDitto3dProgram(
         updates = updates,
         actionBar = actionBarPiece(),
         noticeTop = { documents -> noticeTop(documents.front) },
+        startCarryTarget = ::StartDrops,
         start = { documents -> start(program, documents) },
     )
     return program

@@ -95,6 +95,7 @@ The colors are compose-lib's `Tokens`. The renderer can't reach those on every p
 - **Holding a tool of the bar opens what it is set to** (`ToolMenus.kt`): select has its three kinds, Select through and the brush radius; Move has proportional edit; the magnet has what it snaps to and the grid step. No panel repeats them.
 - **Measure** draws the picked features and the line between them on the model, with the length beside it (`Ditto3dMeasureTool.kt`).
 - **On the model:** chosen vertices, edges and faces are lavender. A construction plane is a soft amber glow without an edge, with a line where it crosses a model. The plane of a cut looks the same in lavender. Bones are solid plates, and the chosen one is lavender (`WorkOnModel.kt`).
+- **Images** are flat meshes that show the picture, added by dropping files on the view or with `Add > Add image…` (`SceneImages.kt`). They stand beside what is there and face the view. In Edit they are selected; in the other modes the work goes on with the mesh it was on. Images dropped on the start make a new scene, and images dropped with a model are its textures.
 - **Modifiers** are a list whose items open in a one-off panel. The switch turns one on or off, dragging changes the order, and Apply bakes it into the mesh.
 
 Keys are not listed here. They are declared in `Ditto3dKeys.kt` and `Ditto3dKeyHandler.kt`.

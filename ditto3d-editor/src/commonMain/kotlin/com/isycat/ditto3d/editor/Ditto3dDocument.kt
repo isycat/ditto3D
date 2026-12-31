@@ -65,6 +65,14 @@ class Ditto3dDocument(context: DocumentContext, initialFile: FilePath, isUntitle
             }
         }
     }
+
+    override val dropPatterns: List<String> get() = IMAGE_PATTERNS
+
+    override fun dropped(files: List<FilePath>): Boolean {
+        addImages(files)
+        return true
+    }
+
     override fun requestFastRender() {
         if (picturesHeld > 0) return run { missedPicture = true }
         platform.requestFastRender()
@@ -134,6 +142,7 @@ class Ditto3dDocument(context: DocumentContext, initialFile: FilePath, isUntitle
         MenuItem(Ditto3dStrings.organicAddNurbs(), icon = Icons.Spline) { Ditto3dOrganicBlocking.addNurbsSurface(this) },
         MenuItem(Ditto3dStrings.organicAddMetaball(), icon = Icons.Orbit) { Ditto3dOrganicBlocking.addMetaballCluster(this) },
         MenuItem.SEPARATOR,
+        MenuItem(Ditto3dStrings.actionAddImage(), icon = Ditto3dActionIcons.image) { pickImage() },
         MenuItem(Ditto3dStrings.actionImportMeshFile(), icon = Icons.Directory) { importMeshFile() },
     )
 

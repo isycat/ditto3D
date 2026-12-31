@@ -253,6 +253,13 @@ object Ditto3dActionIcons {
         "M2.5,5.5 L8.5,5.5",
     )
 
+    // Framed picture of a hill under a sun.
+    val image: ImageVector = Icons.line(
+        "M4.0,5.0 L20.0,5.0 L20.0,19.0 L4.0,19.0 Z",
+        "M4.0,16.5 L9.5,11.0 L14.0,15.5 L16.5,13.0 L20.0,16.5",
+        "M15.5,8.7 m-1.3,0 a1.3,1.3 0 1,0 2.6,0 a1.3,1.3 0 1,0 -2.6,0",
+    )
+
     // Horizontal ellipsis: overflow menu.
     val more: ImageVector = Icons.line(
         "M6.0,12.0 m-1.3,0 a1.3,1.3 0 1,0 2.6,0 a1.3,1.3 0 1,0 -2.6,0",

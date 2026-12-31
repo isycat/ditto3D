@@ -395,6 +395,10 @@ paint-align-uv = Espace UV
 action-add-quad-sphere = Ajouter une sphère &quad
 action-tris-to-quads = Triangles en quads
 
+pick-picture = Ajouter une image
+action-add-image = Ajouter une image…
+images-add = Ajouter { $count } images
+image-unreadable = Lecture impossible : { $names }
 action-import-mesh-file = Importer un fichier (glTF, USD, FBX, OBJ, 3MF, STL)…
 status-imported-file = Fichier importé : { $name }
 status-imported-without-nodes = Fichier importé sans ses nœuds géométriques, car cette scène a déjà les siens : { $name }

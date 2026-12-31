@@ -140,6 +140,7 @@ private fun addObjectMenu(doc: Ditto3dDocument): List<MenuItem> = listOf(
     MenuItem("New group", icon = Icons.Directory) { Ditto3dHierarchyOps.addEmptyGroup(doc) },
     MenuItem("Add skeleton", icon = Icons.Animation) { Ditto3dHierarchyOps.addSkeletonObject(doc) },
     MenuItem.SEPARATOR,
+    MenuItem(Ditto3dStrings.actionAddImage(), icon = Ditto3dActionIcons.image) { doc.pickImage() },
     MenuItem(Ditto3dStrings.actionImportMeshFile(), icon = Icons.Directory) { doc.importMeshFile() },
 )
 

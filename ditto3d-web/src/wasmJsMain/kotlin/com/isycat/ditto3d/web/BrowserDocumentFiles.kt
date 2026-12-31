@@ -26,10 +26,11 @@ internal class BrowserDocumentFiles :
     override suspend fun openFile(title: String, directory: FilePath?, patterns: List<String>, description: String): FilePath? {
         val extensions = if ("*" in patterns || "*.*" in patterns) emptyList() else patterns.map { it.removePrefix("*.") }
         val (name, bytes) = WebPlatformFileBridge.pickImportFile(extensions) ?: return null
-        val file = documentPath(name)
-        storage.write(file, bytes)
-        return file
+        return keep(name, bytes)
     }
+
+    /** Keeps a file of the person's computer, so that it can be opened. */
+    suspend fun keep(name: String, bytes: ByteArray): FilePath = documentPath(name).also { storage.write(it, bytes) }
 
     override suspend fun saveFile(title: String, suggested: FilePath, patterns: List<String>, description: String) =
         documentPath(suggested.name)

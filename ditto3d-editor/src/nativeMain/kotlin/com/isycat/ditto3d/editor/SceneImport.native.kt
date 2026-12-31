@@ -69,5 +69,3 @@ private fun listDirectoryImages(dirPath: String): List<String> {
     }
     return result
 }
-
-private val IMAGE_EXTENSIONS = setOf("png", "webp", "tga", "jpg", "jpeg", "bmp")
