@@ -206,6 +206,13 @@ class Page:
     def has_viewport(self):
         return self.evaluate("!!document.querySelector('canvas[style*=fixed]')")
 
+    def viewport_fills_window(self):
+        """Whether the scene's canvas reaches from the window's left edge to its right and bottom ones."""
+        return self.evaluate("""(() => {
+            const r = document.querySelector('canvas[style*=fixed]').getBoundingClientRect();
+            return [r.left, r.right - innerWidth, r.bottom - innerHeight].every(gap => Math.abs(gap) <= 1);
+        })()""")
+
 
 def check(page, url, work, mask_only=False, modifiers_only=False, nodes_only=False, three_mf=False, openpbr_only=False,
           touch_only=False):
@@ -254,6 +261,7 @@ def check(page, url, work, mask_only=False, modifiers_only=False, nodes_only=Fal
     if three_mf:
         check_paint(page, work, export_3mf=True)
         return
+    check_interface_size(page)
     sphere = page.center_pixels()
     for event in ("keyDown", "keyUp"):
         page.call("Input.dispatchKeyEvent", type=event, key="Delete", code="Delete", windowsVirtualKeyCode=46)
@@ -273,6 +281,25 @@ def check(page, url, work, mask_only=False, modifiers_only=False, nodes_only=Fal
     second = save_scene(page, work, "reopened")
     assert second.read_bytes() == data, "The native scene changed when reopened and saved"
     check_paint(page, work)
+
+
+def check_interface_size(page):
+    def scene_top():
+        return page.evaluate("document.querySelector('canvas[style*=fixed]').getBoundingClientRect().top")
+
+    def press(key, code, number):
+        for event in ("keyDown", "keyUp"):
+            page.call("Input.dispatchKeyEvent", type=event, key=key, code=code, windowsVirtualKeyCode=number, modifiers=2)
+
+    assert page.viewport_fills_window(), "The scene does not fill the window"
+    usual = scene_top()
+    for key, code, number, changed in (("=", "Equal", 187, lambda: scene_top() > usual), ("-", "Minus", 189, lambda: scene_top() < usual)):
+        press(key, code, number)
+        until(changed, f"Ctrl {key} did not change the size of the interface")
+        until(page.viewport_fills_window, f"The scene does not fill the window after Ctrl {key}", 5)
+        press("0", "Digit0", 48)
+        until(lambda: scene_top() == usual, "Ctrl 0 did not bring back the usual size")
+    time.sleep(0.5)
 
 
 def check_touch(page):

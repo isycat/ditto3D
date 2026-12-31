@@ -17,7 +17,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
-import androidx.compose.ui.platform.LocalDensity
 import com.isycat.ditto3d.core.OrbitCamera
 import com.isycat.ditto3d.core.ShadingMode
 import com.isycat.ditto3d.core.Vec3
@@ -28,6 +27,7 @@ import com.isycat.ditto3d.core.await
 import com.isycat.ditto3d.core.copyFromWasmWords
 import com.isycat.ditto3d.core.toJsFloats
 import kotlinx.coroutines.channels.Channel
+import toolkit.ui.windowDensity
 import kotlin.js.Promise
 import kotlin.wasm.unsafe.Pointer
 import kotlin.wasm.unsafe.UnsafeWasmMemoryApi
@@ -182,7 +182,8 @@ class WebViewport private constructor(private val surface: Surface) :
 
     @Composable
     override fun Present(fallbackBitmap: ImageBitmap?, cameraProvider: () -> OrbitCamera, modifier: Modifier) {
-        val density = LocalDensity.current.density
+        // The page's own scale. LocalDensity also holds the size of the interface, which the page knows nothing of.
+        val density = windowDensity().density
         DisposableEffect(this) {
             hasFrame = surface.hasFrame
             surface.attach(
