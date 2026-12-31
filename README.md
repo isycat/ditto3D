@@ -3,8 +3,10 @@
 <h3 align="center">Sculpt, paint, then sculpt some more.<br>One app, all the way through to rigging.</h3>
 
 <p align="center">
-  <a href="https://github.com/isycat/ditto3D/releases/latest"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/readme/button-download-dark.svg"><img alt="Download" src="docs/readme/button-download-light.svg"></picture></a>&nbsp;&nbsp;<a href="https://ditto.tools/"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/readme/button-ditto-tools-dark.svg"><img alt="ditto.tools" src="docs/readme/button-ditto-tools-light.svg"></picture></a>
+  <a href="https://github.com/isycat/ditto3D/releases/latest"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/readme/button-download-dark.svg"><img alt="Download" src="docs/readme/button-download-light.svg"></picture></a>
 </p>
+
+<p align="center"><a href="https://ditto.tools/">learn more about ditto.</a></p>
 
 <p align="center"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/readme/app-dark.webp"><img alt="Painting a fox in ditto3D, with its layers beside it" src="docs/readme/app-light.webp" width="838"></picture></p>
 
