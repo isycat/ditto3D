@@ -1,6 +1,16 @@
-# ditto3D
+<p align="center"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/readme/title-dark.svg"><img alt="ditto3D, alpha" src="docs/readme/title-light.svg" width="838"></picture></p>
 
-Interactive 3D modeling, sculpting, UV, PBR texture painting, rigging, and interchange frontend powered by `dittomesh`, built as a standard `com.isycat` editor module (`EditorExtension`) with desktop and [browser](docs/web-port-architecture.md) launchers.
+<h3 align="center">Sculpt, paint, then sculpt some more.<br>One app, all the way through to rigging.</h3>
+
+<p align="center">
+  <a href="https://github.com/isycat/ditto3D/releases/latest"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/readme/button-download-dark.svg"><img alt="Download" src="docs/readme/button-download-light.svg"></picture></a>&nbsp;&nbsp;<a href="https://ditto.tools/"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/readme/button-ditto-tools-dark.svg"><img alt="ditto.tools" src="docs/readme/button-ditto-tools-light.svg"></picture></a>
+</p>
+
+<p align="center"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/readme/app-dark.webp"><img alt="Painting a fox in ditto3D, with its layers beside it" src="docs/readme/app-light.webp" width="838"></picture></p>
+
+One brush stroke paints base color, roughness and metalness together, plus any channel you add yourself. Sculpting, UVs and rigging work on that same mesh, so you can go back and change the shape after you paint. It runs natively on Windows, macOS and Linux, and in the browser with WebGPU. The geometry comes from [dittoMESH](https://github.com/isycat/dittoMESH-kernel), our own mesh kernel.
+
+[How it runs in the browser](docs/web-port-architecture.md) · [Material exchange](docs/material-exchange.md) · [AGPL-3.0](LICENSE)
 
 ## Modules
 
