@@ -10,7 +10,7 @@
 
 <p align="center"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/readme/app-dark.webp"><img alt="Painting a fox in ditto3D, with its layers beside it" src="docs/readme/app-light.webp" width="838"></picture></p>
 
-One brush stroke paints base color, roughness and metalness together, plus any channel you add yourself. Sculpting, UVs and rigging work on that same mesh, so you can go back and change the shape after you paint. It runs natively on Windows, macOS and Linux, and in the browser with WebGPU. The geometry comes from [dittoMESH](https://github.com/isycat/dittoMESH-kernel), our own mesh kernel.
+One brush stroke paints base color, roughness and metalness together, plus any channel you add yourself. Sculpting, UVs and rigging work on that same mesh, so you can go back and change the shape after you paint. Drop an image on a scene and it becomes a flat mesh to work with. It runs natively on Windows, macOS and Linux, and in the browser with WebGPU, where two fingers move and zoom the view. The geometry comes from [dittoMESH](https://github.com/isycat/dittoMESH-kernel), our own mesh kernel.
 
 [How it runs in the browser](docs/web-port-architecture.md) · [Material exchange](docs/material-exchange.md) · [AGPL-3.0](LICENSE)
 
@@ -85,7 +85,7 @@ A release is a tag `release-<version>`, such as `release-1.2.0`, on a commit of 
 git tag release-1.2.0 origin/main && git push origin release-1.2.0
 ```
 
-`.github/workflows/release.yml` tests that commit, builds and starts the packed program for each system, signs the three files and puts them on the GitHub release: `ditto3D.exe`, `ditto3D-macos-arm64.zip` and `ditto3D` for Linux. If one of the three fails, there is no release. The browser app is built from the same commit and goes live once the tests pass. Everything is built with the newest commit of the kernel's `main`, so update that first.
+`.github/workflows/release.yml` tests that commit, builds and starts the packed program for each system, signs the three files and puts them on the GitHub release: `ditto3D.exe`, `ditto3D-macos-arm64.zip` and `ditto3D` for Linux. If one of the three fails, there is no release. The browser app that the push to `main` built for the preview goes live once the tests pass, and is built again only if that build is gone. Everything is built with the newest commit of the kernel's `main`, so update that first.
 
 Every push to `main` also publishes the browser app to a preview site of its own (`.github/workflows/preview.yml`), so it can be tried before a release.
 
