@@ -1,6 +1,7 @@
 name: Web
 
-# Builds the browser app as it is hosted, for release.yml and preview.yml.
+# Hands on the browser app as it is hosted, for release.yml and preview.yml, as the artifact web-<the kernel's commit>.
+# A commit is built once: a release takes what the push to main built, and builds only if that is gone or had another kernel.
 
 on:
   workflow_call:
@@ -16,34 +17,53 @@ jobs:
   web:
     runs-on: ubuntu-latest
     timeout-minutes: 90
+    # A release waits for main's build of the same commit, to use it.
+    concurrency:
+      group: web-${{ github.sha }}
+      cancel-in-progress: false
     permissions:
       contents: read
+      actions: read # finds main's build
     env:
       ORG_GRADLE_PROJECT_dittomeshDir: ${{ github.workspace }}/dittoMESH-kernel
     steps:
+      - name: What main has built already
+        id: main
+        uses: isycat/ditto-ci/main-build@2f95f99e72282dbbc3d5c47c74e7f76114115d72
+        with:
+          workflow: preview.yml
+          artifact: web-${{ inputs.kernel }}
+          path: build/hosted
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        if: ${{ !steps.main.outputs.found }}
         with:
           persist-credentials: false
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        if: ${{ !steps.main.outputs.found }}
         with:
           repository: isycat/dittoMESH-kernel
           ref: ${{ inputs.kernel }}
           path: dittoMESH-kernel
           persist-credentials: false
       - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4.9.1
+        if: ${{ !steps.main.outputs.found }}
         with:
           java-version: '21'
           distribution: 'temurin'
       - uses: gradle/actions/setup-gradle@748248ddd2a24f49513d8f472f81c3a07d4d50e1 # v4.4.4
+        if: ${{ !steps.main.outputs.found }}
         with:
           cache-read-only: true
       - uses: mlugg/setup-zig@d1434d08867e3ee9daa34448df10607b98908d29 # v2.2.1
+        if: ${{ !steps.main.outputs.found }}
         with:
           version: 0.16.0
       - uses: actions-rust-lang/setup-rust-toolchain@166cdcfd11aee3cb47222f9ddb555ce30ddb9659 # v1.17.0
+        if: ${{ !steps.main.outputs.found }}
         with:
           rustflags: ''
       - name: The site as it is hosted
+        if: ${{ !steps.main.outputs.found }}
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends build-essential
@@ -52,7 +72,7 @@ jobs:
           sh ./gradlew --console=plain --max-workers=2 hostedSite
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
-          name: web
+          name: web-${{ inputs.kernel }}
           path: build/hosted
           if-no-files-found: error
           retention-days: 7

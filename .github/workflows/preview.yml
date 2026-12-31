@@ -41,18 +41,24 @@ jobs:
     needs: commit
     permissions:
       contents: read
+      actions: read
     uses: ./.github/workflows/web.yml
     with:
       kernel: ${{ needs.commit.outputs.kernel }}
 
   deploy:
-    needs: web
+    needs: [commit, web]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
     permissions:
       contents: read
-      id-token: write
-    uses: ./.github/workflows/deploy-web.yml
-    secrets:
-      provider: ${{ secrets.PREVIEW_WORKLOAD_IDENTITY_PROVIDER }}
-      account: ${{ secrets.PREVIEW_SERVICE_ACCOUNT }}
-      project: ${{ secrets.HOSTING_PROJECT }}
-      site: ${{ secrets.PREVIEW_SITE }}
+      id-token: write # signs in to Google for a few minutes, without a stored key
+    steps:
+      - uses: isycat/ditto-ci/publish-site@2f95f99e72282dbbc3d5c47c74e7f76114115d72
+        with:
+          artifact: web-${{ needs.commit.outputs.kernel }}
+          config: hosting/hosting.json
+          preview: true
+          provider: ${{ secrets.PREVIEW_WORKLOAD_IDENTITY_PROVIDER }}
+          account: ${{ secrets.PREVIEW_SERVICE_ACCOUNT }}
+          site: ${{ secrets.PREVIEW_SITE }}
