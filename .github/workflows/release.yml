@@ -197,8 +197,6 @@ jobs:
         run: |
           files=(release/update.json release/windows-x64/ditto3D.exe release/macos-arm64/ditto3D-macos-arm64.zip release/linux-x64/ditto3D)
           {
-            git log -1 --format=%s
-            echo
             echo "| System | Download |"
             echo "|---|---|"
             echo "| Windows, x64 | ditto3D.exe |"
